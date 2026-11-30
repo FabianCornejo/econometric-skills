@@ -114,6 +114,9 @@ ssr = read("econometrics/references/state-space-regimes.md")
 check("state-space-regimes.md §1b: a table of which function answers which question, and the rules",
       "## 1b." in ssr and "| `unobserved_components` |" in ssr and "`fit_kalman_regression` (§1)" in ssr
       and "Filtered for decisions, smoothed for history" in ssr)
+check("state-space-regimes.md §1b says how to walk forward: unobserved_components on the past, kalman_filter up to t "
+      "with those variances, not statsmodels' defaults on the raw series (routing round of v2.9.0)",
+      "**Walk-forward" in ssr and "`kalman_filter` on the data up to t" in ssr and "scale problem" in ssr)
 ts = read("econometrics/references/time-series.md")
 check("time-series.md §2 points to the model-based trend", "state_space.unobserved_components(y)" in
       ts.split("## 3.", 1)[0])

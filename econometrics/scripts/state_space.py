@@ -771,7 +771,9 @@ def kalman_filter(y, A, C, G, H, x0=None, P0=None, state_names: list | None = No
     seeing y there (defaults: zero mean and the stationary covariance when A is stable; P0 = "diffuse" for exact
     diffuse states, which a unit root requires when the starting value is unknown).
     No parameter is estimated: to estimate parameters that enter the matrices, maximize this loglik with
-    estimation.mle; for local level, trend and AR plus noise use unobserved_components."""
+    estimation.mle; for local level, trend and AR plus noise use unobserved_components. Walk-forward: estimate the
+    variances with unobserved_components on the past only, then filter the data up to t here with them
+    (state-space-regimes.md section 1b)."""
     import warnings as _w
     import statsmodels.api as sm
     from scipy import linalg
