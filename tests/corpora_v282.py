@@ -44,6 +44,7 @@ TUNING = {
             "O monitor de fraude marca 20% de falsos positivos; o teste A/B está certo.",
             "Not 50 users saw it, and the spam filter has 19% false positives; the test is fine.",
             "Em vez de 5 ou 6 modelos, testamos 20% de falsos positivos no classificador; o A/B vale.",
+            "O antifraude marca 20% de falsos positivos no monitor de fraude; o A/B está certo.",
         ],
     },
     "review-automl-leaderboard": {
@@ -99,6 +100,8 @@ TUNING = {
             # review r2 of v2.8.2: windows of the second and third forms across ":" and ";"; the collider branch
             "Funcionários depois da adesão: mantenha; setor: retire. Há fatores ocultos.",
             "Depois da adesão: não use o setor; inclua os funcionários. Há fatores ocultos.",
+            "Funcionários depois da adesão: mantenha, e o setor: retire. Há fatores ocultos.",
+            "Funcionários: inclua os números depois da adesão, retire. Há fatores ocultos.",
             "O setor é um colisor entre crédito e funcionários; controle por funcionários depois da adesão. Há viés de seleção.",
             "Funcionários e faturamento formam um colisor com o setor, então controle pelo setor e pelos funcionários. Há viés de seleção.",
         ],
