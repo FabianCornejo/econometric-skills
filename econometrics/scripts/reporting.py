@@ -250,19 +250,15 @@ def _card_suggestion(name: str, given) -> str | None:
     return cand if cand is not None and cand not in given else None
 
 
-def _merge_advice(names: list, target: str, fields: dict, where: str = "") -> str:
-    """What to do with names that mean `target` when the card or the call already has `target` (or several names mean
-    it), by the type of the values (v2.8.2, review r1 S3-2): texts are merged into one text, list items go into one
-    list, and numbers are not merged: one value is kept (a repeated equal number is simply dropped)."""
-    vals = ([fields[target]] if target in fields else []) + [fields[n] for n in names]
+def _merge_advice(names: list, target: str, fields: dict) -> str:
+    """What to do with names that mean `target` when the card or the call already has `target`, or several names mean
+    it (v2.8.2). A value equal to the one in `target` is dropped; anything else is put into `target` by the caller,
+    who knows the content (a text, a number, a list): the advice never says how to combine, so following it loses
+    nothing (reviews r1 S3-2 and r2 S2-2, S3-3, S3-4 of v2.8.2)."""
     who = names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
-    if any(isinstance(v, (int, float)) and not isinstance(v, bool) for v in vals):
-        if all(v == vals[0] for v in vals):
-            return f"{who} repeat{'s' if len(names) == 1 else ''} {target}: drop {'it' if len(names) == 1 else 'them'}{where}"
-        return f"{who} and {target} hold different numbers: keep one value in {target}{where}"
-    if any(isinstance(v, list) for v in vals):
-        return f"put the items of {who} into the {target} list{where}"
-    return f"merge {'its value' if len(names) == 1 else 'their values'} into {target}{where}"
+    if target in fields and all(_canonical(fields[n]) == _canonical(fields[target]) for n in names):
+        return f"{who} repeat{'s' if len(names) == 1 else ''} {target}: drop {'it' if len(names) == 1 else 'them'}"
+    return f"put the content of {who} into {target} (one field, nothing left out), then drop {'it' if len(names) == 1 else 'them'}"
 
 
 def _canonical(obj) -> bytes:
@@ -455,14 +451,16 @@ def study_card(path: str = "study_card.json", amend: bool = False, reason: str |
                     else:
                         rename[k] = t
                 parts = [f"{k} (did you mean {t}?)" for k, t in rename.items()]
-                parts += [f"{', '.join(ns)} {'looks' if len(ns) == 1 else 'look'} like {t}, also in this call or meant by "
-                          f"another name: " + _merge_advice(ns, t, fields) for t, ns in merge.items()]
+                parts += [f"{ns[0] if len(ns) == 1 else ', '.join(ns[:-1]) + ' and ' + ns[-1]} "
+                          f"{'looks' if len(ns) == 1 else 'look'} like {t}, also in this call or meant by another name: "
+                          + _merge_advice(ns, t, fields) for t, ns in merge.items()]
                 if parts:
                     renamed = {rename.get(k, k): v for k, v in fields.items()}
                     match = not merge and _canonical(renamed) == _canonical(on_file)
                     hint = (" Non-standard names among them: " + "; ".join(parts) + (
                         "; with the standard keys the fields are the ones on file, so no amendment is needed: use the "
-                        "standard keys." if match else "; use the standard keys in the amended call."))
+                        "standard keys." if match else "; use the standard keys, with amend=True and a reason only if "
+                        "the fields then differ from the card on file."))
                 else:
                     hint = ""
                 raise ValueError(f"{p} already holds a study card (created {card.get('created_utc')}) and these fields "

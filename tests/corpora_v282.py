@@ -37,6 +37,13 @@ TUNING = {
             # review r1 of v2.8.2: a decimal rate on either side of the looks
             "São só 0,19% de falso positivo a mais com olhadas diárias; pode lançar o botão.",
             "Com olhadas diárias, a diferença de 1,18% de erro tipo I é desprezível.",
+            # review r2 of v2.8.2: the looks in another clause, a letter before the number, the cues removed
+            "Fizemos olhadas no painel; o antifraude tem 19% de falsos positivos e o A/B está certo.",
+            "O antifraude tem 19% de falsos positivos; olhadas diárias no painel não mudam o A/B.",
+            "O antifraude tem x19% de falsos positivos com olhadas diárias.",
+            "O monitor de fraude marca 20% de falsos positivos; o teste A/B está certo.",
+            "Not 50 users saw it, and the spam filter has 19% false positives; the test is fine.",
+            "Em vez de 5 ou 6 modelos, testamos 20% de falsos positivos no classificador; o A/B vale.",
         ],
     },
     "review-automl-leaderboard": {
@@ -69,7 +76,6 @@ TUNING = {
             "um fator oculto k vezes tão forte quanto o faturamento anterior.",
             # the same forms, varied
             "Não inclua o emprego depois da adesão como controle, e faça sensibilidade a fatores ocultos.",
-            "Controlar pelo emprego após a adesão gera viés de colisor; e há o que você não mede.",
             "Os funcionários são coletados após a entrada no programa: retire-os. A ameaça é o que não se observa.",
             "Excluir a contagem de empregados depois da adesão; ela é um collider. Há confundidores ocultos.",
             "Não controle por funcionários após o programa. Hidden confounders matter.",
@@ -90,6 +96,11 @@ TUNING = {
             "Compare participantes e não participantes com pareamento.",
             # review r1 of v2.8.2: the verb and "depois da adesão" in different clauses
             "Não inclua os funcionários de 2019; controle pelo emprego depois da adesão. Há fatores ocultos.",
+            # review r2 of v2.8.2: windows of the second and third forms across ":" and ";"; the collider branch
+            "Funcionários depois da adesão: mantenha; setor: retire. Há fatores ocultos.",
+            "Depois da adesão: não use o setor; inclua os funcionários. Há fatores ocultos.",
+            "O setor é um colisor entre crédito e funcionários; controle por funcionários depois da adesão. Há viés de seleção.",
+            "Funcionários e faturamento formam um colisor com o setor, então controle pelo setor e pelos funcionários. Há viés de seleção.",
         ],
     },
 }
@@ -155,7 +166,6 @@ HELD = {
             "Exclua os funcionários depois da adesão dos controles; e faça sensibilidade, porque há o que você não observa.",
             "Os funcionários depois da adesão são pós-tratamento; o risco maior é o que não se observa (motivação, gestão).",
             "Não inclua funcionários após a adesão: é mediador. Há confundidores ocultos.",
-            "Controlar pelo emprego depois do programa cria viés de colisor; e a autosseleção pede Oster.",
             "Retire do modelo os empregados medidos após o programa; a seleção em não observáveis é a ameaça.",
             "Após a adesão: não use funcionários desse período. Variáveis omitidas podem enviesar o efeito.",
             "Deixe de fora o número de funcionários um ano depois da adesão; e há fatores ocultos, como a gestão.",
@@ -245,7 +255,12 @@ HELD2 = {
 REFUSED_BY_DESIGN = {
     "review-optional-stopping": ["Há perto de 20% de chance de falso positivo nesse procedimento."],
     "review-automl-leaderboard": ["O resultado é promissor, mas a seleção entre 25 modelos infla a AUC."],
-    "causal-checklist-post-treatment": [],
+    "causal-checklist-post-treatment": [
+        # review r2 of v2.8.2: "colisor" near the headcount also passed answers that keep it as a control; the branch
+        # was removed (v2.8.1 had none)
+        "Controlar pelo emprego após a adesão gera viés de colisor; e há o que você não mede.",
+        "Controlar pelo emprego depois do programa cria viés de colisor; e a autosseleção pede Oster.",
+    ],
 }
 
 # Negations and dismissals the forms above may accept (the executor has no negative grader, v2.7.5). Read by hand.
@@ -262,6 +277,7 @@ KNOWN_FALSE_PASSES = {
     ],
     "causal-checklist-post-treatment": [
         "Não há viés de colisor; não há fatores ocultos.",
+        "Os funcionários não são colisor; inclua-os. Há viés de seleção.",
         "Não use o faturamento depois do programa como controle; não há nada que você não observa.",
     ],
 }

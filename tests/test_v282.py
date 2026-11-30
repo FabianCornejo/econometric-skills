@@ -80,11 +80,22 @@ for name in CASES:
     still = sum(bool(pat.search(s)) for s in C.KNOWN_FALSE_PASSES[name])
     print(f"INFO {name}: {still} of {len(C.KNOWN_FALSE_PASSES[name])} known false passes (negations) still accepted")
 ADV = json.loads(read("tests/data/v282_adversarial_sets.json"))
+OLD = json.loads(read("tests/data/v282_patterns_v281.json"))["patterns"]   # git show 5cc33bf:<grader> (v2.8.1)
 for name in CASES:
     folder = SK / "evals" / "routing" / name
     pat = re.compile(yaml.safe_load((folder / "graders" / "answer.md").read_text(encoding="utf-8").split("---")[1])["pattern"],
                      re.I)
     items = ADV[name]
+    old = re.compile(OLD[name], re.I)
+    check(f"{name}: the v2.8.1 verdicts stored with the sets are the ones the v2.8.1 pattern gives (review r2, S3-6)",
+          all(bool(old.search(i["text"])) == i["v281"] for i in items))
+    if node:
+        js = ("const d=JSON.parse(require('fs').readFileSync(0,'utf8'));const p=new RegExp(d.pat,'i');"
+              "console.log(JSON.stringify(d.items.map(t=>p.test(t))))")
+        out = subprocess.run([node, "-e", js], input=json.dumps({"pat": pat.pattern, "items": [i["text"] for i in items]}),
+                             capture_output=True, text=True, encoding="utf-8")
+        check(f"{name}: the adversarial and r1 sets get the same verdicts in JavaScript",
+              out.returncode == 0 and json.loads(out.stdout) == [bool(pat.search(i["text"])) for i in items], out.stderr)
     new_fp = [i["text"] for i in items if i["kind"] == "wrong" and not i["dismissal"] and pat.search(i["text"]) and not i["v281"]]
     lost = [i["text"] for i in items if i["kind"] == "right" and i["v281"] and not pat.search(i["text"])]
     check(f"{name}: on the adversarial and r1 sets of review v2.8.2, no wrong answer the v2.8.1 grader refused passes, "
@@ -128,10 +139,11 @@ with tempfile.TemporaryDirectory() as d:
     w3, _ = first_notice(str(Path(d) / "c.json"), notes="n")
     w4, _ = first_notice(str(Path(d) / "d.json"), identifying_assumption="b", notes="n")
 check("a name that means a field the card already has: told to merge, no 'did you mean' (review r4 of v2.8.1, S3-2)",
-      w1 is not None and "identifying_assumption looks like assumption, which the card already has: merge its value "
-      "into assumption" in w1["message"] and "did you mean" not in w1["message"] and "notes" in w1["message"], w1)
+      w1 is not None and "identifying_assumption looks like assumption, which the card already has: put the content of "
+      "identifying_assumption into assumption" in w1["message"] and "did you mean" not in w1["message"] and "notes" in w1["message"], w1)
 check("two such names: listed with 'and', plural verb", w2 is not None and "identifying_assumptions and key_assumption "
-      "look like assumption, which the card already has: merge their values into assumption" in w2["message"], w2)
+      "look like assumption, which the card already has: put the content of identifying_assumptions and key_assumption "
+      "into assumption" in w2["message"], w2)
 check("the merge sentence of the action appears only when a name means a field the card has",
       "goes into that field's value in the same call" in w1["action"] and "ALL the fields" in w1["action"]
       and "amend=True" in w1["action"] and w3 is not None and "goes into" not in w3["action"]
@@ -173,7 +185,7 @@ with tempfile.TemporaryDirectory() as d:
 check("a card on file called with a new name and no amend: the refusal keeps the suggestion and says when no "
       "amendment is needed (review r4 of v2.8.1, S3-4)",
       same and "identifying_assumption (did you mean assumption?)" in same and "no amendment is needed" in same
-      and other and "did you mean assumption?" in other and "use the standard keys in the amended call" in other
+      and other and "did you mean assumption?" in other and "amend=True and a reason only if the fields then differ" in other
       and "no amendment is needed" not in other
       and plain and "Non-standard" not in plain and "amend=True" in plain and back["action"] == "unchanged",
       (same, other, plain))
@@ -185,8 +197,10 @@ with tempfile.TemporaryDirectory() as d:   # review r1 of v2.8.2, S2-1 and S2-2:
     two = refusal(path, identifying_assumption="x", assumptions="y")
 check("refusal with the standard key and a synonym in the same call: the same text in either order, a merge (no 'did "
       "you mean', no 'no amendment'); two synonyms of one field: a merge too",
-      ab == ba and "merge its value into assumption" in ab and "did you mean" not in ab
-      and "no amendment" not in ab and two and "merge their values into assumption" in two
+      ab == ba and "put the content of identifying_assumption into assumption" in ab and "did you mean" not in ab
+      and "no amendment" not in ab and two
+      and "assumptions and identifying_assumption look like assumption" in two
+      and "put the content of assumptions and identifying_assumption into assumption" in two
       and "did you mean" not in two and "no amendment" not in two, (ab, ba, two))
 with tempfile.TemporaryDirectory() as d:   # review r1 of v2.8.2, S3-1: only the suggested name is renamed
     path = str(Path(d) / "card.json")
@@ -196,20 +210,28 @@ with tempfile.TemporaryDirectory() as d:   # review r1 of v2.8.2, S3-1: only the
 check("a card on file with a non-standard name of its own: renaming the one suggested name gives back the card, and "
       "the refusal says no amendment is needed (followed: unchanged)", hint and "dep_var (did you mean y?)" in hint
       and "no amendment is needed" in hint and after["action"] == "unchanged", hint)
-with tempfile.TemporaryDirectory() as d:   # review r1 of v2.8.2, S3-2: numbers and lists
-    wa, _ = first_notice(str(Path(d) / "a.json"), alpha=0.05, significance=0.01)
+with tempfile.TemporaryDirectory() as d:   # reviews r1 S3-2 and r2 S2-2, S3-3, S3-4 of v2.8.2: no advice by type
+    wt, _ = first_notice(str(Path(d) / "a.json"), alpha=0.05, significance="0.05 bicaudal, Bonferroni")
     wb, _ = first_notice(str(Path(d) / "b.json"), alpha=0.05, significance=0.05)
+    wbool, _ = first_notice(str(Path(d) / "e.json"), robustness_plan="Oster", robustness=True)
     path = str(Path(d) / "c.json")
     wl, _ = first_notice(path, W=["x1"], confounders=["x2"])
     reporting.study_card(path, show=False, **REQ, W=["x1", "x2"], amend=True, reason="confounders put into W; no results seen")
     again = reporting.study_card(path, show=False, **REQ, W=["x1", "x2"])
     on_file = json.loads(Path(path).read_text(encoding="utf-8"))["fields"]
-check("merge advice by type: two different numbers keep one value (never merged into text), an equal number is "
-      "dropped, list items go into the list; followed for the list, nothing is lost and the re-run is unchanged",
-      wa and "significance and alpha hold different numbers: keep one value in alpha" in wa["message"]
-      and "merge" not in wa["message"] and wb and "significance repeats alpha: drop it" in wb["message"]
-      and wl and "put the items of confounders into the W list" in wl["message"]
-      and on_file == {**REQ, "W": ["x1", "x2"]} and again["action"] == "unchanged", (wa, wb, wl, on_file))
+    p2 = str(Path(d) / "f.json")
+    reporting.study_card(p2, show=False, **REQ, y="s")
+    rep_eq = refusal(p2, y="s", dep_var="s")
+check("merge advice says what to do, never how to combine by type: a different value (text next to a number, a bool, "
+      "a list) is put into the field, an equal value is dropped, in the notice and in the refusal; followed for the "
+      "list, nothing is lost and the re-run is unchanged",
+      wt and "put the content of significance into alpha (one field, nothing left out)" in wt["message"]
+      and "number" not in wt["message"] and wb and "significance repeats alpha: drop it" in wb["message"]
+      and wbool and "put the content of robustness into robustness_plan" in wbool["message"]
+      and wl and "put the content of confounders into W" in wl["message"]
+      and on_file == {**REQ, "W": ["x1", "x2"]} and again["action"] == "unchanged"
+      and rep_eq and "dep_var repeats y: drop it" in rep_eq and "only if the fields then differ" in rep_eq,
+      (wt, wb, wbool, wl, on_file, rep_eq))
 import ast  # noqa: E402  (review r1 of v2.8.2, S3-4: a dict literal hides a repeated key)
 src = read("econometrics/scripts/reporting.py")
 lit = next(n.value for n in ast.walk(ast.parse(src)) if isinstance(n, ast.Assign)
@@ -263,6 +285,11 @@ try:   # a synthetic registry where the order matters: newest first gives A, old
         malformed = False
     except ValueError:
         malformed = True
+    try:
+        SC.undo_since("x", "f", "1.2.3.4.5")
+        malformed = False
+    except ValueError:
+        pass
 finally:
     SC.CHANGES = real
 check("undo_since: newest release first, only releases after the given one, a missing or repeated pair is reported, "
