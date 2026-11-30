@@ -18,6 +18,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "econometrics" / "scripts"))
 sys.path.insert(0, str(ROOT / "tests"))
+import _console  # noqa: E402,F401  (non-ASCII text on a Windows console)
 import corpora_v290 as C  # noqa: E402
 import reporting  # noqa: E402
 import skillmd_changes as SC  # noqa: E402
