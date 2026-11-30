@@ -26,11 +26,11 @@ The *Tolerance* column is the one the test uses, read from the test. Many tests 
 
 ## Largest observed difference
 
-For the level-A rows whose reference is outside the Python scientific stack the skill is built on (published values, and R, Stata, DoubleML, csdid, lifelines), `tools/validation_diffs.py` redoes the test's comparison and records the largest difference and the tolerance of that comparison, written as *difference of tolerance*. Measured on 2026-11-24 (v2.8.0; the same versions as the run of 2026-11-19) with Python 3.13.18, numpy 2.5.5, pandas 3.1.1, scipy 1.18.1, statsmodels 0.15.0, linearmodels 7.1, scikit-learn 1.9.1; output in `tools/validation_diffs.json`. It reads data, designs and reference values from the tests themselves, and CI runs it with `--check` (every comparison within its tolerance) on the latest dependency versions. Rows compared with software run in the test (scipy, statsmodels, linearmodels, arch, pandas) or with a closed form computed in the test are not measured.
+For the level-A rows whose reference is outside the Python scientific stack the skill is built on (published values, and R, Stata, DoubleML, csdid, lifelines), `tools/validation_diffs.py` redoes the test's comparison and records the largest difference and the tolerance of that comparison, written as *difference of tolerance*. Measured on 2026-11-30 (v2.9.0) with Python 3.13.18, numpy 2.5.5, pandas 3.1.2, scipy 1.18.1, statsmodels 0.15.0, linearmodels 7.1, scikit-learn 1.9.1; output in `tools/validation_diffs.json`. It reads data, designs and reference values from the tests themselves, and CI runs it with `--check` (every comparison within its tolerance) on the latest dependency versions. Rows compared with software run in the test (scipy, statsmodels, linearmodels, arch, pandas) or with a closed form computed in the test are not measured.
 
 ## Summary
 
-302 public functions: level A 107, level B 143, level C 22, level D 30.
+305 public functions: level A 111, level B 143, level C 22, level D 29.
 
 | module | A | B | C | D |
 |---|---|---|---|---|
@@ -55,7 +55,7 @@ For the level-A rows whose reference is outside the Python scientific stack the 
 | `sequential` | 7 | 0 | 0 | 0 |
 | `simulation` | 2 | 23 | 0 | 1 |
 | `specification` | 12 | 0 | 0 | 0 |
-| `state_space` | 0 | 4 | 2 | 1 |
+| `state_space` | 4 | 4 | 2 | 0 |
 | `survival` | 1 | 4 | 0 | 0 |
 | `systems` | 2 | 1 | 0 | 0 |
 | `text_data` | 4 | 9 | 4 | 2 |
@@ -436,12 +436,15 @@ For the level-A rows whose reference is outside the Python scientific stack the 
 
 | function | level | reference | tolerance | largest observed difference | test | note |
 |---|---|---|---|---|---|---|
-| `state_space.kalman_regression` | D | — | — | — | — | exercised through fit_kalman_regression |
+| `state_space.kalman_regression` | A | the same filter run by `state_space.kalman_filter` (statsmodels' state-space engine) with a time-varying G_t = [1, x_t] and the same start | 1e-8 relative (predicted and filtered coefficients, innovations); 1e-9 (log-likelihood) | not measured (software run in the test) | test_state_space.py: B4: kalman_regression's predicted a and b; test_state_space.py: B4: filtered coefficients | v2.9.0: was level D (exercised only through fit_kalman_regression); the hand-written filter is unchanged |
 | `state_space.fit_kalman_regression` | B | simulated time-varying beta | tracking error < 0.05; innovations ~ N(0, 1) within 0.1 | — | test_financial_modules.py: Kalman tracks time-varying beta |  |
 | `state_space.half_life` | B | OU process with AR coefficient 0.95 (half-life ln 2 / −ln 0.95 ≈ 13.5) | in (10, 18) | — | test_financial_modules.py: half-life |  |
 | `state_space.hurst_exponent` | B | OU and random walk | < 0.4 and in (0.4, 0.6) | — | test_financial_modules.py: Hurst < 0.5 for OU |  |
 | `state_space.pairs_position` | C | — | — | — | test_financial_modules.py: pairs returns computed, no NaN |  |
 | `state_space.pairs_returns` | C | — | — | — | test_financial_modules.py: pairs returns computed, no NaN |  |
+| `state_space.unobserved_components` | A | published values: Durbin and Koopman (2012), Nile local level, σ²_ε = 15099 and σ²_η = 1469.1; the log-likelihood at that point and at the estimate, and the filtered and smoothed levels, by `kalman_filter` on the raw scale | 1e-3 relative on the two variances; 0.01 on the log-likelihood; 1e-8 (log-likelihood) and 1e-7 (states) against the raw-scale filter | 3.9e-05 of 0.001 | test_state_space.py: R3: Nile local level; test_state_space.py: R3: the log-likelihood at the published point; test_state_space.py: equivariance: Nile | the published values are rounded to five significant digits and the likelihood is flat (−633.4646 at both points), so the check is relative 1e-3 and not half a unit of the last digit; equivariance to scale (1e-6 to 1e6) and offset (1e9); known truth: CI coverage of the measurement-error variance (100 samples, 0.90 to 0.99; 0.95 in 200 in the measurement), the boundary warning on both sides of 1e-6, the weak-identification warning (≤ 10% of samples with ρ = 0.9, ≥ 80% with ρ = 0.2) |
+| `state_space.kalman_steady_state` | A | closed forms computed in the test (positive root of the scalar Riccati quadratic; Harvey's local-level steady state); the QuantEcon lecture's printed Σ = 0.530899 and K = 0.312110 (kalman_filter_var, kf_ex1, commit 3437219); the Riccati difference equation iterated in the test; population projections of y on 60 own lags | 1e-10 (closed forms, iteration); 5e-7 against the six printed decimals; 1e-8 absolute (implied VAR coefficients) | 2.1e-07 of 5e-07 | test_state_space.py: R1: Sigma equals the positive root; test_state_space.py: R1: Sigma and K match the lecture's printed; test_state_space.py: R2: local level; test_state_space.py: R1b: implied VAR coefficients | detectability checked on a system with an unseen unit root |
+| `state_space.kalman_filter` | A | the Kalman filter with skipped updates and the Rauch-Tung-Striebel smoother written in the test; the stationary covariance by the Lyapunov equation in the test | 1e-9 relative (scalar filter, log-likelihood); 1e-8 absolute (2×2 states: statsmodels stops updating P once it converges) | not measured (closed form in the test) | test_state_space.py: R4: Nile with 21-40 and 61-80 missing; test_state_space.py: R5: 2x2 system; test_state_space.py: R5: smoothed states | missing values (whole dates and one element of y), time-varying G (through kalman_regression, B4) |
 | `state_space.cointegration_pretest` | B | known truth: independent random walks are not cointegrated; each branch (direction, AIC/BIC, Johansen rejection, full rank) with Engle-Granger and Johansen replaced by controlled values | the verdict and flags exactly | — | test_diagnostics.py: cointegration_pretest: independent random walks; test_diagnostics.py: cointegration_pretest: each direction counts only; test_diagnostics.py: cointegration_pretest: Johansen not rejecting | also called in test_financial_modules.py. v2.6.11: a direction counts only when AIC and BIC both reject; full rank of Johansen det_order=0 → no verdict. The INTQRT check against statsmodels' coint (the call the function makes) only confirms the assembly, so it is not level A (review r1) |
 
 ## `survival`

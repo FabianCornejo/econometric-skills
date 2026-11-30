@@ -53,7 +53,7 @@ Answer four questions, then read only the files they point to: (1) the **goal**:
 | Returns and volatility: stylized facts, GARCH/GJR/EGARCH, regressors in the variance, asymmetry tests | `volatility.md` | `volatility.stylized_facts`, `garch_fit`, `sign_bias_test` |
 | VaR and Expected Shortfall, far tails, ES backtests, validating a risk model (FRTB) | `risk-var.md` | `risk.var_evt`, `gpd_fit`, `backtest_var`, `es_backtest`, `compare_es_models` |
 | Joint extremes, contagion | `dependence-copulas.md` | `dependence.fit_copulas` |
-| Time-varying relations, regimes, pairs | `state-space-regimes.md` | `state_space.*`, `regimes.*` |
+| Time-varying relations, regimes, pairs; the underlying level or trend of a noisy series, measurement error, missing values (state space, Kalman filter) | `state-space-regimes.md` | `state_space.*` (`unobserved_components`, `kalman_filter`), `regimes.*` |
 | Forecasts and model-based strategies | `forecasting-backtesting.md` | `forecasting.*`, `backtest.*`, `forecasting.conformal_intervals` |
 | Translating Stata, EViews or R code | `software-equivalents.md` | |
 
@@ -121,7 +121,7 @@ Import with `sys.path.insert(0, '<skill>/scripts')`. They are tested starting po
 | `systems.py` | SUR with the Breusch-Pagan LM test, 3SLS with the order condition per equation, Arellano-Bond/Blundell-Bond GMM with Windmeijer SEs, AR(2), Hansen J, instrument count and OLS/within bounds |
 | `forecasting.py`, `backtest.py` | Auto-ARIMA, ARIMAX, VAR forecasts, walk-forward, benchmarks, DM/PT tests, conformal prediction intervals for any forecaster; look-ahead-free backtests, splits that purge labels looking ahead (walk-forward and K-fold with embargo), label overlap, momentum, Sharpe CI |
 | `risk.py`, `dependence.py` | VaR/ES (historical, parametric, EWMA, FHS, GARCH, EVT/POT and conditional EVT), VaR and ES backtests (Kupiec, Christoffersen, McNeil-Frey, Acerbi-Szekely, FZ0 loss); copulas, tail dependence, mutual information |
-| `state_space.py`, `regimes.py` | Kalman time-varying coefficients, half-life, pairs; Markov switching, HMM, K-means regimes |
+| `state_space.py`, `regimes.py` | Kalman time-varying coefficients, half-life, pairs; local level/trend with measurement error and missing data, Kalman filter, smoother and steady state of a given system (implied VAR); Markov switching, HMM, K-means regimes |
 | `survival.py` | Kaplan-Meier, log-rank, Cox with clustered SEs, PH test, person-period data |
 | `text_data.py` | Regex coding, TF-IDF, LDA, classifiers, validation, LLM coding with probabilities and uncertainty, DSL regression |
 | `segments.py` | Logit leaf model with honest splits, benchmarks, temporal holdout, calibration, stability |

@@ -248,8 +248,10 @@ check("study_card docstring: the merge and the refusal's suggestion are document
 SKILL_V281 = "d0a082c37f9580cd2f222c2cc220009dbc6c89fe59dd542ddf16da3b3b00eb14"   # git show 5cc33bf:econometrics/SKILL.md
 STAT_V281 = "615d36a811a23a445da33099dabec168b15d2ce616418109fc89cae68a082f56"    # …:econometrics/statistics/SKILL.md
 skill = read("econometrics/SKILL.md")
-check("the main SKILL.md is the v2.8.1 file (no description or body change in v2.8.2: no routing round needed for it)",
-      hashlib.sha256(skill.encode("utf-8")).hexdigest() == SKILL_V281)
+skill_282, bad_282 = SC.undo_since(skill, "SKILL.md", "2.8.2")   # v2.9.0: later releases undo their own pairs
+check("the main SKILL.md, minus the pairs of later releases, is the v2.8.1 file (no description or body change in "
+      "v2.8.2: no routing round needed for it)",
+      not bad_282 and hashlib.sha256(skill_282.encode("utf-8")).hexdigest() == SKILL_V281, bad_282)
 stat = read("econometrics/statistics/SKILL.md")
 undone, bad = SC.undo_since(stat, "statistics/SKILL.md", "2.8.1")
 check("statistics/SKILL.md, minus the documented v2.8.2 pair, is the v2.8.1 file (so its description is unchanged)",
@@ -299,7 +301,8 @@ check("undo_since: newest release first, only releases after the given one, a mi
       and t_short == ("x C y", []) and t_short2 == ("x C y", []),
       (t_all, t_one, t_none, t_missing, t_twice, unknown, malformed, t_short, t_short2))
 check("the registry holds the v2.8.1 SKILL.md pairs and the v2.8.2 statistics pair; the main SKILL.md minus its pairs "
-      "is still the v2.7.5 file", SC.CHANGES["SKILL.md"] == (("2.8.1", SC.V281),)
+      "is still the v2.7.5 file", SC.CHANGES["SKILL.md"][0] == ("2.8.1", SC.V281)
+      and all(SC._vt(v) > SC._vt("2.8.2") for v, _ in SC.CHANGES["SKILL.md"][1:])
       and SC.CHANGES["statistics/SKILL.md"] == (("2.8.2", SC.STAT_V282),)
       and hashlib.sha256(SC.undo_since(skill, "SKILL.md", "2.7.5")[0].encode("utf-8")).hexdigest()
       == "35b7c6e446f8cc409bbeb979f2964972224c98b6861d75ed9e586d23ea88d86d")

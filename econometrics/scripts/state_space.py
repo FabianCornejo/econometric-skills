@@ -21,6 +21,24 @@ hurst_exponent(series)                     <0.5 mean-reverting, 0.5 random walk,
 pairs_position(z, entry, exit, stop)       long/short/flat state machine on z-scores
 pairs_returns(y, x, hedge, position, cost) returns of the hedged spread portfolio (one-bar lag)
 cointegration_pretest(y, x)                Engle-Granger both directions + Johansen trace
+
+General state space (v2.9.0), notation x_{t+1} = A x_t + C w_{t+1}, y_t = G x_t + H v_t:
+unobserved_components(y, trend, ar, seasonal, exog)
+                                           local level / local linear trend / smooth trend / constant, plus latent
+                                           AR, stochastic seasonal, regressors and measurement error, by maximum
+                                           likelihood (exact diffuse, scale equivariant), with missing values;
+                                           filtered and smoothed states, innovation checks, boundary and weak-
+                                           identification findings
+kalman_steady_state(A, C, G, H, var_lags)  Riccati fixed point, gain, detectability, and the coefficients of the
+                                           infinite VAR that y follows when only part of the state is observed
+kalman_filter(y, A, C, G, H, x0, P0)       filter, smoother and log-likelihood of a system with known matrices,
+                                           missing values and a time-varying G
+
+Which one: a hedge ratio or beta that drifts -> fit_kalman_regression; the level or trend of a noisy series, with
+gaps or measurement error -> unobserved_components; a system whose matrices come from theory or another
+estimator (teaching, a model of your own maximized with estimation.mle) -> kalman_filter / kalman_steady_state.
+Rule (interpretation-rules.md, v2.9.0): filtered states (data up to t) for decisions; smoothed states (whole
+sample) only to describe the past.
 """
 from __future__ import annotations
 
@@ -196,4 +214,561 @@ def cointegration_pretest(y: pd.Series, x: pd.Series, show: bool = True) -> dict
                   "only a direction where both reject counts.")
         if full_rank:
             print(FULL_RANK_DET0)
+    return out
+
+
+# ===================================================================== general state space (v2.9.0, proposal E4)
+# Structural time-series models (Harvey 1989; Durbin and Koopman 2012) and linear Gaussian systems given by their
+# matrices, in the notation of QuantEcon's "Kalman Filter" lectures:
+#     x_{t+1} = A x_t + C w_{t+1},   y_t = G x_t + H v_t,   w, v ~ N(0, I);  Q = C C', R = H H'.
+# The engine is statsmodels' state-space code; the references that check it are written in the tests.
+
+_TRENDS = {"local level": dict(level=True, stochastic_level=True),
+           "local linear trend": dict(level=True, stochastic_level=True, trend=True, stochastic_trend=True),
+           "smooth trend": dict(level=True, stochastic_level=False, trend=True, stochastic_trend=True),
+           "constant": dict(level=True, stochastic_level=False)}
+_BOUNDARY = 1e-6          # a variance below this share of the largest one is "at zero" (claude/medicoes-v2.9.0.md, M5)
+_CORR_WEAK = 0.9          # |corr| between an AR coefficient and a variance that flags weak identification (M6)
+
+
+def _sv():
+    from reporting import SKILL_VERSION
+    return SKILL_VERSION
+
+
+def _as_series(y, name="y") -> pd.Series:
+    s = y.copy() if isinstance(y, pd.Series) else pd.Series(np.asarray(y, dtype=float).ravel())
+    s = pd.to_numeric(s, errors="coerce").astype(float)
+    if np.isinf(s.to_numpy()).any():
+        raise ValueError(f"{name} has infinite values: replace them with NaN (missing) or fix them")
+    return s
+
+
+def _diff_scale(v: np.ndarray) -> float:
+    """SD of the first differences between consecutive observed values (the scale used to standardize y)."""
+    v = v[~np.isnan(v)]
+    d = np.diff(v)
+    s = float(np.std(d)) if len(d) > 1 else 0.0
+    if not np.isfinite(s) or s <= 0:
+        s = float(np.std(v))
+    return s
+
+
+def unobserved_components(y, trend: str = "local level", ar: int = 0, seasonal: int | None = None, exog=None,
+                          alpha: float = 0.05, maxiter: int = 1000, show: bool = True) -> dict:
+    """Structural time-series model by maximum likelihood: level or trend + latent AR + seasonal + measurement error.
+
+    Returns a dict (v2.9.0: keys exact):
+      "table"             DataFrame, index = parameters ("sigma2.irregular", "sigma2.level", "sigma2.trend",
+                          "sigma2.seasonal", "sigma2.ar", "ar.L1".., "beta.<column>"), columns ["estimate", "se", "z",
+                          "p", "ci_low", "ci_high"]; variances: p NaN (a test of 0 is on the boundary), CI on the log
+                          scale, NaN when the variance is at zero; in the units of y (variances in y squared)
+      "signal_to_noise"   dict, variance of each component / variance of the irregular (measurement error)
+      "states"            DataFrame, index of y, columns "<state>_filtered", "<state>_filtered_se", "<state>_smoothed",
+                          "<state>_smoothed_se" for state in level, trend, seasonal, ar (those in the model)
+      "innovations"       Series, standardized one-step-ahead prediction errors (NaN where y is missing or diffuse)
+      "diagnostics"       dict, keys ["ljung_box_p", "ljung_box_lags", "normality_p", "heteroskedasticity_p"]
+      "loglik"            float, log-likelihood (exact diffuse) in the units of y
+      "n"                 int, observed values minus the diffuse states (what a likelihood-ratio test compares)
+      "k"                 int, estimated parameters
+      "converged"         bool
+      "missing"           dict, keys ["n_missing", "positions"] (positions = index labels of the missing values)
+      "used"              dict, keys ["trend", "ar", "seasonal", "exog", "scale", "initialization", "n_obs",
+                          "n_missing", "n_diffuse", "optimizer", "fallbacks", "alpha", "skill_version"]
+      "warnings"          list of dicts with keys ["level", "message", "action"]
+    Example (r = the result): r["states"]["level_filtered"].iloc[-1]; r["table"].loc["sigma2.level", "estimate"]
+
+    y       : series with a regular frequency; NaN = missing (the filter skips the update there, the bands widen).
+    trend   : "local level" (random walk + noise), "local linear trend" (level and slope both random walks),
+              "smooth trend" (only the slope moves), "constant" (a fixed mean, for a stationary latent AR + noise).
+    ar      : order of a latent stationary AR component (0 = none). AR(1) + noise is an ARMA(1,1): with a low AR
+              coefficient the AR and noise variances are weakly identified (warning).
+    seasonal: period of a stochastic seasonal component (12 monthly, 4 quarterly), or None.
+    exog    : regressors (DataFrame or array, same rows as y, no missing values), coefficients in units of y.
+    The irregular component is the measurement error. Initialization: exact diffuse (Durbin and Koopman). y is
+    divided by the SD of its first differences before fitting and the results are converted back: statsmodels'
+    defaults are not scale equivariant (Nile x 1000 gave variances of 17041 and 10157 instead of 15078 and 1479,
+    with converged = True; claude/medicoes-v2.9.0.md, M4, in the development repository).
+    Filtered states use data up to and including t (usable for decisions at t); smoothed states use the whole
+    sample (description of the past only: never in a signal, forecast or backtest). Two fits with a different
+    number of diffuse states (local level and local linear trend) are not nested in this likelihood: n differs,
+    and estimation.lr_test refuses them; compare them by one-step-ahead forecast errors on the same window.
+    Testing a variance against zero (trend "local level" against "constant", same n): estimation.lr_test(...,
+    boundary=True), the 50:50 mixture of chi2(0) and chi2(1) for one variance on the boundary."""
+    import warnings as _w
+    import statsmodels.api as sm
+    from scipy import stats
+    from reporting import _finding, _print_findings
+    if trend not in _TRENDS:
+        raise ValueError(f"trend must be one of {list(_TRENDS)}")
+    if int(ar) != ar or ar < 0:
+        raise ValueError("ar must be a non-negative integer")
+    ar = int(ar)
+    if seasonal is not None and (int(seasonal) != seasonal or seasonal < 2):
+        raise ValueError("seasonal must be an integer period >= 2, or None")
+    if not 0 < alpha < 1:
+        raise ValueError("alpha must be in (0, 1)")
+    ys = _as_series(y)
+    v = ys.to_numpy()
+    n_obs, miss = len(v), np.isnan(v)
+    X, xnames = None, []
+    if exog is not None:
+        Xd = exog if isinstance(exog, pd.DataFrame) else pd.DataFrame(np.asarray(exog, float).reshape(n_obs, -1))
+        if len(Xd) != n_obs:
+            raise ValueError("exog must have the same number of rows as y")
+        X = Xd.to_numpy(dtype=float)
+        if not np.isfinite(X).all():
+            raise ValueError("exog has missing or infinite values: the model needs every regressor at every date")
+        xnames = [str(c) for c in Xd.columns]
+    s = _diff_scale(v)
+    if not np.isfinite(s) or s <= 0:
+        raise ValueError("y is constant (or has fewer than two observed values): there is nothing to decompose")
+    kw = dict(_TRENDS[trend], irregular=True, use_exact_diffuse=True)
+    if ar:
+        kw["autoregressive"] = ar
+    if seasonal:
+        kw["seasonal"] = int(seasonal)
+    with _w.catch_warnings():
+        _w.simplefilter("ignore")
+        model = sm.tsa.UnobservedComponents(v / s, exog=X, **kw)
+    names = list(model.param_names)
+    k = len(names)
+    n_diffuse_expected = int(model.ssm.k_states) - ar
+    if int((~miss).sum()) < k + n_diffuse_expected + 3:
+        raise ValueError(f"{int((~miss).sum())} observed values are too few for {k} parameters and "
+                         f"{n_diffuse_expected} diffuse states")
+    fallbacks = []
+    with _w.catch_warnings():
+        _w.simplefilter("ignore")
+        res = model.fit(disp=False, maxiter=maxiter)
+        if not res.mle_retvals.get("converged", False):
+            fallbacks.append("Nelder-Mead from the L-BFGS point, then L-BFGS again")
+            r2 = model.fit(start_params=res.params, method="nm", maxiter=20 * maxiter, disp=False)
+            r3 = model.fit(start_params=r2.params, disp=False, maxiter=maxiter)
+            res = r3 if r3.llf >= res.llf else res
+    converged = bool(res.mle_retvals.get("converged", False))
+    # back to the units of y
+    fac = np.array([s ** 2 if nm.startswith("sigma2.") else (s if nm.startswith("beta.") else 1.0) for nm in names])
+    est = np.asarray(res.params) * fac
+    with _w.catch_warnings():
+        _w.simplefilter("ignore")
+        cov = np.asarray(res.cov_params()) * np.outer(fac, fac)
+    se = np.sqrt(np.where(np.diag(cov) >= 0, np.diag(cov), np.nan))
+    z = stats.norm.ppf(1 - alpha / 2)
+    var_idx = [i for i, nm in enumerate(names) if nm.startswith("sigma2.")]
+    vmax = max(est[i] for i in var_idx)
+    at_zero = [names[i] for i in var_idx if est[i] < _BOUNDARY * vmax]
+    rows = []
+    for i, nm in enumerate(names):
+        if nm.startswith("sigma2."):
+            if nm in at_zero or not np.isfinite(se[i]) or est[i] <= 0:
+                lo = hi = np.nan
+            else:
+                lo, hi = est[i] * np.exp(-z * se[i] / est[i]), est[i] * np.exp(z * se[i] / est[i])
+            rows.append([est[i], se[i], np.nan, np.nan, lo, hi])
+        else:
+            zz = est[i] / se[i] if se[i] > 0 else np.nan
+            rows.append([est[i], se[i], zz, 2 * stats.norm.sf(abs(zz)), est[i] - z * se[i], est[i] + z * se[i]])
+    clean = [("beta." + xnames[int(nm.split("beta.x")[1]) - 1]) if nm.startswith("beta.x") and xnames
+             and nm.split("beta.x")[1].isdigit() else nm for nm in names]
+    table = pd.DataFrame(rows, index=clean, columns=["estimate", "se", "z", "p", "ci_low", "ci_high"])
+    irr = table.loc["sigma2.irregular", "estimate"]
+    snr = {nm.split(".", 1)[1]: (float(table.loc[nm, "estimate"] / irr) if irr > 0 else np.inf)
+           for nm in clean if nm.startswith("sigma2.") and nm != "sigma2.irregular"}
+    # states
+    st = {}
+    comps = [("level", res.level, s), ("trend", res.trend, s), ("seasonal", res.seasonal, s),
+             ("ar", res.autoregressive, s)]
+    for lab, c, f in comps:
+        if c is None:
+            continue
+        st[f"{lab}_filtered"] = np.asarray(c["filtered"]) * f
+        st[f"{lab}_filtered_se"] = np.sqrt(np.maximum(np.asarray(c["filtered_cov"]), 0)) * f
+        st[f"{lab}_smoothed"] = np.asarray(c["smoothed"]) * f
+        st[f"{lab}_smoothed_se"] = np.sqrt(np.maximum(np.asarray(c["smoothed_cov"]), 0)) * f
+    states = pd.DataFrame(st, index=ys.index)
+    nd = int(res.nobs_diffuse)
+    innov = np.asarray(res.filter_results.standardized_forecasts_error[0], dtype=float).copy()
+    innov[:nd] = np.nan
+    innov[miss] = np.nan
+    innovations = pd.Series(innov, index=ys.index, name="innovation")
+    n_eff = int((~miss).sum()) - nd
+    # Ljung-Box lags: 24 (two years of monthly data, so an unmodelled seasonal of 12 shows), or 2 x the seasonal
+    # period, capped at n/5
+    lags = int(max(1, min(max(24, 2 * int(seasonal or 0)), n_eff // 5)))
+    with _w.catch_warnings():
+        _w.simplefilter("ignore")
+        try:
+            lb = float(np.asarray(res.test_serial_correlation("ljungbox", df_adjust=True, lags=[lags]))[0, 1, -1])
+        except Exception:
+            lb = np.nan
+        try:
+            nrm = float(np.asarray(res.test_normality("jarquebera"))[0, 1])
+        except Exception:
+            nrm = np.nan
+        try:
+            het = float(np.asarray(res.test_heteroskedasticity("breakvar"))[0, 1])
+        except Exception:
+            het = np.nan
+    diagnostics = {"ljung_box_p": lb, "ljung_box_lags": lags, "normality_p": nrm, "heteroskedasticity_p": het}
+    loglik = float(res.llf) - n_eff * np.log(s)
+    warns = []
+    if not converged:
+        warns.append(_finding("warning", "the optimizer did not converge (also after a Nelder-Mead restart)",
+                              "do not report these estimates: simplify the model (fewer components), check the "
+                              "data for breaks and outliers, or give a longer sample"))
+    for nm in at_zero:
+        comp = nm.split(".", 1)[1]
+        what = "measurement error" if comp == "irregular" else f"the {comp} component"
+        warns.append(_finding(
+            "warning", f"{nm} is estimated at zero ({table.loc[nm, 'estimate']:.3g}, below {_BOUNDARY:g} of the "
+                       f"largest variance): {what} is deterministic in this sample",
+            "say 'no evidence of variation in this sample', not 'the component is fixed': the MLE of a variance falls "
+            "on zero with positive probability even when the true variance is small and positive (pile-up; with "
+            "q = 0.01 and T = 50, 29% of samples). To test it, fit the model without that component and use "
+            "estimation.lr_test(..., boundary=True) when the two fits have the same n"))
+    ar_idx = [i for i, nm in enumerate(names) if nm.startswith("ar.L")]
+    if ar_idx and np.all(np.isfinite(cov)):
+        dd = np.sqrt(np.diag(cov))
+        worst = 0.0
+        for i in ar_idx:
+            for j in var_idx:
+                if dd[i] > 0 and dd[j] > 0:
+                    worst = max(worst, abs(cov[i, j] / (dd[i] * dd[j])))
+        if worst > _CORR_WEAK:
+            warns.append(_finding(
+                "warning", f"the latent AR coefficient and a variance are almost confounded (|correlation of the "
+                           f"estimates| = {worst:.2f}): AR plus noise is an ARMA(1,1), weakly identified when the AR "
+                           "coefficient is not high",
+                "do not interpret the AR coefficient or the split of the variance between AR and noise; report the "
+                "profile of the log-likelihood over the AR coefficient, or drop the AR component and compare by "
+                "one-step-ahead forecast errors"))
+    if np.isfinite(lb) and lb < alpha:
+        warns.append(_finding("warning", f"the standardized innovations are autocorrelated (Ljung-Box p = {lb:.3g}, "
+                                         f"{lags} lags): the model leaves dynamics out",
+                              "add a component (AR, seasonal, slope) or a regressor and refit; until then the bands "
+                              "and the variances are not reliable"))
+    if np.isfinite(nrm) and nrm < alpha:
+        warns.append(_finding("notice", f"the standardized innovations are not normal (Jarque-Bera p = {nrm:.3g})",
+                              "look for outliers or level breaks in the innovations (values beyond 3) and model them "
+                              "as interventions (exog dummies); the point estimates of the states remain usable"))
+    if np.isfinite(het) and het < alpha:
+        warns.append(_finding("notice", f"the innovation variance changes over the sample (p = {het:.3g})",
+                              "the bands are too narrow in the volatile part and too wide in the calm one; consider "
+                              "a subsample or a model with time-varying variance"))
+    if miss.any():
+        warns.append(_finding("notice", f"{int(miss.sum())} missing values: the filter skips the update there, so the "
+                                        "filtered state at those dates is a prediction and its band is wider",
+                              "report the missing dates and read the states there with their bands"))
+    used = {"trend": trend, "ar": ar, "seasonal": seasonal, "exog": xnames, "scale": s,
+            "initialization": "exact diffuse", "n_obs": n_obs, "n_missing": int(miss.sum()), "n_diffuse": nd,
+            "optimizer": "L-BFGS (statsmodels MLE)", "fallbacks": fallbacks, "alpha": alpha,
+            "skill_version": _sv()}
+    out = {"table": table, "signal_to_noise": snr, "states": states, "innovations": innovations,
+           "diagnostics": diagnostics, "loglik": loglik, "n": n_eff, "k": k, "converged": converged,
+           "missing": {"n_missing": int(miss.sum()), "positions": list(ys.index[miss])},
+           "used": used, "warnings": warns}
+    if show:
+        comp_txt = trend + (f" + AR({ar})" if ar else "") + (f" + seasonal({seasonal})" if seasonal else "") + \
+            (f" + regressors {xnames}" if xnames else "") + " + measurement error (irregular)"
+        print(f"\nUnobserved components: {comp_txt}")
+        print(f"n = {n_obs} ({int(miss.sum())} missing, {nd} diffuse), log-likelihood = {loglik:.2f} "
+              f"(n in the likelihood = {n_eff}), converged = {converged}")
+        print(table.to_string(float_format=lambda x: f"{x:.4g}"))
+        if snr:
+            print("Signal-to-noise (component variance / measurement-error variance): "
+                  + ", ".join(f"{k_} {v_:.3g}" for k_, v_ in snr.items()))
+        print(f"Innovations: Ljung-Box p = {lb:.3g} ({lags} lags), normality p = {nrm:.3g}, "
+              f"heteroskedasticity p = {het:.3g}")
+        for lab in ("level", "trend"):
+            if f"{lab}_filtered" in states:
+                print(f"Last {lab}: filtered {states[f'{lab}_filtered'].iloc[-1]:.4g} (SE "
+                      f"{states[f'{lab}_filtered_se'].iloc[-1]:.3g}; data up to the last date), smoothed "
+                      f"{states[f'{lab}_smoothed'].iloc[-1]:.4g}")
+        print("Filtered states use data up to each date; smoothed states use the whole sample: describe the past "
+              "with them, never trade or forecast with them.")
+        _print_findings(warns)
+    return out
+
+
+def _pbh(A, B, rows: bool) -> bool:
+    """Popov-Belevitch-Hautus test on the eigenvalues of A with modulus >= 1 (detectability when rows: [lI - A; G];
+    stabilizability otherwise: [lI - A, C])."""
+    n = A.shape[0]
+    for lam in np.linalg.eigvals(A):
+        if abs(lam) >= 1 - 1e-12:
+            M = np.vstack([lam * np.eye(n) - A, B]) if rows else np.hstack([lam * np.eye(n) - A, B])
+            if np.linalg.matrix_rank(M, tol=1e-9 * max(1.0, np.abs(M).max())) < n:
+                return False
+    return True
+
+
+def _system(A, C, G, H):
+    A = np.atleast_2d(np.asarray(A, float))
+    C = np.asarray(C, float)
+    C = C.reshape(A.shape[0], -1) if C.ndim < 2 else C
+    G = np.asarray(G, float)
+    H = np.asarray(H, float)
+    n = A.shape[0]
+    if A.shape != (n, n):
+        raise ValueError("A must be square (n x n)")
+    if C.shape[0] != n:
+        raise ValueError("C must have n rows (x_{t+1} = A x_t + C w_{t+1})")
+    if G.ndim < 2:
+        G = G.reshape(-1, n) if G.ndim == 1 and G.size % n == 0 else np.atleast_2d(G)
+    if G.ndim == 2 and G.shape[1] != n:
+        raise ValueError("G must have n columns (y_t = G x_t + H v_t)")
+    m = G.shape[0]
+    H = H.reshape(m, -1) if H.ndim < 2 else H
+    if H.shape[0] != m:
+        raise ValueError("H must have as many rows as y (R = H H')")
+    for nm_, M in (("A", A), ("C", C), ("G", G), ("H", H)):
+        if not np.isfinite(M).all():
+            raise ValueError(f"{nm_} has missing or infinite entries")
+    return A, C, G, H, n, m
+
+
+def kalman_steady_state(A, C, G, H, var_lags: int | None = None, show: bool = True) -> dict:
+    """Steady state of the Kalman filter of x_{t+1} = A x_t + C w_{t+1}, y_t = G x_t + H v_t (QuantEcon notation).
+
+    Returns a dict (v2.9.0: keys exact):
+      "Sigma"             ndarray (n x n), steady-state covariance of x_t given y up to t-1 (Riccati fixed point)
+      "Sigma_filtered"    ndarray (n x n), steady-state covariance of x_t given y up to t
+      "K"                 ndarray (n x m), predictive gain A Sigma G'(G Sigma G' + R)^-1:
+                          xhat_{t+1} = A xhat_t + K (y_t - G xhat_t)
+      "innovation_cov"    ndarray (m x m), G Sigma G' + R, variance of the one-step-ahead prediction error of y
+      "filter_root"       float, spectral radius of A - K G (how fast the filter forgets; < 1 when it is stable)
+      "detectable"        bool, every unstable mode of A is seen through G (PBH test)
+      "stabilizable"      bool, every unstable mode of A is hit by the shocks C (PBH test)
+      "var_coefficients"  list of ndarrays (m x m), B_j = G (A - K G)^(j-1) K for j = 1..var_lags; only with var_lags
+      "var_lags_to_1pct"  int or None, first j with ||B_j|| below 1% of ||B_1||; only with var_lags
+      "used"              dict, keys ["n_states", "n_obs_vars", "method", "var_lags", "skill_version"]
+      "warnings"          list of dicts with keys ["level", "message", "action"]
+    Example (r = the result): r["Sigma"][0, 0]; r["K"][0, 0]
+
+    A (n x n), C (n x k), G (m x n), H (m x j): Q = C C' and R = H H'. Scalars are accepted for a scalar system.
+    var_lags: the observed y follows y_t = sum_j B_j y_{t-j} + a_t with B_j = G (A - K G)^(j-1) K (a VAR of infinite
+    order when only part of the state is observed; interpretation-rules.md, v2.7.4): how many lags a finite VAR
+    needs is read from how fast ||B_j|| falls (the filter root). Solved by the discrete algebraic Riccati equation
+    (scipy), checked by its residual; when R is singular or the equation fails, by iterating the Riccati
+    difference equation from Sigma_0 = Q. Reference: QuantEcon, "The Kalman Filter and Its Implied VAR"
+    (kalman_filter_var); for rho = 0.9, sigma_w = 0.5, sigma_v = 1: Sigma = 0.530899, K = 0.312110."""
+    from scipy import linalg
+    from reporting import _finding, _print_findings
+    A, C, G, H, n, m = _system(A, C, G, H)
+    if G.ndim != 2:
+        raise ValueError("kalman_steady_state needs a time-invariant G (m x n)")
+    Q, R = C @ C.T, H @ H.T
+    det, stab = _pbh(A, G, rows=True), _pbh(A, C, rows=False)
+    warns = []
+
+    def ric(S):
+        F = G @ S @ G.T + R
+        return A @ S @ A.T + Q - A @ S @ G.T @ np.linalg.solve(F, G @ S @ A.T)
+
+    Sigma, method = None, "discrete algebraic Riccati equation (scipy)"
+    try:
+        Sg = linalg.solve_discrete_are(A.T, G.T, Q, R)
+        Sg = 0.5 * (Sg + Sg.T)
+        if np.allclose(ric(Sg), Sg, rtol=1e-8, atol=1e-10 * max(1.0, np.abs(Sg).max())):
+            Sigma = Sg
+    except Exception:
+        Sigma = None
+    if Sigma is None:
+        method = "iteration of the Riccati difference equation"
+        S = Q.copy() if np.abs(Q).max() > 0 else np.eye(n)
+        conv = False
+        for _ in range(100_000):
+            try:
+                S1 = ric(S)
+            except np.linalg.LinAlgError:
+                break
+            S1 = 0.5 * (S1 + S1.T)
+            if np.abs(S1 - S).max() <= 1e-12 * max(1.0, np.abs(S1).max()):
+                S, conv = S1, True
+                break
+            S = S1
+        Sigma = S
+        if not conv or not np.isfinite(Sigma).all():
+            warns.append(_finding("warning", "the Riccati equation did not converge: there is no steady state for this "
+                                             "system (an unstable mode the observations do not reveal, or no noise)",
+                                  "check detectability and stabilizability below; with an unobserved unstable mode "
+                                  "the uncertainty about the state grows without bound"))
+    F = G @ Sigma @ G.T + R
+    K = A @ Sigma @ G.T @ np.linalg.inv(F)
+    Sf = Sigma - Sigma @ G.T @ np.linalg.solve(F, G @ Sigma)
+    root = float(max(abs(np.linalg.eigvals(A - K @ G)))) if np.isfinite(K).all() else np.nan
+    if not det:
+        warns.append(_finding("warning", "the system is not detectable: an unstable mode of A is invisible in y",
+                              "the steady state is not unique or does not exist; observe another variable or "
+                              "remove that mode"))
+    if not stab:
+        warns.append(_finding("notice", "the system is not stabilizable: an unstable mode of A receives no shock",
+                              "that mode is a deterministic trend; the filter learns it and its variance goes to zero"))
+    out = {"Sigma": Sigma, "Sigma_filtered": Sf, "K": K, "innovation_cov": F, "filter_root": root,
+           "detectable": det, "stabilizable": stab}
+    if var_lags is not None:
+        if int(var_lags) != var_lags or var_lags < 1:
+            raise ValueError("var_lags must be a positive integer")
+        M_ = A - K @ G
+        B, P_ = [], np.eye(n)
+        for _ in range(int(var_lags)):
+            B.append(G @ P_ @ K)
+            P_ = P_ @ M_
+        n1 = np.linalg.norm(B[0])
+        to1 = next((j + 1 for j, b in enumerate(B) if n1 > 0 and np.linalg.norm(b) < 0.01 * n1), None)
+        out["var_coefficients"], out["var_lags_to_1pct"] = B, to1
+        if to1 is None:
+            warns.append(_finding("notice", f"the implied VAR coefficients are still above 1% of the first lag after "
+                                            f"{int(var_lags)} lags (filter root {root:.3f})",
+                                  "a VAR with few lags of y truncates real dynamics: the omitted part goes into the "
+                                  "VAR innovations and can show up as spurious Granger causality"))
+    out["used"] = {"n_states": n, "n_obs_vars": m, "method": method, "var_lags": var_lags, "skill_version": _sv()}
+    out["warnings"] = warns
+    if show:
+        np.set_printoptions(precision=6, suppress=True)
+        print(f"\nKalman steady state ({n} states, {m} observed; {method})")
+        print("Sigma (state given y up to t-1):\n", Sigma)
+        print("K (predictive gain):\n", K)
+        print(f"Innovation variance of y:\n {F}\nFilter root |A - K G| = {root:.4f}; detectable {det}, "
+              f"stabilizable {stab}")
+        if var_lags is not None:
+            norms = [np.linalg.norm(b) for b in out["var_coefficients"]]
+            print("Implied VAR of y, ||B_j||, j = 1.." + str(len(norms)) + ": "
+                  + ", ".join(f"{v_:.3g}" for v_ in norms[:12]) + (" ..." if len(norms) > 12 else ""))
+            print("Lags until below 1% of lag 1: " + (str(out["var_lags_to_1pct"]) if out["var_lags_to_1pct"]
+                                                      else f"more than {len(norms)}"))
+        _print_findings(warns)
+    return out
+
+
+def kalman_filter(y, A, C, G, H, x0=None, P0=None, state_names: list | None = None, show: bool = True) -> dict:
+    """Kalman filter, smoother and log-likelihood of a system with KNOWN matrices (QuantEcon notation), with NaN.
+
+    Returns a dict (v2.9.0: keys exact):
+      "predicted"         DataFrame, index of y, columns state_names: E[x_t | y up to t-1]
+      "filtered"          DataFrame, E[x_t | y up to t]
+      "smoothed"          DataFrame, E[x_t | all y] (uses the future: description only)
+      "predicted_se", "filtered_se", "smoothed_se"
+                          DataFrames, square roots of the diagonals of the matching covariances
+      "innovations"       DataFrame, y_t - G E[x_t | y up to t-1] (NaN where y is missing)
+      "innovation_var"    DataFrame, diagonal of G P_t G' + R (the variance of each innovation)
+      "loglik"            float, Gaussian log-likelihood of the observed y (sum over non-missing values)
+      "n"                 int, observed values of y that enter the likelihood (minus diffuse states)
+      "used"              dict, keys ["n_states", "n_obs_vars", "T", "n_missing", "x0", "P0", "time_varying_G",
+                          "skill_version"]
+      "warnings"          list of dicts with keys ["level", "message", "action"]
+    Example (r = the result): r["filtered"].iloc[-1]; r["loglik"]
+
+    y  : (T,) or (T, m) array, Series or DataFrame; NaN = missing value (the update is skipped for it).
+    A, C, H as in kalman_steady_state; G is (m x n) or (m x n x T) for a time-varying design (a regression
+    y_t = a_t + b_t x_t has G_t = [1, x_t]). x0, P0: mean and covariance of the state at the first date before
+    seeing y there (defaults: zero mean and the stationary covariance when A is stable; P0 = "diffuse" for exact
+    diffuse states, which a unit root requires when the starting value is unknown).
+    No parameter is estimated: to estimate parameters that enter the matrices, maximize this loglik with
+    estimation.mle; for local level, trend and AR plus noise use unobserved_components."""
+    import warnings as _w
+    import statsmodels.api as sm
+    from scipy import linalg
+    from reporting import _finding, _print_findings
+    A, C, G, H, n, m = _system(A, C, G, H)
+    if isinstance(y, (pd.DataFrame, pd.Series)):
+        idx = y.index
+        Y = (y.to_frame() if isinstance(y, pd.Series) else y).apply(pd.to_numeric, errors="coerce").to_numpy(float)
+    else:
+        Y = np.asarray(y, dtype=float)
+        Y = Y.reshape(-1, 1) if Y.ndim == 1 else Y
+        idx = pd.RangeIndex(len(Y))
+    if Y.shape[1] != m:
+        raise ValueError(f"y has {Y.shape[1]} columns and G has {m} rows")
+    if np.isinf(Y).any():
+        raise ValueError("y has infinite values")
+    T = len(Y)
+    tv = G.ndim == 3
+    if tv and G.shape != (m, n, T):
+        raise ValueError(f"a time-varying G must have shape (m, n, T) = ({m}, {n}, {T})")
+    names = list(state_names) if state_names is not None else [f"x{i + 1}" for i in range(n)]
+    if len(names) != n:
+        raise ValueError("state_names must have one name per state")
+    x0 = np.zeros(n) if x0 is None else np.asarray(x0, float).ravel()
+    if x0.shape != (n,):
+        raise ValueError("x0 must have n entries")
+    Q = C @ C.T
+    diffuse = isinstance(P0, str)
+    if diffuse and P0 != "diffuse":
+        raise ValueError('P0 must be a covariance matrix or "diffuse"')
+    if P0 is None:
+        if max(abs(np.linalg.eigvals(A))) >= 1 - 1e-12:
+            raise ValueError("A has a unit or explosive root: give P0 (a covariance) or P0=\"diffuse\"")
+        P0m = linalg.solve_discrete_lyapunov(A, Q)
+        p0txt = "stationary covariance"
+    elif diffuse:
+        P0m, p0txt = None, "exact diffuse"
+    else:
+        P0m = np.atleast_2d(np.asarray(P0, float))
+        if P0m.shape != (n, n):
+            raise ValueError("P0 must be n x n")
+        p0txt = "given"
+
+    class _Fixed(sm.tsa.statespace.MLEModel):
+        def __init__(self, endog):
+            init = dict(initialization="diffuse") if diffuse else dict(initialization="known", initial_state=x0,
+                                                                           initial_state_cov=P0m)
+            super().__init__(endog, k_states=n, k_posdef=C.shape[1], **init)
+            self.ssm["transition"] = A
+            self.ssm["selection"] = C
+            self.ssm["state_cov"] = np.eye(C.shape[1])
+            self.ssm["design"] = G
+            self.ssm["obs_cov"] = H @ H.T
+
+        @property
+        def param_names(self):
+            return []
+
+        @property
+        def start_params(self):
+            return np.array([])
+
+    with _w.catch_warnings():
+        _w.simplefilter("ignore")
+        res = _Fixed(Y).smooth(np.array([]))
+    fr = res.filter_results
+
+    def frame(a):
+        return pd.DataFrame(np.asarray(a).T, index=idx, columns=names)
+
+    def sd(a):
+        return pd.DataFrame(np.sqrt(np.maximum(np.diagonal(np.asarray(a), axis1=0, axis2=1), 0)), index=idx,
+                            columns=names)
+
+    ycols = list(y.columns) if isinstance(y, pd.DataFrame) else ([y.name or "y"] if isinstance(y, pd.Series)
+                                                                  else [f"y{i + 1}" for i in range(m)])
+    miss = np.isnan(Y)
+    innov = np.asarray(fr.forecasts_error).T.copy()
+    innov[miss] = np.nan
+    fvar = np.diagonal(np.asarray(fr.forecasts_error_cov), axis1=0, axis2=1).copy()
+    nd = int(res.nobs_diffuse) if diffuse else 0
+    out = {"predicted": frame(fr.predicted_state[:, :T]), "filtered": frame(fr.filtered_state),
+           "smoothed": frame(res.smoothed_state),
+           "predicted_se": sd(fr.predicted_state_cov[:, :, :T]), "filtered_se": sd(fr.filtered_state_cov),
+           "smoothed_se": sd(res.smoothed_state_cov),
+           "innovations": pd.DataFrame(innov, index=idx, columns=ycols),
+           "innovation_var": pd.DataFrame(fvar, index=idx, columns=ycols),
+           "loglik": float(res.llf), "n": int((~miss).sum()) - nd}
+    warns = []
+    if miss.any():
+        warns.append(_finding("notice", f"{int(miss.sum())} missing values of y: the update is skipped for them, so "
+                                        "the filtered state there is a prediction with a wider band",
+                              "report the missing dates; the log-likelihood sums only the observed values"))
+    out["used"] = {"n_states": n, "n_obs_vars": m, "T": T, "n_missing": int(miss.sum()), "x0": x0.tolist(),
+                   "P0": p0txt, "time_varying_G": tv, "skill_version": _sv()}
+    out["warnings"] = warns
+    if show:
+        print(f"\nKalman filter: {n} states, {m} observed, T = {T} ({int(miss.sum())} missing values), "
+              f"initial covariance {p0txt}; log-likelihood {out['loglik']:.3f} (n = {out['n']})")
+        last = pd.DataFrame({"filtered": out["filtered"].iloc[-1], "filtered_se": out["filtered_se"].iloc[-1],
+                             "smoothed": out["smoothed"].iloc[-1]})
+        print("Last date:\n" + last.to_string(float_format=lambda x: f"{x:.4g}"))
+        print("Filtered = data up to each date; smoothed = whole sample (never in a signal or a backtest).")
+        _print_findings(warns)
     return out

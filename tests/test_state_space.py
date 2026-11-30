@@ -1,0 +1,461 @@
+"""Tests for the general state-space functions of state_space.py (v2.9.0, proposal E4): unobserved_components,
+kalman_steady_state, kalman_filter, and the old kalman_regression checked against kalman_filter.
+
+References, all by another route than the function:
+- closed forms written here: the positive root of the scalar Riccati equation of a hidden AR(1) with noise
+  (QuantEcon lecture-python.myst 3437219, "The Kalman Filter and Its Implied VAR", exercise kf_ex1, which prints
+  Sigma = 0.530899 and K = 0.312110 for rho = 0.9, sigma_w = 0.5, sigma_v = 1) and the steady state of the local
+  level model, P = s2e (q + sqrt(q^2 + 4q)) / 2 (Harvey 1989);
+- published values: Durbin and Koopman (2012), Nile local level, s2e = 15099 and s2n = 1469.1 (also used as "the
+  maximum likelihood values" in Estima's "State Space Methods in RATS");
+- recursions written here: the Kalman filter with skipped updates for missing values, the Rauch-Tung-Striebel
+  smoother, the Riccati difference equation, and population projections of y on its own lags from the state-space
+  autocovariances (the implied VAR coefficients);
+- simulation with known truth: local level variances (coverage), latent AR plus noise (identification warning).
+Measurements that fixed the thresholds: claude/medicoes-v2.9.0.md (development repository), M4 to M7.
+
+Run from the repository root:  python3 tests/test_state_space.py
+"""
+import contextlib
+import io
+import sys
+import warnings
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "econometrics" / "scripts"))
+warnings.filterwarnings("ignore")
+import numpy as np
+import pandas as pd
+import statsmodels.api as sm
+
+import estimation as est
+import state_space as ss
+
+ok = []
+
+
+def check(name, cond, info=""):
+    ok.append(bool(cond))
+    print(("PASS " if cond else "FAIL ") + name, "" if cond else info)
+
+
+def close(a, b, rtol=1e-8, atol=0.0):
+    a, b = np.asarray(a, float), np.asarray(b, float)
+    return a.shape == b.shape and bool(np.allclose(a, b, rtol=rtol, atol=atol, equal_nan=True))
+
+
+def near(a, b, tol):
+    """Absolute comparison with a published value (tools/validation_diffs.py measures it through this helper)."""
+    return bool(np.max(np.abs(np.asarray(a, float) - np.asarray(b, float))) <= tol)
+
+
+def quiet(f, *a, **k):
+    with contextlib.redirect_stdout(io.StringIO()):
+        return f(*a, **k)
+
+
+NILE = sm.datasets.nile.load_pandas().data["volume"].astype(float)
+
+# ------------------------------------------------------------------ R1: scalar Riccati, closed form and the lecture
+rho, sw, sv = 0.9, 0.5, 1.0
+b = sv ** 2 * (1 - rho ** 2) - sw ** 2
+S_closed = (-b + np.sqrt(b * b + 4 * sv ** 2 * sw ** 2)) / 2          # positive root of the quadratic
+K_closed = rho * S_closed / (S_closed + sv ** 2)
+r = quiet(ss.kalman_steady_state, rho, sw, 1.0, sv)
+check("R1: Sigma equals the positive root of the scalar Riccati quadratic (1e-10)",
+      close(r["Sigma"][0, 0], S_closed, 1e-10), (r["Sigma"], S_closed))
+check("R1: K equals rho Sigma / (Sigma + sigma_v^2) (1e-10)", close(r["K"][0, 0], K_closed, 1e-10), r["K"])
+check("R1: Sigma and K match the lecture's printed 0.530899 and 0.312110 (half a unit of the 6th decimal)",
+      near([r["Sigma"][0, 0], r["K"][0, 0]], [0.530899, 0.312110], 5e-7), (r["Sigma"], r["K"]))
+check("R1: innovation variance = Sigma + sigma_v^2; filtered covariance = Sigma - Sigma^2/(Sigma + sigma_v^2)",
+      close(r["innovation_cov"][0, 0], S_closed + 1.0, 1e-10)
+      and close(r["Sigma_filtered"][0, 0], S_closed - S_closed ** 2 / (S_closed + 1), 1e-10))
+check("R1: filter root = rho - K (a scalar A - K G)", close(r["filter_root"], rho - K_closed, 1e-10))
+check("R1: detectable and stabilizable, no warning, used records the DARE",
+      r["detectable"] and r["stabilizable"] and r["warnings"] == [] and "Riccati" in r["used"]["method"])
+
+# ------------------------------------------------------------------ R2: local level steady state (Harvey)
+for s2e, s2n in ((15099.0, 1469.1), (1.0, 0.01), (2.5e-6, 4e-4)):
+    q = s2n / s2e
+    P_closed = s2e * (q + np.sqrt(q * q + 4 * q)) / 2
+    rr = quiet(ss.kalman_steady_state, 1.0, np.sqrt(s2n), 1.0, np.sqrt(s2e))
+    check(f"R2: local level (s2e = {s2e:g}, s2n = {s2n:g}): Sigma = s2e (q + sqrt(q^2 + 4q))/2 (1e-9)",
+          close(rr["Sigma"][0, 0], P_closed, 1e-9), (rr["Sigma"], P_closed))
+
+# ------------------------------------------------------------------ R1b: matrix system, Riccati iterated here
+A2 = np.array([[0.8, 0.3], [0.0, 0.5]])
+C2 = np.array([[0.6, 0.0], [0.2, 0.4]])
+G2 = np.array([[1.0, 0.0]])
+H2 = np.array([[0.7]])
+S = np.eye(2)
+for _ in range(5000):
+    F_ = G2 @ S @ G2.T + H2 @ H2.T
+    S = A2 @ S @ A2.T + C2 @ C2.T - A2 @ S @ G2.T @ np.linalg.inv(F_) @ G2 @ S @ A2.T
+r2 = quiet(ss.kalman_steady_state, A2, C2, G2, H2, var_lags=40)
+check("R1b: 2-state system: Sigma equals 5000 iterations of the Riccati difference equation (1e-10)",
+      close(r2["Sigma"], S, 1e-10), (r2["Sigma"], S))
+# implied VAR coefficients against population projections from the autocovariances
+Sx = np.linalg.solve(np.eye(4) - np.kron(A2, A2), (C2 @ C2.T).ravel()).reshape(2, 2)   # stationary Var(x)
+R2_ = (H2 @ H2.T)[0, 0]
+
+
+def gam(h):
+    return (G2 @ np.linalg.matrix_power(A2, h) @ Sx @ G2.T)[0, 0] + (R2_ if h == 0 else 0.0)
+
+
+J = 60
+Gm = np.array([[gam(abs(i - j)) for j in range(J)] for i in range(J)])
+g = np.array([gam(h) for h in range(1, J + 1)])
+proj = np.linalg.solve(Gm, g)
+Bj = np.array([b_[0, 0] for b_ in r2["var_coefficients"]])
+check("R1b: implied VAR coefficients B_j = G(A - KG)^(j-1)K equal the population projection of y on 60 own lags, "
+      "first 10 lags (1e-8)", close(Bj[:10], proj[:10], atol=1e-8), (Bj[:5], proj[:5]))
+check("R1b: var_lags_to_1pct is the first lag below 1% of lag 1",
+      r2["var_lags_to_1pct"] == next(j + 1 for j, v in enumerate(np.abs(Bj)) if v < 0.01 * abs(Bj[0])))
+r3 = quiet(ss.kalman_steady_state, A2, C2, G2, H2, var_lags=3)
+check("R1b: with too few var_lags, a notice that the implied VAR is truncated",
+      r3["var_lags_to_1pct"] is None and any(w["level"] == "notice" and "1%" in w["message"] for w in r3["warnings"]))
+r0 = quiet(ss.kalman_steady_state, A2, C2, G2, H2)
+check("R1b: without var_lags the VAR keys are absent", "var_coefficients" not in r0 and "var_lags_to_1pct" not in r0)
+# a mode the observations cannot see: A = diag(1, 0.5), G sees only the stable one
+rnd = quiet(ss.kalman_steady_state, np.diag([1.0, 0.5]), np.eye(2), np.array([[0.0, 1.0]]), np.array([[1.0]]))
+check("R1b: an unstable mode outside G: not detectable, with a warning",
+      (not rnd["detectable"]) and any(w["level"] == "warning" and "detectable" in w["message"]
+                                     for w in rnd["warnings"]))
+
+# ------------------------------------------------------------------ R4: filter with missing values, recursion here
+y4 = NILE.to_numpy().copy()
+y4[20:40] = np.nan
+y4[60:80] = np.nan
+s2e, s2n = 15099.0, 1469.1
+a, P, ll, pred, filt = 1000.0, 1e6, 0.0, [], []
+for t in range(len(y4)):
+    pred.append(a)
+    if not np.isnan(y4[t]):
+        F_ = P + s2e
+        e = y4[t] - a
+        ll += -0.5 * (np.log(2 * np.pi * F_) + e * e / F_)
+        a, P = a + P / F_ * e, P - P * P / F_
+    filt.append(a)
+    P = P + s2n
+kf = quiet(ss.kalman_filter, y4, 1.0, np.sqrt(s2n), 1.0, np.sqrt(s2e), x0=[1000.0], P0=[[1e6]])
+check("R4: Nile with 21-40 and 61-80 missing: predicted and filtered levels equal the recursion written here (1e-9)",
+      close(kf["predicted"]["x1"], pred, 1e-9) and close(kf["filtered"]["x1"], filt, 1e-9))
+check("R4: log-likelihood sums only the observed values and equals the recursion (1e-9)",
+      close(kf["loglik"], ll, 1e-9) and kf["n"] == 60, (kf["loglik"], ll, kf["n"]))
+check("R4: innovations NaN at the missing dates; a notice counts the 40 missing values",
+      kf["innovations"].iloc[20:40].isna().all().all() and kf["innovations"].iloc[:20].notna().all().all()
+      and any("40 missing" in w["message"] for w in kf["warnings"]))
+check("R4: at a missing date the filtered state equals the predicted one and its SE grows",
+      close(kf["filtered"]["x1"].iloc[25], kf["predicted"]["x1"].iloc[25])
+      and kf["filtered_se"]["x1"].iloc[39] > kf["filtered_se"]["x1"].iloc[20])
+
+# ------------------------------------------------------------------ R5: 2 states, 2 observables, RTS smoother here
+rng = np.random.default_rng(29001)
+A5 = np.array([[0.9, 0.1], [0.0, 0.7]])
+C5 = np.array([[0.5, 0.0], [0.1, 0.3]])
+G5 = np.array([[1.0, 0.0], [0.5, 1.0]])
+H5 = np.array([[0.8, 0.0], [0.0, 0.4]])
+T5 = 80
+x = np.zeros(2)
+Y5 = np.zeros((T5, 2))
+for t in range(T5):
+    Y5[t] = G5 @ x + H5 @ rng.normal(size=2)
+    x = A5 @ x + C5 @ rng.normal(size=2)
+Y5[10, 0] = np.nan
+Y5[30:33, :] = np.nan
+x0, P0 = np.array([0.2, -0.1]), np.eye(2) * 2.0
+Q5, R5 = C5 @ C5.T, H5 @ H5.T
+a, P = x0.copy(), P0.copy()
+ap, Pp, af, Pf, ll5 = [], [], [], [], 0.0
+for t in range(T5):
+    ap.append(a.copy())
+    Pp.append(P.copy())
+    o = ~np.isnan(Y5[t])
+    if o.any():
+        Gt, Rt = G5[o], R5[np.ix_(o, o)]
+        F_ = Gt @ P @ Gt.T + Rt
+        e = Y5[t, o] - Gt @ a
+        Kf = P @ Gt.T @ np.linalg.inv(F_)
+        ll5 += -0.5 * (o.sum() * np.log(2 * np.pi) + np.log(np.linalg.det(F_)) + e @ np.linalg.solve(F_, e))
+        a, P = a + Kf @ e, P - Kf @ Gt @ P
+    af.append(a.copy())
+    Pf.append(P.copy())
+    a, P = A5 @ a, A5 @ P @ A5.T + Q5
+xs = [None] * T5
+xs[-1] = af[-1]
+for t in range(T5 - 2, -1, -1):
+    Jt = Pf[t] @ A5.T @ np.linalg.inv(Pp[t + 1])
+    xs[t] = af[t] + Jt @ (xs[t + 1] - ap[t + 1])
+kf5 = quiet(ss.kalman_filter, Y5, A5, C5, G5, H5, x0=x0, P0=P0, state_names=["a", "b"])
+# statsmodels stops updating P once it has converged, which leaves differences of ~5e-10 (claude/medicoes-v2.9.0.md, M1)
+check("R5: 2x2 system with a partly missing date and a missing block: filtered states equal the recursion (1e-8)",
+      close(kf5["filtered"].to_numpy(), np.array(af), 0, 1e-8), np.abs(kf5["filtered"].to_numpy() - np.array(af)).max())
+check("R5: smoothed states equal the Rauch-Tung-Striebel smoother written here (1e-8)",
+      close(kf5["smoothed"].to_numpy(), np.array(xs), 0, 1e-8), np.abs(kf5["smoothed"].to_numpy() - np.array(xs)).max())
+check("R5: log-likelihood equals the recursion (1e-9); n counts the 154 observed values",
+      close(kf5["loglik"], ll5, 1e-9) and kf5["n"] == 2 * T5 - 7, (kf5["loglik"], ll5, kf5["n"]))
+check("R5: state_names label the columns", list(kf5["filtered"].columns) == ["a", "b"])
+kf5s = quiet(ss.kalman_filter, Y5, A5, C5, G5, H5)
+Pst = np.linalg.solve(np.eye(4) - np.kron(A5, A5), Q5.ravel()).reshape(2, 2)
+check("R5: with no P0 and a stable A, the first predicted SE is the stationary one (Lyapunov solved here)",
+      close(kf5s["predicted_se"].iloc[0].to_numpy(), np.sqrt(np.diag(Pst)), 1e-9))
+try:
+    quiet(ss.kalman_filter, NILE, 1.0, 1.0, 1.0, 1.0)
+    check("R5: a unit root with no P0 is refused", False)
+except ValueError as e_:
+    check("R5: a unit root with no P0 is refused, and the message names P0=\"diffuse\"", "diffuse" in str(e_))
+
+# ------------------------------------------------------------------ R3: Nile, published MLE
+uc = quiet(ss.unobserved_components, NILE)
+tb = uc["table"]
+check("R3: Nile local level: s2e and s2n within 0.1% (relative) of Durbin and Koopman's 15099 and 1469.1",
+      near([tb.loc["sigma2.irregular", "estimate"] / 15099, tb.loc["sigma2.level", "estimate"] / 1469.1], [1, 1],
+           1e-3), tb)
+ll_dk = quiet(ss.kalman_filter, NILE, 1.0, np.sqrt(1469.1), 1.0, np.sqrt(15099.0), P0="diffuse")["loglik"]
+ll_own = quiet(ss.kalman_filter, NILE, 1.0, np.sqrt(tb.loc["sigma2.level", "estimate"]), 1.0,
+               np.sqrt(tb.loc["sigma2.irregular", "estimate"]), P0="diffuse")["loglik"]
+check("R3: the log-likelihood at the published point and at the estimate differ by less than 0.01 (flat surface)",
+      abs(ll_dk - ll_own) < 0.01 and ll_own >= ll_dk - 1e-6, (ll_dk, ll_own))
+check("R3: the reported log-likelihood (fitted on y / scale) equals the raw-scale filter at the estimate (1e-8)",
+      close(uc["loglik"], ll_own, 1e-8), (uc["loglik"], ll_own))
+check("R3: n = 99 (100 values, 1 diffuse state), k = 2, converged",
+      uc["n"] == 99 and uc["k"] == 2 and uc["converged"] and uc["used"]["n_diffuse"] == 1)
+check("R3: signal-to-noise = s2n / s2e", close(uc["signal_to_noise"]["level"],
+                                                 tb.loc["sigma2.level", "estimate"] / tb.loc["sigma2.irregular",
+                                                                                             "estimate"], 1e-12))
+check("R3: variances carry no p-value and a log-scale CI around the estimate",
+      tb.loc[["sigma2.irregular", "sigma2.level"], "p"].isna().all()
+      and (tb["ci_low"] < tb["estimate"]).all() and (tb["estimate"] < tb["ci_high"]).all())
+sm_level = quiet(ss.kalman_filter, NILE, 1.0, np.sqrt(tb.loc["sigma2.level", "estimate"]), 1.0,
+                 np.sqrt(tb.loc["sigma2.irregular", "estimate"]), P0="diffuse")
+check("R3: filtered and smoothed levels equal the raw-scale filter at the estimate (1e-7)",
+      close(uc["states"]["level_filtered"], sm_level["filtered"]["x1"], 1e-7)
+      and close(uc["states"]["level_smoothed"], sm_level["smoothed"]["x1"], 1e-7))
+check("R3: smoothed and filtered levels differ inside the sample and agree at the last date",
+      abs(uc["states"]["level_smoothed"].iloc[10] - uc["states"]["level_filtered"].iloc[10]) > 1
+      and close(uc["states"]["level_smoothed"].iloc[-1], uc["states"]["level_filtered"].iloc[-1], 1e-10))
+
+# ------------------------------------------------------------------ equivariance (lesson of v2.5.2; M4)
+base = tb["estimate"]
+same = True
+for sc, off in ((1e-6, 0.0), (1e6, 0.0), (1.0, 1e9), (1e3, -5e5)):
+    u_ = quiet(ss.unobserved_components, NILE * sc + off)
+    same &= close(u_["table"]["estimate"] / np.where(u_["table"].index.str.startswith("sigma2."), sc ** 2, sc),
+                  base, 1e-4)
+    same &= [w["level"] for w in u_["warnings"]] == [w["level"] for w in uc["warnings"]]
+    same &= close(u_["loglik"] + u_["n"] * np.log(sc), uc["loglik"], rtol=1e-6)
+check("equivariance: Nile x 1e-6, x 1e6, + 1e9 and x 1e3 - 5e5: the same variances in units of y (1e-4), the same "
+      "findings and the log-likelihood shifted by n log(scale)", same)
+lt = quiet(ss.unobserved_components, NILE, trend="local linear trend")
+lt6 = quiet(ss.unobserved_components, NILE * 1e6, trend="local linear trend")
+check("equivariance: local linear trend on the Nile flags the slope variance at zero at both scales "
+      "(statsmodels' defaults gave a slope variance of 9801 x scale^2 at x 1000)",
+      any("sigma2.trend is estimated at zero" in w["message"] for w in lt["warnings"])
+      and any("sigma2.trend is estimated at zero" in w["message"] for w in lt6["warnings"]))
+
+# ------------------------------------------------------------------ likelihood comparisons through estimation.lr_test
+try:
+    quiet(est.lr_test, lt, uc)
+    check("lr_test refuses local linear trend against local level (n 98 against 99: different diffuse states)", False)
+except ValueError:
+    check("lr_test refuses local linear trend against local level (n 98 against 99: different diffuse states)", True)
+const = quiet(ss.unobserved_components, NILE, trend="constant")
+lr = quiet(est.lr_test, uc, const, boundary=True)
+check("lr_test accepts local level against constant (same n = 99) with the boundary mixture: LR = 2 (ll1 - ll0)",
+      const["n"] == 99 and close(lr["statistic"], 2 * (uc["loglik"] - const["loglik"]), 1e-12) and lr["p"] < 1e-6,
+      lr)
+
+# ------------------------------------------------------------------ B2: boundary finding, both sides of 1e-6
+check("B2: the boundary cut is 1e-6 of the largest variance", ss._BOUNDARY == 1e-6)
+
+
+def ll_sim(seed, T=200, q=0.001):
+    rg = np.random.default_rng(seed)
+    return np.cumsum(rg.normal(scale=np.sqrt(q), size=T)) + rg.normal(size=T)
+
+
+z1 = quiet(ss.unobserved_components, ll_sim(1))
+z14 = quiet(ss.unobserved_components, ll_sim(14))
+rat1 = z1["table"].loc["sigma2.level", "estimate"] / z1["table"]["estimate"].max()
+rat14 = z14["table"].loc["sigma2.level", "estimate"] / z14["table"]["estimate"].max()
+check(f"B2: seed 1 (ratio {rat1:.1e} < 1e-6): warning, CI NaN",
+      rat1 < 1e-6 and any("sigma2.level is estimated at zero" in w["message"] and w["level"] == "warning"
+                          for w in z1["warnings"]) and np.isnan(z1["table"].loc["sigma2.level", "ci_low"]))
+check(f"B2: seed 14 (ratio {rat14:.1e}, between 1e-6 and 1e-4): no boundary warning, CI given",
+      1e-6 < rat14 < 1e-4 and not any("estimated at zero" in w["message"] for w in z14["warnings"])
+      and np.isfinite(z14["table"].loc["sigma2.level", "ci_low"]))
+
+# ------------------------------------------------------------------ B1: coverage of the irregular variance CI
+R = 100
+cov_e = 0
+for rep in range(R):
+    rg = np.random.default_rng(88100 + rep)
+    yy = np.cumsum(rg.normal(scale=np.sqrt(0.1), size=100)) + rg.normal(size=100)
+    t_ = quiet(ss.unobserved_components, yy * 37 + 1000)["table"].loc["sigma2.irregular"]
+    cov_e += t_.ci_low <= 37 ** 2 <= t_.ci_high
+check(f"B1: local level, T = 100, q = 0.1, {R} samples: the 95% CI of the measurement-error variance covers the "
+      "truth in 0.90 to 0.99 of them (0.95 in 200 samples, M7b)", 0.90 <= cov_e / R <= 0.99, cov_e / R)
+
+
+# ------------------------------------------------------------------ B3: latent AR(1) + noise (kf_ex3) and weak ID
+def ar_noise(seed, T, rho_):
+    rg = np.random.default_rng(seed)
+    x_ = np.zeros(T + 200)
+    for t in range(1, T + 200):
+        x_[t] = rho_ * x_[t - 1] + 0.5 * rg.normal()
+    return x_[200:] + rg.normal(size=T)
+
+
+f9 = f2 = 0
+R3_ = 40
+for rep in range(R3_):
+    u9 = quiet(ss.unobserved_components, ar_noise(97000 + rep, 300, 0.9), trend="constant", ar=1)
+    u2 = quiet(ss.unobserved_components, ar_noise(96000 + rep, 300, 0.2), trend="constant", ar=1)
+    f9 += any("almost confounded" in w["message"] for w in u9["warnings"])
+    f2 += any("almost confounded" in w["message"] for w in u2["warnings"])
+    if rep == 0:
+        rho0 = u9["table"].loc["ar.L1", "estimate"]
+check(f"B3: kf_ex3 design (T = 300, rho = 0.9): rho estimated within 0.15 of 0.9 ({rho0:.3f})", abs(rho0 - 0.9) < 0.15)
+check(f"B3: weak-identification warning in at most 10% of samples with rho = 0.9 ({f9}/{R3_}; 0.00 in 200, M7a) and "
+      f"in at least 80% with rho = 0.2 ({f2}/{R3_}; 0.96 in 200)", f9 / R3_ <= 0.10 and f2 / R3_ >= 0.80, (f9, f2))
+check("B3: the weak-identification cut is 0.9", ss._CORR_WEAK == 0.9)
+
+# ------------------------------------------------------------------ B4: the old kalman_regression against kalman_filter
+rg = np.random.default_rng(4040)
+T4 = 300
+xr = np.cumsum(rg.normal(size=T4)) + 50
+bt = 1.0 + np.cumsum(rg.normal(scale=0.01, size=T4))
+yr = 0.5 + bt * xr + rg.normal(scale=0.5, size=T4)
+init, delta = 20, 1e-4
+kr = ss.kalman_regression(yr, xr, delta=delta, init=init)
+Xi = np.column_stack([np.ones(init), xr[:init]])
+th, *_ = np.linalg.lstsq(Xi, yr[:init], rcond=None)
+Rv = kr.attrs["R"]
+qv = delta / (1 - delta)
+Gt = np.zeros((1, 2, T4 - init))
+Gt[0, 0, :] = 1.0
+Gt[0, 1, :] = xr[init:]
+kf4 = quiet(ss.kalman_filter, yr[init:], np.eye(2), np.sqrt(qv) * np.eye(2), Gt, np.sqrt(Rv), x0=th,
+            P0=np.eye(2) * max(Rv, 1e-12) + qv * np.eye(2), state_names=["a", "b"])
+check("B4: kalman_regression's predicted a and b equal kalman_filter with a time-varying G (1e-8)",
+      close(kr["a_pred"].iloc[init:], kf4["predicted"]["a"], 1e-8)
+      and close(kr["b_pred"].iloc[init:], kf4["predicted"]["b"], 1e-8))
+check("B4: filtered coefficients, innovations and log-likelihood agree (1e-8)",
+      close(kr["b_filt"].iloc[init:], kf4["filtered"]["b"], 1e-8)
+      and close(kr["e"].iloc[init:], kf4["innovations"].iloc[:, 0], 1e-8, atol=1e-9)
+      and close(kr.attrs["loglik"], kf4["loglik"], 1e-9), (kr.attrs["loglik"], kf4["loglik"]))
+check("B4: used records the time-varying design", kf4["used"]["time_varying_G"] is True)
+
+# ------------------------------------------------------------------ missing values in unobserved_components
+y_m = NILE.copy()
+y_m.iloc[20:40] = np.nan
+um = quiet(ss.unobserved_components, y_m)
+check("missing: n = 80 - 1 diffuse, positions are the index labels, a notice, innovations NaN there",
+      um["n"] == 79 and um["missing"]["n_missing"] == 20 and um["missing"]["positions"] == list(range(20, 40))
+      and any(w["level"] == "notice" and "20 missing" in w["message"] for w in um["warnings"])
+      and um["innovations"].iloc[20:40].isna().all())
+check("missing: the filtered level is flat across the gap and its SE grows",
+      close(um["states"]["level_filtered"].iloc[20:40].to_numpy(), np.repeat(um["states"]["level_filtered"].iloc[19],
+                                                                             20), 1e-9)
+      and um["states"]["level_filtered_se"].iloc[39] > 2 * um["states"]["level_filtered_se"].iloc[19])
+
+# ------------------------------------------------------------------ seasonal, exog and misspecification findings
+rg = np.random.default_rng(5150)
+Tm = 144
+seas = np.tile(np.array([3, 1, 0, -1, -2, -1, 0, 1, 2, 3, 1, -7.0]), Tm // 12)
+dum = (np.arange(Tm) == 80).astype(float)
+ym = 100 + np.cumsum(rg.normal(scale=0.3, size=Tm)) + seas + 15 * dum + rg.normal(scale=0.5, size=Tm)
+us = quiet(ss.unobserved_components, ym, seasonal=12, exog=pd.DataFrame({"strike": dum}))
+check("exog: the intervention coefficient is near 15 and named after the column",
+      "beta.strike" in us["table"].index and abs(us["table"].loc["beta.strike", "estimate"] - 15) < 3, us["table"])
+check("seasonal: the seasonal state is in the states table", "seasonal_filtered" in us["states"]
+      and us["used"]["seasonal"] == 12)
+un = quiet(ss.unobserved_components, ym)
+check("misspecification: a local level on a seasonal series flags autocorrelated innovations (warning)",
+      any(w["level"] == "warning" and "autocorrelated" in w["message"] for w in un["warnings"]))
+
+# ------------------------------------------------------------------ errors
+for name_, call in (("constant y", lambda: ss.unobserved_components(np.ones(50), show=False)),
+                    ("infinite y", lambda: ss.unobserved_components(np.r_[np.ones(49), np.inf], show=False)),
+                    ("unknown trend", lambda: ss.unobserved_components(NILE, trend="hp", show=False)),
+                    ("too few values", lambda: ss.unobserved_components(NILE.iloc[:5], show=False)),
+                    ("exog with NaN", lambda: ss.unobserved_components(NILE, exog=np.r_[np.nan, np.zeros(99)],
+                                                                       show=False)),
+                    ("G with wrong columns", lambda: ss.kalman_steady_state(A2, C2, np.ones((1, 3)), H2, show=False)),
+                    ("y with wrong columns", lambda: ss.kalman_filter(Y5[:, :1], A5, C5, G5, H5, show=False))):
+    try:
+        call()
+        check(f"error: {name_} raises ValueError", False)
+    except ValueError:
+        check(f"error: {name_} raises ValueError", True)
+
+# ------------------------------------------------------------------ show: findings with level and action, the rule
+y_t = NILE.copy()
+y_t.iloc[50:55] = np.nan
+buf = io.StringIO()
+with contextlib.redirect_stdout(buf):
+    ut = ss.unobserved_components(y_t, trend="local linear trend")
+txt = buf.getvalue()
+check("show: prints WARNING and NOTICE with their action lines (one per finding), and the filtered/smoothed rule",
+      "WARNING: sigma2.trend is estimated at zero" in txt and "NOTICE: 5 missing values" in txt
+      and txt.count("action:") == len(ut["warnings"]) and "never trade or forecast with them" in txt, txt[-800:])
+buf = io.StringIO()
+with contextlib.redirect_stdout(buf):
+    ss.kalman_steady_state(A2, C2, G2, H2, var_lags=3)
+txt = buf.getvalue()
+check("show: kalman_steady_state prints Sigma, K, the filter root, the VAR norms and the notice with its action",
+      "Sigma" in txt and "K (predictive gain)" in txt and "Filter root" in txt and "Implied VAR" in txt
+      and "NOTICE" in txt and "action:" in txt)
+
+# ------------------------------------------------------------------ the Returns blocks are the real keys, both ways
+import inspect  # noqa: E402
+import re  # noqa: E402
+
+
+def block_keys(f):
+    src_ = inspect.getsource(f)
+    doc = src_.split('"""', 2)[1].splitlines()     # the source keeps the indentation (3.13 dedents __doc__)
+    i = next(i for i, l_ in enumerate(doc) if l_.strip().startswith("Returns"))
+    keys, only = [], []
+    for l_ in doc[i + 1:]:
+        if not l_.strip():
+            break
+        if l_.startswith("      \""):
+            head = l_.strip()
+            names_ = re.findall(r'^"([^"]+)"(?:, "([^"]+)")?(?:, "([^"]+)")?', head)
+            for g_ in names_[0] if names_ else []:
+                if g_:
+                    keys.append(g_)
+                    if "only with" in head:
+                        only.append(g_)
+    return keys, only
+
+
+for f, results in ((ss.unobserved_components, [uc, um, us]),
+                   (ss.kalman_steady_state, [r, r2, r3, r0]),
+                   (ss.kalman_filter, [kf, kf5, kf4])):
+    keys, only = block_keys(f)
+    good = all(set(res) - set(keys) == set() and set(keys) - set(only) <= set(res) for res in results)
+    seen_only = all(any(k_ in res for res in results) and any(k_ not in res for res in results) for k_ in only)
+    lines = inspect.getsource(f).splitlines()
+    first_ret = next(i for i, l_ in enumerate(lines) if l_.strip().startswith("Returns"))
+    check(f"Returns block of {f.__name__}: the keys are the result's keys, all and only; the 'only with' ones seen "
+          f"absent and present; the block starts within 12 lines of the def",
+          good and seen_only and first_ret <= 12, (keys, only, [sorted(res) for res in results]))
+w_keys = all(set(w) == {"level", "message", "action"} for res in (uc, um, us, lt, r3, rnd, kf) for w in res["warnings"])
+check("warnings are dicts with level, message and action (T3)", w_keys)
+check("used holds the documented keys",
+      set(uc["used"]) == {"trend", "ar", "seasonal", "exog", "scale", "initialization", "n_obs", "n_missing",
+                          "n_diffuse", "optimizer", "fallbacks", "alpha", "skill_version"}
+      and set(r2["used"]) == {"n_states", "n_obs_vars", "method", "var_lags", "skill_version"}
+      and set(kf["used"]) == {"n_states", "n_obs_vars", "T", "n_missing", "x0", "P0", "time_varying_G",
+                              "skill_version"})
+check("diagnostics keys", set(uc["diagnostics"]) == {"ljung_box_p", "ljung_box_lags", "normality_p",
+                                                     "heteroskedasticity_p"})
+check("Example lines of the Returns blocks run",
+      np.isfinite(uc["states"]["level_filtered"].iloc[-1]) and np.isfinite(uc["table"].loc["sigma2.level", "estimate"])
+      and np.isfinite(r["Sigma"][0, 0]) and np.isfinite(kf["loglik"]) and len(kf["filtered"].iloc[-1]) == 1)
+
+print(f"\n{sum(ok)}/{len(ok)} checks passed")
+sys.exit(0 if all(ok) else 1)
