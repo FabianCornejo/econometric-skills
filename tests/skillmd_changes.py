@@ -1,4 +1,5 @@
-"""Documented changes to econometrics/SKILL.md, release by release, as (now, then) pairs. A test that pins the hash of an
+"""Documented changes to econometrics/SKILL.md (and, since v2.8.2, econometrics/statistics/SKILL.md), release by
+release, as (now, then) pairs. A test that pins the hash of an
 earlier SKILL.md undoes exactly these pairs (each must occur once) and compares, so it keeps proving that nothing
 else changed (lesson of v2.5.1: never re-pin a hash). Not part of the package.
 """
@@ -39,4 +40,41 @@ def undo(text: str, pairs) -> tuple[str, list]:
     bad = [now for now, _ in pairs if text.count(now) != 1]
     for now, then in pairs:
         text = text.replace(now, then, 1)
+    return text, bad
+
+
+# v2.8.2 (CHANGELOG v2.8.2): statistics/SKILL.md, item 2 names sequential.py and §14. The main SKILL.md is unchanged.
+STAT_SEQ = (" For an A/B test or other data looked at as they arrive (daily looks, stopping at the first p < 0.05, a "
+            "sequential design), read §14 of the same file and use `../scripts/sequential.py` (peeking_size, "
+            "sprt_design, sprt, n_for_error).")
+STAT_V282 = (
+    ("the Module 0 demos in `../scripts/simulation.py`." + STAT_SEQ + "\n",
+     "the Module 0 demos in `../scripts/simulation.py`.\n"),
+)
+
+# Every documented change, per file (path under econometrics/) and version. A new release appends its pairs here and
+# the tests that pin an older hash keep working through undo_since (v2.8.2, S3-8 of review r1 of v2.8.1).
+CHANGES = {
+    "SKILL.md": (("2.8.1", V281),),
+    "statistics/SKILL.md": (("2.8.2", STAT_V282),),
+}
+
+
+def _vt(version: str) -> tuple:
+    parts = str(version).split(".")
+    if not parts or not all(p.isdigit() for p in parts):
+        raise ValueError(f"not a release number: {version!r}")
+    return tuple(int(p) for p in parts)
+
+
+def undo_since(text: str, file: str, version: str) -> tuple[str, list]:
+    """The text of `file` as it was at release `version`: undo, newest first, the pairs of every later release in
+    CHANGES. Returns the text and the pairs that did not occur exactly once (each checked on the text as it is when
+    its release is undone). KeyError for a file without a registry; ValueError for a malformed version."""
+    base = _vt(version)
+    bad = []
+    for ver, pairs in sorted(CHANGES[file], key=lambda vp: _vt(vp[0]), reverse=True):
+        if _vt(ver) > base:
+            text, b = undo(text, pairs)
+            bad += b
     return text, bad

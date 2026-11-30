@@ -44,7 +44,7 @@ raw = (SK / "SKILL.md").read_bytes().replace(b"\r\n", b"\n").decode("utf-8")
 # v2.8.1 changed SKILL.md on purpose (GMM and sequential tests); undo exactly its documented changes and compare, so
 # this still proves that v2.8.0 left SKILL.md alone and that nothing else changed since (lesson of v2.5.1).
 import skillmd_changes  # noqa: E402
-raw, _bad = skillmd_changes.undo(raw, skillmd_changes.V281)
+raw, _bad = skillmd_changes.undo_since(raw, "SKILL.md", "2.7.5")   # v2.8.2: every later release, newest first
 check("SKILL.md, minus the documented v2.8.1 changes, is the v2.7.5 file (SHA-256 with LF line ends)",
       not _bad and hashlib.sha256(raw.encode("utf-8")).hexdigest() == SKILL_V275,
       (_bad, hashlib.sha256(raw.encode("utf-8")).hexdigest()))

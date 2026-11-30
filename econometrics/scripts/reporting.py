@@ -222,6 +222,12 @@ CARD_SYNONYMS = {
     "lossfunction": "loss", "threat": "threats", "threatstovalidity": "threats",
     "validitythreats": "threats", "threatstoidentification": "threats", "dataset": "data", "datasource": "data",
     "datasources": "data",
+    # v2.8.2 (review r4 of v2.8.1, S3-3): plurals and *_var forms of the same names
+    "identifyingassumptions": "assumption", "identificationassumptions": "assumption", "keyassumptions": "assumption",
+    "depvar": "y", "dependentvar": "y", "dependentvariables": "y", "outcomevars": "y", "outcomevariables": "y",
+    "yvar": "y", "treatmentvars": "treatment", "treatmentvariables": "treatment", "controlvars": "W",
+    "confoundingvariables": "W", "excludedinstruments": "Z", "instrumentvar": "Z", "instrumentvars": "Z",
+    "instrumentvariables": "Z", "researchquestions": "question",
 }
 
 
@@ -230,11 +236,17 @@ def _card_key(name: str) -> str:
     return "".join(ch for ch in unicodedata.normalize("NFC", str(name)).lower() if ch.isalnum())
 
 
-def _card_suggestion(name: str, given) -> str | None:
+def _card_target(name: str) -> str | None:
     """The standard field a non-standard name means, or None: the same key up to case and separators ("Robustness
-    Plan" -> robustness_plan) or a name in CARD_SYNONYMS. Never a field already in the card; no guess from spelling."""
+    Plan" -> robustness_plan) or a name in CARD_SYNONYMS; no guess from spelling."""
     key = _card_key(name)
-    cand = {_card_key(f): f for f in CARD_FIELDS}.get(key) or CARD_SYNONYMS.get(key)
+    return {_card_key(f): f for f in CARD_FIELDS}.get(key) or CARD_SYNONYMS.get(key)
+
+
+def _card_suggestion(name: str, given) -> str | None:
+    """The standard field to use instead of a non-standard name, or None. Never a field already in the card (that
+    case is a merge, v2.8.2: see _card_target)."""
+    cand = _card_target(name)
     return cand if cand is not None and cand not in given else None
 
 
@@ -329,14 +341,15 @@ def study_card(path: str = "study_card.json", amend: bool = False, reason: str |
     window. Values are text, finite numbers or lists (JSON; numpy numbers are converted). Other names are
     kept and reported as a notice, which names the standard field a name means when it is the same key up to case
     and separators or a listed synonym ("identifying_assumption (did you mean assumption?)", v2.8.1; never a field
-    the card already has; no guess from spelling); nothing is renamed. Texts are
+    the card already has: a name that means a field the card has is told to merge into it, v2.8.2; no guess from
+    spelling); nothing is renamed. Texts are
     compared and written in Unicode NFC (v2.7.1), so the same words
     typed with combining accents count as the same plan (a card already on file keeps its text as written, and the
     result's `fields` are the ones on file).
 
     Re-running the same script is safe: with the same fields the file is left untouched (same time, same
     hash). Different fields are refused, because a card that changes after the results are seen is no
-    longer a plan; pass amend=True and a reason to change it: the previous version, its skill version and
+    longer a plan (the refusal names the standard field a non-standard name means, v2.8.2); pass amend=True and a reason to change it: the previous version, its skill version and
     the reason are kept in the file's `amendments`, never deleted, and the manifest reports them. A card
     edited by hand (stored hash different from the content) is reported; amending it records that it had
     been edited by hand, and run_manifest keeps reporting it.
@@ -362,22 +375,30 @@ def study_card(path: str = "study_card.json", amend: bool = False, reason: str |
     extra = sorted(set(fields) - set(CARD_FIELDS))
     if extra:
         sugg = {f: _card_suggestion(f, fields) for f in extra}
+        # v2.8.2 (review r4 of v2.8.1, S3-2): a name that means a field the card already has is told to merge
+        dup = {f: _card_target(f) for f in extra if not sugg[f] and _card_target(f) in fields}
         named = [f"{f} (did you mean {sugg[f]}?)" if sugg[f] else f for f in extra]
         msg = f"non-standard study card fields kept as given: {', '.join(named)}"
+        for target in sorted(set(dup.values())):
+            same = [f for f in extra if dup.get(f) == target]
+            names = same[0] if len(same) == 1 else f"{', '.join(same[:-1])} and {same[-1]}"
+            msg += (f"; {names} {'looks' if len(same) == 1 else 'look'} like {target}, which the card already has: "
+                    f"merge {'its value' if len(same) == 1 else 'their values'} into {target}")
         for target in sorted({v for v in sugg.values() if v}):
             same = [f for f in extra if sugg[f] == target]
             if len(same) > 1:   # reviews r1 S3-3 and r2 S3-6
                 msg += (f"; {', '.join(same[:-1])} and {same[-1]} all mean {target}: merge them into one "
                         f"{target} field")
         std = "The standard fields are " + ", ".join(CARD_FIELDS)
-        if any(sugg.values()):   # reviews r2 S2-4, r3 S1-1, S2-1, S3-2
+        if any(sugg.values()) or dup:   # reviews r2 S2-4, r3 S1-1, S2-1, S3-2; v2.8.2 (r4 S3-2)
             act = ("the card is already written with these names. To use a standard key, replace the study_card "
                    "call in the script (do not add a second one) with one that passes ALL the fields, each standard "
                    "key in place of the name above and names that mean the same field merged into one value, plus "
                    "amend=True and a reason that says the names changed and whether results had been seen (it is "
                    "recorded as an amendment); after it has run once, drop amend and reason. A field left out of "
                    "that call is dropped from the card and kept only in its amendments. Until then a standard field "
-                   "left out stays empty. " + std)   # review r4, S2-1 and S3-1
+                   "left out stays empty. " + ("A name that looks like a field the card already has goes into that field's "
+                   "value in the same call, not as a second key. " if dup else "") + std)   # review r4, S2-1 and S3-1
         else:
             act = ("check that these names are not standard fields spelled another way; non-standard fields are "
                    "kept as given. " + std)
@@ -406,9 +427,21 @@ def study_card(path: str = "study_card.json", amend: bool = False, reason: str |
                                  if _canonical(on_file.get(k)) != _canonical(fields.get(k)))
                 hand = (" The card on file was edited by hand (its hash does not match): if the script holds the plan "
                         "as written, restore it, or record the difference with amend=True and a reason." if not intact else "")
+                # v2.8.2 (review r4 of v2.8.1, S3-4): the suggestion is not lost when the card is already on file
+                hint = [f"{k} (did you mean {_card_target(k)}?)" for k in changed
+                        if k in fields and k not in CARD_FIELDS and _card_target(k)]
+                if hint:
+                    renamed = {(_card_target(k) if k not in CARD_FIELDS and _card_target(k) else k): v
+                               for k, v in fields.items()}
+                    match = _canonical(renamed) == _canonical(on_file)
+                    hint = (" Non-standard names among them: " + ", ".join(hint) + (
+                        "; with the standard keys the fields are the ones on file, so no amendment is needed: use the "
+                        "standard keys." if match else "; use the standard keys in the amended call."))
+                else:
+                    hint = ""
                 raise ValueError(f"{p} already holds a study card (created {card.get('created_utc')}) and these fields "
                                  f"differ: {', '.join(changed)}. A plan changed after seeing results is not a plan: pass "
-                                 "amend=True and reason='...' to record the change." + hand)
+                                 "amend=True and reason='...' to record the change." + hint + hand)
         else:
             if not (reason and str(reason).strip()):
                 raise ValueError("amend=True needs a reason (why the plan changes, and whether results had been seen)")

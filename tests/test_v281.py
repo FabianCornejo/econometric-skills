@@ -203,9 +203,12 @@ got = {n: reporting._card_suggestion(n, {}) for n in EXPECT}
 check("suggestions: every name gets the expected field or none (control(s), covariates, treated, family, exposure, "
       "estimador, horizn and the other ambiguous or look-alike names get none)", got == EXPECT,
       {n: (got[n], EXPECT[n]) for n in EXPECT if got[n] != EXPECT[n]})
-check("every synonym in CARD_SYNONYMS is covered by the expectations above (a new or changed one needs a case)",
-      all(any(reporting._card_key(n) == k for n in EXPECT) for k in reporting.CARD_SYNONYMS),
-      [k for k in reporting.CARD_SYNONYMS if not any(reporting._card_key(n) == k for n in EXPECT)])
+import card_names_v282  # noqa: E402  (v2.8.2: the synonyms added later have their cases there)
+ALL_CASES = {**EXPECT, **card_names_v282.EXPECT_V282}
+check("every synonym in CARD_SYNONYMS is covered by the expectations above or by a later version's table "
+      "(tests/card_names_v282.py; a new or changed one needs a case)",
+      all(any(reporting._card_key(n) == k for n in ALL_CASES) for k in reporting.CARD_SYNONYMS),
+      [k for k in reporting.CARD_SYNONYMS if not any(reporting._card_key(n) == k for n in ALL_CASES)])
 w, *_ = notice(assumptions="a", identifying_assumption="b", notes="n")
 check("two names for the same field: the notice says so and says to merge them (reviews r1 S3-3, r2 S3-6)",
       w is not None and "assumptions and identifying_assumption all mean assumption: merge them into one assumption field" in w["message"]
