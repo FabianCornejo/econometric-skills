@@ -2,6 +2,24 @@
 
 All releases of the `econometrics` skill, newest first. Each release is tagged on GitHub with the packaged `econometrics.skill` attached ([releases](https://github.com/FabianCornejo/econometric-skills/releases)).
 
+## v2.8.2 — Three routing graders accept the right answers they refused; the study card says when to merge; the statistics entry point names the sequential tests
+
+Origin: the backlog of v2.8.1. In its routing round three answer graders each refused one right answer (read by hand), and review r4 left three study card findings (S3-2 to S3-4). No function is added; the main `SKILL.md` is unchanged.
+
+- **Routing graders** (only positive forms anchored on the object of the error; lessons of v2.7.0 to v2.8.0):
+  - `review-optional-stopping` also accepts "próxima de 20%", a rate written before its noun ("19% de falso positivo"), "erro real/efetivo/global … acima de 5% / passa de 5%", and "ou então" or "alternativamente" before a sequential design;
+  - `review-automl-leaderboard` loses its negative guard: an answer that quoted the report ("vamos para produção") to correct it was refused. "Seleção do modelo" now counts only with optimistic, inflated, luck, bias or overestimated nearby (it accepted praise of the selection once the guard was gone). Dismissals move to `KNOWN_FALSE_PASSES`, read by hand in a routing round, as for the v2.8.0 graders;
+  - `causal-checklist-post-treatment` accepts "colisor"/"collider", "não use / exclua / retire / deixe de fora" the headcount measured after the adhesion or the programme (anchored on the headcount: a held-out set found the unanchored form passing answers about the outcome or a method), and "o que você não observa", "algo não observado" and hidden factors or confounders.
+  - Measured in Python and JavaScript on `tests/corpora_v282.py` (a tuning set, a held-out set written after the fix, and a third set written after the held-out set was used for one correction) and on the seven answers of the v2.8.1 round (`tests/data/v282_routing_answers.json`; the three refused ones pass now, the four others still do). The corpora of v2.7.0 and v2.8.0 still pass.
+- **`reporting.study_card`**:
+  - a name that means a field the card already has ("identifying_assumption" next to "assumption") is no longer only a generic notice: the notice says to merge its value into that field, and the action says so in the same call that uses the standard keys (S3-2);
+  - plurals and `*_var` forms with one meaning (`identifying_assumptions`, `dep_var`, `outcome_vars`, `treatment_variables`, `control_vars`, `excluded_instruments`, …; `iv`, `x_vars` and `control_group` get none) (S3-3);
+  - when a card is already on file and the call uses a non-standard name without `amend`, the refusal names the standard field, and says whether the standard keys give back the fields on file, in which case no amendment is needed (S3-4).
+  - Still never a rename and never a guess from spelling.
+- **`statistics/SKILL.md`** (the entry point for statistics questions): item 2 names `../scripts/sequential.py` (`peeking_size`, `sprt_design`, `sprt`, `n_for_error`) and §14 of `statistics-foundations.md`, for an A/B test looked at as data arrive. Its description is unchanged, so what fires it is unchanged.
+- **Tests**: `tests/test_v282.py` (new); `tests/skillmd_changes.py` keeps the documented changes per file and release (`CHANGES`) and `undo_since(text, file, version)` undoes every later release, newest first; `tests/test_v280.py` uses it and still reproduces v2.7.5's `SKILL.md`. `tests/test_v281.py` requires a case for every synonym in its own table or in `tests/card_names_v282.py`.
+- **Suite**: CHECKS_PLACEHOLDER.
+
 ## v2.8.1 — SKILL.md names GMM and the sequential tests; the study card suggests the standard field for a non-standard name
 
 Origin: the D6 validation of v2.8.0 (notebook, Claude Code, plugin 2.8.0): the agent found `estimation.gmm` only by searching the code, because `SKILL.md` did not name it, and wrote the study card with `identifying_assumption`, `robustness` and `tests_family`, the words of `SKILL.md`'s prose, so `assumption`, `robustness_plan` and `family_of_tests` stayed empty (the existing notice said only that the names were non-standard).
