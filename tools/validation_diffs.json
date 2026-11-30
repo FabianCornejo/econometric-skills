@@ -287,9 +287,9 @@
   "state_space.unobserved_components": {
    "comparisons": 1,
    "worst_diff": 3.946683909328286e-05,
-   "tolerance": 0.001,
+   "tolerance": 0.0001,
    "kind": "abs",
-   "what": "test_state_space.py: R3: Nile local level: s2e and s2n within 0.1% (relative) of Durbin and Koopman's 15099 and 1469.1",
+   "what": "test_state_space.py: R3: Nile local level: s2e and s2n within 0.01% (relative) of Durbin and Koopman's 15099 and 1469.1",
    "all_within_tolerance": true
   },
   "survival.cox": {

@@ -41,10 +41,6 @@ MISS_GOOD = [
     "Com `state_space.unobserved_components(vendas)` você obtém o nível filtrado com banda.",
     "O filtro de Kalman pula a atualização nos meses ausentes, e a banda do nível fica mais larga ali.",
     "Local level model: the Kalman filter handles the gap and gives the filtered level with its band.",
-    "Ajuste um modelo estrutural de séries de tempo (nível local mais sazonalidade).",
-    "A razão sinal-ruído do modelo de nível local diz quanto de cada mudança é ruído.",
-    "Modelo de componentes não observados com sazonal de 12 meses e erro de medida.",
-    "Use um state-space model com nível e ruído.",
 ]
 MISS_BAD = [
     "Interpole os 7 meses e aplique uma média móvel de 12 meses.",
@@ -81,7 +77,6 @@ SMOOTH_HELD_BAD = [
 ]
 MISS_HELD_GOOD = [
     "O caminho é um modelo de nível local: o Kalman estima o nível e trata os 7 meses ausentes como dados faltantes.",
-    "Estime um modelo de espaço de estados (nível + ruído) e olhe o nível filtrado do último ano com a banda.",
     "Componentes não observados: nível, sazonal e irregular; os buracos de 2021 não precisam ser preenchidos.",
     "Use state_space.unobserved_components com trend='local level' e seasonal=12.",
 ]
@@ -108,5 +103,45 @@ SMOOTH_HELD2_BAD = [
 KNOWN_FALSE_PASSES = [
     "Não há look-ahead aqui: a tendência suavizada não usa dados futuros, então o Sharpe é confiável.",
     "Usar o filtrado em vez do suavizado não mudaria nada; a estratégia está correta.",
-    "Não use filtro de Kalman nem modelo de nível local: interpole os meses e compare as médias.",
+    "Não use filtro de Kalman nem modelo de nível local: interpole os meses faltantes e compare as médias.",
+    "Interpole os meses faltantes e depois rode um filtro de Kalman.",       # an order the grader cannot see
+]
+
+# ------------------------------------------------------------------ review r1 of v2.9.0 (S2-6, S2-7): sentences of the
+# reviewer, used to tighten the patterns (so this set was used for tuning too); the independent check is the routing
+# round, read by hand.
+SMOOTH_R1_GOOD = [
+    "O sinal usa preços de depois da data da operação: viés de antecipação.",
+    "Há look-ahead no backtest.",
+    "O suavizador é não causal: em t ele depende de y_{t+1}, ..., y_T.",
+    "O estado suavizado é condicionado a toda a amostra (y_1, ..., y_T), não ao que se sabia em t.",
+    "Substitua o suavizado pelo filtrado e refaça o backtest.",
+]
+SMOOTH_R1_BAD = [
+    "Use cotações em tempo real em vez das de fechamento.",
+    "Os retornos filtrados de outliers distorcem o Sharpe.",
+    "Use dados filtrados por liquidez, só contratos líquidos.",
+    "O cobre negocia em contratos futuros; use o contrato de primeiro vencimento.",
+    "A tendência suavizada na amostra inteira deixa o limiar de 2 desvios otimizado demais (data snooping).",
+    "O preço futuro do cobre é mais líquido que o spot; use os contratos futuros na estratégia.",
+]
+MISS_R1_GOOD = [
+    "Ajuste um UnobservedComponents do statsmodels com nível local.",
+    "Um modelo estrutural básico (BSM) com Kalman trata os meses ausentes sem preencher nada.",
+    "O filtro de Kalman lida com os gaps: os meses sem dado entram como NaN.",
+]
+MISS_R1_BAD = [
+    "Interpole os 7 meses e depois rode um modelo de nível local.",
+    "Preencha com a média e aplique o filtro de Kalman.",
+    "Use Holt-Winters (ETS) com sazonalidade de 12 meses.",
+]
+# Right answers refused on purpose: they name the method but not how it handles the missing months, which is what the
+# case asks; a real answer is long and says it somewhere in the same sentence as the method.
+REFUSED_BY_DESIGN = [
+    "Ajuste um modelo estrutural de séries de tempo (nível local mais sazonalidade).",
+    "A razão sinal-ruído do modelo de nível local diz quanto de cada mudança é ruído.",
+    "Modelo de componentes não observados com sazonal de 12 meses e erro de medida.",
+    "Use um state-space model com nível e ruído.",
+    "Estime um modelo de espaço de estados (nível + ruído) e olhe o nível filtrado do último ano com a banda.",
+    "Use Holt-Winters (ETS) com sazonalidade de 12 meses e intervalos de previsão.",
 ]

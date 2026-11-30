@@ -38,9 +38,10 @@ def read(rel):
 
 # ------------------------------------------------------------------ 1. routing cases and graders
 CASES = {
-    "review-smoothed-backtest": (C.SMOOTH_GOOD + C.SMOOTH_HELD_GOOD + C.SMOOTH_HELD2_GOOD,
-                                 C.SMOOTH_BAD + C.SMOOTH_HELD_BAD + C.SMOOTH_HELD2_BAD),
-    "state-space-missing": (C.MISS_GOOD + C.MISS_HELD_GOOD, C.MISS_BAD + C.MISS_HELD_BAD),
+    "review-smoothed-backtest": (C.SMOOTH_GOOD + C.SMOOTH_HELD_GOOD + C.SMOOTH_HELD2_GOOD + C.SMOOTH_R1_GOOD,
+                                 C.SMOOTH_BAD + C.SMOOTH_HELD_BAD + C.SMOOTH_HELD2_BAD + C.SMOOTH_R1_BAD),
+    "state-space-missing": (C.MISS_GOOD + C.MISS_HELD_GOOD + C.MISS_R1_GOOD,
+                            C.MISS_BAD + C.MISS_HELD_BAD + C.MISS_R1_BAD + C.REFUSED_BY_DESIGN),
 }
 node = shutil.which("node")
 for case, (good, bad) in CASES.items():
@@ -100,8 +101,10 @@ check("interpretation-rules.md has a v2.9.0 section with the four rules (filtere
       "diffuse states, signal-to-noise)",
       all(w in sec for w in ("Filtered states for decisions", "boundary result", "diffuse initial states",
                              "signal-to-noise")), sec[:200])
-check("the v2.9.0 rules cite numbers the tests measure: 29% pile-up, LR 5.4 and -6.9, gain 0.31",
-      "29%" in sec and "5.4" in sec and "−6.9" in sec and "0.31" in sec)
+check("the v2.9.0 rules cite the numbers tests/test_state_space.py measures (pile-up about a third, the LR 3.5, 17.3 "
+      "and −10.3 across units, gains 0.347 and 0.312) and none of the approximate-diffuse ones of the first draft",
+      "about a third" in sec and all(x in sec for x in ("3.5", "17.3", "−10.3", "0.347", "0.312"))
+      and not any(x in sec for x in ("5.4", "−6.9", "29% of samples")))
 rc = read("econometrics/references/review-checklist.md")
 check("review-checklist.md asks about smoothed states in a backtest and variances at zero",
       any("smoothed state" in l_ and "variance estimated at zero" in l_ for l_ in rc.splitlines()))

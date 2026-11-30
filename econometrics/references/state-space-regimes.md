@@ -44,7 +44,7 @@ Which function:
 Models (Harvey 1989; Durbin and Koopman 2012), with y_t = level + latent AR + seasonal + regressors + ε_t, where ε_t is the measurement error (the "irregular"):
 
 - **local level**: μ_t = μ_{t−1} + η_t. The signal-to-noise ratio q = σ²_η/σ²_ε says how much of each observed change is noise (q small: the level hardly moves and most jumps are noise).
-- **local linear trend**: the level and its slope both move; **smooth trend**: only the slope moves; **constant**: a fixed mean (use it with `ar=1` for a stationary hidden AR(1) observed with noise).
+- **local linear trend**: the level and its slope both move; **local level with drift**: the level moves around a fixed slope; **smooth trend**: only the slope moves; **constant**: a fixed mean (use it with `ar=1` for a stationary hidden AR(1) observed with noise). `stochastic_seasonal=False` fixes the seasonal pattern.
 
 ```python
 from state_space import unobserved_components, kalman_steady_state, kalman_filter
@@ -56,11 +56,11 @@ ss = kalman_steady_state(A=0.9, C=0.5, G=1.0, H=1.0, var_lags=20)   # Sigma 0.53
 
 Rules:
 - **Filtered for decisions, smoothed for history.** `level_filtered` at t uses data up to t; `level_smoothed` uses the whole sample and is revised as data arrive. A signal, forecast or backtest built on smoothed states looks ahead (`interpretation-rules.md`, v2.9.0).
-- **A variance estimated at zero is a boundary result.** The function flags it and drops its interval. It means "no evidence of variation in this sample", not "fixed": the MLE lands on zero with positive probability even when the variance is small and positive (pile-up). Test it with two fits with the same n and `estimation.lr_test(..., boundary=True)` (local level against "constant").
-- **Compare models with a different number of diffuse states by forecasts, not by likelihood.** Local level (1 diffuse state) and local linear trend (2) have different `n`; `estimation.lr_test` refuses them, and forcing the same burn-in gave a negative LR on the Nile (−6.9). Compare one-step-ahead forecast errors on the same window.
+- **A variance estimated at zero is a boundary result.** The function flags it and drops its interval. It means "no evidence of variation in this sample", not "fixed": the MLE lands on zero with positive probability even when the variance is small and positive (pile-up). Test it with two fits with the same n and `estimation.lr_test(..., boundary=True)`: local level against "constant", the slope of a local linear trend against "local level with drift", its level against "smooth trend", a stochastic seasonal against `stochastic_seasonal=False` (the finding names the pair). A latent AR whose variance is at zero has an unidentified coefficient: no mixture, compare by forecasts.
+- **Compare models with a different number of diffuse states by forecasts, not by likelihood.** Local level (1 diffuse state) and local linear trend (2) have different `n`; `estimation.lr_test` refuses them, and their "LR" on the Nile is 3.5, 17.3 or −10.3 depending only on the units of y. Compare one-step-ahead forecast errors on the same window.
 - **Latent AR plus noise is weakly identified when the AR coefficient is not high** (it is an ARMA(1,1)): the function warns when the AR coefficient and a variance are almost confounded; then do not interpret either.
-- **Read the innovation checks**: autocorrelated standardized innovations (Ljung-Box) mean a missing component (seasonal, slope, AR); non-normal ones usually mean outliers or breaks, to be modelled as interventions (`exog` dummies).
-- **Scale**: statsmodels' `UnobservedComponents` with its defaults is not scale equivariant (Nile × 1000: variances 17041 and 10157 instead of 15078 and 1479, `converged` True); `unobserved_components` standardizes y internally and uses the exact diffuse initialization. When you call statsmodels directly, divide y by a typical change first.
+- **Read the innovation checks**: autocorrelated standardized innovations (Ljung-Box with 24 lags, or twice the seasonal period, at most n/5) mean a missing component (seasonal, slope, AR); non-normal ones usually mean outliers or breaks, to be modelled as interventions (`exog` dummies).
+- **Scale**: statsmodels' `UnobservedComponents` with its defaults is not scale equivariant (it gives 15078 and 1479 on the Nile and, converted back, 17041 and 10157 on the Nile × 1000, with `converged` True); `unobserved_components` standardizes y internally and uses the exact diffuse initialization. When you call statsmodels directly, divide y by a typical change first.
 - **The implied VAR**: when only part of the state is observed, y follows a VAR of infinite order with B_j = G(A − KG)^{j−1}K (`interpretation-rules.md`, v2.7.4). `var_lags_to_1pct` says how many lags carry the dynamics; a VAR with fewer lags pushes the rest into its innovations.
 
 ## 2. Pairs trading built on the filter

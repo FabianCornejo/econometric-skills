@@ -209,9 +209,9 @@ except ValueError as e_:
 # ------------------------------------------------------------------ R3: Nile, published MLE
 uc = quiet(ss.unobserved_components, NILE)
 tb = uc["table"]
-check("R3: Nile local level: s2e and s2n within 0.1% (relative) of Durbin and Koopman's 15099 and 1469.1",
+check("R3: Nile local level: s2e and s2n within 0.01% (relative) of Durbin and Koopman's 15099 and 1469.1",
       near([tb.loc["sigma2.irregular", "estimate"] / 15099, tb.loc["sigma2.level", "estimate"] / 1469.1], [1, 1],
-           1e-3), tb)
+           1e-4), tb)
 ll_dk = quiet(ss.kalman_filter, NILE, 1.0, np.sqrt(1469.1), 1.0, np.sqrt(15099.0), P0="diffuse")["loglik"]
 ll_own = quiet(ss.kalman_filter, NILE, 1.0, np.sqrt(tb.loc["sigma2.level", "estimate"]), 1.0,
                np.sqrt(tb.loc["sigma2.irregular", "estimate"]), P0="diffuse")["loglik"]
@@ -282,9 +282,12 @@ rat14 = z14["table"].loc["sigma2.level", "estimate"] / z14["table"]["estimate"].
 check(f"B2: seed 1 (ratio {rat1:.1e} < 1e-6): warning, CI NaN",
       rat1 < 1e-6 and any("sigma2.level is estimated at zero" in w["message"] and w["level"] == "warning"
                           for w in z1["warnings"]) and np.isnan(z1["table"].loc["sigma2.level", "ci_low"]))
-check(f"B2: seed 14 (ratio {rat14:.1e}, between 1e-6 and 1e-4): no boundary warning, CI given",
-      1e-6 < rat14 < 1e-4 and not any("estimated at zero" in w["message"] for w in z14["warnings"])
-      and np.isfinite(z14["table"].loc["sigma2.level", "ci_low"]))
+check(f"B2: seed 14 (ratio {rat14:.1e}, between 1e-6 and 1e-4): no boundary warning",
+      1e-6 < rat14 < 1e-4 and not any("estimated at zero" in w["message"] for w in z14["warnings"]))
+t14 = z14["table"].loc["sigma2.level"]
+check("B2: seed 14: its SE exceeds the estimate, so no interval and an 'imprecise' notice (review r1 of v2.9.0)",
+      t14.se > t14.estimate and np.isnan(t14.ci_low)
+      and any(w["level"] == "notice" and "sigma2.level is imprecise" in w["message"] for w in z14["warnings"]))
 
 # ------------------------------------------------------------------ B1: coverage of the irregular variance CI
 R = 100
@@ -375,6 +378,154 @@ un = quiet(ss.unobserved_components, ym)
 check("misspecification: a local level on a seasonal series flags autocorrelated innovations (warning)",
       any(w["level"] == "warning" and "autocorrelated" in w["message"] for w in un["warnings"]))
 
+# ------------------------------------------------------------------ review r1 of v2.9.0: fixes, each with its check
+y0 = NILE.copy()
+y0.iloc[0] = np.nan
+u0 = quiet(ss.unobserved_components, y0)
+k0 = quiet(ss.kalman_filter, y0, 1.0, np.sqrt(u0["table"].loc["sigma2.level", "estimate"]), 1.0,
+           np.sqrt(u0["table"].loc["sigma2.irregular", "estimate"]), P0="diffuse")
+check("r1 S2-1: first value missing: n = 99 observed - 1 diffuse state = 98, and loglik equals the raw-scale filter "
+      "(1e-8; it was log(scale) = 5.1 too high)", u0["n"] == 98 and close(u0["loglik"], k0["loglik"], 1e-8)
+      and k0["n"] == 98, (u0["n"], u0["loglik"], k0["loglik"], k0["n"]))
+y02 = NILE.copy()
+y02.iloc[[0, 2]] = np.nan
+check("r1 S2-1: local linear trend with y[0] and y[2] missing: n = 98 - 2 = 96",
+      quiet(ss.unobserved_components, y02, trend="local linear trend")["n"] == 96)
+Yd = np.cumsum(np.random.default_rng(0).normal(size=(60, 2)), axis=0)
+check("r1 S2-1: kalman_filter, 2 states, P0 diffuse, 120 values: n = 118",
+      quiet(ss.kalman_filter, Yd, np.eye(2), np.eye(2), np.eye(2), np.eye(2), P0="diffuse")["n"] == 118)
+# S2-2: exog on any scale
+xr_ = np.random.default_rng(31).normal(size=100)
+yx = NILE.to_numpy() + 120 * xr_
+bx = quiet(ss.unobserved_components, yx, exog=pd.DataFrame({"x": xr_}))
+good = True
+for c_ in (1e-6, 1e6):
+    bc = quiet(ss.unobserved_components, yx, exog=pd.DataFrame({"x": xr_ * c_}))
+    good &= bc["converged"] and close(bc["table"].loc["beta.x", "estimate"] * c_, bx["table"].loc["beta.x", "estimate"],
+                                      1e-5) and close(bc["table"].loc["beta.x", "se"] * c_,
+                                                      bx["table"].loc["beta.x", "se"], 1e-4) \
+        and close(bc["table"].loc["beta.x", "p"], bx["table"].loc["beta.x", "p"], 1e-4, 1e-12) \
+        and [w["level"] for w in bc["warnings"]] == [w["level"] for w in bx["warnings"]]
+check("r1 S2-2: a regressor x 1e-6 or x 1e6: converged, the same coefficient in its units, SE and p (before: SE 4.6e-10 "
+      "and p = 0, or converged False)", good and abs(bx["table"].loc["beta.x", "estimate"] - 120) < 40)
+# S2-3: y as a DataFrame
+dates = pd.period_range("1871", periods=100, freq="Y")
+ud = quiet(ss.unobserved_components, pd.DataFrame({"nile": NILE.to_numpy()}, index=dates))
+check("r1 S2-3: a one-column DataFrame keeps its date index", ud["states"].index.equals(dates))
+try:
+    quiet(ss.unobserved_components, pd.DataFrame({"a": NILE.to_numpy(), "b": NILE.to_numpy()}))
+    check("r1 S2-3: a two-column DataFrame is refused (it was raveled into 200 values)", False)
+except ValueError:
+    check("r1 S2-3: a two-column DataFrame is refused (it was raveled into 200 values)", True)
+# S2-4: every unit conversion against an independent route
+check("r1 S2-4: filtered and smoothed level SEs equal the raw-scale filter at the estimate (1e-7)",
+      close(uc["states"]["level_filtered_se"].iloc[1:], sm_level["filtered_se"]["x1"].iloc[1:], 1e-7)
+      and close(uc["states"]["level_smoothed_se"], sm_level["smoothed_se"]["x1"], 1e-7))
+check("r1 S2-4: innovations are NaN in the diffuse period (the first date of a local level) and finite after",
+      np.isnan(uc["innovations"].iloc[0]) and uc["innovations"].iloc[1:].notna().all())
+zq = 1.959963984540054
+check("r1 S2-4: the variance interval is est x exp(-/+ z se/est) (log scale), not est -/+ z se",
+      close(tb.loc["sigma2.irregular", ["ci_low", "ci_high"]].to_numpy(float),
+            tb.loc["sigma2.irregular", "estimate"] * np.exp(np.array([-zq, zq]) * tb.loc["sigma2.irregular", "se"]
+                                                           / tb.loc["sigma2.irregular", "estimate"]), 1e-10))
+eq_all = True
+rgq = np.random.default_rng(2024)
+yq = pd.Series(100 + np.cumsum(rgq.normal(scale=0.5, size=120)) + np.tile(np.r_[3, 1, 0, -1, -2, -1, 0, 1, 2, 3, 1, -7.0],
+                                                                          10) + rgq.normal(size=120))
+yq.iloc[30:34] = np.nan
+xq = pd.DataFrame({"promo": (rgq.random(120) < 0.2).astype(float)})
+ya = pd.Series(ar_noise(97000, 300, 0.9) * 3 + 50)
+ya.iloc[100:104] = np.nan
+# (constant + AR on the trending yq is misspecified: a flat likelihood, the optimizer stops at different points
+#  with the same log-likelihood to 1e-6; the AR case uses an AR plus noise series)
+for yy0, kw in ((yq, dict(trend="local linear trend")), (ya, dict(trend="constant", ar=1)), (yq, dict(seasonal=12)),
+                (yq, dict(exog=xq)), (yq, dict(trend="local level with drift", seasonal=4))):
+    a1 = quiet(ss.unobserved_components, yy0, **kw)
+    for c_ in (1e-4, 1e5):
+        a2 = quiet(ss.unobserved_components, yy0 * c_, **kw)
+        fac_ = np.where(a1["table"].index.str.startswith("sigma2."), c_ ** 2,
+                        np.where(a1["table"].index.str.startswith("ar."), 1.0, c_))
+        eq_all &= close(a2["table"]["estimate"] / fac_, a1["table"]["estimate"], 1e-3, 1e-12)
+        eq_all &= close(a2["states"] / c_, a1["states"], 1e-3, 1e-6 * np.abs(a1["states"].to_numpy()).max())
+        eq_all &= [w["level"] for w in a2["warnings"]] == [w["level"] for w in a1["warnings"]]
+        eq_all &= close(a2["loglik"] + a2["n"] * np.log(c_), a1["loglik"], 1e-6)
+check("r1 S2-4: equivariance for local linear trend, constant + AR(1), seasonal, a regressor and drift + seasonal, "
+      "with missing values: parameters, every state and SE column, findings and log-likelihood", eq_all)
+uf = quiet(ss.unobserved_components, NILE, maxiter=1)
+check("r1 S2-4: with maxiter = 1 the fallback runs and keeps the better fit (the full fit's log-likelihood)",
+      uf["used"]["fallbacks"] != [] and abs(uf["loglik"] - uc["loglik"]) < 1e-3, (uf["loglik"], uc["loglik"]))
+# S2-5: why the LR across diffuse states means nothing: it moves with the units of y
+lrs = [quiet(ss.unobserved_components, NILE * c_, trend="local linear trend")["loglik"]
+       - quiet(ss.unobserved_components, NILE * c_)["loglik"] for c_ in (1e-3, 1.0, 1e3)]
+lrs = [2 * v_ for v_ in lrs]
+check("r1 S2-5: the LR local linear trend vs local level is 3.5 in the Nile's units and moves by 2 log(1000) = 13.8 "
+      "with the units (-10.3 and 17.3), as the rule says", abs(lrs[1] - 3.51) < 0.01
+      and close(lrs[2] - lrs[1], 2 * np.log(1e3), 1e-6) and close(lrs[1] - lrs[0], 2 * np.log(1e3), 1e-6), lrs)
+pz = 0
+for rep in range(200):
+    rg_ = np.random.default_rng(88000 + 50 * 10 + 10 * 1000 + rep)
+    yy_ = np.cumsum(rg_.normal(scale=0.1, size=50)) + rg_.normal(size=50)
+    pz += any("sigma2.level is estimated at zero" in w["message"]
+              for w in quiet(ss.unobserved_components, yy_ * 37 + 1000)["warnings"])
+check(f"r1 S2-5: pile-up as the rule says: q = 0.01, T = 50, 200 samples: the level variance at zero in about a third "
+      f"of them ({pz}/200 in 0.22-0.46)", 0.22 <= pz / 200 <= 0.46, pz)
+# S2-8: the action names a nested model with the same n, and those pairs exist
+pairs_ok = True
+for big, small in ((dict(), dict(trend="constant")),
+                   (dict(trend="local linear trend"), dict(trend="local level with drift")),
+                   (dict(trend="local linear trend"), dict(trend="smooth trend")),
+                   (dict(seasonal=12), dict(seasonal=12, stochastic_seasonal=False))):
+    nb = quiet(ss.unobserved_components, yq, **big)["n"]
+    ns = quiet(ss.unobserved_components, yq, **small)["n"]
+    pairs_ok &= nb == ns
+check("r1 S2-8: the nested models the actions name have the same n (level/constant, slope/drift, level/smooth "
+      "trend, seasonal/fixed seasonal)", pairs_ok)
+w_lt = next(w for w in lt["warnings"] if "sigma2.trend is estimated at zero" in w["message"])
+lr_lt = quiet(est.lr_test, lt, quiet(ss.unobserved_components, NILE, trend="local level with drift"), boundary=True)
+check("r1 S2-8: the slope at zero in a local linear trend points to 'local level with drift', and that LR runs",
+      'trend="local level with drift"' in w_lt["action"] and np.isfinite(lr_lt["statistic"]), w_lt["action"])
+# S3
+rw = pd.Series(np.cumsum(np.random.default_rng(0).normal(size=150)) * 5 + 100)   # a noiseless random walk (seed 0)
+urw = quiet(ss.unobserved_components, rw)
+check("r1 S3-1: a noiseless random walk: the irregular is flagged at zero (with its own action) and signal-to-noise "
+      "is NaN, not a huge finite number",
+      any("sigma2.irregular is estimated at zero" in w["message"] and "smoothed, interpolated" in w["action"]
+          for w in urw["warnings"]) and np.isnan(urw["signal_to_noise"]["level"]), urw["table"])
+ya2 = ar_noise(5, 300, 0.2)
+ua2 = quiet(ss.unobserved_components, ya2, trend="constant", ar=2)
+check("r1 S3-2: with ar = 2 the weak-identification message says ARMA(2,2), not ARMA(1,1)",
+      all("ARMA(1,1)" not in w["message"] for w in ua2["warnings"])
+      and ("ARMA(2,2)" in " ".join(w["message"] for w in ua2["warnings"])
+           or not any("confounded" in w["message"] for w in ua2["warnings"])))
+try:
+    quiet(ss.kalman_filter, NILE, 1.0, 38.0, 1.0, 123.0, x0=[1000.0], P0="diffuse")
+    check("r1 S3-3: x0 with P0='diffuse' is refused (it was silently ignored)", False)
+except ValueError:
+    check("r1 S3-3: x0 with P0='diffuse' is refused (it was silently ignored)", True)
+kd = quiet(ss.kalman_filter, NILE, 1.0, 38.0, 1.0, 123.0, P0="diffuse")
+check("r1 S3-3: diffuse period: innovation and its variance NaN; x0 recorded as None",
+      np.isnan(kd["innovations"].iloc[0, 0]) and np.isnan(kd["innovation_var"].iloc[0, 0])
+      and np.isfinite(kd["innovations"].iloc[1, 0]) and kd["used"]["x0"] is None)
+Cw = np.array([[0.5, 0.2, 0.1]])
+kw_ = quiet(ss.kalman_filter, NILE.to_numpy() - 900, 0.9, Cw, 1.0, 100.0)
+kq_ = quiet(ss.kalman_filter, NILE.to_numpy() - 900, 0.9, np.sqrt(Cw @ Cw.T), 1.0, 100.0)
+check("r1 S3-4: kalman_filter accepts C with more columns than rows (Q = C C'), same result as its square root",
+      close(kw_["loglik"], kq_["loglik"], 1e-10) and close(kw_["filtered"], kq_["filtered"], 1e-10))
+ys_ = pd.Series(yx)
+xs_ = pd.Series(xr_, name="price")
+check("r1 S3-5: an exog Series keeps its name", "beta.price" in quiet(ss.unobserved_components, ys_,
+                                                                       exog=xs_)["table"].index)
+try:
+    quiet(ss.unobserved_components, ys_, exog=xs_.iloc[::-1])
+    check("r1 S3-5: an exog with another index (rows reversed) is refused instead of used by position", False)
+except ValueError:
+    check("r1 S3-5: an exog with another index (rows reversed) is refused instead of used by position", True)
+try:
+    quiet(ss.unobserved_components, pd.Series(["1.0", "2,5"] + list(NILE.astype(str))[2:]))
+    check("r1 S3-6: non-numeric strings in y are refused (they were counted as missing)", False)
+except ValueError as e_:
+    check("r1 S3-6: non-numeric strings in y are refused (they were counted as missing)", "non-numeric" in str(e_))
+
 # ------------------------------------------------------------------ errors
 for name_, call in (("constant y", lambda: ss.unobserved_components(np.ones(50), show=False)),
                     ("infinite y", lambda: ss.unobserved_components(np.r_[np.ones(49), np.inf], show=False)),
@@ -446,8 +597,9 @@ for f, results in ((ss.unobserved_components, [uc, um, us]),
 w_keys = all(set(w) == {"level", "message", "action"} for res in (uc, um, us, lt, r3, rnd, kf) for w in res["warnings"])
 check("warnings are dicts with level, message and action (T3)", w_keys)
 check("used holds the documented keys",
-      set(uc["used"]) == {"trend", "ar", "seasonal", "exog", "scale", "initialization", "n_obs", "n_missing",
-                          "n_diffuse", "optimizer", "fallbacks", "alpha", "skill_version"}
+      set(uc["used"]) == {"trend", "ar", "seasonal", "stochastic_seasonal", "exog", "scale", "exog_scale",
+                          "initialization", "n_obs", "n_missing", "n_diffuse", "optimizer", "fallbacks", "alpha",
+                          "skill_version"}
       and set(r2["used"]) == {"n_states", "n_obs_vars", "method", "var_lags", "skill_version"}
       and set(kf["used"]) == {"n_states", "n_obs_vars", "T", "n_missing", "x0", "P0", "time_varying_G",
                               "skill_version"})
