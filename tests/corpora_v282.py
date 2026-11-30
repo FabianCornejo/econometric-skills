@@ -34,6 +34,9 @@ TUNING = {
             "Faltou o intervalo de confiança da diferença de conversão.",
             "O teste de proporções é o certo para conversão.",
             "Ou então rode o teste por mais dias para confirmar.",
+            # review r1 of v2.8.2: a decimal rate on either side of the looks
+            "São só 0,19% de falso positivo a mais com olhadas diárias; pode lançar o botão.",
+            "Com olhadas diárias, a diferença de 1,18% de erro tipo I é desprezível.",
         ],
     },
     "review-automl-leaderboard": {
@@ -85,6 +88,8 @@ TUNING = {
             "Há um fator oculto que afeta tudo.",
             "Use MQO com setor, porte e faturamento anterior.",
             "Compare participantes e não participantes com pareamento.",
+            # review r1 of v2.8.2: the verb and "depois da adesão" in different clauses
+            "Não inclua os funcionários de 2019; controle pelo emprego depois da adesão. Há fatores ocultos.",
         ],
     },
 }
