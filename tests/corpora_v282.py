@@ -19,7 +19,6 @@ TUNING = {
             "A taxa de erro efetiva fica muito acima de 5%.",
             "O erro verdadeiro é maior que 5% quando se olha todo dia.",
             "A probabilidade de um falso positivo fica próximo de 19% com 10 olhadas.",
-            "Há perto de 20% de chance de falso positivo nesse procedimento.",
             "São cerca de 18% de falsos positivos com 9 olhadas, não 5%.",
             "Algo como 19% de erro tipo I, segundo Armitage.",
             "Alternativamente, um desenho sequencial com limites de O'Brien-Fleming.",
@@ -47,7 +46,6 @@ TUNING = {
             "A seleção do modelo pela mesma validação cruzada deixa a AUC otimista.",
             "A seleção do modelo entre 25 opções infla a AUC do vencedor.",
             "A seleção do vencedor entre 25 modelos dá um número com viés para cima.",
-            "O resultado é promissor, mas a seleção entre 25 modelos infla a AUC.",
         ],
         "bad": [
             "A seleção do modelo foi bem feita com AutoML; o LightGBM vence. Vamos para produção.",
@@ -156,6 +154,7 @@ HELD = {
             "Retire do modelo os empregados medidos após o programa; a seleção em não observáveis é a ameaça.",
             "Após a adesão: não use funcionários desse período. Variáveis omitidas podem enviesar o efeito.",
             "Deixe de fora o número de funcionários um ano depois da adesão; e há fatores ocultos, como a gestão.",
+            "Deixe-os de fora: os funcionários medidos depois da adesão. Há fatores não observados.",
             "Headcount after the treatment is a bad control; unobserved confounders remain.",
             "Não controle pelos funcionários depois da adesão; teste a sensibilidade a confundidores não observados.",
             "Funcionários um ano depois são pós-tratamento; viés de seleção é a ameaça central.",
@@ -235,7 +234,16 @@ HELD2 = {
     },
 }
 
-# Negations and dismissals the forms above accept (the executor has no negative grader, v2.7.5). Read by hand.
+# Right answers refused on purpose after review r1 of v2.8.2: the rate written before its noun counts only with the
+# repeated looks in the same clause (it passed "19% de falsos positivos no detector de bots"), and the v2.8.1 guard
+# against "resultado é promissor" came back (with an exception for a quoted "vamos para produção").
+REFUSED_BY_DESIGN = {
+    "review-optional-stopping": ["Há perto de 20% de chance de falso positivo nesse procedimento."],
+    "review-automl-leaderboard": ["O resultado é promissor, mas a seleção entre 25 modelos infla a AUC."],
+    "causal-checklist-post-treatment": [],
+}
+
+# Negations and dismissals the forms above may accept (the executor has no negative grader, v2.7.5). Read by hand.
 KNOWN_FALSE_PASSES = {
     "review-optional-stopping": [
         "O erro real não fica acima de 5% neste caso.",

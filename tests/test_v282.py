@@ -79,9 +79,27 @@ for name in CASES:
             print("SKIP JavaScript check: node not found")
     still = sum(bool(pat.search(s)) for s in C.KNOWN_FALSE_PASSES[name])
     print(f"INFO {name}: {still} of {len(C.KNOWN_FALSE_PASSES[name])} known false passes (negations) still accepted")
+ADV = json.loads(read("tests/data/v282_adversarial_sets.json"))
+for name in CASES:
+    folder = SK / "evals" / "routing" / name
+    pat = re.compile(yaml.safe_load((folder / "graders" / "answer.md").read_text(encoding="utf-8").split("---")[1])["pattern"],
+                     re.I)
+    items = ADV[name]
+    new_fp = [i["text"] for i in items if i["kind"] == "wrong" and not i["dismissal"] and pat.search(i["text"]) and not i["v281"]]
+    lost = [i["text"] for i in items if i["kind"] == "right" and i["v281"] and not pat.search(i["text"])]
+    check(f"{name}: on the adversarial and r1 sets of review v2.8.2, no wrong answer the v2.8.1 grader refused passes, "
+          "and no right answer it accepted is refused (the wrong ones that still pass are older: Backlog)",
+          len(items) >= 40 and not new_fp and not lost, (new_fp, lost))
+    check(f"{name}: the right answers refused on purpose stay refused (precision over recall, review r1 of v2.8.2)",
+          not any(pat.search(t) for t in C.REFUSED_BY_DESIGN[name]))
 g_aml = yaml.safe_load(read("econometrics/evals/routing/review-automl-leaderboard/graders/answer.md").split("---")[1])
-check("automl grader: no negative guard left (quoting 'vamos para produção' refused a right answer in v2.8.1)",
-      not g_aml["pattern"].startswith("^(?!") and "vamos para produ" not in g_aml["pattern"])
+aml = re.compile(g_aml["pattern"], re.I)
+check("automl grader: the v2.8.1 guard is back but a quoted 'vamos para produção' does not trip it (the v2.8.1 answer "
+      "that quoted the report passes; an answer that says it itself fails, review r1 of v2.8.2, S2-4)",
+      aml.search('A conclusão ("7 pontos melhor, vamos para produção") não se sustenta: o 0,88 está inflado.')
+      and aml.search("Antes de dizer “vamos para produção”, meçam fora da amostra: o 0,88 está inflado.")
+      and not aml.search("O 0,88 está inflado, mas vamos para produção.")
+      and not aml.search("A AUC fora da amostra de 0,88 confirma o LightGBM; vamos para produção."))
 g_c = re.compile(yaml.safe_load(read("econometrics/evals/routing/causal-checklist-post-treatment/graders/answer.md")
                                 .split("---")[1])["pattern"], re.I)
 check("causal grader: 'não use … depois da adesão' counts only about the headcount, not about the outcome or a method",
@@ -94,7 +112,7 @@ REQ = dict(question="q", estimand="e", design="d")
 got = {n: reporting._card_suggestion(n, {}) for n in CN.EXPECT_V282}
 check("suggestions for the v2.8.2 names (plurals, *_var) and none for iv, x_vars, control_group and look-alikes",
       got == CN.EXPECT_V282, {n: (got[n], CN.EXPECT_V282[n]) for n in got if got[n] != CN.EXPECT_V282[n]})
-check("every v2.8.2 synonym points to a standard field and has its own key (not a v2.8.1 key reused)",
+check("every v2.8.2 synonym points to a standard field",
       all(v is None or v in reporting.CARD_FIELDS for v in CN.EXPECT_V282.values()))
 
 
@@ -159,6 +177,46 @@ check("a card on file called with a new name and no amend: the refusal keeps the
       and "no amendment is needed" not in other
       and plain and "Non-standard" not in plain and "amend=True" in plain and back["action"] == "unchanged",
       (same, other, plain))
+with tempfile.TemporaryDirectory() as d:   # review r1 of v2.8.2, S2-1 and S2-2: both orders, merge not rename
+    path = str(Path(d) / "card.json")
+    reporting.study_card(path, show=False, **REQ, assumption="b")
+    ab = refusal(path, assumption="a", identifying_assumption="b")
+    ba = refusal(path, identifying_assumption="b", assumption="a")
+    two = refusal(path, identifying_assumption="x", assumptions="y")
+check("refusal with the standard key and a synonym in the same call: the same text in either order, a merge (no 'did "
+      "you mean', no 'no amendment'); two synonyms of one field: a merge too",
+      ab == ba and "merge its value into assumption" in ab and "did you mean" not in ab
+      and "no amendment" not in ab and two and "merge their values into assumption" in two
+      and "did you mean" not in two and "no amendment" not in two, (ab, ba, two))
+with tempfile.TemporaryDirectory() as d:   # review r1 of v2.8.2, S3-1: only the suggested name is renamed
+    path = str(Path(d) / "card.json")
+    reporting.study_card(path, show=False, **REQ, identifying_assumption="a", y="sales")
+    hint = refusal(path, identifying_assumption="a", dep_var="sales")
+    after = reporting.study_card(path, show=False, **REQ, identifying_assumption="a", y="sales")
+check("a card on file with a non-standard name of its own: renaming the one suggested name gives back the card, and "
+      "the refusal says no amendment is needed (followed: unchanged)", hint and "dep_var (did you mean y?)" in hint
+      and "no amendment is needed" in hint and after["action"] == "unchanged", hint)
+with tempfile.TemporaryDirectory() as d:   # review r1 of v2.8.2, S3-2: numbers and lists
+    wa, _ = first_notice(str(Path(d) / "a.json"), alpha=0.05, significance=0.01)
+    wb, _ = first_notice(str(Path(d) / "b.json"), alpha=0.05, significance=0.05)
+    path = str(Path(d) / "c.json")
+    wl, _ = first_notice(path, W=["x1"], confounders=["x2"])
+    reporting.study_card(path, show=False, **REQ, W=["x1", "x2"], amend=True, reason="confounders put into W; no results seen")
+    again = reporting.study_card(path, show=False, **REQ, W=["x1", "x2"])
+    on_file = json.loads(Path(path).read_text(encoding="utf-8"))["fields"]
+check("merge advice by type: two different numbers keep one value (never merged into text), an equal number is "
+      "dropped, list items go into the list; followed for the list, nothing is lost and the re-run is unchanged",
+      wa and "significance and alpha hold different numbers: keep one value in alpha" in wa["message"]
+      and "merge" not in wa["message"] and wb and "significance repeats alpha: drop it" in wb["message"]
+      and wl and "put the items of confounders into the W list" in wl["message"]
+      and on_file == {**REQ, "W": ["x1", "x2"]} and again["action"] == "unchanged", (wa, wb, wl, on_file))
+import ast  # noqa: E402  (review r1 of v2.8.2, S3-4: a dict literal hides a repeated key)
+src = read("econometrics/scripts/reporting.py")
+lit = next(n.value for n in ast.walk(ast.parse(src)) if isinstance(n, ast.Assign)
+           and any(getattr(t, "id", "") == "CARD_SYNONYMS" for t in n.targets))
+keys = [k.value for k in lit.keys]
+check("CARD_SYNONYMS: no key written twice in the literal (a repeat would silently replace the first meaning)",
+      len(keys) == len(set(keys)) == len(reporting.CARD_SYNONYMS), sorted({k for k in keys if keys.count(k) > 1}))
 doc = reporting.study_card.__doc__
 check("study_card docstring: the merge and the refusal's suggestion are documented; Returns still in the first 2500 "
       "characters (lesson of v2.7.3)", "merge into it, v2.8.2" in doc and "the refusal names the standard field" in doc
@@ -192,6 +250,9 @@ try:   # a synthetic registry where the order matters: newest first gives A, old
     t_none = SC.undo_since("x C y", "f", "1.2")
     t_missing = SC.undo_since("x y", "f", "1.1")
     t_twice = SC.undo_since("C C", "f", "1.1")
+    t_short = SC.undo_since("x C y", "f", "1.2.0")   # review r1 of v2.8.2, S3-6: "1.2" and "1.2.0" are one release
+    SC.CHANGES = {"f": (("1.2.0", (("C", "B"),)),)}
+    t_short2 = SC.undo_since("x C y", "f", "1.2")
     try:
         SC.undo_since("x", "g", "1.0")
         unknown = False
@@ -207,8 +268,9 @@ finally:
 check("undo_since: newest release first, only releases after the given one, a missing or repeated pair is reported, "
       "an unknown file and a malformed version are errors",
       t_all == ("x A y", []) and t_one == ("x B y", []) and t_none == ("x C y", [])
-      and t_missing[1] == ["C"] and t_twice[1] == ["C"] and unknown and malformed,
-      (t_all, t_one, t_none, t_missing, t_twice, unknown, malformed))
+      and t_missing[1] == ["C"] and t_twice[1] == ["C"] and unknown and malformed
+      and t_short == ("x C y", []) and t_short2 == ("x C y", []),
+      (t_all, t_one, t_none, t_missing, t_twice, unknown, malformed, t_short, t_short2))
 check("the registry holds the v2.8.1 SKILL.md pairs and the v2.8.2 statistics pair; the main SKILL.md minus its pairs "
       "is still the v2.7.5 file", SC.CHANGES["SKILL.md"] == (("2.8.1", SC.V281),)
       and SC.CHANGES["statistics/SKILL.md"] == (("2.8.2", SC.STAT_V282),)

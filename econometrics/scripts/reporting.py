@@ -250,6 +250,21 @@ def _card_suggestion(name: str, given) -> str | None:
     return cand if cand is not None and cand not in given else None
 
 
+def _merge_advice(names: list, target: str, fields: dict, where: str = "") -> str:
+    """What to do with names that mean `target` when the card or the call already has `target` (or several names mean
+    it), by the type of the values (v2.8.2, review r1 S3-2): texts are merged into one text, list items go into one
+    list, and numbers are not merged: one value is kept (a repeated equal number is simply dropped)."""
+    vals = ([fields[target]] if target in fields else []) + [fields[n] for n in names]
+    who = names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+    if any(isinstance(v, (int, float)) and not isinstance(v, bool) for v in vals):
+        if all(v == vals[0] for v in vals):
+            return f"{who} repeat{'s' if len(names) == 1 else ''} {target}: drop {'it' if len(names) == 1 else 'them'}{where}"
+        return f"{who} and {target} hold different numbers: keep one value in {target}{where}"
+    if any(isinstance(v, list) for v in vals):
+        return f"put the items of {who} into the {target} list{where}"
+    return f"merge {'its value' if len(names) == 1 else 'their values'} into {target}{where}"
+
+
 def _canonical(obj) -> bytes:
     return json.dumps(obj, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
 
@@ -383,7 +398,7 @@ def study_card(path: str = "study_card.json", amend: bool = False, reason: str |
             same = [f for f in extra if dup.get(f) == target]
             names = same[0] if len(same) == 1 else f"{', '.join(same[:-1])} and {same[-1]}"
             msg += (f"; {names} {'looks' if len(same) == 1 else 'look'} like {target}, which the card already has: "
-                    f"merge {'its value' if len(same) == 1 else 'their values'} into {target}")
+                    + _merge_advice(same, target, fields))
         for target in sorted({v for v in sugg.values() if v}):
             same = [f for f in extra if sugg[f] == target]
             if len(same) > 1:   # reviews r1 S3-3 and r2 S3-6
@@ -427,14 +442,25 @@ def study_card(path: str = "study_card.json", amend: bool = False, reason: str |
                                  if _canonical(on_file.get(k)) != _canonical(fields.get(k)))
                 hand = (" The card on file was edited by hand (its hash does not match): if the script holds the plan "
                         "as written, restore it, or record the difference with amend=True and a reason." if not intact else "")
-                # v2.8.2 (review r4 of v2.8.1, S3-4): the suggestion is not lost when the card is already on file
-                hint = [f"{k} (did you mean {_card_target(k)}?)" for k in changed
-                        if k in fields and k not in CARD_FIELDS and _card_target(k)]
-                if hint:
-                    renamed = {(_card_target(k) if k not in CARD_FIELDS and _card_target(k) else k): v
-                               for k, v in fields.items()}
-                    match = _canonical(renamed) == _canonical(on_file)
-                    hint = (" Non-standard names among them: " + ", ".join(hint) + (
+                # v2.8.2 (review r4 of v2.8.1, S3-4; review r1 of v2.8.2, S2-1, S2-2, S3-1): the suggestion is not lost
+                # when the card is already on file. A name whose field the call also holds (or that another name of the
+                # call also means) is to be merged, never renamed over it; "no amendment is needed" only when renaming
+                # just the suggested names gives back the fields on file.
+                tgt = {k: _card_target(k) for k in fields if k not in CARD_FIELDS and _card_target(k)}
+                merge, rename = {}, {}
+                for k in sorted(k for k in changed if k in tgt):
+                    t = tgt[k]
+                    if t in fields or sum(v == t for v in tgt.values()) > 1:
+                        merge.setdefault(t, []).append(k)
+                    else:
+                        rename[k] = t
+                parts = [f"{k} (did you mean {t}?)" for k, t in rename.items()]
+                parts += [f"{', '.join(ns)} {'looks' if len(ns) == 1 else 'look'} like {t}, also in this call or meant by "
+                          f"another name: " + _merge_advice(ns, t, fields) for t, ns in merge.items()]
+                if parts:
+                    renamed = {rename.get(k, k): v for k, v in fields.items()}
+                    match = not merge and _canonical(renamed) == _canonical(on_file)
+                    hint = (" Non-standard names among them: " + "; ".join(parts) + (
                         "; with the standard keys the fields are the ones on file, so no amendment is needed: use the "
                         "standard keys." if match else "; use the standard keys in the amended call."))
                 else:

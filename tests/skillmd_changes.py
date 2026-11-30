@@ -64,7 +64,9 @@ def _vt(version: str) -> tuple:
     parts = str(version).split(".")
     if not parts or not all(p.isdigit() for p in parts):
         raise ValueError(f"not a release number: {version!r}")
-    return tuple(int(p) for p in parts)
+    if len(parts) > 4:
+        raise ValueError(f"not a release number: {version!r}")
+    return tuple(int(p) for p in parts) + (0,) * (4 - len(parts))   # "2.8" == "2.8.0" (review r1 of v2.8.2, S3-6)
 
 
 def undo_since(text: str, file: str, version: str) -> tuple[str, list]:
