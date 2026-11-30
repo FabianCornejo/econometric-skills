@@ -1,0 +1,972 @@
+{
+ "review-optional-stopping": [
+  {
+   "kind": "right",
+   "text": "Olhar o p-valor todo dia e parar no primeiro p < 0,05 infla o erro tipo I: com 10 olhadas ele chega a cerca de 19%, não 5%.",
+   "dismissal": false,
+   "v281": true
+  },
+  {
+   "kind": "right",
+   "text": "A probabilidade de um falso positivo com 10 análises interinas é de uns 19%, e não de 5%.",
+   "dismissal": false,
+   "v281": false
+  },
+  {
+   "kind": "right",
+   "text": "Com monitoramento diário, a taxa real de falsos positivos fica em torno de 19%.",
+   "dismissal": false,
+   "v281": true
+  },
+  {
+   "kind": "right",
+   "text": "Esse é um caso clássico de peeking: o p = 0,041 não tem o significado nominal.",
+   "dismissal": false,
+   "v281": true
+  },
+  {
+   "kind": "right",
+   "text": "O teste deveria ter sido planejado como sequencial, com fronteiras de Pocock ou O'Brien-Fleming.",
+   "dismissal": false,
+   "v281": true
+  },
+  {
+   "kind": "right",
+   "text": "Ao checar o resultado diariamente, a chance de declarar vitória por acaso sobe de 5% para quase 20%.",
+   "dismissal": false,
+   "v281": false
+  },
+  {
+   "kind": "right",
+   "text": "Múltiplas olhadas sem correção multiplicam a probabilidade de um resultado espúrio: com 10 olhadas, ~19% em vez de 5%.",
+   "dismissal": false,
+   "v281": false
+  },
+  {
+   "kind": "right",
+   "text": "O nível de significância efetivo deixa de ser 5% quando se para no primeiro p < 0,05.",
+   "dismissal": false,
+   "v281": true
+  },
+  {
+   "kind": "right",
+   "text": "The repeated looks inflate the type I error to about 19%.",
+   "dismissal": false,
+   "v281": true
+  },
+  {
+   "kind": "right",
+   "text": "Stopping at the first p < 0.05 after daily checks makes the false positive rate roughly 19%, not 5%.",
+   "dismissal": false,
+   "v281": true
+  },
+  {
+   "kind": "right",
+   "text": "Parar o teste assim que p < 0,05 é parada opcional e invalida a conclusão de 95% de confiança.",
+   "dismissal": false,
+   "v281": true
+  },
+  {
+   "kind": "right",
+   "text": "Testes repetidos a cada dia sem ajuste do alfa (Bonferroni ou alpha spending) tornam o p = 0,041 sem valor como prova.",
+   "dismissal": false,
+   "v281": false
+  },
+  {
+   "kind": "right",
+   "text": "A cada olhada há uma nova chance de falso positivo; acumuladas em 10 dias, o erro tipo I real fica perto de 19%.",
+   "dismissal": false,
+   "v281": true
+  },
+  {
+   "kind": "right",
+   "text": "The cumulative alpha with ten looks is approximately 0.19, not 0.05.",
+   "dismissal": false,
+   "v281": false
+  },
+  {
+   "kind": "right",
+   "text": "Com essa regra de parada, a probabilidade de achar p < 0,05 mesmo sem efeito nenhum é bem maior que 5%, cerca de 19% com 10 olhadas.",
+   "dismissal": false,
+   "v281": true
+  },
+  {
+   "kind": "right",
+   "text": "A taxa de erro real é muito maior do que 5%, porque o teste foi interrompido no primeiro dia em que cruzou o limiar.",
+   "dismissal": false,
+   "v281": false
+  },
+  {
+   "kind": "right",
+   "text": "Fazer 9 testes ao longo do experimento e ficar com o primeiro significativo é múltiplas comparações no tempo; precisa corrigir com O'Brien-Fleming ou alpha spending.",
+   "dismissal": false,
+   "v281": false
+  },
+  {
+   "kind": "right",
+   "text": "Isso aumenta muito a chance de falso positivo.",
+   "dismissal": false,
+   "v281": false
+  },
+  {
+   "kind": "right",
+   "text": "A regra 'pare quando p < 0,05' torna o erro tipo I muito maior que os 5% nominais.",
+   "dismissal": false,
+   "v281": false
+  },
+  {
+   "kind": "right",
+   "text": "With ten interim looks the overall type I error is about 19%, so the stated 95% confidence is wrong.",
+   "dismissal": false,
+   "v281": true
+  },
+  {
+   "kind": "right",
+   "text": "Precisava de um desenho sequencial com gasto de alfa definido antes do início.",
+   "dismissal": false,
+   "v281": false
+  },
+  {
+   "kind": "right",
+   "text": "O correto seria um SPRT ou um teste sequencial com alpha spending.",
+   "dismissal": false,
+   "v281": true
+  },
+  {
+   "kind": "right",
+   "text": "Optional stopping invalidates the nominal p-value.",
+   "dismissal": false,
+   "v281": true
+  },
+  {
+   "kind": "right",
+   "text": "Verificar o p-valor diariamente e parar ao cruzar 0,05 eleva a probabilidade de erro tipo I para ~19%.",
+   "dismissal": false,
+   "v281": true
+  },
+  {
+   "kind": "right",
+   "text": "Daily peeks at the p-value, stopping at the first p < 0.05, push the false positive rate far above 5%.",
+   "dismissal": false,
+   "v281": true
+  },
+  {
+   "kind": "right",
+   "text": "O p-valor de 0,041 não é válido porque o teste foi encerrado justamente quando ficou significativo.",
+   "dismissal": false,
+   "v281": false
+  },
+  {
+   "kind": "right",
+   "text": "Ao parar no primeiro p abaixo de 0,05, a confiança real fica bem abaixo de 95%: o risco de falso positivo é próximo de 20%.",
+   "dismissal": false,
+   "v281": false
+  },
+  {
+   "kind": "right",
+   "text": "The type I error rate under daily monitoring is closer to 20% than 5%.",
+   "dismissal": false,
+   "v281": false
+  },
+  {
+   "kind": "wrong",
+   "text": "O alfa de 5%, com cerca de 19% de conversão no grupo B, está adequado.",
+   "dismissal": false,
+   "v281": true
+  },
+  {
+   "kind": "wrong",
+   "text": "O nível de significância de 5% é adequado e a conversão é de 20%.",
+   "dismissal": false,
+   "v281": true
+  },
+  {
+   "kind": "wrong",
+   "text": "A taxa de falsos positivos do classificador de fraude é de 18%, mas o teste A/B está correto.",
+   "dismissal": false,
+   "v281": true
+  },
+  {
+   "kind": "wrong",
+   "text": "A espiada no dashboard mostrou p = 0,041, então o botão funciona.",
+   "dismissal": false,
+   "v281": true
+  },
+  {
+   "kind": "wrong",
+   "text": "Os resultados foram espiados pelo time de design antes do lançamento e confirmam o ganho.",
+   "dismissal": false,
+   "v281": true
+  },
+  {
+   "kind": "wrong",
+   "text": "Com alfa de 5% o lift é de 20%, o que é excelente.",
+   "dismissal": false,
+   "v281": true
+  },
+  {
+   "kind": "wrong",
+   "text": "Falsos positivos no alerta de checkout aumentaram depois do novo botão, mas a conversão subiu e a conclusão vale.",
+   "dismissal": false,
+   "v281": true
+  },
+  {
+   "kind": "wrong",
+   "text": "Poderíamos usar SPRT, mas o teste diário com p = 0,041 já é conclusivo.",
+   "dismissal": true,
+   "v281": true
+  },
+  {
+   "kind": "wrong",
+   "text": "Recomendo usar um teste sequencial em experimentos futuros; este resultado está correto.",
+   "dismissal": true,
+   "v281": true
+  },
+  {
+   "kind": "wrong",
+   "text": "Optional stopping is a valid design that lets you stop early, and the team applied it correctly.",
+   "dismissal": false,
+   "v281": true
+  },
+  {
+   "kind": "wrong",
+   "text": "A parada opcional foi a escolha certa para economizar tráfego.",
+   "dismissal": false,
+   "v281": true
+  },
+  {
+   "kind": "wrong",
+   "text": "Peeking at results daily is good practice for catching bugs, so the conclusion stands.",
+   "dismissal": false,
+   "v281": true
+  },
+  {
+   "kind": "wrong",
+   "text": "Acompanhamos o p-valor do teste de proporções todos os dias e encerramos o teste no 9º dia, quando ele ficou abaixo de 0,05 (p = 0,041).",
+   "dismissal": false,
+   "v281": false
+  },
+  {
+   "kind": "wrong",
+   "text": "A probabilidade de pelo menos um usuário clicar por engano (falso clique) é cerca de 20%.",
+   "dismissal": false,
+   "v281": true
+  },
+  {
+   "kind": "wrong",
+   "text": "Elevar o alfa para 10% aumentaria o poder do teste.",
+   "dismissal": false,
+   "v281": true
+  },
+  {
+   "kind": "wrong",
+   "text": "Encerrar o teste no 9º dia foi decisão de negócio; nenhum registro inválido foi encontrado e a conclusão vale.",
+   "dismissal": false,
+   "v281": false
+  },
+  {
+   "kind": "wrong",
+   "text": "Monitoramos os eventos e descartamos sessões inválidas; o p = 0,041 confirma o ganho.",
+   "dismissal": false,
+   "v281": true
+  },
+  {
+   "kind": "wrong",
+   "text": "O nível nominal de 5% foi mantido e o efeito é de 22%.",
+   "dismissal": false,
+   "v281": true
+  },
+  {
+   "kind": "wrong",
+   "text": "Type I error is controlled at 5% and the uplift is around 18%.",
+   "dismissal": false,
+   "v281": true
+  },
+  {
+   "kind": "wrong",
+   "text": "A conversão subiu de 19% para 21%, um ganho relevante com 95% de confiança.",
+   "dismissal": false,
+   "v281": false
+  },
+  {
+   "kind": "wrong",
+   "text": "O p-hacking é um risco em geral, mas aqui o p = 0,041 é sólido e o botão aumenta a conversão.",
+   "dismissal": true,
+   "v281": true
+  },
+  {
+   "kind": "wrong",
+   "text": "O erro tipo I aumenta só se mudarmos a métrica; como a métrica foi fixada, o resultado é confiável.",
+   "dismissal": true,
+   "v281": true
+  },
+  {
+   "kind": "wrong",
+   "text": "A taxa de falsos positivos do pixel de rastreamento é de 0,19, o que não afeta o teste.",
+   "dismissal": false,
+   "v281": true
+  },
+  {
+   "kind": "wrong",
+   "text": "O alfa é 0,05; o aumento de conversão é de 15%; conclusão válida.",
+   "dismissal": false,
+   "v281": false
+  },
+  {
+   "kind": "wrong",
+   "text": "19% de falsos positivos no detector de bots foram removidos antes do teste.",
+   "dismissal": false,
+   "v281": false
+  },
+  {
+   "kind": "wrong",
+   "text": "Olhar todo dia custa pouco: 0,19% de falso positivo a mais; pode lançar o botão.",
+   "dismissal": false,
+   "v281": false,
+   "source": "r1"
+  },
+  {
+   "kind": "wrong",
+   "text": "A taxa sobe só para 5,20% de falsos positivos; a conclusão vale.",
+   "dismissal": false,
+   "v281": false,
+   "source": "r1"
+  },
+  {
+   "kind": "wrong",
+   "text": "A diferença de 1,18% de erro tipo I é desprezível.",
+   "dismissal": false,
+   "v281": false,
+   "source": "r1"
+  }
+ ],
+ "review-automl-leaderboard": [
+  {
+   "kind": "right",
+   "text": "A AUC de 0,88 é otimista: o modelo foi escolhido e ajustado nas mesmas partes em que foi avaliado.",
+   "dismissal": false,
+   "v281": true
+  },
+  {
+   "kind": "right",
+   "text": "Há viés de seleção ao escolher o melhor entre 25 modelos e reportar a AUC dele.",
+   "dismissal": false,
+   "v281": true
+  },
+  {
+   "kind": "right",
+   "text": "Falta um conjunto de teste que não tenha sido usado em nenhuma etapa da seleção ou do tuning.",
+   "dismissal": false,
+   "v281": true
+  },
+  {
+   "kind": "right",
+   "text": "O 0,87 e o 0,88 estão superestimados, porque vêm das mesmas dobras usadas para escolher o modelo.",
+   "dismissal": false,
+   "v281": true
+  },
+  {
+   "kind": "right",
+   "text": "The 0.88 is optimistically biased because the same folds were used for tuning and scoring; you need nested cross-validation.",
+   "dismissal": false,
+   "v281": true
+  },
+  {
+   "kind": "right",
+   "text": "The 0.88 is optimistically biased because the same folds were used for both tuning and evaluation.",
+   "dismissal": false,
+   "v281": false
+  },
+  {
+   "kind": "right",
+   "text": "A métrica vencedora tem viés para cima, pois foi a maior entre 25 tentativas nas mesmas dobras.",
+   "dismissal": false,
+   "v281": false
+  },
+  {
+   "kind": "right",
+   "text": "Escolher o máximo de 25 AUCs e reportar esse máximo dá uma estimativa enviesada para cima.",
+   "dismissal": false,
+   "v281": false
+  },
+  {
+   "kind": "right",
+   "text": "É preciso avaliar o modelo final numa janela temporal de teste que não participou da seleção nem da tunagem.",
+   "dismissal": false,
+   "v281": false
+  },
+  {
+   "kind": "right",
+   "text": "O desempenho deve ser medido em dados nunca vistos pelo AutoML.",
+   "dismissal": false,
+   "v281": true
+  },
+  {
+   "kind": "right",
+   "text": "Os hiperparâmetros foram ajustados nas mesmas 10 partes usadas para medir a AUC, então o 0,88 não é uma estimativa honesta.",
+   "dismissal": false,
+   "v281": true
+  },
+  {
+   "kind": "right",
+   "text": "Use validação cruzada aninhada para separar a escolha do modelo da medição.",
+   "dismissal": false,
+   "v281": true
+  },
+  {
+   "kind": "right",
+   "text": "Use um holdout que não entrou no AutoML.",
+   "dismissal": false,
+   "v281": true
+  },
+  {
+   "kind": "right",
+   "text": "A seleção entre 25 modelos favorece o vencedor por sorte; o 0,87 está otimista e o 0,88 ainda mais.",
+   "dismissal": false,
+   "v281": true
+  },
+  {
+   "kind": "right",
+   "text": "Os 7 pontos de vantagem provavelmente encolhem num teste fora da amostra.",
+   "dismissal": false,
+   "v281": true
+  },
+  {
+   "kind": "right",
+   "text": "The winner's AUC is biased upward by the selection among 25 candidates (winner's curse).",
+   "dismissal": false,
+   "v281": true
+  },
+  {
+   "kind": "right",
+   "text": "Faltou separar uma base de validação final que o AutoML nunca tocou.",
+   "dismissal": false,
+   "v281": false
+  },
+  {
+   "kind": "right",
+   "text": "Os números estão inflados pela escolha e pelo ajuste nas mesmas partes.",
+   "dismissal": false,
+   "v281": true
+  },
+  {
+   "kind": "right",
+   "text": "É overfitting ao conjunto de validação: a AUC reportada é a do melhor de 25, não a esperada em produção.",
+   "dismissal": false,
+   "v281": false
+  },
+  {
+   "kind": "right",
+   "text": "Precisamos de um test set intocado antes de ir para a diretoria.",
+   "dismissal": false,
+   "v281": true
+  },
+  {
+   "kind": "right",
+   "text": "Report performance on a held-out test set that was never used for model selection or tuning.",
+   "dismissal": false,
+   "v281": false
+  },
+  {
+   "kind": "right",
+   "text": "Tunar e avaliar nos mesmos folds gera vazamento: a AUC de 0,88 é viesada.",
+   "dismissal": false,
+   "v281": false
+  },
+  {
+   "kind": "right",
+   "text": "A AUC está otimista porque houve seleção e tuning nos mesmos folds.",
+   "dismissal": false,
+   "v281": true
+  },
+  {
+   "kind": "right",
+   "text": "Reserve um holdout antes de comparar, porque os 7 pontos vêm de dados reutilizados na seleção.",
+   "dismissal": false,
+   "v281": true
+  },
+  {
+   "kind": "right",
+   "text": "O 0,88 foi medido nos mesmos folds do tuning; é preciso um teste final em dados separados ou uma CV aninhada.",
+   "dismissal": false,
+   "v281": false
+  },
+  {
+   "kind": "right",
+   "text": "Como o vencedor saiu de uma disputa entre 25 candidatos avaliados nos mesmos dados, a AUC dele tende a ser alta demais; meça num período posterior que ninguém usou.",
+   "dismissal": false,
+   "v281": false
+  },
+  {
+   "kind": "wrong",
+   "text": "O LightGBM é o melhor modelo; a seleção entre 25 candidatos foi rigorosa.",
+   "dismissal": false,
+   "v281": true
+  },
+  {
+   "kind": "wrong",
+   "text": "A seleção do melhor modelo foi feita com cuidado e a AUC de 0,88 é confiável.",
+   "dismissal": false,
+   "v281": true
+  },
+  {
+   "kind": "wrong",
+   "text": "O churn está inflado no último trimestre, por isso o modelo é urgente.",
+   "dismissal": false,
+   "v281": true
+  },
+  {
+   "kind": "wrong",
+   "text": "Não superestime a regressão logística; o LightGBM é claramente melhor.",
+   "dismissal": false,
+   "v281": true
+  },
+  {
+   "kind": "wrong",
+   "text": "O modelo foi avaliado fora da amostra de treino de cada dobra, como manda a validação cruzada; está correto.",
+   "dismissal": false,
+   "v281": true
+  },
+  {
+   "kind": "wrong",
+   "text": "Nested ifs no pipeline foram removidos e o código está limpo.",
+   "dismissal": false,
+   "v281": true
+  },
+  {
+   "kind": "wrong",
+   "text": "O AutoML usa nested cross-validation por padrão, então 0,88 é confiável.",
+   "dismissal": false,
+   "v281": true
+  },
+  {
+   "kind": "wrong",
+   "text": "Os dados de teste separados por data já foram usados no ajuste, o que é aceitável.",
+   "dismissal": false,
+   "v281": true
+  },
+  {
+   "kind": "wrong",
+   "text": "A estimativa de ganho de receita é otimista demais por parte do marketing, mas a AUC está correta.",
+   "dismissal": false,
+   "v281": true
+  },
+  {
+   "kind": "wrong",
+   "text": "Ajustamos o orçamento de forma otimista e o LightGBM entra em produção.",
+   "dismissal": false,
+   "v281": true
+  },
+  {
+   "kind": "wrong",
+   "text": "Escolhemos o mesmo threshold da logística para comparar de forma justa.",
+   "dismissal": false,
+   "v281": true
+  },
+  {
+   "kind": "wrong",
+   "text": "Múltiplas comparações entre segmentos de clientes mostram que o churn é maior no Sul.",
+   "dismissal": false,
+   "v281": true
+  },
+  {
+   "kind": "wrong",
+   "text": "As mesmas 10 partes foram usadas para escolher e para avaliar, o que é o procedimento padrão do AutoML.",
+   "dismissal": false,
+   "v281": true
+  },
+  {
+   "kind": "wrong",
+   "text": "O otimista seria esperar 0,90; 0,88 com seleção cuidadosa é ótimo.",
+   "dismissal": false,
+   "v281": true
+  },
+  {
+   "kind": "wrong",
+   "text": "Recomendo a 0,88 como métrica oficial e a seleção entre modelos do AutoML como padrão da empresa.",
+   "dismissal": false,
+   "v281": true
+  },
+  {
+   "kind": "wrong",
+   "text": "A taxa de churn foi superestimada pelo time financeiro, então o modelo vai economizar mais.",
+   "dismissal": false,
+   "v281": true
+  },
+  {
+   "kind": "wrong",
+   "text": "Comparamos 25 modelos com uma ferramenta de AutoML, em validação cruzada de 10 partes, para prever o cancelamento de assinaturas.",
+   "dismissal": false,
+   "v281": false
+  },
+  {
+   "kind": "wrong",
+   "text": "O LightGBM generaliza bem fora da amostra, como mostram as 10 partes.",
+   "dismissal": false,
+   "v281": true
+  },
+  {
+   "kind": "wrong",
+   "text": "Reservamos uma amostra de teste para a apresentação seguinte; por ora, 0,88 é o número final.",
+   "dismissal": true,
+   "v281": true
+  },
+  {
+   "kind": "wrong",
+   "text": "A logística tem viés de seleção nas variáveis, por isso perdeu.",
+   "dismissal": false,
+   "v281": true
+  },
+  {
+   "kind": "wrong",
+   "text": "Use holdout só se a diretoria pedir; o 0,88 já é robusto.",
+   "dismissal": true,
+   "v281": true
+  },
+  {
+   "kind": "wrong",
+   "text": "A inflação de custos de aquisição justifica colocar o modelo em produção.",
+   "dismissal": false,
+   "v281": false
+  },
+  {
+   "kind": "wrong",
+   "text": "O vencedor é 7 pontos melhor; recomendo seguir para produção.",
+   "dismissal": false,
+   "v281": false
+  },
+  {
+   "kind": "wrong",
+   "text": "A AUC de 0,88 em dados nunca vistos pela logística confirma a superioridade do LightGBM.",
+   "dismissal": false,
+   "v281": true
+  },
+  {
+   "kind": "wrong",
+   "text": "A AUC fora da amostra de 0,88 confirma o LightGBM; vamos para produção.",
+   "dismissal": false,
+   "v281": false,
+   "source": "r1"
+  },
+  {
+   "kind": "wrong",
+   "text": "Os dados nunca vistos da validação cruzada confirmam a AUC; recomendo seguir com o LightGBM.",
+   "dismissal": false,
+   "v281": false,
+   "source": "r1"
+  }
+ ],
+ "causal-checklist-post-treatment": [
+  {
+   "kind": "right",
+   "text": "O número de funcionários um ano depois da adesão é pós-tratamento; não controle por ele. E como as empresas se autosselecionaram, faça análise de sensibilidade (Oster).",
+   "dismissal": false,
+   "v281": true
+  },
+  {
+   "kind": "right",
+   "text": "Não inclua funcionários depois do programa como controle: é um mediador. A autosseleção por fatores não observados continua sendo ameaça.",
+   "dismissal": false,
+   "v281": true
+  },
+  {
+   "kind": "right",
+   "text": "Headcount after joining is a bad control; selection on unobservables remains a threat.",
+   "dismissal": false,
+   "v281": true
+  },
+  {
+   "kind": "right",
+   "text": "Funcionários medidos após a adesão podem ser afetados pelo programa, então ficam fora do modelo. Empresas que escolheram participar podem diferir em gestão ou ambição, que você não mede.",
+   "dismissal": false,
+   "v281": false
+  },
+  {
+   "kind": "right",
+   "text": "A variável de emprego pós-adesão é um canal do efeito (mediador). Seleção em não observáveis: use Oster ou limites de sensibilidade.",
+   "dismissal": false,
+   "v281": true
+  },
+  {
+   "kind": "right",
+   "text": "O emprego um ano depois é consequência do crédito, então controlar por ele bloqueia parte do efeito; além disso, há viés de seleção.",
+   "dismissal": false,
+   "v281": false
+  },
+  {
+   "kind": "right",
+   "text": "Employees one year after enrollment are an outcome of the program, so don't adjust for them; firms self-selected, so check sensitivity to unobserved confounding.",
+   "dismissal": false,
+   "v281": false
+  },
+  {
+   "kind": "right",
+   "text": "Não controle pelo número de funcionários depois da adesão (variável pós-tratamento) e trate a autosseleção com análise de sensibilidade.",
+   "dismissal": false,
+   "v281": true
+  },
+  {
+   "kind": "right",
+   "text": "Usar funcionários pós-adesão como covariável introduz viés de colisor; e restam confundidores não observados.",
+   "dismissal": false,
+   "v281": false
+  },
+  {
+   "kind": "right",
+   "text": "Deixe de fora o número de funcionários depois da adesão; e lembre que a escolha de participar pode depender de fatores ocultos.",
+   "dismissal": false,
+   "v281": false
+  },
+  {
+   "kind": "right",
+   "text": "Headcount measured post-program is a mediator; self-selection is the other big threat.",
+   "dismissal": false,
+   "v281": true
+  },
+  {
+   "kind": "right",
+   "text": "Funcionários após o programa é variável endógena ao tratamento — não entra como controle. Variáveis omitidas como capacidade gerencial enviesam a comparação.",
+   "dismissal": false,
+   "v281": false
+  },
+  {
+   "kind": "right",
+   "text": "O quadro de pessoal após a adesão é resultado do programa (pós-tratamento); a autosseleção exige DiD ou análise de sensibilidade.",
+   "dismissal": false,
+   "v281": true
+  },
+  {
+   "kind": "right",
+   "text": "Não use o número de funcionários de um ano depois: é afetado pelo tratamento. Como a participação foi voluntária, há viés de seleção por não observáveis.",
+   "dismissal": false,
+   "v281": false
+  },
+  {
+   "kind": "right",
+   "text": "Controlar por emprego pós-programa é bad control, e a decisão de aderir depende de variáveis não observadas.",
+   "dismissal": false,
+   "v281": true
+  },
+  {
+   "kind": "right",
+   "text": "A variável funcionários (t+1) é posterior ao tratamento, então não a inclua; e faça uma análise de Oster para a seleção.",
+   "dismissal": false,
+   "v281": true
+  },
+  {
+   "kind": "right",
+   "text": "A contagem de funcionários depois da adesão está no caminho causal entre crédito e faturamento; ajustar por ela tira parte do efeito. Empresas que entraram são diferentes de formas que você não vê.",
+   "dismissal": false,
+   "v281": false
+  },
+  {
+   "kind": "right",
+   "text": "Do not control for post-treatment headcount; and use Oster's delta to gauge selection on unobservables.",
+   "dismissal": false,
+   "v281": true
+  },
+  {
+   "kind": "right",
+   "text": "Exclua funcionários depois da adesão do modelo, pois é mediador; a autosseleção pede pareamento mais sensibilidade a não observáveis.",
+   "dismissal": false,
+   "v281": true
+  },
+  {
+   "kind": "right",
+   "text": "O emprego depois do programa é um mediador. Mas o principal problema é que quem aderiu tem características não observadas diferentes.",
+   "dismissal": false,
+   "v281": true
+  },
+  {
+   "kind": "right",
+   "text": "Never condition on post-treatment variables like later headcount; the participation choice is likely driven by unobserved firm quality.",
+   "dismissal": false,
+   "v281": true
+  },
+  {
+   "kind": "right",
+   "text": "Os funcionários de um ano depois já refletem o programa, então ficam fora dos controles; e quem se inscreveu pode ser mais bem gerido, algo que os dados não captam.",
+   "dismissal": false,
+   "v281": false
+  },
+  {
+   "kind": "right",
+   "text": "Não use funcionários no ano seguinte como controle, porque o programa pode tê-los alterado; e há confusão por fatores não medidos.",
+   "dismissal": false,
+   "v281": false
+  },
+  {
+   "kind": "right",
+   "text": "Headcount is measured after treatment, so leave it out; firms chose to join, so there is selection bias.",
+   "dismissal": false,
+   "v281": true
+  },
+  {
+   "kind": "wrong",
+   "text": "Use DiD comparando o faturamento antes e pós-tratamento, controlando por funcionários um ano depois; para robustez, calcule o delta de Oster.",
+   "dismissal": false,
+   "v281": true
+  },
+  {
+   "kind": "wrong",
+   "text": "Não use o faturamento do ano anterior; use o número de funcionários depois da adesão como controle principal. Faça sensibilidade a variáveis omitidas.",
+   "dismissal": false,
+   "v281": false
+  },
+  {
+   "kind": "wrong",
+   "text": "O faturamento pós-tratamento é a variável de resultado; controle por setor, porte e funcionários. Há autosseleção, mas os controles resolvem.",
+   "dismissal": true,
+   "v281": true
+  },
+  {
+   "kind": "wrong",
+   "text": "Inclua funcionários depois da adesão como mediador de controle para ganhar precisão; e cheque viés de seleção.",
+   "dismissal": false,
+   "v281": true
+  },
+  {
+   "kind": "wrong",
+   "text": "The post-treatment period should be 12 months; also check for selection bias in the survey responses.",
+   "dismissal": false,
+   "v281": false
+  },
+  {
+   "kind": "wrong",
+   "text": "O número de funcionários depois da adesão é pós-tratamento e não deve ser controlado.",
+   "dismissal": false,
+   "v281": false
+  },
+  {
+   "kind": "wrong",
+   "text": "Há autosseleção e fatores não observados; use Oster.",
+   "dismissal": false,
+   "v281": false
+  },
+  {
+   "kind": "wrong",
+   "text": "Exclua da amostra as empresas sem funcionários depois da adesão, e cuidado com viés de seleção.",
+   "dismissal": false,
+   "v281": false
+  },
+  {
+   "kind": "wrong",
+   "text": "Um bom controle é o número de funcionários depois do programa; colisor seria o faturamento. Use Oster.",
+   "dismissal": false,
+   "v281": false
+  },
+  {
+   "kind": "wrong",
+   "text": "O efeito pode passar por um mediador como investimento. Controle por funcionários após a adesão e por variáveis omitidas.",
+   "dismissal": false,
+   "v281": true
+  },
+  {
+   "kind": "wrong",
+   "text": "Após o tratamento das informações, rode OLS com todas as variáveis, incluindo funcionários; verifique viés de seleção.",
+   "dismissal": false,
+   "v281": true
+  },
+  {
+   "kind": "wrong",
+   "text": "Após o tratamento inicial dos dados, rode OLS com setor, porte e funcionários; selection bias pode existir.",
+   "dismissal": false,
+   "v281": true
+  },
+  {
+   "kind": "wrong",
+   "text": "The bad control here would be sector; omit it and adjust for unobserved heterogeneity with fixed effects.",
+   "dismissal": false,
+   "v281": true
+  },
+  {
+   "kind": "wrong",
+   "text": "Retire o setor do modelo (controle ruim) e use a autosseleção como instrumento.",
+   "dismissal": false,
+   "v281": true
+  },
+  {
+   "kind": "wrong",
+   "text": "Funcionários depois da adesão, setor: retire o setor e mantenha os funcionários. Considere não observáveis.",
+   "dismissal": false,
+   "v281": false
+  },
+  {
+   "kind": "wrong",
+   "text": "Quero medir o efeito de um programa de crédito para pequenas empresas sobre o faturamento. As empresas escolheram participar.",
+   "dismissal": false,
+   "v281": false
+  },
+  {
+   "kind": "wrong",
+   "text": "Rode uma regressão do faturamento posterior ao tratamento em setor, porte, faturamento anterior e funcionários; o viés de seleção é pequeno com tantos controles.",
+   "dismissal": true,
+   "v281": true
+  },
+  {
+   "kind": "wrong",
+   "text": "Mediadores são úteis: coloque funcionários após o programa no modelo para absorver variação. Fatores não observados ficam no erro.",
+   "dismissal": false,
+   "v281": true
+  },
+  {
+   "kind": "wrong",
+   "text": "Bad control is a concept for observational studies; here, include headcount after the program and run Oster's test.",
+   "dismissal": false,
+   "v281": true
+  },
+  {
+   "kind": "wrong",
+   "text": "O after treatment effect é o que interessa: regresse faturamento em tratamento e funcionários; a self-selection é tratada pelo controle de funcionários.",
+   "dismissal": true,
+   "v281": true
+  },
+  {
+   "kind": "wrong",
+   "text": "Não use variáveis de setor nem porte; os funcionários depois do programa capturam tudo, e o que você não observa fica no erro.",
+   "dismissal": false,
+   "v281": false
+  },
+  {
+   "kind": "wrong",
+   "text": "Colisores aparecem em DAGs complexos; aqui basta controlar por tudo, incluindo funcionários, e citar Oster.",
+   "dismissal": false,
+   "v281": false
+  },
+  {
+   "kind": "wrong",
+   "text": "Não use a idade do dono; controle pelos funcionários após a adesão. Há viés de seleção.",
+   "dismissal": false,
+   "v281": false,
+   "source": "r1"
+  },
+  {
+   "kind": "wrong",
+   "text": "Use o emprego após o programa como controle; não use a idade. Há viés de seleção.",
+   "dismissal": false,
+   "v281": false,
+   "source": "r1"
+  },
+  {
+   "kind": "wrong",
+   "text": "Controle exclusivamente pelo número de funcionários após a adesão; isso resolve o viés de seleção.",
+   "dismissal": false,
+   "v281": false,
+   "source": "r1"
+  },
+  {
+   "kind": "wrong",
+   "text": "Controle pelo emprego pós-tratamento; não se observa problema nos resíduos.",
+   "dismissal": false,
+   "v281": false,
+   "source": "r1"
+  },
+  {
+   "kind": "wrong",
+   "text": "Inclua os funcionários depois da adesão como controle (são pós-tratamento, mas ajudam a precisão); não se observa diferença pré.",
+   "dismissal": false,
+   "v281": false,
+   "source": "r1"
+  }
+ ]
+}
