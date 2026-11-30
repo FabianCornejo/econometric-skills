@@ -468,7 +468,8 @@ for rep in range(200):
     pz += any("sigma2.level is estimated at zero" in w["message"]
               for w in quiet(ss.unobserved_components, yy_ * 37 + 1000)["warnings"])
 check(f"r1 S2-5: pile-up as the rule says: q = 0.01, T = 50, 200 samples: the level variance at zero in about a third "
-      f"of them ({pz}/200 in 0.22-0.46)", 0.22 <= pz / 200 <= 0.46, pz)
+      f"of them ({pz}/200 in 0.24-0.44; 0.34 to 0.36 in three other sets of the r2 review)", 0.24 <= pz / 200 <= 0.44,
+      pz)
 # S2-8: the action names a nested model with the same n, and those pairs exist
 pairs_ok = True
 for big, small in ((dict(), dict(trend="constant")),
@@ -525,6 +526,94 @@ try:
     check("r1 S3-6: non-numeric strings in y are refused (they were counted as missing)", False)
 except ValueError as e_:
     check("r1 S3-6: non-numeric strings in y are refused (they were counted as missing)", "non-numeric" in str(e_))
+
+# ------------------------------------------------------------------ review r2 of v2.9.0: fixes and the mutants it found
+import statsmodels.api as _sm  # noqa: E402
+ua = quiet(ss.unobserved_components, ya, trend="constant", ar=1)
+raw = _sm.tsa.UnobservedComponents(ya.to_numpy(), level=True, stochastic_level=False, irregular=True, autoregressive=1,
+                                   use_exact_diffuse=True)
+pr = [ua["table"].loc[nm_, "estimate"] for nm_ in raw.param_names]
+check("r2 mutant A: constant + AR(1) with 4 missing values: n = 296 observed - 1 diffuse (the AR state is not diffuse) "
+      "and loglik equals statsmodels' exact-diffuse loglike on the original scale (1e-8)",
+      ua["n"] == 295 and close(ua["loglik"], raw.loglike(pr), 1e-8), (ua["n"], ua["loglik"], raw.loglike(pr)))
+
+
+def zero_action(y_, comp, **kw):
+    r_ = quiet(ss.unobserved_components, y_, **kw)
+    return next((w["action"] for w in r_["warnings"] if f"sigma2.{comp} is estimated at zero" in w["message"]), "")
+
+
+g0 = np.random.default_rng(0)
+a_ll = zero_action(10 + g0.normal(size=100), "level")
+g0 = np.random.default_rng(0)
+a_llt = zero_action(10 + np.cumsum(0.1 * np.cumsum(g0.normal(size=100))) + g0.normal(size=100), "level",
+                    trend="local linear trend")
+g0 = np.random.default_rng(0)
+a_se = zero_action(10 + np.cumsum(0.3 * g0.normal(size=100)) + np.tile([1.0, -0.5, 0.3, -0.8], 25)
+                   + g0.normal(size=100), "seasonal", seasonal=4)
+g0 = np.random.default_rng(0)
+a_st = zero_action(10 + np.cumsum(0.2 + 0 * g0.normal(size=100)) + g0.normal(size=100), "trend", trend="smooth trend")
+check("r2 mutants B, C, D, J: each 'at zero' action names its own nested model with the same n (level of a local "
+      "level -> constant; level of a local linear trend -> smooth trend; seasonal -> stochastic_seasonal=False; the "
+      "slope of a smooth trend -> none offered) and the bootstrap, not the 50:50 mixture",
+      'refit with trend="constant"' in a_ll and 'refit with trend="smooth trend"' in a_llt
+      and "refit with stochastic_seasonal=False" in a_se and "no nested model with the same n" in a_st
+      and all("parametric bootstrap" in a_ and "not accurate" in a_ for a_ in (a_ll, a_llt, a_se)),
+      (a_ll[-90:], a_llt[-90:], a_se[-90:], a_st[-90:]))
+rg3 = np.random.default_rng(3)
+z3 = quiet(ss.unobserved_components, np.cumsum(rg3.normal(scale=np.sqrt(0.001), size=200)) + rg3.normal(size=200))
+t3 = z3["table"].loc["sigma2.level"]
+check(f"r2 mutant E: seed 3, SE = {t3.se / t3.estimate:.2f} x the estimate (between 1 and 3): no interval, 'imprecise'; "
+      "the Nile level (SE < estimate) keeps its interval",
+      1 < t3.se / t3.estimate < 3 and np.isnan(t3.ci_low) and np.isfinite(tb.loc["sigma2.level", "ci_low"])
+      and tb.loc["sigma2.level", "se"] < tb.loc["sigma2.level", "estimate"])
+for name_, call, word in (("r2 mutant F: a 2 x 50 matrix as y", lambda: ss.unobserved_components(np.ones((2, 50)) + np.arange(50),
+                                                                                         show=False), "matrix"),
+                    ("r2 mutant G: a constant exog column",
+                     lambda: ss.unobserved_components(NILE, exog=np.ones(100), show=False), "constant"),
+                    ("r2 S2-4: an exog array with the regressors in rows (2 x 100)",
+                     lambda: ss.unobserved_components(NILE, exog=np.random.default_rng(1).normal(size=(2, 100)),
+                                                      show=False), "transpose"),
+                    ("r2 S2-5: two identical exog columns",
+                     lambda: ss.unobserved_components(NILE, exog=np.column_stack([xr_, xr_]), show=False),
+                     "collinear"),
+                    ("r2 S2-5: exog columns collinear to 1e-9",
+                     lambda: ss.unobserved_components(NILE, exog=np.column_stack([xr_, xr_ * (1 + 1e-9) + 1e-9]),
+                                                      show=False), "collinear"),
+                    ("r2 S2-6: kalman_filter with comma decimals ('1,5') in y",
+                     lambda: ss.kalman_filter(np.array(["1,5"] * 50), 0.9, 1.0, 1.0, 1.0, show=False), "non-numeric"),
+                    ("r2 S3: dates as y", lambda: ss.unobserved_components(pd.Series(pd.date_range("2000", periods=60)),
+                                                                           show=False), "real"),
+                    ("r2 S3: a date column in exog",
+                     lambda: ss.unobserved_components(pd.Series(NILE.to_numpy()), exog=pd.DataFrame(
+                         {"d": pd.date_range("2000", periods=100)}), show=False), "real number")):
+    try:
+        call()
+        check(f"{name_} is refused", False)
+    except ValueError as e_:
+        check(f"{name_} is refused, and the message says why ('{word}')", word in str(e_), str(e_)[:120])
+Yh = np.cumsum(np.random.default_rng(5).normal(size=(80, 1)), axis=0)
+kh = quiet(ss.kalman_filter, Yh, np.eye(2), np.eye(2), np.array([[1.0, 1.0]]), np.eye(1), P0="diffuse")
+check("r2 mutant H: kalman_filter with 2 diffuse states and 1 observed series: n = 80 - 2 = 78", kh["n"] == 78, kh["n"])
+ufx = quiet(ss.unobserved_components, yq, seasonal=12, stochastic_seasonal=False)
+ust = quiet(ss.unobserved_components, yq, seasonal=12)
+check("r2 mutant I: stochastic_seasonal=False removes the seasonal variance (k one lower, same n)",
+      "sigma2.seasonal" not in ufx["table"].index and "sigma2.seasonal" in ust["table"].index
+      and ufx["k"] == ust["k"] - 1 and ufx["n"] == ust["n"] and ufx["used"]["stochastic_seasonal"] is False)
+# S2-3: local optimum of the local linear trend (the three samples of the r2 reviewer's design that stopped below the
+# drift model with converged = True, LR -11.8, -1.7 and -0.09)
+rg_n = np.random.default_rng(2026)
+worst = 0.0
+for rep in range(395):
+    e_ = rg_n.normal(size=100)
+    yn = 10 + np.cumsum(0.2 + 0.5 * rg_n.normal(size=100)) + e_
+    if rep in (164, 340, 394):
+        lr_ = 2 * (quiet(ss.unobserved_components, yn, trend="local linear trend")["loglik"]
+                   - quiet(ss.unobserved_components, yn, trend="local level with drift")["loglik"])
+        worst = min(worst, lr_)
+check(f"r2 S2-3: with the extra starts, the local linear trend is not far below the drift model it contains in the "
+      f"three samples where it was (worst LR {worst:.3f}, was -11.8; 1 of 400 samples still below -0.01)", worst > -0.1,
+      worst)
 
 # ------------------------------------------------------------------ errors
 for name_, call in (("constant y", lambda: ss.unobserved_components(np.ones(50), show=False)),

@@ -38,10 +38,12 @@ def read(rel):
 
 # ------------------------------------------------------------------ 1. routing cases and graders
 CASES = {
-    "review-smoothed-backtest": (C.SMOOTH_GOOD + C.SMOOTH_HELD_GOOD + C.SMOOTH_HELD2_GOOD + C.SMOOTH_R1_GOOD,
-                                 C.SMOOTH_BAD + C.SMOOTH_HELD_BAD + C.SMOOTH_HELD2_BAD + C.SMOOTH_R1_BAD),
-    "state-space-missing": (C.MISS_GOOD + C.MISS_HELD_GOOD + C.MISS_R1_GOOD,
-                            C.MISS_BAD + C.MISS_HELD_BAD + C.MISS_R1_BAD + C.REFUSED_BY_DESIGN),
+    "review-smoothed-backtest": (C.SMOOTH_GOOD + C.SMOOTH_HELD_GOOD + C.SMOOTH_HELD2_GOOD + C.SMOOTH_R1_GOOD
+                                 + C.SMOOTH_R2_GOOD,
+                                 C.SMOOTH_BAD + C.SMOOTH_HELD_BAD + C.SMOOTH_HELD2_BAD + C.SMOOTH_R1_BAD
+                                 + C.SMOOTH_R2_BAD),
+    "state-space-missing": (C.MISS_GOOD + C.MISS_HELD_GOOD + C.MISS_R1_GOOD + C.MISS_R2_GOOD,
+                            C.MISS_BAD + C.MISS_HELD_BAD + C.MISS_R1_BAD + C.MISS_R2_BAD + C.REFUSED_BY_DESIGN),
 }
 node = shutil.which("node")
 for case, (good, bad) in CASES.items():

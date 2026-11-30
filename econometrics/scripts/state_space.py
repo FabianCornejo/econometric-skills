@@ -249,6 +249,8 @@ def _as_series(y, name="y") -> pd.Series:
         if a.ndim > 1 and sum(d > 1 for d in a.shape) > 1:
             raise ValueError(f"{name} is a matrix: pass one series")
         s = pd.Series(a.ravel())
+    if s.dtype.kind in "mMcSUV" or isinstance(s.dtype, pd.DatetimeTZDtype):
+        raise ValueError(f"{name} is not a real-valued series (dates, durations, complex or text): convert it")
     raw = s.copy()
     s = pd.to_numeric(s, errors="coerce").astype(float)
     bad = int((s.isna() & raw.notna()).sum())
@@ -314,7 +316,9 @@ def unobserved_components(y, trend: str = "local level", ar: int = 0, seasonal: 
     estimation.lr_test refuses them, and their LR changes with the units of y; compare them by one-step-ahead
     forecast errors on the same window. A variance against zero, same n: local level against "constant", the
     slope of a local linear trend against "local level with drift", its level against "smooth trend", a seasonal
-    against stochastic_seasonal=False: estimation.lr_test(..., boundary=True) (50:50 mixture of chi2(0), chi2(1))."""
+    against stochastic_seasonal=False; the LR of such a pair does not follow the 50:50 mixture of chi2(0) and chi2(1)
+    (at 5% it rejected 1.5% to 6.5% of the time under the null, review r2 of v2.9.0): use a parametric bootstrap of
+    the LR from the nested fit. Extra starts (each component variance near zero) guard against local optima."""
     import warnings as _w
     import statsmodels.api as sm
     from scipy import stats
@@ -338,10 +342,20 @@ def unobserved_components(y, trend: str = "local level", ar: int = 0, seasonal: 
         elif isinstance(exog, pd.DataFrame):
             Xd = exog
         else:
-            Xd = pd.DataFrame(np.asarray(exog, float).reshape(n_obs, -1), index=ys.index)
+            Xa = np.asarray(exog)
+            if Xa.ndim == 1:
+                Xa = Xa.reshape(-1, 1)
+            if Xa.ndim != 2 or Xa.shape[0] != n_obs:
+                raise ValueError(f"exog has shape {Xa.shape}: it needs one row per value of y ({n_obs} rows, one "
+                                 "column per regressor); transpose it if the regressors are in rows")
+            Xd = pd.DataFrame(Xa, index=ys.index)
             Xd.columns = [f"x{i + 1}" for i in range(Xd.shape[1])]
         if len(Xd) != n_obs:
             raise ValueError("exog must have the same number of rows as y")
+        for c_ in Xd.columns:
+            if Xd[c_].dtype.kind in "mMcSUV" or isinstance(Xd[c_].dtype, pd.DatetimeTZDtype):
+                raise ValueError(f"exog column {c_!r} is not a real number (dates, durations, complex or text): "
+                                 "convert it")
         if isinstance(y, (pd.Series, pd.DataFrame)) and isinstance(exog, (pd.Series, pd.DataFrame)) \
                 and not Xd.index.equals(ys.index):
             raise ValueError("exog and y have different indexes: align them (exog.reindex(y.index)) so that each "
@@ -353,6 +367,12 @@ def unobserved_components(y, trend: str = "local level", ar: int = 0, seasonal: 
         xsd = np.std(X, axis=0)
         if (xsd <= 0).any():
             raise ValueError("an exog column is constant: the level already holds the mean; drop it")
+        Z = (X - X.mean(axis=0)) / xsd                   # centred and scaled: the level absorbs a constant
+        sv_ = np.linalg.svd(Z, compute_uv=False)
+        if sv_[-1] < 1e-6 * sv_[0]:
+            raise ValueError(f"exog columns are collinear or nearly so (smallest/largest singular value "
+                             f"{sv_[-1] / sv_[0]:.1e} of the standardized columns): their coefficients are not "
+                             "identified; drop or combine columns (review r2 of v2.9.0, S2-5)")
         xnames = [str(c) for c in Xd.columns]
     s = _diff_scale(v)
     if not np.isfinite(s) or s <= 0:
@@ -376,6 +396,23 @@ def unobserved_components(y, trend: str = "local level", ar: int = 0, seasonal: 
     with _w.catch_warnings():
         _w.simplefilter("ignore")
         res = model.fit(disp=False, maxiter=maxiter)
+        # extra starts: each component variance near zero in turn (the likelihood of a structural model can have a
+        # local optimum away from a boundary; review r2 of v2.9.0, S2-3: a local linear trend stopped below the drift
+        # model it contains in 3 of 400 samples, with converged = True)
+        sp0 = np.asarray(model.start_params, dtype=float)
+        for i_, nm_ in enumerate(names):
+            if nm_.startswith("sigma2.") and nm_ != "sigma2.irregular":
+                sp = sp0.copy()
+                sp[i_] = sp0[i_] * 1e-3
+                try:
+                    ra = model.fit(start_params=sp, disp=False, maxiter=maxiter)
+                except Exception:
+                    continue
+                if ra.llf > res.llf + 1e-8 and ra.mle_retvals.get("converged", False):
+                    if ra.llf > res.llf + 1e-4:
+                        fallbacks.append(f"a start with {nm_} near zero reached a higher likelihood "
+                                         f"(+{ra.llf - res.llf:.3g})")
+                    res = ra
         if not res.mle_retvals.get("converged", False):
             fallbacks.append("Nelder-Mead from the L-BFGS point, then L-BFGS again")
             r2 = model.fit(start_params=res.params, method="nm", maxiter=20 * maxiter, disp=False)
@@ -484,9 +521,11 @@ def unobserved_components(y, trend: str = "local level", ar: int = 0, seasonal: 
                       ("trend", "smooth trend"): None,
                       ("seasonal", trend): "stochastic_seasonal=False"}.get((comp, trend))
             msg = head + f"the {comp} component does not vary in this sample"
-            act = pile + (f"; to test it, refit with {nested} (same n) and run estimation.lr_test(this fit, that "
-                          "fit, boundary=True)" if nested else "; no nested model with the same n is offered for "
-                          "this combination: compare by one-step-ahead forecast errors")
+            act = pile + (f"; to test it, refit with {nested} (same n, nested) and compare the two log-likelihoods "
+                          "by a parametric bootstrap of the LR simulated from that fit: the 50:50 chi-square mixture "
+                          "of estimation.lr_test(boundary=True) is not accurate here (1.5% to 6.5% rejections at 5% "
+                          "in simulations)" if nested else "; no nested model with the same n is offered for this "
+                          "combination: compare by one-step-ahead forecast errors")
         warns.append(_finding("warning", msg, act))
     for nm in imprecise:
         warns.append(_finding("notice", f"{nm} is imprecise (SE {table.loc[nm, 'se']:.3g} > estimate "
@@ -740,10 +779,13 @@ def kalman_filter(y, A, C, G, H, x0=None, P0=None, state_names: list | None = No
     A, C, G, H, n, m = _system(A, C, G, H)
     if isinstance(y, (pd.DataFrame, pd.Series)):
         idx = y.index
-        Y = (y.to_frame() if isinstance(y, pd.Series) else y).apply(pd.to_numeric, errors="coerce").to_numpy(float)
+        Yf = y.to_frame() if isinstance(y, pd.Series) else y
+        Y = np.column_stack([_as_series(Yf.iloc[:, j], f"y column {Yf.columns[j]!r}").to_numpy()
+                             for j in range(Yf.shape[1])]) if Yf.shape[1] else np.empty((len(Yf), 0))
     else:
-        Y = np.asarray(y, dtype=float)
-        Y = Y.reshape(-1, 1) if Y.ndim == 1 else Y
+        Ya = np.asarray(y)
+        Ya = Ya.reshape(-1, 1) if Ya.ndim == 1 else Ya
+        Y = np.column_stack([_as_series(Ya[:, j], f"y column {j}").to_numpy() for j in range(Ya.shape[1])])
         idx = pd.RangeIndex(len(Y))
     if Y.shape[1] != m:
         raise ValueError(f"y has {Y.shape[1]} columns and G has {m} rows")
