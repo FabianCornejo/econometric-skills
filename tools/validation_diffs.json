@@ -1,9 +1,9 @@
 {
- "date": "2026-11-24",
+ "date": "2026-11-30",
  "python": "3.13.18",
  "packages": {
   "numpy": "2.5.5",
-  "pandas": "3.1.1",
+  "pandas": "3.1.2",
   "scipy": "1.18.1",
   "statsmodels": "0.15.0",
   "linearmodels": "7.1",
@@ -174,7 +174,7 @@
   },
   "sequential.divergence": {
    "comparisons": 3,
-   "worst_diff": 4.56285092879094e-05,
+   "worst_diff": 4.5558989328675636e-05,
    "tolerance": 5e-05,
    "kind": "abs",
    "what": "test_sequential.py: divergence: the book's KL 0.7592, Chernoff 0.1212 at phi 0.5969 (four decimals)",
@@ -274,6 +274,22 @@
    "tolerance": 0.0006,
    "kind": "abs",
    "what": "test_specification_tools.py: W6.1 standardized coefficients",
+   "all_within_tolerance": true
+  },
+  "state_space.kalman_steady_state": {
+   "comparisons": 1,
+   "worst_diff": 2.1272747524614388e-07,
+   "tolerance": 5e-07,
+   "kind": "abs",
+   "what": "test_state_space.py: R1: Sigma and K match the lecture's printed 0.530899 and 0.312110 (half a unit of the 6th decimal)",
+   "all_within_tolerance": true
+  },
+  "state_space.unobserved_components": {
+   "comparisons": 1,
+   "worst_diff": 3.946683909328286e-05,
+   "tolerance": 0.0001,
+   "kind": "abs",
+   "what": "test_state_space.py: R3: Nile local level: s2e and s2n within 0.01% (relative) of Durbin and Koopman's 15099 and 1469.1",
    "all_within_tolerance": true
   },
   "survival.cox": {

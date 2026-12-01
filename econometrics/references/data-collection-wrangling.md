@@ -63,7 +63,7 @@ What to do, for a regression of y on x:
   print(res.summary())                                    # combined by Rubin's rules
   ```
 - **Avoid by default**: mean imputation (shrinks variance, biases slopes and SEs) and the missing-indicator method (fill with 0 and add a dummy), which is biased in observational data (Jones, 1996); the latter is acceptable only for pre-treatment covariates in a randomized experiment.
-- **Time series**: interpolate only for plots. For estimation, state-space models (SARIMAX, UnobservedComponents) handle NaN in the Kalman filter natively.
+- **Time series**: interpolate only for plots. For estimation, state-space models (SARIMAX, UnobservedComponents) handle NaN in the Kalman filter natively; `state_space.unobserved_components` reports which dates were missing and how much wider the band of the level is there.
 - **Panels**: attrition that depends only on the unit effect is handled by FE; attrition related to shocks is not — compare early leavers with stayers at baseline.
 - Report: N per model, the complete-case share, the `missing_report` test, and whether conclusions change between complete cases and multiple imputation.
 - Dates: `pd.to_datetime(..., dayfirst=True)` for dd/mm/yyyy; check the parsed range.

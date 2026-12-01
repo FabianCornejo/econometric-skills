@@ -52,10 +52,23 @@ STAT_V282 = (
      "the Module 0 demos in `../scripts/simulation.py`.\n"),
 )
 
+# v2.9.0 (CHANGELOG v2.9.0): the routing row and the script row of state_space name the general state-space functions.
+V290 = (
+    ("| Time-varying relations, regimes, pairs; the underlying level or trend of a noisy series, measurement error, "
+     "missing values (state space, Kalman filter) | `state-space-regimes.md` | `state_space.*` "
+     "(`unobserved_components`, `kalman_filter`), `regimes.*` |",
+     "| Time-varying relations, regimes, pairs | `state-space-regimes.md` | `state_space.*`, `regimes.*` |"),
+    ("| `state_space.py`, `regimes.py` | Kalman time-varying coefficients, half-life, pairs; local level/trend with "
+     "measurement error and missing data, Kalman filter, smoother and steady state of a given system (implied VAR); "
+     "Markov switching, HMM, K-means regimes |",
+     "| `state_space.py`, `regimes.py` | Kalman time-varying coefficients, half-life, pairs; Markov switching, HMM, "
+     "K-means regimes |"),
+)
+
 # Every documented change, per file (path under econometrics/) and version. A new release appends its pairs here and
 # the tests that pin an older hash keep working through undo_since (v2.8.2, S3-8 of review r1 of v2.8.1).
 CHANGES = {
-    "SKILL.md": (("2.8.1", V281),),
+    "SKILL.md": (("2.8.1", V281), ("2.9.0", V290)),
     "statistics/SKILL.md": (("2.8.2", STAT_V282),),
 }
 

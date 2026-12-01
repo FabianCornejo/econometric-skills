@@ -28,7 +28,41 @@ Rules:
 - **Signals use the innovation z**, never the residual computed with the filtered coefficients. The filtered residual has been partly absorbed by the update, so it is mechanically shrunk towards zero; z-scores built from it with a rolling mean and std mix scales and inflate backtests. Under a correct model, z ~ N(0,1) and is serially uncorrelated: `fit_kalman_regression` prints its mean and sd as a specification check.
 - **Estimate δ and R by maximum likelihood** (prediction-error decomposition) rather than tuning them on backtest P&L, which is overfitting with extra steps.
 - Prefer log prices: b_t is then an elasticity, and the spread is a log price ratio.
-- For richer models (local level, local linear trend, time-varying regressions with several coefficients and estimated variances), use `statsmodels.tsa.statespace` (`UnobservedComponents`, or a custom `MLEModel`) and its smoothed estimates for description only. Smoothed (two-sided) estimates use future data.
+- For the level or trend of a series, measurement error or missing values, use §1b; for several coefficients that drift with estimated variances, a custom `MLEModel` (statsmodels) evaluated through `kalman_filter`'s log-likelihood and `estimation.mle`.
+
+## 1b. Level, trend, measurement error and missing values (v2.9.0)
+
+Which function:
+
+| Question | Function |
+|---|---|
+| A coefficient (hedge ratio, beta, pass-through) that drifts over time | `fit_kalman_regression` (§1) |
+| The underlying level or trend of a noisy series; how much of each change is noise; a series with gaps | `unobserved_components` |
+| A system whose matrices are known (theory, a calibration, an exercise, your own model maximized with `estimation.mle`) | `kalman_filter` (states, likelihood), `kalman_steady_state` (long-run uncertainty and gain) |
+| How many lags a VAR in the observed variables needs when part of the system is unobserved | `kalman_steady_state(..., var_lags=J)` |
+
+Models (Harvey 1989; Durbin and Koopman 2012), with y_t = level + latent AR + seasonal + regressors + ε_t, where ε_t is the measurement error (the "irregular"):
+
+- **local level**: μ_t = μ_{t−1} + η_t. The signal-to-noise ratio q = σ²_η/σ²_ε says how much of each observed change is noise (q small: the level hardly moves and most jumps are noise).
+- **local linear trend**: the level and its slope both move; **local level with drift**: the level moves around a fixed slope; **smooth trend**: only the slope moves; **constant**: a fixed mean (use it with `ar=1` for a stationary hidden AR(1) observed with noise). `stochastic_seasonal=False` fixes the seasonal pattern.
+
+```python
+from state_space import unobserved_components, kalman_steady_state, kalman_filter
+uc = unobserved_components(y)                                   # local level; NaN in y are missing values
+uc = unobserved_components(y, trend="local linear trend", seasonal=12, exog=dummies)
+uc["states"][["level_filtered", "level_filtered_se", "level_smoothed"]]
+ss = kalman_steady_state(A=0.9, C=0.5, G=1.0, H=1.0, var_lags=20)   # Sigma 0.530899, K 0.312110 (QuantEcon)
+```
+
+Rules:
+- **Filtered for decisions, smoothed for history.** `level_filtered` at t uses data up to t; `level_smoothed` uses the whole sample and is revised as data arrive. A signal, forecast or backtest built on smoothed states looks ahead (`interpretation-rules.md`, v2.9.0).
+- **A variance estimated at zero is a boundary result.** The function flags it and drops its interval. It means "no evidence of variation in this sample", not "fixed": the MLE lands on zero with positive probability even when the variance is small and positive (pile-up). Test it against the nested model with the same n (the finding names it: local level against "constant", the slope of a local linear trend against "local level with drift", its level against "smooth trend", a stochastic seasonal against `stochastic_seasonal=False`) by a parametric bootstrap of the LR from the nested fit; the 50:50 χ² mixture rejects 1.5% to 6.5% of the time at 5% for these pairs. A latent AR whose variance is at zero has an unidentified coefficient: compare by forecasts.
+- **Compare models with a different number of diffuse states by forecasts, not by likelihood.** Local level (1 diffuse state) and local linear trend (2) have different `n`; `estimation.lr_test` refuses them, and their "LR" on the Nile is 3.5, 17.3 or −10.3 depending only on the units of y. Compare one-step-ahead forecast errors on the same window.
+- **Latent AR plus noise is weakly identified when the AR coefficient is not high** (it is an ARMA(1,1)): the function warns when the AR coefficient and a variance are almost confounded; then do not interpret either.
+- **Read the innovation checks**: autocorrelated standardized innovations (Ljung-Box with 24 lags, or twice the seasonal period, at most n/5) mean a missing component (seasonal, slope, AR); non-normal ones usually mean outliers or breaks, to be modelled as interventions (`exog` dummies).
+- **Scale**: statsmodels' `UnobservedComponents` with its defaults is not scale equivariant (it gives 15078 and 1479 on the Nile and, converted back, 17041 and 10157 on the Nile × 1000, with `converged` True); `unobserved_components` standardizes y internally and uses the exact diffuse initialization. When you call statsmodels directly, divide y by a typical change first.
+- **Walk-forward (a signal, a nowcast or a backtest)**: estimate the variances with `unobserved_components` on the data up to each re-estimation date only, then run `kalman_filter` on the data up to t with those variances (local level: `A=1, C=sqrt(σ²_η), G=1, H=sqrt(σ²_ε), P0="diffuse"`); its `filtered` states and `innovations / sqrt(innovation_var)` use only past data. Do not call statsmodels' `UnobservedComponents(...).filter(params)` on the raw series with its defaults: on a log price (daily changes near 0.01) it hits the scale problem above. Review routing round of v2.9.0: an answer did exactly that.
+- **The implied VAR**: when only part of the state is observed, y follows a VAR of infinite order with B_j = G(A − KG)^{j−1}K (`interpretation-rules.md`, v2.7.4). `var_lags_to_1pct` says how many lags carry the dynamics; a VAR with fewer lags pushes the rest into its innovations.
 
 ## 2. Pairs trading built on the filter
 
@@ -75,4 +109,5 @@ Deep-learning embeddings (autoencoders, transformers) before clustering add many
 - Fitting the scaler on the whole sample before splitting.
 - Reading "regime 2" as the same regime across different fits.
 - Hand-tuning δ, the number of regimes or thresholds on backtest performance.
+- A trend or level from a smoother (two-sided filter, smoothed state) used as a trading signal, forecast input or backtest variable.
 - Trading a spread without a cointegration rationale, or measuring its z-score with the filtered residual.
