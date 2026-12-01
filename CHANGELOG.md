@@ -43,6 +43,9 @@ Origin: item #10 of the 13/11 review of the skill (methods missing: HonestDiD fi
     - the late-date cut-off with z = 2.44 and 2.17;
     - dropped bootstrap draws;
     - the design-24 warnings by name.
+  - Mutants of the new code rerun on the fix: 23 of 25 killed. Two survive:
+    - `scan_coarse` (a ladder 10 times coarser): no random design has an inclusion window under 0.2 SE, and the documented ladder has its own check.
+    - `later_excl_off`: re-exclusion read from the table under relative magnitudes, whose C-LF sets are nested in practice.
   - Still open (next version): a window larger than the data raises linearmodels' rank error (before v2.10.0 too).
 - **Suite**: 4375 checks in 81 test files (4247 in 79 in v2.9.0), all passing on Python 3.12 with the minimum dependencies, 3.13 and 3.14 (4374 counted from the CI logs of `ef201f7`, plus the check of this entry; Windows runs two fewer, by skips that predate this release).
 

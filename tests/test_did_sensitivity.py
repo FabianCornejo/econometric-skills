@@ -539,6 +539,10 @@ in_lo = ds._flci(b66, S66, 3, 1, np.array([1.0]), bd66[0]["bracket"][1], 0.05)
 out_lo = ds._flci(b66, S66, 3, 1, np.array([1.0]), bd66[0]["bracket"][0], 0.05)
 check("design 66: zero is inside the FLCI at the upper end of the breakdown bracket and outside at the lower end",
       in_lo["lb"] <= 0 <= in_lo["ub"] and not (out_lo["lb"] <= 0 <= out_lo["ub"]), (in_lo, out_lo))
+lad_ = ds._SD_LADDER
+check("the smoothness ladder is the one documented in section 6.3: from 0, step 0.025 up to 2, then x1.1, past 40",
+      lad_[0] == 0 and np.all(np.diff(lad_[lad_ <= 2]) <= 0.025 + 1e-12)
+      and np.all(lad_[1:][lad_[1:] > 2] / lad_[:-1][lad_[1:] > 2] <= 1.1 + 1e-12) and lad_[-1] > 40, lad_[-3:])
 # (h) an empty identified set at the estimates is noise unless the pre-trend bends significantly (r2 S2-2)
 rmed = ds.honest_did(b, S, K, T, "smoothness", show=False)
 pre_seq = np.r_[b[:K], 0.0]
@@ -561,8 +565,10 @@ g17 = np.linspace(-10 * se0, 50 * se0, 1201)
 a17 = ds._rm_grid_accept(b17, S, K, T, np.array([1.0, 0.0]), 0.5, 0.05, "ARP", 0.005, g17, 1000, 0)
 st17 = r17["used"]["grids"][0]["step"] + 60 * se0 / 1200
 check("relative magnitudes, effect of 17 SE: the grid is centred on the identified set (notice, used['grids']), "
-      "not widened, and the CI ends match a hand-built grid within a step",
+      "not widened, with at least 10 SE of room beyond each CI end, and the ends match a hand-built grid within a step",
       r17["used"]["grids"][0]["centred"] and r17["used"]["grids"][0]["widened"] == 0
+      and r17["used"]["grids"][0]["lo"] <= r17["table"]["lb"].iloc[0] - 10 * se0
+      and r17["used"]["grids"][0]["hi"] >= r17["table"]["ub"].iloc[0] + 10 * se0
       and any("centred" in w["message"] for w in r17["warnings"])
       and abs(r17["table"]["lb"].iloc[0] - g17[a17].min()) <= st17 and abs(r17["table"]["ub"].iloc[0] - g17[a17].max()) <= st17,
       (r17["table"][["lb", "ub"]].to_numpy().tolist(), g17[a17].min(), g17[a17].max(), r17["used"]["grids"]))
