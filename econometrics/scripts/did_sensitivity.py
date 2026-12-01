@@ -86,7 +86,10 @@ def _norminvp(p, lo, hi):
 
 
 def folded_normal_quantile(p: float, mu: float) -> float:
-    """p-quantile of |N(mu, 1)| (exact: root of Phi(c - mu) - Phi(-c - mu) = p)."""
+    """p-quantile of |N(mu, 1)| (exact: root of Phi(c - mu) - Phi(-c - mu) = p).
+
+    Returns a float (v2.10.0): c with P(|N(mu, 1)| <= c) = p; at mu = 0 it is z_{(1+p)/2}.
+    Example (r = the result): r * sd is the half-length of a CI with worst-case bias mu * sd."""
     mu = abs(float(mu))
     f = lambda c: stats.norm.cdf(c - mu) - stats.norm.cdf(-c - mu) - p
     hi = mu + stats.norm.ppf(p) + 10.0
@@ -150,9 +153,11 @@ def _idset_lp(A, d, beta, l, K, T):
 
 
 def identified_set(betahat, n_pre: int, n_post: int, restriction: str, M: float, l_vec=None) -> tuple:
-    """Population identified set of theta = l'tau_post when the coefficients equal betahat (no sampling error):
-    (lower, upper); (nan, nan) when the restriction cannot hold with these pre-period coefficients (e.g. smoothness
-    with a small M and a clearly curved pre-trend)."""
+    """Population identified set of theta = l'tau_post when the coefficients equal betahat (no sampling error).
+
+    Returns a tuple (v2.10.0): (lower, upper); (nan, nan) when the restriction cannot hold with these pre-period
+    coefficients (e.g. smoothness with a small M and a clearly curved pre-trend).
+    Example (r = the result): r[1] - r[0] is the width the restriction alone allows at M."""
     b = np.asarray(betahat, float)
     K, T = int(n_pre), int(n_post)
     l = _lvec(l_vec, T)
@@ -843,8 +848,12 @@ def _breakdown(b, sig, K, T, l, restriction, table, alpha, hybrid, kappa, sims, 
 def honest_did_from(res: dict, restriction: str = "relative_magnitude", e=0, M=None, alpha: float | None = None,
                     **kwargs) -> dict:
     """honest_did on the output of causal.att_gt (base_period="universal") or causal.event_study
-    (bin_endpoints=False, or a window inside the data): takes the coefficients by event time and their covariance,
-    drops the reference period and checks that the periods are consecutive.
+    (bin_endpoints=False): takes the coefficients by event time and their covariance, drops the reference period
+    and checks that the periods are consecutive.
+
+    Returns a dict (v2.10.0): the keys of honest_did ("table", "original", "breakdown", "theta", "used",
+    "warnings"); used also holds "event_times", a dict with keys ["pre", "post", "reference"].
+    Example (r = the result): r["breakdown"]["value"]; r["used"]["event_times"]["post"]
 
     e : the post event time to study (0 = the first period of exposure, default) or "average" (all post periods).
     Refuses: att_gt with the default short ("varying") base, whose pre-period cells are one-period changes and

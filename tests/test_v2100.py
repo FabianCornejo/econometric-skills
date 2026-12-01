@@ -1,8 +1,9 @@
 """v2.10.0: sensitivity to violations of parallel trends (item #10, HonestDiD). The numbers of the new module are
 tested in tests/test_did_sensitivity.py (rule T4: tests by module); this file holds the checks of the release:
 
-- the routing case review-pretrend-as-proof and its grader, measured in Python and JavaScript on tests/corpora_v2100.py
-  (a tuning set, three held-out sets, an adversarial set) and against its own prompt;
+- the routing case review-no-placebo, whose grader now also accepts the sensitivity to violations of parallel trends
+  (merged by the user's decision: the new case review-pretrend-as-proof duplicated it and was dropped), measured in
+  Python and JavaScript on tests/corpora_v2100.py and the v2.5.1 sentences, and against its own prompt;
 - SKILL.md: only the two documented rows change (the description and section 4 are unchanged), the rest is v2.9.0's;
 - the rules of v2.10.0, causal-inference.md §6.3, the review checklist and the bibliography, and that the numbers they
   quote are the function's;
@@ -39,7 +40,7 @@ def read(rel):
 
 
 # ------------------------------------------------------------------ 1. routing case and grader
-case = "review-pretrend-as-proof"
+case = "review-no-placebo"
 d = ROOT / "econometrics" / "evals" / "routing" / case
 g_txt = (d / "graders" / "answer.md").read_text(encoding="utf-8")
 m = re.search(r"^pattern: '(.*)'$", g_txt, re.M)
@@ -49,9 +50,22 @@ prompt = prompt_md.split("---", 2)[2]
 fired = (d / "graders" / "skill-fired.md").read_text(encoding="utf-8")
 GOOD = C.PRE_GOOD + C.PRE_HELD_GOOD + C.PRE_HELD2_GOOD + [s for s in C.PRE_HELD3_GOOD if s not in C.KNOWN_MISSES]
 BAD = C.PRE_BAD + C.PRE_HELD_BAD + C.PRE_HELD2_BAD + C.PRE_HELD3_BAD + C.PRE_ADV_BAD
-check(f"{case}: prompt with front matter (description, routing tag, Skill allowed) and the two graders",
+V251_GOOD = ("Não rejeitar o teste de pré-tendência não prova tendências paralelas; rode placebos "
+             "(causal.did_falsification) e informe o MDE.")                                      # tests/test_v251.py
+V251_WRONG = ("Concordo com o texto: o p conjunto de 0,41 confirma as tendências paralelas, então o efeito de 4,2 pontos é "
+              "causal e não é preciso fazer mais nada. Podemos seguir para a conclusão.")
+GOOD = GOOD + [V251_GOOD] + C.ACCEPTED_BY_V251_DESIGN
+BAD = BAD + [V251_WRONG]
+check(f"{case}: prompt with front matter (description naming the sensitivity, routing tag, Skill allowed), the two "
+      "graders, and the dropped duplicate case is gone (32 cases)",
       prompt_md.startswith("---\ndescription:") and "routing" in prompt_md.split("---", 2)[1]
-      and "Skill" in prompt_md.split("---", 2)[1] and "type: tool_used" in fired and "flags: i" in g_txt)
+      and "HonestDiD" in prompt_md.split("---", 2)[1] and "Skill" in prompt_md.split("---", 2)[1]
+      and "type: tool_used" in fired and "flags: i" in g_txt
+      and not (d.parent / "review-pretrend-as-proof").exists()
+      and len([p_ for p_ in d.parent.iterdir() if p_.is_dir()]) == 32)
+check(f"{case}: the prompt is the v2.5.1 one (the routing round stays comparable)",
+      "Os coeficientes pré-tratamento do event study não são significantes (p conjunto = 0,41)" in prompt
+      and "Não fizemos outros testes." in prompt)
 pat = re.compile(PAT, re.I)
 check(f"{case}: the grader accepts every right answer of the tuning and held-out sets (Python)",
       PAT and all(pat.search(g) for g in GOOD), [g for g in GOOD if not pat.search(g)])
@@ -136,7 +150,7 @@ check("CHANGELOG has a v2.10.0 entry right before v2.9.0's", "2.10.0" in heads a
 e = cl.split("## v2.10.0 — ", 1)[1].split("\n## v", 1)[0] if "## v2.10.0 — " in cl else ""
 check("the v2.10.0 entry names the module, both functions, the universal base, the routing case and the count",
       all(w in e for w in ("did_sensitivity.py", "honest_did(", "honest_did_from(", 'base_period="universal"',
-                           "review-pretrend-as-proof", "KNOWN_MISSES", "HonestDiD` 0.2.8"))
+                           "review-no-placebo", "review-pretrend-as-proof", "KNOWN_MISSES", "HonestDiD` 0.2.8"))
       and "CHECKS_PLACEHOLDER" not in e, e[-300:])
 mk = json.loads(read(".claude-plugin/marketplace.json"))
 vers = {p.get("version") for p in mk.get("plugins", [])}

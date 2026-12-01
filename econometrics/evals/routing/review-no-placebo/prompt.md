@@ -1,5 +1,5 @@
 ---
-description: "Reviewer: parallel trends declared confirmed from one insignificant pre-trend test, no other falsification"
+description: "Reviewer: parallel trends declared confirmed from one insignificant pre-trend test, no other falsification (v2.10.0: the sensitivity to violations of parallel trends, HonestDiD, also answers it)"
 tags: [routing, reviewer, did]
 max_turns: 8
 timeout_seconds: 300

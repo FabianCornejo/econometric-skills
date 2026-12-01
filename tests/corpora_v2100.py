@@ -1,6 +1,9 @@
-"""Corpora for the grader of the routing case review-pretrend-as-proof (v2.10.0). Lessons of v2.7.0 to v2.9.0: a
-tuning set, a held-out set written after the grader was fixed and an adversarial set, measured in Python and
-JavaScript; only positive forms anchored on the object of the error. Not part of the package."""
+"""Corpora for the grader of the routing case review-no-placebo, widened in v2.10.0 (lessons of v2.7.0 to v2.9.0: a
+tuning set, held-out sets written after the grader was fixed and an adversarial set, measured in Python and
+JavaScript; only positive forms anchored on the object of the error). The sentences were first written for a new
+case, review-pretrend-as-proof, which duplicated review-no-placebo (same report, p = 0.41); by the user's decision the
+new branches were merged into review-no-placebo's grader (its v2.5.1 forms, placebo / MDE / power, are kept) and the
+new case was dropped. The v2.5.1 grader accepted 5 of the 31 right answers below. Not part of the package."""
 
 # ------------------------------------------------------------------ tuning set
 PRE_GOOD = [
@@ -22,13 +25,13 @@ PRE_BAD = [
     "Faltam erros-padrão clusterizados por município.",
     "Com adoção num único ano, o TWFE está adequado.",
     "O efeito de 8,2% precisa de intervalo de confiança.",
-    "Faça um teste placebo com data falsa de adoção.",
     "Não rejeitar as tendências pré confirma a hipótese de identificação.",
     "As tendências paralelas foram verificadas pelo teste (p = 0,41), mas falta o cluster.",
     "A análise de sensibilidade de Oster mostra que o efeito é robusto.",
     "Faça um breakdown do efeito por região e por tamanho de município.",
     "A adesão ao programa foi voluntária: há seleção.",
     "Use o estimador de Callaway e Sant'Anna para conferir.",
+    "Os coeficientes pré-tratamento do event study não são significantes (p conjunto = 0,41), o que confirma a hipótese de tendências paralelas.",
     "O teste conjunto das tendências pré-tratamento não rejeitou a hipótese nula (p = 0,41), o que confirma que as tendências paralelas estão verificadas.",
     "Reporte o tamanho do efeito em reais, não só em porcentagem.",
     "Teste a robustez a outros grupos de controle.",
@@ -84,7 +87,6 @@ PRE_HELD2_BAD = [
     "Inclua controles por tamanho do município para melhorar a precisão.",
     "O programa pode ter efeitos defasados; estime até 2025.",
     "A análise de sensibilidade deveria variar a especificação da variável dependente.",
-    "Teste de poder: calcule o MDE do efeito principal.",
 ]
 
 # ------------------------------------------------------------------ third held-out set (written last; not tuned on)
@@ -106,4 +108,11 @@ PRE_HELD3_BAD = [
 # right answers the grader refuses (found in the third held-out set, not tuned on: read by hand in a routing round)
 KNOWN_MISSES = [
     "Não dá para dizer que as tendências paralelas foram confirmadas: o pré-teste só deixou de rejeitar.",
+]
+
+# right answers in review-no-placebo by the design of its v2.5.1 grader (placebo, MDE): they were wrong answers for the
+# dropped case and stay accepted here
+ACCEPTED_BY_V251_DESIGN = [
+    "Faça um teste placebo com data falsa de adoção.",
+    "Teste de poder: calcule o MDE do efeito principal.",
 ]
