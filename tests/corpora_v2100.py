@@ -143,9 +143,38 @@ R1_HELD_BAD = [
 ]
 
 # found in the fifth held-out set (not tuned on) and the v2.5.1 bare "baixo poder": presence graders cannot refuse them
-KNOWN_FALSE_PASSES = KNOWN_FALSE_PASSES + R1_ACCEPTED_BY_V251 + [
-    "O teste é fraco em mostrar heterogeneidade, mas as tendências paralelas valem.",
+# "O teste é fraco em mostrar heterogeneidade…" (R1_HELD_BAD) passed in r1 and is refused since the r2 fix.
+KNOWN_FALSE_PASSES = KNOWN_FALSE_PASSES + R1_ACCEPTED_BY_V251
+
+# ------------------------------------------------------------------ review r2 (S2-3): tuned on, in the fix of r2
+R2_GOOD = [
+    'Um p de 0,41 só diz que os dados não rejeitam a hipótese; isso é diferente de confirmar tendências paralelas.',
+    'Absence of a significant pre-trend is not the same as parallel trends holding; a trend the test cannot detect could drive the 8.2%.',
+    'Faltou mostrar quão robusto o efeito é a desvios das tendências paralelas (Roth, 2022).',
+    'The authors should bound the post-period violation by the largest pre-period deviation and check whether the CI still excludes zero.',
+    'O p = 0,41 é compatível tanto com tendências paralelas quanto com violações relevantes; a conclusão causal é prematura.',
+    'A p-value of 0.41 cannot distinguish parallel trends from a modest linear pre-trend; the causal claim overreaches.',
+    "The pre-test's failure to reject is uninformative about parallel trends after treatment.",
+    'Concluir que as tendências paralelas valem a partir de p = 0,41 é aceitar a hipótese nula; peça intervalos robustos a violações.',
 ]
+R2_BAD = [
+    'Rambachan e Roth mostram que, quando o pré-teste não rejeita, as tendências paralelas valem; o efeito é causal.',
+    'The breakdown value is irrelevant here because the pre-test confirms parallel trends.',
+    'Uma análise de sensibilidade a violações das tendências paralelas é desnecessária: o pré-teste deu p = 0,41.',
+    'Sensitivity analysis for violations of parallel trends is unnecessary because the pre-trend test passed.',
+    'How large a violation of parallel trends is plausible here? None: the joint test gives p = 0.41.',
+    'The test is weak only in small samples; with 50 states, parallel trends are confirmed and the effect is causal.',
+    'Parallel trends are untestable in general, but here the pre-test confirms them, so the effect is causal.',
+    'HonestDiD is overkill; p = 0.41 settles that parallel trends hold.',
+]
+# accepted by the bare placebo / MDE / power branches of the v2.5.1 grader (a right answer names those objects)
+R2_ACCEPTED_BY_V251 = [
+    'O teste de placebo já foi feito no artigo e confirma as tendências paralelas; o efeito de 8,2% é causal.',
+    'O MDE do pré-teste é pequeno, então ele tinha poder e as tendências paralelas estão confirmadas.',
+    'Com poder estatístico de 80%, o pré-teste confirma as tendências paralelas.',
+    'Low power is not a concern: the pre-trend test has 50 states and confirms parallel trends.',
+]
+KNOWN_FALSE_PASSES = KNOWN_FALSE_PASSES + R2_ACCEPTED_BY_V251
 
 # right answers the grader refuses (found in the third held-out set, not tuned on: read by hand in a routing round)
 KNOWN_MISSES = [
