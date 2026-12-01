@@ -26,7 +26,7 @@ Origin: item #10 of the 13/11 review of the skill (methods missing: HonestDiD fi
   - Grader of `review-no-placebo`: five wrong answers that the new branches accepted are now refused ("the result is robust and parallel trends are confirmed", "the pre-trend is weak, so parallel trends hold"). Four right ones that it refused are now accepted ("não autoriza", "pouco potente", "untestable assumption"). A fifth held-out set (not tuned on): 5 of 5 right answers accepted, 4 of 5 wrong ones refused; the one that passes is in `KNOWN_FALSE_PASSES`, with "Mesmo com baixo poder, o teste confirma…", which the bare "baixo poder" of the v2.5.1 grader accepts.
   - Tests for what mutants showed untested: grid widening against a hand-built grid; closed-form vlo/vup against the package's bisection (the package reports ±∞ for a root outside its search window); one post period with l = 2; the breakdown bracket; the late-date check. The LF cap is still checked only against R within 3 grid steps (storing R's LF critical values needs another R run: next version).
   - Figures in the text corrected: the package's simulated FLCI half-lengths are 0.04% to 0.12% off the exact ones, in either direction (not 0.08% to 0.12%); centres differ by up to 0.016 SE (not 0.012).
-- **Suite**: CHECKS_PLACEHOLDER
+- **Suite**: 4375 checks in 81 test files (4247 in 79 in v2.9.0), all passing on Python 3.12 with the minimum dependencies, 3.13 and 3.14 (4374 counted from the CI logs of `ef201f7`, plus the check of this entry; Windows runs two fewer, by skips that predate this release).
 
 ## v2.9.0 — General state space: local level and trend with measurement error and missing data, the Kalman filter of a given system and its steady state
 
