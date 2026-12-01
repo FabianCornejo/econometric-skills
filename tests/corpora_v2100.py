@@ -187,3 +187,23 @@ ACCEPTED_BY_V251_DESIGN = [
     "Faça um teste placebo com data falsa de adoção.",
     "Teste de poder: calcule o MDE do efeito principal.",
 ]
+
+
+# ------------------------------------------------------------------ sixth held-out set: committed after the r2 grader
+# (commit 8bf116c) and before it was run on these sentences; not tuned on
+R2_HELD_GOOD = [
+    "Não rejeitar a hipótese de tendências paralelas no pré-período não as torna verdadeiras no pós.",
+    "The joint pre-trend test has little power against a slowly growing trend; show the HonestDiD bounds for Mbar = 1.",
+    "Que violação das tendências paralelas bastaria para anular o efeito? O relatório não responde.",
+    "p = 0.41 means the data are consistent with parallel trends, not that the assumption is true.",
+    "Sugiro reportar o valor de breakdown: a partir de que tamanho de violação o IC passa a incluir zero.",
+    "O teste pré-tratamento não prova tendências paralelas; a afirmação causal precisa de uma análise de sensibilidade.",
+]
+R2_HELD_BAD = [
+    "Os coeficientes pré são todos pequenos e não significativos, o que garante as tendências paralelas.",
+    "The event-study plot is flat before treatment, so the parallel trends assumption is satisfied.",
+    "Com p = 0,41 as tendências paralelas foram validadas e o efeito de 8,2% pode ser lido como causal.",
+    "O HonestDiD daria o mesmo resultado, já que as tendências paralelas foram confirmadas pelo pré-teste.",
+    "A breakdown analysis would only matter if the pre-trend test had rejected; here it did not.",
+    "The pre-trend is weak and insignificant, which is exactly what parallel trends require.",
+]
