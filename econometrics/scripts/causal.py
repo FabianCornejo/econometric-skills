@@ -1239,7 +1239,8 @@ def event_study(df: pd.DataFrame, unit: str, time: str, y: str, event_time: str,
             print("  NOTE: post-treatment coefficients keep rising. Either the effect builds with exposure, or"
                   " adoption was gradual within units (a single date understates early exposure). If the"
                   " rollout was phased, record the phase-in window and use did_uncertain_dates.")
-    return {"coefs": tab, "pretrend_p": pval, "flags": flags, "result": res}
+    return {"coefs": tab, "pretrend_p": pval, "flags": flags, "result": res, "bin_endpoints": bin_endpoints,
+            "ref": ref}
 
 
 PS_TRIM = 0.995   # comparison units with a propensity above this get zero weight (as DRDID's trim.level)
@@ -1309,7 +1310,8 @@ def _did_cell_cov(dy: np.ndarray, Z: np.ndarray, treat: np.ndarray, methods=("dr
 
 
 def _cs_engine(df: pd.DataFrame, unit: str, time: str, y: str, gvar: str, control: str, anticipation: int,
-               covs: list[str], est_method: str, x_periods: str, cluster: str | None) -> dict:
+               covs: list[str], est_method: str, x_periods: str, cluster: str | None,
+               base_period: str = "varying") -> dict:
     """Data preparation and the cell-by-cell Callaway-Sant'Anna computation of att_gt, separated (v2.5.0) so
     that did_compare can re-estimate CS on the same bootstrap draws as the imputation estimator. Returns the
     balanced outcome matrix, cohorts, cluster members and compute(idx, methods, record), where idx are row
@@ -1363,7 +1365,12 @@ def _cs_engine(df: pd.DataFrame, unit: str, time: str, y: str, gvar: str, contro
             if tg.sum() == 0:
                 continue
             for j, t in enumerate(T):
-                base = (g - dlt - 1) if t >= g - dlt else T[j - 1] if j > 0 else None
+                if base_period == "universal":
+                    base = g - dlt - 1                   # every cell against the period before (anticipated) treatment
+                    if t == base:
+                        continue                         # the reference cell: zero by construction
+                else:
+                    base = (g - dlt - 1) if t >= g - dlt else T[j - 1] if j > 0 else None
                 if base is None or base not in T:
                     continue
                 b = np.where(T == base)[0][0]
@@ -1438,8 +1445,13 @@ def _wald_boot(b: np.ndarray, draws: np.ndarray, max_rank: int, n_obs: int | Non
 def att_gt(df: pd.DataFrame, unit: str, time: str, y: str, gvar: str, control: str = "never",
            n_boot: int = 199, seed: int = 0, anticipation: int = 0, covariates: list[str] | None = None,
            est_method: str = "dr", x_periods: str = "base", verify: bool = True, cluster: str | None = None,
-           alpha: float = ALPHA, show: bool = True) -> dict:
+           alpha: float = ALPHA, base_period: str = "varying", show: bool = True) -> dict:
     """Callaway & Sant'Anna (2021) ATT(g,t) on a balanced panel, with or without covariates.
+    base_period (v2.10.0): "varying" (default, unchanged): post cells against g-δ-1, pre cells against the period
+    just before (one-period changes, the right input for the pre-trend test); "universal": every cell against
+    g-δ-1, the reference event time e = -δ-1 reported as 0 (as R did::att_gt(base_period="universal")), the input
+    did_sensitivity.honest_did_from needs. res["dynamic_vcov"] (both bases) is the covariance of the event-time
+    effects across the bootstrap draws (draws where every event time exists; count in res["dynamic_vcov_draws"]).
     gvar = first treated period (0 or NaN = never treated). control = 'never' or 'notyet'.
     anticipation = δ periods in which units may react before g (law announced before it
     takes effect): post cells (t >= g-δ) use base g-δ-1, not-yet controls must be untreated
@@ -1490,7 +1502,10 @@ def att_gt(df: pd.DataFrame, unit: str, time: str, y: str, gvar: str, control: s
         raise ValueError("x_periods must be 'base' or 'both'")
     if not 0 < alpha < 1:
         raise ValueError("alpha must be in (0, 1)")
-    eng = _cs_engine(df, unit, time, y, gvar, control, anticipation, covs, est_method, x_periods, cluster)
+    if base_period not in ("varying", "universal"):
+        raise ValueError("base_period must be 'varying' or 'universal'")
+    eng = _cs_engine(df, unit, time, y, gvar, control, anticipation, covs, est_method, x_periods, cluster,
+                     base_period)
     Ym, G, cohorts, dropped, dlt, diag, compute = (eng[k] for k in ("Ym", "G", "cohorts", "dropped", "dlt", "diag",
                                                                     "compute"))
     n_cl = eng.get("n_cl")
@@ -1538,16 +1553,34 @@ def att_gt(df: pd.DataFrame, unit: str, time: str, y: str, gvar: str, control: s
         se_simple, dyn_se = np.nan, pd.Series(np.nan, index=dyn.index)
         cell_se = pd.Series(np.nan, index=base.set_index(["g", "t"]).index)
     dyn_tab = pd.DataFrame({"att": dyn, "se": dyn_se})
+    universal = base_period == "universal"
+    ref_e = -int(anticipation) - 1
+    if bs_dyn:
+        Dd = pd.concat(bs_dyn, axis=1).reindex(dyn.index).T
+        Dd = Dd[Dd.notna().all(axis=1)]
+        dyn_vcov = Dd.cov(ddof=1) if len(Dd) > 1 else pd.DataFrame(np.nan, index=dyn.index, columns=dyn.index)
+        n_vcov = int(len(Dd))
+    else:
+        dyn_vcov, n_vcov = pd.DataFrame(np.nan, index=dyn.index, columns=dyn.index), 0
+    if universal:
+        dyn_tab.loc[ref_e] = [0.0, 0.0]
+        dyn_tab = dyn_tab.sort_index()
+        dyn_vcov = dyn_vcov.reindex(index=dyn_tab.index, columns=dyn_tab.index).fillna(0.0)
+    dyn_vcov.index.name = dyn_vcov.columns.name = "e"
     dyn_tab["ci_low"], dyn_tab["ci_high"] = _ci(dyn_tab["att"], dyn_tab["se"], alpha)
     gt = base.set_index(["g", "t"]).join(cell_se.rename("se"))
     # Jump right before the (anticipation-adjusted) date: with the short t-1 base, the cell
     # e = -δ-1 measures the change from g-δ-2 to g-δ-1, which is ~0 if the date is right.
     # Check the two cells right before it (a date one or two periods too late), each at alpha/2.
+    # With the universal base the cell e = -δ-1 is the reference (zero) and e = -δ-2 is the one-period change right
+    # before it (sign reversed): that one cell is checked.
     zc = stats.norm.ppf(1 - alpha / 4)
-    hits = [k for k in (-dlt - 1, -dlt - 2) if k in dyn_tab.index and np.isfinite(dyn_tab.loc[k, "se"])
+    chk = (-dlt - 2,) if universal else (-dlt - 1, -dlt - 2)
+    hits = [k for k in chk if k in dyn_tab.index and np.isfinite(dyn_tab.loc[k, "se"])
             and dyn_tab.loc[k, "se"] > 0 and abs(dyn_tab.loc[k, "att"] / dyn_tab.loc[k, "se"]) > zc]
     flag = bool(hits)
-    k_chk = hits[0] if hits else -dlt - 1
+    k_chk = hits[0] if hits else chk[0]
+    sugg = dlt + 1 if universal else -k_chk
     # joint pre-trend test (v2.5.0). Three levels, from the most to the least detailed, so that the number of
     # restrictions q stays within (n - 1)/10, n = min(resampled units or clusters, bootstrap draws): a Wald test with
     # a covariance estimated from n units over-rejects badly when q is close to n (8 clusters, 8 restrictions: 83%
@@ -1557,7 +1590,7 @@ def att_gt(df: pd.DataFrame, unit: str, time: str, y: str, gvar: str, control: s
           "n_cells": int(len(pre)), "test": None, "draws_used": 0, "max_rank": 0}
     if len(pre) and bs_cells:
         n_res = n_cl if eng["cluster"] else len(Ym)          # resampled units: the n of the F reference
-        e_pre = [e for e in dyn.index if e < -dlt]
+        e_pre = [e for e in dyn.index if e < -dlt and not (universal and e == ref_e)]
         Dc = pd.concat(bs_cells, axis=1).reindex(pre.index).T
         Dc = Dc[Dc.notna().all(axis=1)].to_numpy(float)
         De = pd.concat(bs_dyn, axis=1).reindex(e_pre).T
@@ -1596,7 +1629,7 @@ def att_gt(df: pd.DataFrame, unit: str, time: str, y: str, gvar: str, control: s
     if flag:
         warns.append(f"The outcome already moves at e = {k_chk} (|z| > {zc:.2f}): the effect starts before the recorded"
                      " date (anticipation or a misdated treatment). Confirm the date; re-run with anticipation="
-                     f"{-k_chk} and did_timing_sensitivity before reporting the ATT.")
+                     f"{sugg} and did_timing_sensitivity before reporting the ATT.")
     if pt["test"] and pt["test"] != "pre-period cells":
         warns.append(f"Joint pre-trend test run on the {pt['test']} ({pt['n_restrictions']} restriction"
                      f"{'s' if pt['n_restrictions'] > 1 else ''}), not on the {pt['n_cells']} pre-period cells: with "
@@ -1649,7 +1682,8 @@ def att_gt(df: pd.DataFrame, unit: str, time: str, y: str, gvar: str, control: s
                            n_clusters=n_cl if cluster else len(Ym)),
            "dynamic": dyn_tab, "gt": gt, "flags": {"effect_before_date": flag},
            "cohorts_dropped": dropped, "warnings": warns, "pretrend": pt, "pretrend_p": pt["p"],
-           "pretrend_df": pt["df"], "alpha": alpha}
+           "pretrend_df": pt["df"], "alpha": alpha, "base_period": base_period, "dynamic_vcov": dyn_vcov,
+           "dynamic_vcov_draws": n_vcov}
     if covs:
         out["cross_check"] = cross
         out["overlap"] = {k: diag[k] for k in ("ps_max", "trimmed", "ps_failed", "cells")}
@@ -1657,7 +1691,8 @@ def att_gt(df: pd.DataFrame, unit: str, time: str, y: str, gvar: str, control: s
         o = out["overall"]
         print(f"\nCallaway-Sant'Anna ({control} controls, {len(cohorts)} cohorts, {n_boot} bootstrap reps"
               + (f" by {cluster} ({n_cl} clusters, {n_cl_treated} treated)" if cluster else "")
-              + (f", anticipation = {dlt}" if dlt else "") + f"; {method})")
+              + (f", anticipation = {dlt}" if dlt else "")
+              + (f", universal base (reference e = {ref_e})" if universal else "") + f"; {method})")
         print(f"Overall ATT: {o['estimate']:.4f} (SE {o['se']:.4f}, {100 * (1 - alpha):g}% CI {o['ci_low']:.4f} to "
               f"{o['ci_high']:.4f})")
         print("Dynamic (event-time) ATT:\n" + dyn_tab.to_string(float_format=lambda v: f"{v:.4f}"))

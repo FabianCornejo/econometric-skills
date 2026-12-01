@@ -30,7 +30,7 @@ For the level-A rows whose reference is outside the Python scientific stack the 
 
 ## Summary
 
-305 public functions: level A 111, level B 143, level C 22, level D 29.
+309 public functions: level A 114, level B 144, level C 22, level D 29.
 
 | module | A | B | C | D |
 |---|---|---|---|---|
@@ -40,6 +40,7 @@ For the level-A rows whose reference is outside the Python scientific stack the 
 | `data_prep` | 0 | 7 | 1 | 3 |
 | `dependence` | 0 | 5 | 1 | 5 |
 | `diagnostics` | 15 | 1 | 1 | 4 |
+| `did_sensitivity` | 3 | 1 | 0 | 0 |
 | `discrete_choice` | 2 | 0 | 0 | 0 |
 | `estimation` | 6 | 2 | 0 | 0 |
 | `finance_empirics` | 9 | 4 | 1 | 0 |
@@ -193,6 +194,15 @@ For the level-A rows whose reference is outside the Python scientific stack the 
 | `diagnostics.tobit` | A | Wooldridge, Introductory Econometrics, Example 17.2 (educ 80.65, kidslt6 −894.02, σ 1122.02, log L −3819.09) | 0.01 to 0.05 (looser than half the last printed digit, 0.005) | 0.0046 of 0.01 | test_textbook_replication.py: W17.2 Tobit | edition not stated in the test; tolerance looser than the v2.6.7 rule |
 | `diagnostics.diebold_mariano` | A | with h = 1, the OLS t of the loss difference on a constant (statsmodels) | 1e-9 on the statistic, 1e-12 on p | not measured (software run in the test) | test_show_text.py: diebold_mariano: with h = 1 the HLN statistic is the OLS t | h > 1 has no external reference |
 | `diagnostics.main` | D | — | — | — | — | command-line entry point |
+
+## `did_sensitivity`
+
+| function | level | reference | tolerance | largest observed difference | test | note |
+|---|---|---|---|---|---|---|
+| `did_sensitivity.folded_normal_quantile` | A | closed form: Phi(c - mu) - Phi(-c - mu) = p, and z_{1-alpha/2} at mu = 0 | 1e-12 | — | test_did_sensitivity.py: folded normal quantile: at mu = 0 it is z_{1-alpha/2} | the R package draws 10^6 normals for this quantile; the difference that makes is inside the FLCI tolerance |
+| `did_sensitivity.honest_did` | A | R `HonestDiD` 0.2.8 (tools/r_reference/honestdid_v2100_reference.R, output in tools/r_reference/output/honestdid_v2100_reference.json): the Medicaid example of the README (5 pre, 2 post) and three synthetic cases; closed forms written in the test | original CI 1e-12; FLCI 0.01 SE(theta); conditional test 1 grid step (40 SE/999); C-LF 3 grid steps | DIFF_HONEST | test_did_sensitivity.py: FLCI (smoothness) equals the package; test_did_sensitivity.py: conditional test (ARP, relative magnitudes) equals the package; test_did_sensitivity.py: C-LF (relative magnitudes, the package's default) equals the package; test_did_sensitivity.py: smoothness M = 0: FLCI = GLS extrapolation | the C-LF critical value is simulated (our ends move up to 2 grid steps across 20 seeds; R passes no seed to it with more than one post period), hence 3 steps; known truth: exact coverage of the FLCI at its worst-case bias, equivariance to units (1e6, 1e-6), C-LF coverage at the boundary of Delta^RM (200 draws per cell); the data of the Medicaid example have no licence and are not stored |
+| `did_sensitivity.honest_did_from` | B | att_gt with the universal base and a TWFE event study on tests/data/did_v250_panel.csv: the coefficients and covariance it passes are those of the fit | 1e-12 | — | test_did_sensitivity.py: honest_did_from(att_gt universal); test_did_sensitivity.py: honest_did_from(event_study) | refusals tested: the varying base, binned endpoints |
+| `did_sensitivity.identified_set` | A | R `HonestDiD` 0.2.8 internal `.compute_IDset_DeltaRM` and `.compute_IDset_DeltaSD` on the Medicaid example; closed forms written in the test | 1e-10 (R); 1e-12 (closed forms) | DIFF_IDSET | test_did_sensitivity.py: identified sets (relative magnitudes) equal the package's; test_did_sensitivity.py: Mbar = 0: identified set is the point | smoothness rows only where the pre-trend at the estimates is compatible with the restriction (elsewhere the set is empty: NaN here, the package returns the point estimate) |
 
 ## `discrete_choice`
 

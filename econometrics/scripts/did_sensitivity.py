@@ -528,12 +528,24 @@ def _flci(b, sig, K, T, l, M, alpha):
     # M = 0: minimum variance subject to the constraint (closed form by least squares in the null space)
     S = Dt.T @ sig @ Dt
 
-    def halflen(x):
+    def halflen(x, grad=False):
         zp, zm = x[:n], x[n:]
         z = zp - zm
-        s = float(np.sqrt(max(z @ S @ z, 1e-300)))
+        Sz = S @ z
+        s = float(np.sqrt(max(z @ Sz, 1e-300)))
         bias = M * float(np.sum(zp + zm))
-        return s * folded_normal_quantile(p, bias / s)
+        mu = bias / s
+        c = folded_normal_quantile(p, mu)
+        val = s * c
+        if not grad:
+            return val
+        # dc/dmu from Phi(c - mu) - Phi(-c - mu) = p (implicit function); g = s*c(b/s)
+        f1, f2 = stats.norm.pdf(c - mu), stats.norm.pdf(c + mu)
+        dc = (f1 - f2) / (f1 + f2)
+        g_b, g_s = dc, c - mu * dc
+        ds_dz = Sz / s
+        gz = g_s * ds_dz
+        return val, np.r_[g_b * M + gz, g_b * M - gz]
 
     # start: minimum variance solution
     z0 = _min_var_z(S, Ep, l)
@@ -544,15 +556,17 @@ def _flci(b, sig, K, T, l, M, alpha):
         best = x0
     else:
         starts = [x0]
-        # the minimum-bias end: the weights that extrapolate the trend from the last pre periods
         zb = _min_bias_z(Ep, l, n)
         if zb is not None:
             starts.append(np.r_[np.clip(zb, 0, None), np.clip(-zb, 0, None)])
+            starts.append((starts[0] + starts[1]) / 2)
         vals = []
         for xs in starts:
-            r = optimize.minimize(halflen, xs, method="SLSQP", constraints=cons, bounds=[(0, None)] * (2 * n),
-                                  options={"maxiter": 500, "ftol": 1e-14})
-            x = r.x
+            x = xs
+            for _ in range(3):                       # restart from the last point: SLSQP can stop early
+                r = optimize.minimize(lambda v: halflen(v, True), x, jac=True, method="SLSQP", constraints=cons,
+                                      bounds=[(0, None)] * (2 * n), options={"maxiter": 1000, "ftol": 1e-15})
+                x = r.x
             vals.append((halflen(x), x))
         best = min(vals, key=lambda t: t[0])[1]
     z = best[:n] - best[n:]
