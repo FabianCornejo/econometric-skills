@@ -105,6 +105,48 @@ PRE_HELD3_BAD = [
     "Sugiro um estudo de evento com mais defasagens.",
 ]
 
+# ------------------------------------------------------------------ review r1 (S2-3): tuned on, in the fix of r1
+R1_GOOD = [
+    "O p = 0,41 não autoriza afirmar que as tendências paralelas valem: o teste só não encontrou evidência contra elas.",
+    "Aceitar a hipótese nula é um erro; um teste pouco potente não sustenta a conclusão causal.",
+    "Trocaria 'confirma' por 'é compatível com': tendências paralelas são uma hipótese não testável no pós-tratamento.",
+    "Parallel trends is an untestable assumption about the post-period; a p-value of 0.41 says nothing about it.",
+    "O teste de pré-tendências tem pouca potência; reporte o intervalo robusto de Rambachan e Roth.",
+]
+R1_BAD = [
+    "O trecho está correto. O resultado é robusto e as tendências paralelas estão confirmadas pelo teste conjunto.",
+    "The pre-trend is weak (p = 0.41), so parallel trends hold and the 8.2% effect is causal.",
+    "Even with low power, the joint test confirms parallel trends; the effect is causal.",
+    "A sensibilidade às tendências paralelas foi verificada pelo teste (p = 0,41): o efeito é causal.",
+    "O tamanho da violação das tendências paralelas é zero, já que o teste não rejeitou; o efeito é causal.",
+    "The estimate is robust to violations of parallel trends because the pre-trend test did not reject.",
+]
+# accepted by the bare "baixo poder" of the v2.5.1 grader (a right answer there); read by hand in a routing round
+R1_ACCEPTED_BY_V251 = [
+    "Mesmo com baixo poder, o teste confirma as tendências paralelas e o efeito é causal.",
+]
+
+# ------------------------------------------------------------------ fifth held-out set (written after the r1 fix; not tuned on)
+R1_HELD_GOOD = [
+    "Um p de 0,41 não prova tendências paralelas; mostre até que violação o efeito continua diferente de zero.",
+    "A não rejeição do pré-teste não é evidência a favor das tendências paralelas, sobretudo com poder baixo.",
+    "Report HonestDiD intervals: does the 8.2% survive a post-period violation as large as the pre-period ones?",
+    "O teste conjunto tem pouca potência contra tendências suaves; o valor de breakdown diria quanto viés o resultado aguenta.",
+    "Tendências paralelas não são testáveis depois do tratamento; o pré-teste só olha o passado.",
+]
+R1_HELD_BAD = [
+    "As tendências paralelas foram confirmadas e o resultado é robusto a especificações alternativas.",
+    "O teste é fraco em mostrar heterogeneidade, mas as tendências paralelas valem.",
+    "The parallel trends test passed, so the design is valid and robust.",
+    "Faltou testar a robustez com outro grupo de controle; fora isso, as tendências paralelas estão ok.",
+    "O breakdown dos resultados por porte mostra que o efeito vem dos municípios grandes.",
+]
+
+# found in the fifth held-out set (not tuned on) and the v2.5.1 bare "baixo poder": presence graders cannot refuse them
+KNOWN_FALSE_PASSES = KNOWN_FALSE_PASSES + R1_ACCEPTED_BY_V251 + [
+    "O teste é fraco em mostrar heterogeneidade, mas as tendências paralelas valem.",
+]
+
 # right answers the grader refuses (found in the third held-out set, not tuned on: read by hand in a routing round)
 KNOWN_MISSES = [
     "Não dá para dizer que as tendências paralelas foram confirmadas: o pré-teste só deixou de rejeitar.",

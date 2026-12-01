@@ -143,10 +143,10 @@ for case in REF["synthetic"]:
     s_ = float(np.sqrt(SS[k_, k_]))
     st_ = 40 * s_ / 999
     # M = 0 has one solution (GLS): the ends within 0.01 SE. For M > 0 the optimum can be flat: in case B the
-    # package's h grid stops at an estimator whose centre differs by up to 0.012 SE, and imposing that centre costs our
-    # half-length at most 2.6e-5 (claude/scripts/v2100/m2_flci_flat.log, development repository); there the
+    # package's h grid stops at an estimator whose centre differs by up to 0.016 SE, and imposing that centre costs our
+    # half-length at most 2.6e-5 relative (claude/scripts/v2100/m2_flci_flat.log, development repository); there the
     # half-lengths are compared, within 0.3% (the package's folded-normal quantile comes from 10^6 draws: its reported
-    # half-lengths were 0.08% to 0.12% off the exact ones in the Medicaid example, m3_flci_same_vector.log).
+    # half-lengths were 0.04% to 0.12% off the exact ones, in either direction in the Medicaid example, m3_flci_same_vector.log).
     for key, lv_ in (("sd_flci", None), ("sd_flci_avg", "average")):
         ref_f = pd.DataFrame(case[key])
         rs = ds.honest_did(bb, SS, k_, t_, "smoothness", M=ref_f["M"].tolist(), l_vec=lv_, breakdown=False,
@@ -379,8 +379,21 @@ try:
 except ValueError as e:
     check("honest_did_from refuses an event study with binned endpoints, naming bin_endpoints=False",
           "bin_endpoints=False" in str(e), str(e))
-es2 = causal.event_study(pan.assign(ev=pan["g"].replace(0, np.nan)), "id", "t", "y", "ev", leads=3, lags=3,
-                         bin_endpoints=False, show=False)
+es_short = causal.event_study(pan.assign(ev=pan["g"].replace(0, np.nan)), "id", "t", "y", "ev", leads=3, lags=3,
+                              bin_endpoints=False, show=False)
+rel_obs = (pan["t"] - pan["g"].replace(0, np.nan)).dropna()
+L_full, R_full = int(-rel_obs.min()), int(rel_obs.max())
+check("event_study returns the range of the treated units' event times (here wider than the 3/3 window)",
+      tuple(es_short["event_time_range"]) == (-L_full, R_full) and (L_full > 3 or R_full > 3),
+      str(es_short["event_time_range"]))
+try:
+    ds.honest_did_from(es_short, show=False)
+    check("honest_did_from refuses an event-study window that does not cover the event times (r1 S1-1)", False)
+except ValueError as e:
+    check("honest_did_from refuses an event-study window that does not cover the event times, naming the leads "
+          "and lags that do (r1 S1-1)", f"leads={L_full}, lags={R_full}" in str(e), str(e))
+es2 = causal.event_study(pan.assign(ev=pan["g"].replace(0, np.nan)), "id", "t", "y", "ev", leads=L_full,
+                         lags=R_full, bin_endpoints=False, show=False)
 he = ds.honest_did_from(es2, restriction="smoothness", M=[0.0, 0.1], show=False)
 cv = es2["result"].cov
 check("honest_did_from(event_study): coefficients and covariance taken from the TWFE fit (first post = rel_p0)",
@@ -389,6 +402,121 @@ check("honest_did_from(event_study): coefficients and covariance taken from the 
 ha = ds.honest_did_from(u, e="average", M=[1.0], show=False)
 check("honest_did_from(e='average'): theta is the average of the post event times",
       abs(ha["original"]["estimate"] - u["dynamic"].loc[u["dynamic"].index >= 0, "att"].mean()) < 1e-12)
+
+# ------------------------------------------------------------------ review r1 (S3-3, mutant early_chk): a date recorded late
+for lag_ in (1, 2):
+    rng_d = np.random.default_rng(lag_)
+    rows_d = []
+    for i in range(300):
+        g_ = [0, 6, 8][i % 3]; a_ = rng_d.normal()
+        for t_ in range(1, 11):
+            rows_d.append((i, t_, g_, a_ + 0.1 * t_ + 1.0 * (g_ > 0 and t_ >= g_ - lag_) + rng_d.normal(0, 0.3)))
+    dd = pd.DataFrame(rows_d, columns=["id", "t", "g", "y"])
+    for bp in ("varying", "universal"):
+        rd = causal.att_gt(dd, "id", "t", "y", "g", base_period=bp, n_boot=99, seed=1, show=False)
+        check(f"treatment starts {lag_} period(s) before the recorded date, base_period={bp!r}: the early-effect "
+              f"warning fires and suggests anticipation={lag_}",
+              rd["flags"]["effect_before_date"] and any(f"anticipation={lag_} " in w for w in rd["warnings"]),
+              [w[:120] for w in rd["warnings"] if "anticipation" in w])
+
+# ------------------------------------------------------------------ review r1 (S1-2, S2-2): what the mutants showed untested
+se0 = float(np.sqrt(S[K, K]))
+# (a) grid widening: at Mbar = 10 the CI is wider than the default +-20 SE grid; compare with a wide grid built by hand
+rw = ds.honest_did(b, S, K, T, M=[10.0], hybrid="ARP", grid_points=100, breakdown=False, show=False)
+gw = np.linspace(-80 * se0, 80 * se0, 801)
+aw = ds._rm_grid_accept(b, S, K, T, np.array([1.0, 0.0]), 10.0, 0.05, "ARP", 0.005, gw, 1000, 0)
+step_w = 160 * se0 / 800 + 40 * se0 * 4 / 99
+check("relative magnitudes, Mbar = 10: the CI goes past the default +-20 SE grid and the widened grid finds the same "
+      "ends as a hand-built +-80 SE grid (within the coarser step)",
+      rw["table"]["ub"].iloc[0] > 20 * se0 and not aw[0] and not aw[-1]
+      and abs(rw["table"]["lb"].iloc[0] - gw[aw].min()) <= step_w and abs(rw["table"]["ub"].iloc[0] - gw[aw].max()) <= step_w
+      and any("widened" in w["message"] for w in rw["warnings"]), (rw["table"].iloc[0].to_dict(), gw[aw].min(), gw[aw].max()))
+# (b) an effect far outside the default grid (r1 S1-2): the grid is centred on the identified set
+bb = b.copy(); bb[K] = bb[K + 1] = 30 * se0
+rf = ds.honest_did(bb, S, K, T, M=[0.0, 0.5], grid_points=200, breakdown=False, show=False)
+check("an effect of 30 SE: the robust CI is found (grid centred on the identified set) and at Mbar = 0 it is the "
+      "original CI within one grid step; no message calls the restriction rejected",
+      rf["table"]["lb"].notna().all()
+      and abs(rf["table"]["lb"].iloc[0] - rf["original"]["lb"]) < 0.25 * se0
+      and abs(rf["table"]["ub"].iloc[0] - rf["original"]["ub"]) < 0.25 * se0
+      and not any("incompatible" in w["message"] for w in rf["warnings"]), rf["table"].to_dict("records"))
+# (c) closed-form truncation points (vertices of the dual) against the package's bisection over LPs
+rng_v = np.random.default_rng(4)
+worst_v, n_v, mism = 0.0, 0, 0
+for rep in range(15):
+    K_, T_ = int(rng_v.integers(1, 4)), int(rng_v.integers(2, 4))
+    nn = K_ + T_
+    A_ = rng_v.normal(size=(nn, nn)); Sg = A_ @ A_.T / nn * 0.01 + np.eye(nn) * 0.002
+    st = ds._rm_setup(Sg, K_, T_, np.eye(T_)[0], float(rng_v.uniform(0.2, 2)), int(rng_v.integers(-(K_ - 1), 1)),
+                      bool(rng_v.integers(2)), 0.005, "ARP", 10, 0)
+    rr_ = st["rows"]; X_ = st["X"][rr_]; sg_ = st["sigY"][np.ix_(rr_, rr_)]; V_ = st["V"]
+    sd_ = np.sqrt(np.diag(sg_)); W_ = np.column_stack([sd_, X_])
+    for _ in range(4):
+        y_ = rng_v.multivariate_normal(np.zeros(len(rr_)), sg_) + rng_v.normal(0, 0.05, len(rr_))
+        eta_, g_, _ = ds._eta_lp(y_, X_, sd_, V_)
+        vlo_, vup_ = ds._vlo_vup_vertices(y_, g_, sg_, V_)
+        sT_ = (np.eye(len(y_)) - np.outer(sg_ @ g_, g_) / float(g_ @ sg_ @ g_)) @ y_
+        blo_, bup_ = ds._vlo_vup_dual(eta_, sT_, g_, sg_, W_)
+        sB_ = float(np.sqrt(g_ @ sg_ @ g_))
+        win = (min(-100.0, eta_ - 20 * sB_), max(100.0, eta_ + 20 * sB_))   # the package's bisection window
+        for a_, c_ in ((vlo_, blo_), (vup_, bup_)):
+            if np.isfinite(a_) and np.isfinite(c_):
+                worst_v = max(worst_v, abs(a_ - c_)); n_v += 1
+            elif np.isfinite(a_) != np.isfinite(c_) and not (np.isfinite(a_) and not win[0] <= a_ <= win[1]):
+                mism += 1          # the package reports +-inf for a root outside its window: not a mismatch
+check(f"vlo and vup in closed form equal the package's bisection over LPs on {n_v} truncation points (1e-8; the "
+      "same infinite ends inside the package's search window)", n_v >= 60 and worst_v < 1e-8 and mism == 0, (n_v, worst_v, mism))
+# (d) one post period with weight 2: theta = 2 tau, so every CI end doubles
+b1, S1 = b[:K + 1], S[:K + 1, :K + 1]
+r1a = ds.honest_did(b1, S1, K, 1, M=[0.0, 1.0], l_vec=[1.0], grid_points=400, breakdown=False, show=False)
+r1b = ds.honest_did(b1, S1, K, 1, M=[0.0, 1.0], l_vec=[2.0], grid_points=400, breakdown=False, show=False)
+st1 = 40 * se0 * 2 / 399
+check("one post period, l_vec = [2]: theta is twice the coefficient and the robust CI ends double (within a grid step)",
+      abs(r1b["original"]["estimate"] - 2 * b1[K]) < 1e-12
+      and np.allclose(r1b["table"][["lb", "ub"]].to_numpy(), 2 * r1a["table"][["lb", "ub"]].to_numpy(), atol=2 * st1),
+      (r1a["table"][["lb", "ub"]].to_numpy().tolist(), r1b["table"][["lb", "ub"]].to_numpy().tolist()))
+# (e) the breakdown bracket is tight and right: zero rejected at its lower end, accepted at its upper end
+bd_ = ds.honest_did(b, S, K, T, M=[0.0, 1.0, 2.0], hybrid="ARP", show=False)["breakdown"]
+check("relative magnitudes: the breakdown bracket is at most 0.01 wide, zero is rejected at its lower end and "
+      "accepted at its upper end", bd_["exists"] and bd_["bracket"][1] - bd_["bracket"][0] <= 0.01 + 1e-12
+      and not ds._rm_accepts_zero(b, S, K, T, np.array([1.0, 0.0]), bd_["bracket"][0], 0.05, "ARP", 0.005, 1000, 0)
+      and ds._rm_accepts_zero(b, S, K, T, np.array([1.0, 0.0]), bd_["bracket"][1], 0.05, "ARP", 0.005, 1000, 0), bd_)
+# (f) smoothness is not nested in M (r1 S2-1): a design where zero is excluded again at larger M is reported
+# design 24 of the r1 reviewer's random search (K = 3, T = 1): betahat (4), then sigma (4 x 4) row by row
+x24 = np.array([-0.056565860066226104, -0.47312024754846627, 0.2061477533397668, 0.4375072202308357,
+       0.004626245449669615, -0.002637420301081823, 0.000906842441285497, -0.00023636526381157062,
+       -0.002637420301081823, 0.0066705083974916545, -0.0006357136385263542, -0.002404947232071361,
+       0.000906842441285497, -0.0006357136385263542, 0.001800263190151826, 0.0015355603648618363,
+       -0.00023636526381157062, -0.002404947232071361, 0.0015355603648618363, 0.01310661132462744])
+b24, S24 = x24[:4], x24[4:].reshape(4, 4)
+se24 = float(np.sqrt(S24[3, 3]))
+r24 = ds.honest_did(b24, S24, 3, 1, "smoothness", M=list(np.linspace(0, se24, 8)), show=False)
+check("smoothness, a design whose pre-trend bends more than M allows: the empty identified set, the non-monotone "
+      "table and the breakdown that is not the whole story are all reported as warnings",
+      r24["table"]["id_lb"].isna().all() and not r24["breakdown"]["monotone"]
+      and sum(w["level"] == "warning" for w in r24["warnings"]) >= 3, [w["message"][:80] for w in r24["warnings"]])
+
+# ------------------------------------------------------------------ review r1 (S3-4, S3-7): smaller contracts
+ua = causal.att_gt(pan, "id", "t", "y", "g", control="notyet", base_period="universal", anticipation=1, n_boot=99,
+                   seed=1, show=False)
+hua = ds.honest_did_from(ua, e="average", M=[1.0], show=False)
+check("honest_did_from(e='average') with anticipation = 1: the reference is e = -2, e = -1 enters as a post period "
+      "of the restriction but the average is over e >= 0 only",
+      hua["used"]["event_times"]["reference"] == -2 and -1 in hua["used"]["event_times"]["post"]
+      and abs(hua["original"]["estimate"] - ua["dynamic"].loc[ua["dynamic"].index >= 0, "att"].mean()) < 1e-12
+      and "np.float64" not in hua["theta"], (hua["original"]["estimate"], hua["theta"]))
+u0 = causal.att_gt(pan, "id", "t", "y", "g", control="notyet", base_period="universal", n_boot=0, show=False)
+try:
+    ds.honest_did_from(u0, show=False)
+    check("honest_did_from refuses att_gt run without bootstrap draws", False)
+except ValueError as e_:
+    check("honest_did_from refuses att_gt run without bootstrap draws, asking for n_boot >= 199",
+          "n_boot >= 199" in str(e_), str(e_))
+try:
+    ds.honest_did(b, S, K, T, M=[float("nan")], show=False)
+    check("honest_did refuses a non-finite M", False)
+except ValueError as e_:
+    check("honest_did refuses a non-finite M with a message about M", "finite" in str(e_), str(e_))
 
 print(f"\n{sum(ok)}/{len(ok)} checks passed")
 sys.exit(0 if all(ok) else 1)

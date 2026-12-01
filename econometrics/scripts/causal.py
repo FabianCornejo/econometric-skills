@@ -1177,6 +1177,8 @@ def event_study(df: pd.DataFrame, unit: str, time: str, y: str, event_time: str,
     from linearmodels.panel import PanelOLS
     d = df.copy()
     rel = d[time] - d[event_time]
+    rel_obs = rel[d[event_time].notna()]
+    rel_range = (int(rel_obs.min()), int(rel_obs.max())) if len(rel_obs) else (None, None)
     if bin_endpoints:
         rel = rel.clip(-leads, lags)
     names = []
@@ -1240,7 +1242,7 @@ def event_study(df: pd.DataFrame, unit: str, time: str, y: str, event_time: str,
                   " adoption was gradual within units (a single date understates early exposure). If the"
                   " rollout was phased, record the phase-in window and use did_uncertain_dates.")
     return {"coefs": tab, "pretrend_p": pval, "flags": flags, "result": res, "bin_endpoints": bin_endpoints,
-            "ref": ref}
+            "ref": ref, "leads": leads, "lags": lags, "event_time_range": rel_range}
 
 
 PS_TRIM = 0.995   # comparison units with a propensity above this get zero weight (as DRDID's trim.level)
@@ -1572,15 +1574,16 @@ def att_gt(df: pd.DataFrame, unit: str, time: str, y: str, gvar: str, control: s
     # Jump right before the (anticipation-adjusted) date: with the short t-1 base, the cell
     # e = -δ-1 measures the change from g-δ-2 to g-δ-1, which is ~0 if the date is right.
     # Check the two cells right before it (a date one or two periods too late), each at alpha/2.
-    # With the universal base the cell e = -δ-1 is the reference (zero) and e = -δ-2 is the one-period change right
-    # before it (sign reversed): that one cell is checked.
+    # With the universal base the cell e = -δ-1 is the reference (zero); a date one period too late shows at
+    # e = -δ-2 (minus the effect), two periods too late at e = -δ-3 (e = -δ-2 is then ~0: both periods are treated).
+    # The two cells are checked, each at alpha/2, as with the short base (v2.10.0, review r1).
     zc = stats.norm.ppf(1 - alpha / 4)
-    chk = (-dlt - 2,) if universal else (-dlt - 1, -dlt - 2)
+    chk = (-dlt - 2, -dlt - 3) if universal else (-dlt - 1, -dlt - 2)
     hits = [k for k in chk if k in dyn_tab.index and np.isfinite(dyn_tab.loc[k, "se"])
             and dyn_tab.loc[k, "se"] > 0 and abs(dyn_tab.loc[k, "att"] / dyn_tab.loc[k, "se"]) > zc]
     flag = bool(hits)
     k_chk = hits[0] if hits else chk[0]
-    sugg = dlt + 1 if universal else -k_chk
+    sugg = -k_chk - 1 if universal else -k_chk
     # joint pre-trend test (v2.5.0). Three levels, from the most to the least detailed, so that the number of
     # restrictions q stays within (n - 1)/10, n = min(resampled units or clusters, bootstrap draws): a Wald test with
     # a covariance estimated from n units over-rejects badly when q is close to n (8 clusters, 8 restrictions: 83%
@@ -1626,6 +1629,10 @@ def att_gt(df: pd.DataFrame, unit: str, time: str, y: str, gvar: str, control: s
         warns.append(f"Cluster bootstrap with {n_cl} clusters ({n_cl_treated} treated): pairs-cluster bootstrap SEs are "
                      "unreliable with few (treated) clusters. Report causal.randomization_inference (and a wild cluster "
                      "bootstrap of the TWFE event study) next to this CI.")
+    if universal and bs_dyn and n_vcov < len(bs_dyn):
+        warns.append(f"dynamic_vcov uses {n_vcov} of {len(bs_dyn)} bootstrap draws (the others miss some event time): "
+                     "its diagonal can differ from the squared SEs of the dynamic effects. Say so if it feeds "
+                     "did_sensitivity.honest_did_from.")
     if flag:
         warns.append(f"The outcome already moves at e = {k_chk} (|z| > {zc:.2f}): the effect starts before the recorded"
                      " date (anticipation or a misdated treatment). Confirm the date; re-run with anticipation="
