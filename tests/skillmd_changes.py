@@ -65,10 +65,25 @@ V290 = (
      "K-means regimes |"),
 )
 
+# v2.10.0 (CHANGELOG v2.10.0): the DiD routing row names the sensitivity to parallel trends and a script row for
+# did_sensitivity.py. The description and section 4 are unchanged.
+V2100 = (
+    ("| Any DiD: which design and estimator (binary or dose, reversals, staggered dates); second route to `att_gt`; "
+     "someone's TWFE; how large a violation of parallel trends would overturn the result (a pre-trend test that does "
+     "not reject proves nothing) | `causal-inference.md` §6, §6.3 | `causal.did_design` (first), `did_imputation`, "
+     "`did_compare`, `twfe_weights`, `did_sensitivity.honest_did_from` |",
+     "| Any DiD: which design and estimator (binary or dose, reversals, staggered dates); second route to `att_gt`; "
+     "someone's TWFE | `causal-inference.md` §6 | `causal.did_design` (first), `did_imputation`, `did_compare`, "
+     "`twfe_weights` |"),
+    ("| `did_sensitivity.py` | Sensitivity of an event study to violations of parallel trends (Rambachan-Roth): robust "
+     "CIs under relative-magnitude and smoothness restrictions, the breakdown value, from `att_gt` with a universal "
+     "base or a TWFE event study |\n| `dag.py` |", "| `dag.py` |"),
+)
+
 # Every documented change, per file (path under econometrics/) and version. A new release appends its pairs here and
 # the tests that pin an older hash keep working through undo_since (v2.8.2, S3-8 of review r1 of v2.8.1).
 CHANGES = {
-    "SKILL.md": (("2.8.1", V281), ("2.9.0", V290)),
+    "SKILL.md": (("2.8.1", V281), ("2.9.0", V290), ("2.10.0", V2100)),
     "statistics/SKILL.md": (("2.8.2", STAT_V282),),
 }
 

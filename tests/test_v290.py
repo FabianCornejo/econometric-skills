@@ -90,8 +90,10 @@ check("SKILL.md minus the two documented v2.9.0 rows is the v2.8.2 file (nothing
       not bad and hashlib.sha256(undone.encode("utf-8")).hexdigest() == SKILL_V282, bad)
 desc = lambda t: re.search(r'^description: "(.*)"$', t, re.M).group(1)  # noqa: E731
 check("the description is unchanged (no full routing round needed)", desc(skill) == desc(undone))
-check("the registry holds the v2.9.0 pairs after the v2.8.1 ones", [v for v, _ in SC.CHANGES["SKILL.md"]] == ["2.8.1",
-                                                                                                                "2.9.0"])
+# v2.10.0: the registry grows with each release; check the order of the first two, not the whole list (lesson of
+# v2.6.8 and v2.7.0: a test that pins "the last version" breaks in the next one)
+check("the registry holds the v2.9.0 pairs after the v2.8.1 ones", [v for v, _ in SC.CHANGES["SKILL.md"]][:2] == ["2.8.1",
+                                                                                                                    "2.9.0"])
 check("the routing row names unobserved_components and kalman_filter, and they exist",
       "`unobserved_components`, `kalman_filter`" in skill and callable(ss.unobserved_components)
       and callable(ss.kalman_filter) and callable(ss.kalman_steady_state))

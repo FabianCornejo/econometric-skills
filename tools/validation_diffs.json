@@ -1,5 +1,5 @@
 {
- "date": "2026-11-30",
+ "date": "2026-12-01",
  "python": "3.13.18",
  "packages": {
   "numpy": "2.5.5",
@@ -22,7 +22,7 @@
   },
   "causal.did_imputation": {
    "comparisons": 19,
-   "worst_diff": 9.899104674859771e-09,
+   "worst_diff": 9.899104702615347e-09,
    "tolerance": 1e-08,
    "kind": "abs",
    "what": "SE clustered by state",
@@ -38,7 +38,7 @@
   },
   "causal.twfe_weights": {
    "comparisons": 10,
-   "worst_diff": 3.552713678800501e-15,
+   "worst_diff": 3.3306690738754696e-15,
    "tolerance": 1e-09,
    "kind": "abs",
    "what": "dose: sum_positive",
@@ -54,7 +54,7 @@
   },
   "diagnostics.endogeneity_test": {
    "comparisons": 1,
-   "worst_diff": 0.0011049633013375804,
+   "worst_diff": 0.0011049633013429094,
    "tolerance": 0.005,
    "kind": "abs",
    "what": "test_textbook_replication.py: W15.7 Durbin-Wu-Hausman t = 1.67 (1st ed., p. 483; √F within 0.005)",
@@ -62,7 +62,7 @@
   },
   "diagnostics.hausman": {
    "comparisons": 1,
-   "worst_diff": 0.00036689367353925917,
+   "worst_diff": 0.00036689367329723055,
    "tolerance": 0.005,
    "kind": "abs",
    "what": "test_diagnostics.py: B2.33 Hausman FE vs RE on Grunfeld reproduces Baltagi (2013, 5th ed., p. 81) m1 = 2.33",
@@ -70,7 +70,7 @@
   },
   "diagnostics.influence": {
    "comparisons": 1,
-   "worst_diff": 3.8571270595915406e-07,
+   "worst_diff": 3.857127059600214e-07,
    "tolerance": 5e-07,
    "kind": "abs",
    "what": "test_diagnostics.py: W9.8 influence: the sales coefficient without the largest firm, rebuilt from the function's DFBETA and leverage, reproduces Wooldridge (2000, 1st ed., Example 9.8, p. 301) .000186",
@@ -78,7 +78,7 @@
   },
   "diagnostics.iv_report": {
    "comparisons": 11,
-   "worst_diff": 0.00044163949007497427,
+   "worst_diff": 0.00044163949007475223,
    "tolerance": 0.0005,
    "kind": "abs",
    "what": "test_diagnostics.py: W15.1 (1st ed., p. 467): n = 428, first-stage .269 (.029), R² .173 and partial R² .173 (half the last digit), 2SLS .059 (.035)",
@@ -86,7 +86,7 @@
   },
   "diagnostics.ols_diagnostics": {
    "comparisons": 2,
-   "worst_diff": 0.002385504350193912,
+   "worst_diff": 0.0023855043502507556,
    "tolerance": 0.01,
    "kind": "abs",
    "what": "test_textbook_replication.py: W8.4 Breusch-Pagan LM = 14.09",
@@ -110,7 +110,7 @@
   },
   "diagnostics.tobit": {
    "comparisons": 4,
-   "worst_diff": 0.004558766157060745,
+   "worst_diff": 0.0045587661561512505,
    "tolerance": 0.01,
    "kind": "abs",
    "what": "test_textbook_replication.py: W17.2 Tobit σ = 1122.02, log L = −3819.09",
@@ -118,10 +118,26 @@
   },
   "diagnostics.white_simplified": {
    "comparisons": 3,
-   "worst_diff": 0.0004149672423851558,
+   "worst_diff": 0.00041496724241379956,
    "tolerance": 0.0005,
    "kind": "abs",
    "what": "test_diagnostics.py: W8.5 special White test reproduces Wooldridge (2000, 1st ed., Example 8.5, p. 260): LM ≈ 3.45, p = .178, R² = .0392",
+   "all_within_tolerance": true
+  },
+  "did_sensitivity.honest_did": {
+   "comparisons": 4,
+   "worst_diff": 5.033876342017997e-05,
+   "tolerance": 9.151868019523446e-05,
+   "kind": "abs",
+   "what": "test_did_sensitivity.py: FLCI (smoothness) equals the package within 0.01 SE at every M (Medicaid, first post period)",
+   "all_within_tolerance": true
+  },
+  "did_sensitivity.identified_set": {
+   "comparisons": 2,
+   "worst_diff": 9.71445146547012e-17,
+   "tolerance": 1e-10,
+   "kind": "abs",
+   "what": "test_did_sensitivity.py: identified sets (smoothness) equal the package's where the pre-trend is compatible (1e-10)",
    "all_within_tolerance": true
   },
   "discrete_choice.binary_effects": {
@@ -134,7 +150,7 @@
   },
   "discrete_choice.heckman": {
    "comparisons": 6,
-   "worst_diff": 3.813768844280335e-05,
+   "worst_diff": 3.813768844342785e-05,
    "tolerance": 0.0002,
    "kind": "abs",
    "what": "test_v242.py: Heckit reproduces Wooldridge Example 17.5 and Stata heckman twostep (educ .1091 (.0155); λ .0323 (.1336); ρ .0486; σ .6636)",
@@ -142,7 +158,7 @@
   },
   "estimation.mle": {
    "comparisons": 10,
-   "worst_diff": 0.0004903634614665878,
+   "worst_diff": 0.0004903634614660292,
    "tolerance": 0.0011,
    "kind": "abs",
    "what": "test_estimation.py: W17.3 tottime",
@@ -182,7 +198,7 @@
   },
   "sequential.divergence_rate": {
    "comparisons": 2,
-   "worst_diff": 4.517607269503149e-05,
+   "worst_diff": 4.5176072695052305e-05,
    "tolerance": 5e-05,
    "kind": "abs",
    "what": "test_sequential.py: divergence_rate: Markov rates equal the book's 0.0588 and 0.0563 (four decimals)",
@@ -206,7 +222,7 @@
   },
   "specification.fgls_het": {
    "comparisons": 6,
-   "worst_diff": 0.004760659662204958,
+   "worst_diff": 0.004760659661960043,
    "tolerance": 0.006,
    "kind": "abs",
    "what": "test_specification_tools.py: W8.7 FGLS log(income) 1.30 (.44), educ −.463 (.120), restaurn −3.46 (.80)",
@@ -214,7 +230,7 @@
   },
   "specification.linear_restriction_test": {
    "comparisons": 2,
-   "worst_diff": 0.00025352195194017213,
+   "worst_diff": 0.0002535219519614884,
    "tolerance": 0.01,
    "kind": "abs",
    "what": "test_v242.py: exclusion F equals statsmodels f_test (Wooldridge Ex. 4.9: F = 9.55)",
@@ -222,7 +238,7 @@
   },
   "specification.long_run_effect": {
    "comparisons": 2,
-   "worst_diff": 0.000280909720244929,
+   "worst_diff": 0.0002809097202455535,
    "tolerance": 0.0006,
    "kind": "abs",
    "what": "test_specification_tools.py: W10.4 LRP = .101 (se .030)",
@@ -230,15 +246,15 @@
   },
   "specification.oster": {
    "comparisons": 12,
-   "worst_diff": 4.383893004167305e-07,
+   "worst_diff": 4.383892995285521e-07,
    "tolerance": 2e-06,
    "kind": "abs",
-   "what": "sim δ=3 R_max=0.86: β*",
+   "what": "sim δ=2 R_max=1: β*",
    "all_within_tolerance": true
   },
   "specification.ovb_bounds": {
    "comparisons": 70,
-   "worst_diff": 1.1610122888888563e-14,
+   "worst_diff": 1.3721054323231938e-14,
    "tolerance": 1e-08,
    "kind": "rel",
    "what": "test_v26.py: R sim x_strong kd 1:3: ovb_bounds(res, …) equal to sensemakr on every column",
@@ -246,7 +262,7 @@
   },
   "specification.prais_winsten": {
    "comparisons": 9,
-   "worst_diff": 0.003619506032789044,
+   "worst_diff": 0.0036195060328314543,
    "tolerance": 0.006,
    "kind": "abs",
    "what": "test_v242.py: Prais-Winsten reproduces Wooldridge Example 12.4 (ρ̂ = .293; lchempi 2.94 (.63), lgas 1.05 (.98), lrtwex 1.13 (.51), afdec6 −.577 (.342))",
@@ -254,7 +270,7 @@
   },
   "specification.prediction_intervals": {
    "comparisons": 5,
-   "worst_diff": 0.001749373141388899,
+   "worst_diff": 0.001749373141388011,
    "tolerance": 0.005,
    "kind": "abs",
    "what": "test_specification_tools.py: W6.6 prediction interval for an individual 1.60–3.80",
@@ -270,7 +286,7 @@
   },
   "specification.standardized_coefficients": {
    "comparisons": 5,
-   "worst_diff": 0.00044601423265300255,
+   "worst_diff": 0.00044601423265255846,
    "tolerance": 0.0006,
    "kind": "abs",
    "what": "test_specification_tools.py: W6.1 standardized coefficients",
@@ -286,7 +302,7 @@
   },
   "state_space.unobserved_components": {
    "comparisons": 1,
-   "worst_diff": 3.946683909328286e-05,
+   "worst_diff": 3.9466884063532603e-05,
    "tolerance": 0.0001,
    "kind": "abs",
    "what": "test_state_space.py: R3: Nile local level: s2e and s2n within 0.01% (relative) of Durbin and Koopman's 15099 and 1469.1",

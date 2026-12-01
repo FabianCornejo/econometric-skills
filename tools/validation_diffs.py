@@ -126,6 +126,11 @@ GENERIC = {
     "test_state_space.py": ("near", {                        # v2.9.0
         "state_space.kalman_steady_state": ["R1: Sigma and K match the lecture's printed"],
         "state_space.unobserved_components": ["R3: Nile local level: s2e and s2n within 0.01%"]}),
+    "test_did_sensitivity.py": ("near", {                    # v2.10.0
+        "did_sensitivity.honest_did": ["original CI equals the package's", "FLCI (smoothness) equals the package",
+                                       "conditional test (ARP, relative magnitudes) equals",
+                                       "C-LF (relative magnitudes, the package's default)"],
+        "did_sensitivity.identified_set": ["identified sets (relative magnitudes) equal", "identified sets (smoothness)"]}),
 }
 
 
