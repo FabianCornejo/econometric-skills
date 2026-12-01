@@ -295,8 +295,10 @@ check("keys of the output (Returns block)", set(r_clf) == {"table", "original", 
                                                            "warnings"})
 check("table columns", list(r_clf["table"].columns) == ["M", "lb", "ub", "excludes_zero", "id_lb", "id_ub", "method",
                                                         "restriction", "open_ends"])
-check("used keys", set(r_clf["used"]) == {"restriction", "method", "hybrid", "kappa", "sims", "seed", "grid_points",
-                                          "grid", "alpha", "l_vec", "n_pre", "n_post", "skill_version"})
+check("used keys (relative magnitudes)", set(r_clf["used"]) == {"restriction", "method", "hybrid", "kappa", "sims",
+      "seed", "grid_points", "grid", "grids", "alpha", "l_vec", "n_pre", "n_post", "skill_version"})
+check("used keys (smoothness): the same plus pretrend_curvature", set(r_sd["used"]) == set(r_clf["used"]) | {
+      "pretrend_curvature"} and set(r_sd["used"]["pretrend_curvature"]) == {"wald", "df", "p"}, set(r_sd["used"]))
 check("breakdown keys and bracket: zero outside the CI at the lower end, inside at the upper end",
       set(r_sd["breakdown"]) >= {"value", "exists", "bracket", "note"}
       and (lambda f: f["lb"] > 0)(ds._flci(b, S, K, T, np.array([1.0, 0.0]), r_sd["breakdown"]["bracket"][0], 0.05))
@@ -491,10 +493,12 @@ x24 = np.array([-0.056565860066226104, -0.47312024754846627, 0.2061477533397668,
 b24, S24 = x24[:4], x24[4:].reshape(4, 4)
 se24 = float(np.sqrt(S24[3, 3]))
 r24 = ds.honest_did(b24, S24, 3, 1, "smoothness", M=list(np.linspace(0, se24, 8)), show=False)
-check("smoothness, a design whose pre-trend bends more than M allows: the empty identified set, the non-monotone "
-      "table and the breakdown that is not the whole story are all reported as warnings",
+msgs24 = " | ".join(w["message"] for w in r24["warnings"] if w["level"] == "warning")
+check("smoothness, a design whose pre-trend bends significantly: the empty identified set (with the curvature "
+      "test), the non-monotone table and the re-exclusion above the breakdown are each named as warnings",
       r24["table"]["id_lb"].isna().all() and not r24["breakdown"]["monotone"]
-      and sum(w["level"] == "warning" for w in r24["warnings"]) >= 3, [w["message"][:80] for w in r24["warnings"]])
+      and r24["used"]["pretrend_curvature"]["p"] < 0.05 and "bend significantly" in msgs24
+      and "not monotone in M" in msgs24 and "excludes zero again" in msgs24, msgs24[:400])
 
 # ------------------------------------------------------------------ review r1 (S3-4, S3-7): smaller contracts
 ua = causal.att_gt(pan, "id", "t", "y", "g", control="notyet", base_period="universal", anticipation=1, n_boot=99,
@@ -510,13 +514,97 @@ try:
     ds.honest_did_from(u0, show=False)
     check("honest_did_from refuses att_gt run without bootstrap draws", False)
 except ValueError as e_:
-    check("honest_did_from refuses att_gt run without bootstrap draws, asking for n_boot >= 199",
-          "n_boot >= 199" in str(e_), str(e_))
+    check("honest_did_from refuses att_gt run without bootstrap draws, asking for n_boot > 0",
+          "n_boot > 0" in str(e_), str(e_))
 try:
     ds.honest_did(b, S, K, T, M=[float("nan")], show=False)
     check("honest_did refuses a non-finite M", False)
 except ValueError as e_:
     check("honest_did refuses a non-finite M with a message about M", "finite" in str(e_), str(e_))
+
+# ------------------------------------------------------------------ review r2 (S2-1, S2-2, S2-4)
+# (g) the smoothness breakdown does not depend on the user's M grid (r2 S2-1): design 66 of the r1 reviewer's search,
+# whose CI includes zero only for M / SE in about [0.155, 0.385]
+x66 = np.array([0.20077075273139774, -0.14496450772860975, 0.5297677233794618, 0.06714318198357543, 0.009717695738703805, -0.005245062945771877, 0.0027099455070309585, 0.00037271847001286247, -0.005245062945771877, 0.03262500999166289, 0.003415940800255659, 0.011121954116407182, 0.0027099455070309585, 0.003415940800255659, 0.002863085606489407, 0.0026664047601515713, 0.00037271847001286247, 0.011121954116407182, 0.0026664047601515713, 0.00862375152739132])
+b66, S66 = x66[:4], x66[4:].reshape(4, 4)
+se66 = float(np.sqrt(S66[3, 3]))
+bd66 = [ds.honest_did(b66, S66, 3, 1, "smoothness", M=list(g_), show=False)["breakdown"]
+        for g_ in (np.linspace(0, se66, 8), np.linspace(0, 40 * se66, 10), [0.0, 3 * se66])]
+check("smoothness breakdown, design 66: the same value (0.15 to 0.16 SE, within 0.001 SE) and monotone False for "
+      "the M grids [0, SE], [0, 40 SE] and {0, 3 SE}",
+      all(0.15 * se66 <= d_["value"] <= 0.16 * se66 and not d_["monotone"] for d_ in bd66)
+      and max(d_["value"] for d_ in bd66) - min(d_["value"] for d_ in bd66) <= 1e-3 * se66,
+      [(d_["value"] / se66, d_["monotone"]) for d_ in bd66])
+in_lo = ds._flci(b66, S66, 3, 1, np.array([1.0]), bd66[0]["bracket"][1], 0.05)
+out_lo = ds._flci(b66, S66, 3, 1, np.array([1.0]), bd66[0]["bracket"][0], 0.05)
+check("design 66: zero is inside the FLCI at the upper end of the breakdown bracket and outside at the lower end",
+      in_lo["lb"] <= 0 <= in_lo["ub"] and not (out_lo["lb"] <= 0 <= out_lo["ub"]), (in_lo, out_lo))
+# (h) an empty identified set at the estimates is noise unless the pre-trend bends significantly (r2 S2-2)
+rmed = ds.honest_did(b, S, K, T, "smoothness", show=False)
+pre_seq = np.r_[b[:K], 0.0]
+d2 = np.diff(pre_seq, n=2)
+Dm = np.diff(np.eye(K + 1), n=2, axis=0)
+Vd = Dm[:, :K] @ S[:K, :K] @ Dm[:, :K].T
+w_ = float(d2 @ np.linalg.solve(Vd, d2))
+cv_ = rmed["used"]["pretrend_curvature"]
+check("Medicaid, smoothness: the identified set at the estimates is empty at every M of the default grid, the "
+      "pre-trend's curvature is not significant (Wald from numpy's second differences, 1e-10) and that is a notice, "
+      "not a warning", rmed["table"]["id_lb"].isna().all() and abs(cv_["wald"] - w_) < 1e-10 * max(1, w_)
+      and cv_["df"] == K - 1 and cv_["p"] > 0.5
+      and not any(w["level"] == "warning" and "identified set" in w["message"] for w in rmed["warnings"])
+      and any(w["level"] == "notice" and "noise alone" in w["message"] for w in rmed["warnings"]), cv_)
+# (i) relative magnitudes, an effect of 17 SE: the identified set +-5 SE does not fit the +-20 SE grid, so the grid
+# is centred on it from the start (no widening), and the ends equal those of a hand-built dense grid
+b17 = b.copy(); b17[K] = 17 * se0
+r17 = ds.honest_did(b17, S, K, T, M=[0.5], hybrid="ARP", grid_points=200, breakdown=False, show=False)
+g17 = np.linspace(-10 * se0, 50 * se0, 1201)
+a17 = ds._rm_grid_accept(b17, S, K, T, np.array([1.0, 0.0]), 0.5, 0.05, "ARP", 0.005, g17, 1000, 0)
+st17 = r17["used"]["grids"][0]["step"] + 60 * se0 / 1200
+check("relative magnitudes, effect of 17 SE: the grid is centred on the identified set (notice, used['grids']), "
+      "not widened, and the CI ends match a hand-built grid within a step",
+      r17["used"]["grids"][0]["centred"] and r17["used"]["grids"][0]["widened"] == 0
+      and any("centred" in w["message"] for w in r17["warnings"])
+      and abs(r17["table"]["lb"].iloc[0] - g17[a17].min()) <= st17 and abs(r17["table"]["ub"].iloc[0] - g17[a17].max()) <= st17,
+      (r17["table"][["lb", "ub"]].to_numpy().tolist(), g17[a17].min(), g17[a17].max(), r17["used"]["grids"]))
+# (j) an event-study window short by one period on either side is refused
+for lw, lg in ((L_full - 1, R_full), (L_full, R_full - 1)):
+    es_ob = causal.event_study(pan.assign(ev=pan["g"].replace(0, np.nan)), "id", "t", "y", "ev", leads=lw, lags=lg,
+                               bin_endpoints=False, show=False)
+    try:
+        ds.honest_did_from(es_ob, show=False)
+        check(f"honest_did_from refuses the window leads={lw}, lags={lg} (one short of the data)", False)
+    except ValueError as e_:
+        check(f"honest_did_from refuses the window leads={lw}, lags={lg} (one short of the data)",
+              "does not cover" in str(e_), str(e_)[:200])
+# (k) the late-date check rejects at alpha/4 per cell (two cells, two-sided, alpha/2 in all): a cell at z = 2.44
+# (between the alpha/4 and alpha/8 cut-offs) is flagged, one at z = 2.17 is not
+def _late(seed_, eff_):
+    r_ = np.random.default_rng(seed_); rows_ = []
+    for i in range(150):
+        g_ = [0, 6, 8][i % 3]; a_ = r_.normal()
+        for t_ in range(1, 11):
+            rows_.append((i, t_, g_, a_ + 0.1 * t_ + eff_ * (g_ > 0 and t_ >= g_ - 1) + r_.normal(0, 1)))
+    return causal.att_gt(pd.DataFrame(rows_, columns=["id", "t", "g", "y"]), "id", "t", "y", "g",
+                         base_period="universal", n_boot=99, seed=1, show=False)
+for seed_, eff_ in ((11, 0.55), (2, 0.55)):
+    rl = _late(seed_, eff_)
+    zmax = max(abs(rl["dynamic"].loc[k, "att"] / rl["dynamic"].loc[k, "se"]) for k in (-2, -3))
+    zc4 = stats.norm.ppf(1 - 0.05 / 4)
+    check(f"late date, seed {seed_}: flagged exactly when max |z| of cells e = -2, -3 exceeds z(1 - alpha/4) = "
+          f"{zc4:.3f} (here {zmax:.3f}, a case near the cut-off)",
+          rl["flags"]["effect_before_date"] == (zmax > zc4) and abs(zmax - zc4) < 0.3, zmax)
+# (l) dynamic_vcov drops bootstrap draws that miss an event time, and says so
+rows_ = []
+r_ = np.random.default_rng(0)
+for i in range(60):
+    g_ = 0 if i < 50 else (5 if i < 58 else 8)
+    for t_ in range(1, 11):
+        rows_.append((i, t_, g_, r_.normal() + (g_ > 0 and t_ >= g_)))
+rdd = causal.att_gt(pd.DataFrame(rows_, columns=["id", "t", "g", "y"]), "id", "t", "y", "g", base_period="universal",
+                    n_boot=199, seed=1, show=False)
+check("att_gt universal with a cohort of 2 units: dynamic_vcov uses fewer than the 199 draws and a warning says how "
+      "many", rdd["dynamic_vcov_draws"] < 199
+      and any(f"uses {rdd['dynamic_vcov_draws']} of 199" in w for w in rdd["warnings"]), rdd["dynamic_vcov_draws"])
 
 print(f"\n{sum(ok)}/{len(ok)} checks passed")
 sys.exit(0 if all(ok) else 1)

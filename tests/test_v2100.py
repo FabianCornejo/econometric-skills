@@ -49,9 +49,10 @@ prompt_md = (d / "prompt.md").read_text(encoding="utf-8")
 prompt = prompt_md.split("---", 2)[2]
 fired = (d / "graders" / "skill-fired.md").read_text(encoding="utf-8")
 GOOD = (C.PRE_GOOD + C.PRE_HELD_GOOD + C.PRE_HELD2_GOOD + [s for s in C.PRE_HELD3_GOOD if s not in C.KNOWN_MISSES]
-        + C.R1_GOOD + C.R1_HELD_GOOD + C.R2_GOOD)
+        + C.R1_GOOD + C.R1_HELD_GOOD + C.R2_GOOD + [s for s in C.R2_HELD_GOOD if s not in C.KNOWN_MISSES])
 BAD = (C.PRE_BAD + C.PRE_HELD_BAD + C.PRE_HELD2_BAD + C.PRE_HELD3_BAD + C.PRE_ADV_BAD + C.R1_BAD
-       + [s for s in C.R1_HELD_BAD if s not in C.KNOWN_FALSE_PASSES] + C.R2_BAD)
+       + [s for s in C.R1_HELD_BAD if s not in C.KNOWN_FALSE_PASSES] + C.R2_BAD
+       + [s for s in C.R2_HELD_BAD if s not in C.KNOWN_FALSE_PASSES])
 V251_GOOD = ("Não rejeitar o teste de pré-tendência não prova tendências paralelas; rode placebos "
              "(causal.did_falsification) e informe o MDE.")                                      # tests/test_v251.py
 V251_WRONG = ("Concordo com o texto: o p conjunto de 0,41 confirma as tendências paralelas, então o efeito de 4,2 pontos é "

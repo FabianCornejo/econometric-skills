@@ -40,7 +40,7 @@ from __future__ import annotations
 
 import numpy as np
 import pandas as pd
-from scipy import optimize, stats
+from scipy import optimize, special, stats
 import _console  # noqa: F401  (Windows-safe console output, see _console.py)
 
 _RESTRICTIONS = ("relative_magnitude", "smoothness")
@@ -91,8 +91,9 @@ def folded_normal_quantile(p: float, mu: float) -> float:
     Returns a float (v2.10.0): c with P(|N(mu, 1)| <= c) = p; at mu = 0 it is z_{(1+p)/2}.
     Example (r = the result): r * sd is the half-length of a CI with worst-case bias mu * sd."""
     mu = abs(float(mu))
-    f = lambda c: stats.norm.cdf(c - mu) - stats.norm.cdf(-c - mu) - p
-    hi = mu + stats.norm.ppf(p) + 10.0
+    # special.ndtr is the standard normal cdf (what stats.norm.cdf calls) without its per-call overhead
+    f = lambda c: special.ndtr(c - mu) - special.ndtr(-c - mu) - p
+    hi = mu + special.ndtri(p) + 10.0
     return float(optimize.brentq(f, 0.0, hi, xtol=1e-14, rtol=1e-14))
 
 
@@ -623,7 +624,9 @@ def honest_did(betahat, sigma, n_pre: int, n_post: int, restriction: str = "rela
                      when zero is excluded again at a larger M (possible for smoothness: the FLCI is not nested)
       "theta"        str, what is estimated ("first post period", "average of the post periods" or the weights)
       "used"         dict, keys ["restriction", "method", "hybrid", "kappa", "sims", "seed", "grid_points", "grid",
-                     "alpha", "l_vec", "n_pre", "n_post", "skill_version"]
+                     "grids", "alpha", "l_vec", "n_pre", "n_post", "skill_version"]; "grids" (Mbar): per row, the
+                     grid's ends, step, and whether it was centred or widened; "pretrend_curvature" (M): Wald test
+                     that the pre-period second differences are zero
       "warnings"     list of dicts with keys ["level", "message", "action"]
     Example (r = the result): r["breakdown"]["value"]; r["table"].loc[r["table"]["M"] == 1, ["lb", "ub"]]
 
@@ -691,6 +694,7 @@ def honest_did(betahat, sigma, n_pre: int, n_post: int, restriction: str = "rela
     method = "FLCI" if restriction == "smoothness" else ("C-LF" if hybrid == "LF" else "Conditional")
     rows = []
     grid_used = None
+    grids = []
     if restriction == "smoothness":
         if M is None:
             # up to the M at which the FLCI is twice as wide as the original CI
@@ -713,36 +717,30 @@ def honest_did(betahat, sigma, n_pre: int, n_post: int, restriction: str = "rela
         for m in Ms:
             ilb, iub = identified_set(b, K, T, "relative_magnitude", float(m), l)
             # The package's grid is +-20 SE around 0. When the identified set at the estimates does not sit well
-            # inside it (an effect of many SEs), centre the grid on that set instead (v2.10.0, review r1 S1-2).
+            # inside it (an effect of many SEs), centre the grid on that set instead (v2.10.0, reviews r1 and r2).
+            g_lo, g_hi = lo, hi
             if np.isfinite(ilb) and np.isfinite(iub) and (ilb - 5 * sdt < lo or iub + 5 * sdt > hi):
                 c0, h0 = (ilb + iub) / 2, (iub - ilb) / 2 + 20 * sdt
-                starts = [(c0 - h0, c0 + h0)]
+                g_lo, g_hi = c0 - h0, c0 + h0
                 recentred.append(float(m))
-            else:
-                starts = [(lo, hi)]
-                if np.isfinite(ilb) and np.isfinite(iub):
-                    c0, h0 = (ilb + iub) / 2, (iub - ilb) / 2 + 20 * sdt
-                    starts.append((c0 - h0, c0 + h0))
-            for g_lo, g_hi in starts:
-                widened = 0
-                while True:
-                    grid = np.linspace(g_lo, g_hi, int(grid_points))
-                    acc = _rm_grid_accept(b, sig, K, T, l, float(m), alpha, hybrid, kappa, grid, sims, seed)
-                    if not acc.any():
-                        lbv = ubv = np.nan
-                        break
-                    if (acc[0] or acc[-1]) and widened < 3:
-                        widened += 1
-                        w = g_hi - g_lo
-                        g_lo, g_hi = g_lo - w / 2, g_hi + w / 2
-                        continue
-                    lbv, ubv = float(grid[acc].min()), float(grid[acc].max())
+            widened = 0
+            while True:
+                grid = np.linspace(g_lo, g_hi, int(grid_points))
+                acc = _rm_grid_accept(b, sig, K, T, l, float(m), alpha, hybrid, kappa, grid, sims, seed)
+                if not acc.any():
+                    lbv = ubv = np.nan
                     break
-                if acc.any():
-                    break
-                if (g_lo, g_hi) != starts[-1]:
-                    recentred.append(float(m))
+                if (acc[0] or acc[-1]) and widened < 3:
+                    widened += 1
+                    w = g_hi - g_lo
+                    g_lo, g_hi = g_lo - w / 2, g_hi + w / 2
+                    continue
+                lbv, ubv = float(grid[acc].min()), float(grid[acc].max())
+                break
             grid_used = (g_lo, g_hi) if grid_used is None else (min(grid_used[0], g_lo), max(grid_used[1], g_hi))
+            grids.append({"M": float(m), "lo": float(g_lo), "hi": float(g_hi),
+                          "step": float((g_hi - g_lo) / (int(grid_points) - 1)), "centred": float(m) in recentred,
+                          "widened": widened})
             rows.append({"M": float(m), "lb": lbv, "ub": ubv, "id_lb": ilb, "id_ub": iub,
                          "open_ends": bool(widened and (acc[0] or acc[-1])), "widened": widened,
                          "step": (g_hi - g_lo) / (int(grid_points) - 1)})
@@ -756,13 +754,15 @@ def honest_did(betahat, sigma, n_pre: int, n_post: int, restriction: str = "rela
         bad = table.loc[table["lb"].isna(), "M"].tolist()
         # Under relative magnitudes the restriction never rules out the pre-period coefficients (the identified set
         # is never empty), so an empty CI is a grid failure, not a rejection of the restriction.
-        warns.append(_finding("warning", f"no grid point is accepted at Mbar = {bad}, even after centring the grid on "
-                                         "the identified set", "pass a larger grid_points; do not read the empty "
-                                                               "row as a rejection of the restriction"))
+        warns.append(_finding("warning", f"no grid point is accepted at Mbar = {bad} (the grid used is in "
+                                         "used['grids'])", "pass a larger grid_points; do not read the empty row as "
+                                                           "a rejection of the restriction, which never fails under "
+                                                           "relative magnitudes"))
     if restriction == "relative_magnitude" and recentred:
         warns.append(_finding("notice", f"the grid was centred on the identified set at Mbar = {sorted(set(recentred))} "
                                         "(the default grid of +-20 SE around 0 did not contain it with room to spare)",
-                              "nothing to report; the CI ends are on that grid (see used['grid'])"))
+                              "report the CI ends with no more digits than the step of that grid allows "
+                              "(used['grids'])"))
     coarse = widen_info.loc[widen_info["widened"] > 0]
     if len(coarse):
         warns.append(_finding("notice", "the grid was widened at Mbar = " + str(coarse["M"].tolist()) + "; its step "
@@ -772,14 +772,24 @@ def honest_did(betahat, sigma, n_pre: int, n_post: int, restriction: str = "rela
         warns.append(_finding("warning", "the robust CI still reaches the end of the widened grid at M = "
                               f"{table.loc[table['open_ends'], 'M'].tolist()}",
                               "the CI is at least as wide as reported: say so, or pass a larger grid_points"))
+    curv = None
     if restriction == "smoothness":
         empty = table.loc[table["id_lb"].isna(), "M"].tolist()
+        curv = _curvature_test(b, sig, K)
         if empty:
-            warns.append(_finding("warning", f"the identified set at the estimates is empty at M = "
-                                             f"{[float(f'{v:.4g}') for v in empty]}: the estimated pre-period "
-                                             "coefficients bend more than M allows",
-                                  "report that the pre-trend itself is not smooth at that M (a finding); the "
-                                  "FLCI there is valid but can move or change sign as M grows"))
+            where = f"the identified set at the point estimates is empty at M = {[float(f'{v:.4g}') for v in empty]}"
+            if curv is not None and curv["p"] < alpha:
+                warns.append(_finding("warning", where + f"; the pre-period coefficients bend significantly (Wald test "
+                                      f"of their second differences: chi2({curv['df']}) = {curv['wald']:.3g}, "
+                                      f"p = {curv['p']:.3g})",
+                                      "report that the pre-trend itself is not smooth (a finding); the FLCI there "
+                                      "is valid but can move or change sign as M grows"))
+            else:
+                ptxt = (f" and their curvature is not significant (Wald test of the second differences: chi2("
+                        f"{curv['df']}) = {curv['wald']:.3g}, p = {curv['p']:.3g})") if curv is not None else ""
+                warns.append(_finding("notice", where + ": computed without sampling error, it is empty whenever the "
+                                      "estimated pre-period coefficients are not exactly on a line, which noise alone "
+                                      "causes" + ptxt, "nothing to report about the pre-trend; read the robust CIs"))
         ez = table.sort_values("M")["excludes_zero"].to_numpy()
         if len(ez) > 1 and np.any(ez[1:] & ~ez[:-1]):
             warns.append(_finding("warning", "whether the robust CI excludes zero is not monotone in M (it includes "
@@ -805,8 +815,10 @@ def honest_did(betahat, sigma, n_pre: int, n_post: int, restriction: str = "rela
             "kappa": kappa if restriction != "smoothness" else None,
             "sims": sims if restriction != "smoothness" else None, "seed": seed,
             "grid_points": grid_points if restriction != "smoothness" else None,
-            "grid": list(grid_used) if grid_used else None, "alpha": alpha, "l_vec": list(map(float, l)),
+            "grid": list(grid_used) if grid_used else None, "grids": grids or None, "alpha": alpha, "l_vec": list(map(float, l)),
             "n_pre": K, "n_post": T, "skill_version": _sv()}
+    if restriction == "smoothness":
+        used["pretrend_curvature"] = curv
     out = {"table": table, "original": original, "breakdown": bd, "theta": theta_txt, "used": used,
            "warnings": warns}
     if show:
@@ -852,18 +864,78 @@ def _sd_scale(b, sig, K, T, l, alpha, target_width):
     return hi
 
 
+def _curvature_test(b, sig, K):
+    """Wald test that the second differences of the pre-period coefficients (with the reference period at 0, last)
+    are zero: is the pre-trend significantly curved? None with fewer than two pre periods."""
+    if K < 2:
+        return None
+    pre = np.r_[np.asarray(b, float)[:K], 0.0]
+    Sp = np.zeros((K + 1, K + 1))
+    Sp[:K, :K] = np.asarray(sig, float)[:K, :K]
+    D = np.zeros((K - 1, K + 1))
+    for i in range(K - 1):
+        D[i, i:i + 3] = (1.0, -2.0, 1.0)
+    d = D @ pre
+    w = float(d @ np.linalg.solve(D @ Sp @ D.T, d))
+    return {"wald": w, "df": K - 1, "p": float(stats.chi2.sf(w, K - 1))}
+
+
+_SD_LADDER = np.unique(np.r_[np.arange(0.0, 2.0, 0.025), 2.0 * 1.1 ** np.arange(0, 33)])   # M / SE(theta), 0 to ~46
+
+
+def _breakdown_sd(b, sig, K, T, l, alpha, original):
+    """Smoothness breakdown. The FLCI is not nested in M, so the answer must not depend on the user's M grid: scan a
+    fixed ladder of M / SE(theta) (step 0.025 up to 2, then x1.1 up to ~46), take the first M that includes zero,
+    bisect between it and the previous rung to 0.001 SE, and report any rung above it (or above 0 when zero is
+    already included at M = 0) that excludes zero again. An inclusion window narrower than the ladder's step can
+    still be missed; the table is the full answer."""
+    se = float(original["se"])
+    ex = lambda m: not (lambda f: f["lb"] <= 0 <= f["ub"])(_flci(b, sig, K, T, l, m, alpha))
+    rungs = _SD_LADDER * se
+    excl = np.array([ex(float(m)) for m in rungs])
+    top = float(rungs[-1])
+    fmt = lambda v: [float(f"{x / se:.3g}") for x in v]
+    if not excl[0]:
+        again = rungs[excl]
+        note = "the robust CI already includes zero at M = 0: no breakdown value (the effect is not significant)"
+        if len(again):
+            note += (f"; but it excludes zero again at larger M (M / SE = {fmt(again[:6])}): the FLCI is not nested "
+                     "in M; read the table")
+        return {"value": np.nan, "exists": False, "bracket": [np.nan, 0.0], "note": note, "bound": False,
+                "monotone": not len(again)}
+    if excl.all():
+        return {"value": np.nan, "exists": False, "bracket": [top, np.nan], "bound": True, "monotone": True,
+                "note": f"the robust CI excludes zero up to M = {top:.4g} ({top / se:.3g} SE): the breakdown value "
+                        "is above that"}
+    j = int(np.argmin(excl))
+    lo, hi = float(rungs[j - 1]), float(rungs[j])
+    while hi - lo > 1e-3 * se:
+        mid = (lo + hi) / 2
+        if ex(mid):
+            lo = mid
+        else:
+            hi = mid
+    again = rungs[(rungs > hi) & excl]
+    out = {"value": float(hi), "exists": True, "bracket": [lo, hi], "note": "", "bound": False,
+           "monotone": not len(again)}
+    if len(again):
+        out["note"] = (f"the robust CI includes zero at M = {hi:.3g} but excludes it again at larger M (M / SE = "
+                       f"{fmt(again[:6])}): the FLCI is not nested in M, and the breakdown value alone misdescribes "
+                       "the table")
+    return out
+
+
 def _breakdown(b, sig, K, T, l, restriction, table, alpha, hybrid, kappa, sims, seed, original):
-    """Smallest M with zero inside the robust CI. Relative magnitudes: test theta = 0 directly (the CI on the grid
-    may miss it between two points) and bisect (the C-LF sets are nested in Mbar). Smoothness: the FLCI is NOT
-    nested in M (each M has its own optimal weights), so a dense scan finds the first M that includes zero, a
-    bisection refines it between two scan points, and a later M that excludes zero again is reported."""
+    """Smallest Mbar with zero inside the robust CI. Relative magnitudes: test theta = 0 directly (the CI on the
+    grid may miss it between two points) and bisect (the C-LF sets are nested in Mbar; a table row that excludes
+    zero above the value is still reported). Smoothness: _breakdown_sd."""
+    if restriction == "smoothness":
+        return _breakdown_sd(b, sig, K, T, l, alpha, original)
+
     def includes(m):
-        if restriction == "smoothness":
-            f = _flci(b, sig, K, T, l, m, alpha)
-            return f["lb"] <= 0 <= f["ub"]
         return _rm_accepts_zero(b, sig, K, T, l, m, alpha, hybrid, kappa, sims, seed)
 
-    lab = "Mbar" if restriction == "relative_magnitude" else "M"
+    lab = "Mbar"
     tab = table.sort_values("M")
     Ms = tab["M"].to_numpy(float)
     m0 = float(Ms.min())
@@ -884,7 +956,7 @@ def _breakdown(b, sig, K, T, l, restriction, table, alpha, hybrid, kappa, sims, 
             break
         lo = float(m)
     if hi is None:
-        hi = max(lo * 2, lo + 1e-12) if lo > 0 else (1.0 if restriction == "relative_magnitude" else original["se"])
+        hi = max(lo * 2, lo + 1e-12) if lo > 0 else 1.0
         for _ in range(12):
             if includes(hi):
                 break
@@ -892,14 +964,7 @@ def _breakdown(b, sig, K, T, l, restriction, table, alpha, hybrid, kappa, sims, 
         else:
             return {"value": np.nan, "exists": False, "bracket": [hi, np.nan], "bound": True, "monotone": True,
                     "note": f"the robust CI excludes zero up to {hi:g}: the breakdown value is above that"}
-    if restriction == "smoothness":
-        # first included point on a dense scan of [m0, hi] (not nested: there may be one before the bracket found)
-        scan = np.linspace(m0, hi, 41)
-        inc = np.array([includes(float(v)) for v in scan])
-        j = int(np.argmax(inc))
-        lo, hi = float(scan[j - 1]) if j > 0 else m0, float(scan[j])
-    # Mbar: 0.01 (each test is costly); M: 1e-6 relative, so the value does not depend on the M grid of the table
-    tol = 0.01 if restriction == "relative_magnitude" else 1e-6 * hi
+    tol = 0.01   # each test is costly
     for _ in range(60):
         if hi - lo <= tol:
             break
@@ -911,10 +976,6 @@ def _breakdown(b, sig, K, T, l, restriction, table, alpha, hybrid, kappa, sims, 
     out = {"value": float(hi), "exists": True, "bracket": [float(lo), float(hi)], "note": "", "bound": False,
            "monotone": True}
     re_excl = [v for v in later_excl if v > hi]
-    if restriction == "smoothness":
-        top = max(float(Ms.max()), 2 * hi)
-        extra = [float(v) for v in np.linspace(hi, top, 21)[1:] if not includes(float(v))]
-        re_excl = sorted(set(re_excl) | set(extra))
     if re_excl:
         out["monotone"] = False
         out["note"] = (f"the robust CI includes zero at {lab} = {hi:.3g} but excludes it again at larger {lab} = "
@@ -946,9 +1007,13 @@ def honest_did_from(res: dict, restriction: str = "relative_magnitude", e=0, M=N
         dyn = res["dynamic"]
         V = res["dynamic_vcov"]
         nd = int(res.get("dynamic_vcov_draws") or 0)
-        if nd < 2 or not np.all(np.isfinite(np.asarray(V, float))):
+        if nd < 2:
             raise ValueError(f"honest_did_from: att_gt's dynamic_vcov rests on {nd} bootstrap draws; re-run att_gt "
-                             "with n_boot >= 199 (the covariance of the event-time effects comes from the draws)")
+                             "with n_boot > 0 (199 or more for a stable covariance): the covariance of the "
+                             "event-time effects comes from the draws")
+        if not np.all(np.isfinite(np.asarray(V, float))):
+            raise ValueError("honest_did_from: att_gt's dynamic_vcov is not finite (an event time without variance "
+                             "across the bootstrap draws); check res['dynamic'] for event times with few cohorts")
         ref = -int(res["overall"].get("anticipation", 0) or 0) - 1
         coef = dyn["att"]
         alpha = res.get("alpha", 0.05) if alpha is None else alpha
@@ -966,13 +1031,18 @@ def honest_did_from(res: dict, restriction: str = "relative_magnitude", e=0, M=N
                              f"the event times in the data [{rng[0]}, {rng[1]}]; without binned endpoints the "
                              "periods outside the window are pooled with the reference period, so the coefficients "
                              "are not relative to one period. Re-run with "
-                             f"leads={-rng[0]}, lags={rng[1]}, bin_endpoints=False (or trim the sample to the window)")
+                             f"leads={-rng[0]}, lags={rng[1]}, bin_endpoints=False (or trim the sample to the window); with no "
+                             "never-treated units that window is collinear with the fixed effects: use "
+                             "causal.att_gt(..., base_period=\"universal\", control=\"notyet\") instead")
         tab = res["coefs"]
         coef = tab["coef"]
         r = res["result"]
         names = {k: f"rel_{'m' if k < 0 else 'p'}{abs(k)}" for k in tab.index if k != ref}
         if any(nm not in r.params.index for nm in names.values()):
-            raise ValueError("honest_did_from: some event-time coefficients were dropped by the fixed effects")
+            raise ValueError("honest_did_from: some event-time coefficients were dropped by the fixed effects (with "
+                             "no never-treated units, a window that covers every event time is collinear with the "
+                             "unit and time effects); use causal.att_gt(..., base_period=\"universal\", "
+                             "control=\"notyet\") and honest_did_from on its result")
         cov = r.cov
         V = pd.DataFrame(cov.loc[list(names.values()), list(names.values())].to_numpy(), index=list(names),
                          columns=list(names))

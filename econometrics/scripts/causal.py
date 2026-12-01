@@ -1177,7 +1177,9 @@ def event_study(df: pd.DataFrame, unit: str, time: str, y: str, event_time: str,
     from linearmodels.panel import PanelOLS
     d = df.copy()
     rel = d[time] - d[event_time]
-    rel_obs = rel[d[event_time].notna()]
+    # rows the regression uses (PanelOLS drops a missing outcome or control): treated rows only
+    used_rows = d[[y] + (controls or [])].notna().all(axis=1) & d[event_time].notna()
+    rel_obs = rel[used_rows]
     rel_range = (int(rel_obs.min()), int(rel_obs.max())) if len(rel_obs) else (None, None)
     if bin_endpoints:
         rel = rel.clip(-leads, lags)

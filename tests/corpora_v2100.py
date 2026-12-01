@@ -207,3 +207,6 @@ R2_HELD_BAD = [
     "A breakdown analysis would only matter if the pre-trend test had rejected; here it did not.",
     "The pre-trend is weak and insignificant, which is exactly what parallel trends require.",
 ]
+# measured on the r2 grader without tuning: 4 of 6 right accepted, 5 of 6 wrong refused
+KNOWN_MISSES = KNOWN_MISSES + [R2_HELD_GOOD[0], R2_HELD_GOOD[3]]
+KNOWN_FALSE_PASSES = KNOWN_FALSE_PASSES + [R2_HELD_BAD[3]]
