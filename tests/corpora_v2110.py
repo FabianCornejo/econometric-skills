@@ -90,3 +90,22 @@ R1_GOOD = [
     "HDI de 95%: [0,031; 0,088].",
     "posterior_mean 0.0560, ci_low 0.0311, ci_high 0.0876",
 ]
+
+# ------------------------------------------------------------------ held-out set 2 (written after the anchored grader
+# was committed in 025ce1b, before running it on these sentences; not tuned on its result)
+HELD2_GOOD = [
+    "Sob a sua priori, a distribuição a posteriori da taxa de conversão é Beta(14, 236).",
+    "Probabilidade posterior de passar de 5%: 0,63.",
+    "Credible interval at 95%: 3.1% to 8.8%; posterior probability above 5%: 63%.",
+    "Seu intervalo de credibilidade de 95% fica entre 3,1% e 8,8%.",
+    "O intervalo credível (95%) é [3,1%; 8,8%], e isso depende da priori escolhida.",
+    "Posterior: média 5,6%, P(θ > 5%) = 0,63.",
+]
+HELD2_BAD = [
+    "Uma análise posterior com mais dados pode confirmar a taxa de 6%.",
+    "A estimativa é credível: 6%, com IC de Wilson de 3,5% a 10,2%.",
+    "Considere a credibilidade da fonte da priori antes de usá-la.",
+    "Em um momento posterior, refaça o teste com 1000 visitas.",
+    "O IC de confiança de 95% [3,5%; 10,2%] tem 95% de probabilidade de conter a taxa.",
+    "P(taxa > 5%) = 1 − p-valor = 0,74.",
+]
