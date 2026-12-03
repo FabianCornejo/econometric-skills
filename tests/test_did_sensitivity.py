@@ -771,7 +771,10 @@ check("(m5) the att_gt route has no such notice (its covariance is resampled by 
 # development repository).
 # (m6a) dynamic_support against a count by hand, never and not-yet controls, with and without clusters
 rows6 = []
-grp6 = {0: 7, 4: 5, 6: 3}                                  # cohort -> units; units 0..14, cluster = unit // 3
+# cohort -> units; units 0..14, cluster = unit // 3. Cohorts 3 and 7 in periods 1..8: at e = 2 only cohort 3 has a
+# cell (t = 5) and cohort 7 is not yet treated then, so not-yet controls differ from never-treated ones (a design with
+# cohorts 4 and 6 left the minimum on the never-treated at every e, and a mutant ignoring not-yet controls survived)
+grp6 = {0: 7, 3: 5, 7: 3}
 uid = 0
 for g6, k6 in grp6.items():
     for _ in range(k6):
@@ -782,7 +785,7 @@ d6 = pd.DataFrame(rows6, columns=["id", "cl", "t", "g", "y"])
 G6 = d6.groupby("id")["g"].first()
 CL6 = d6.groupby("id")["cl"].first()
 def _hand(e, control, by_cl, universal=True):
-    gs = [g for g in (4, 6) if 1 <= g + e <= 8 and (universal and g + e != g - 1 or not universal)]
+    gs = [g for g in (3, 7) if 1 <= g + e <= 8 and (universal and g + e != g - 1 or not universal)]
     lab = CL6 if by_cl else pd.Series(G6.index, index=G6.index)
     tr = lab[G6.isin(gs)].nunique()
     cts = []
@@ -800,8 +803,12 @@ for control in ("never", "notyet"):
         sp = r6["dynamic_support"]
         for e in sp.index:
             ok6.append(tuple(sp.loc[e, ["treated", "control"]]) == _hand(e, control, by_cl))
+r6n = causal.att_gt(d6, "id", "t", "y", "g", control="notyet", n_boot=0, base_period="universal", show=False)
+r6v = causal.att_gt(d6, "id", "t", "y", "g", control="never", n_boot=0, base_period="universal", show=False)
 check("(m6a) att_gt's dynamic_support equals a count by hand of the treated and control clusters (or units) behind "
-      "each event time, with never and not-yet-treated controls", len(ok6) > 20 and all(ok6), ok6)
+      "each event time, with never and not-yet-treated controls; at e = 2 the not-yet controls add cohort 7's 3 units",
+      len(ok6) > 20 and all(ok6) and r6n["dynamic_support"].loc[2, "control"] == 10
+      and r6v["dynamic_support"].loc[2, "control"] == 7, ok6)
 # (m6b) the review's case: 20 states, cohorts 2015 (6), 2017 (6), 2019 (1), never treated (7), linear pre-trend,
 # seed 2: the F with all 20 clusters gave a false 'bend significantly' warning (p = 0.011)
 def _panel6(seed, cnt):
@@ -842,6 +849,13 @@ check("(m6c) support 2: not tested; support 3 with 20 clusters: n_used = 12, F(7
       (c2_, c3_, c5_, c6_))
 m_cut = _lv(ds.honest_did(b24, S24, 3, 1, "smoothness", M=[0.0], breakdown=False, n_clusters=1000, pre_support=5,
                           show=False))
+bq, Sq = np.array([.1, .3, .2]), np.eye(3) * .01                 # K = 3, q = 2: n_used = min(20, 4 s)
+cq2 = ds._curvature_test(bq, Sq, 3, 20, 2)
+cq3 = ds._curvature_test(bq, Sq, 3, 20, 3)
+check("(m6c) the floor of 3 binds on its own with few restrictions (q = 2): support 2 would give n_used = 8 > q + 1, "
+      "and is still not tested; support 3 is (n_used 12, F(2, 10))",
+      cq2["skipped"] == "support" and np.isnan(cq2["p"]) and cq3["skipped"] is None and cq3["reference"] == "F(2, 10)",
+      (cq2, cq3))
 check("(m6c) a cut n is said in the message (n = 20 of 1000, cut to 4 times the 5 clusters behind the earliest "
       "coefficients)", len(m_cut) == 1 and "n = 20 clusters (or units) of 1000, cut to 4 times the 5" in m_cut[0][1],
       m_cut)
