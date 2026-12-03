@@ -649,13 +649,20 @@ def demo_estimator_mse(n: int = 10, R: int = 20000, theta: float = 5.0, seed: in
 
 def demo_credible_coverage(n: int = 30, thetas=(0.05, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.8),
                            priors: dict | None = None, cred: float = 0.95) -> dict:
-    """Two meanings of probability: how often a Bayesian credible interval for a proportion contains the true
-    theta over repeated samples (a frequentist property it does not promise), next to the Wilson interval.
-    The coverage at each theta is exact: the binomial probability of the k whose interval contains theta.
-    Default priors: flat Beta(1, 1) and an informative Beta(8, 32) (centred at 0.2, worth 40 trials).
-    "average_under_prior" integrates each prior's coverage over theta drawn from that same prior (numerical
-    integration on a grid of 4001 points): it is cred, because a credible interval is calibrated over the prior,
-    not at each fixed theta. Returns {"table", "average_under_prior", "lesson"}."""
+    """Two meanings of probability: coverage at fixed theta of Bayesian credible intervals for a proportion.
+
+    Returns a dict (v2.11.0: keys exact):
+      "table"                DataFrame, index "true theta", one column per prior label plus "Wilson": the exact
+                             probability that the interval contains theta (binomial sum over k = 0..n)
+      "average_under_prior"  dict, label -> coverage averaged over theta drawn from that prior (grid of 4001 points)
+      "n", "cred"            the arguments used
+      "lesson"               str
+
+    A credible interval does not promise cred at each fixed theta (a frequentist property): with the default priors
+    (flat Beta(1, 1) and an informative Beta(8, 32), centred at 0.2 and worth 40 trials) it covers about cred
+    everywhere with the flat prior, nearly always near the informative prior's centre and almost never far from it,
+    and cred on average when theta is drawn from the prior itself. The Wilson interval comes from
+    inference.proportion_ci."""
     from inference import proportion_ci
     if priors is None:
         priors = {"flat Beta(1, 1)": (1.0, 1.0), "informative Beta(8, 32)": (8.0, 32.0)}

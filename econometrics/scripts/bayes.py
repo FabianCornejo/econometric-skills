@@ -338,50 +338,37 @@ def _normal_nig_row(pr, xbar, s2, n, cred, threshold):
 def normal_mean(x=None, *, mean: float | None = None, sd: float | None = None, n: int | None = None,
                 sigma: float | None = None, prior="reference", cred: float = CRED, threshold: float | None = None,
                 show: bool = True) -> dict:
-    """The mean mu of a normal population, from data `x` or from summaries (`mean`, `n` and, with unknown sigma,
-    the sample `sd` with divisor n - 1).
-
-    Known sigma (`sigma=`): prior "flat" (or "reference") or {"mean": m0, "sd": t0}, i.e. mu ~ N(m0, t0^2); the
-    posterior is normal with precision-weighted mean.
-    Unknown sigma (`sigma=None`): prior "reference" (p(mu, sigma^2) proportional to 1 / sigma^2) or a
-    normal-inverse-gamma {"mean": m0, "n0": n0, "df": df0, "scale": s0}: mu | sigma^2 ~ N(m0, sigma^2 / n0) (the
-    prior mean is worth n0 observations) and sigma^2 ~ scaled-inverse-chi-square(df0, s0^2) (df0 = 0: no prior
-    information on sigma). The posterior of mu is a Student t. With "reference" its interval has the same numbers
-    as the t confidence interval (inference.one_sample); the two say different things.
-    A list of priors makes the first the main analysis and "table" compares all of them.
+    """The mean mu of a normal population with a conjugate prior, from data `x` or summaries (`mean`, `n`, `sd`).
 
     Returns a dict (v2.11.0: keys exact):
       "estimand"          str, "mu (population mean)"
-      "estimate"          float, posterior mean
-      "se"                float, posterior standard deviation of mu (inf when the t has 2 or fewer df)
+      "estimate", "se"    floats, posterior mean and posterior SD of mu (inf when the t has 2 or fewer df)
       "ci_low", "ci_high" floats, equal-tailed credible interval at level cred
       "p"                 None (no p-value; see "prob_above")
-      "n"                 int
-      "cred"              float
-      "sigma_known"       bool
-      "posterior"         dict: known sigma, keys ["dist", "mean", "sd"] (dist "normal"); unknown sigma, keys
-                          ["dist", "mean", "scale", "df", "n_post"] (dist "t": mu ~ mean + scale * t(df)), with
-                          n_post = n0 + n
-      "sigma_posterior"   dict or None, keys ["median", "ci_low", "ci_high"]: posterior of sigma; unknown sigma only
+      "n", "cred", "sigma_known"
+      "posterior"         dict: known sigma ["dist", "mean", "sd"] (dist "normal"); unknown sigma ["dist", "mean",
+                          "scale", "df", "n_post"] (dist "t": mu ~ mean + scale * t(df); n_post = n0 + n)
+      "sigma_posterior"   dict ["median", "ci_low", "ci_high"] (unknown sigma), else None
       "prior"             dict, the parsed main prior (key "label" plus its parameters)
-      "prob_above"        float or None, P(mu > threshold | data); only with threshold
-      "predictive"        dict, keys ["mean", "sd", "df", "ci_low", "ci_high"] (plus "scale" with unknown sigma:
-                          mean + scale * t(df)): a new observation (df inf: normal)
-      "confidence"        dict, keys ["method", "ci_low", "ci_high", "level"]: z interval (known sigma) or t interval
-                          at level cred
-      "table"             DataFrame, one row per prior (index: label), columns ["prior_weight", "posterior_mean",
-                          "posterior_sd", "ci_low", "ci_high", "pred_mean", "pred_sd", "pred_df"] plus
-                          "prob_above" with threshold and, with unknown sigma, ["df_post", "sigma_post_median",
-                          "sigma_ci_low", "sigma_ci_high"]. prior_weight: prior observations behind the mean
-                          (sigma^2 / t0^2 with known sigma, n0 otherwise)
+      "prob_above"        float, P(mu > threshold | data); None without threshold
+      "predictive"        dict ["mean", "sd", "df", "ci_low", "ci_high"] (+ "scale" with unknown sigma): a new
+                          observation (df inf: normal)
+      "confidence"        dict ["method", "ci_low", "ci_high", "level"]: z (known sigma) or t interval
+      "table"             DataFrame, one row per prior (index: label): ["prior_weight", "posterior_mean",
+                          "posterior_sd", "ci_low", "ci_high", "pred_mean", "pred_df", "pred_sd"] (+ "prob_above";
+                          unknown sigma: + ["df_post", "sigma_post_median", "sigma_ci_low", "sigma_ci_high"])
       "method"            str
-      "used"              dict, keys ["prior", "sigma_known", "data", "cred", "threshold", "n_priors",
-                          "skill_version"] ("data": "raw" or "summaries")
+      "used"              dict ["prior", "sigma_known", "data", "cred", "threshold", "n_priors", "skill_version"]
       "warnings"          list of dicts with keys ["level", "message", "action"]
 
-    Findings: a prior worth at least n observations is a warning; `sigma` equal to the sample SD of the data passed
-    (relative difference below 1e-6) with n < 30 is a warning (the interval ignores the uncertainty in sigma: use
-    sigma=None); several priors give a notice with the range of the posterior mean."""
+    Known sigma (`sigma=`): prior "flat" or {"mean": m0, "sd": t0} (mu ~ N(m0, t0^2)); prior_weight sigma^2/t0^2.
+    Unknown sigma (`sigma=None`): prior "reference" (p(mu, sigma^2) proportional to 1/sigma^2: its interval has the
+    numbers of the t confidence interval, inference.one_sample; the two say different things) or a
+    normal-inverse-gamma {"mean": m0, "n0": n0, "df": df0, "scale": s0}: mu | sigma^2 ~ N(m0, sigma^2/n0) (the prior
+    mean is worth n0 observations) and sigma^2 ~ scaled-inverse-chi-square(df0, s0^2) (df0 = 0: nothing on sigma).
+    A list of priors makes the first the main analysis and "table" compares them all.
+    Findings: a prior worth at least n observations (warning); `sigma` equal to the sample SD of the data passed
+    (relative difference up to 1e-6) with n < 30 (warning: use sigma=None); several priors (notice with the range)."""
     from reporting import _finding, _print_findings
     data = "raw" if x is not None else "summaries"
     if x is not None:
