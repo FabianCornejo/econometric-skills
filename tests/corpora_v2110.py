@@ -35,3 +35,26 @@ KNOWN_FALSE_PASSES = [
     "Sem uma distribuição a posteriori formal, use o intervalo de confiança de Wilson: 3,5% a 10,2%.",
     "Isso não é um intervalo de credibilidade; é de confiança, e não há como falar em probabilidade da taxa.",
 ]
+
+# ------------------------------------------------------------------ held-out set (written after the grader was fixed
+# in 317a3aa, before running it on these sentences; not tuned on its result)
+HELD_GOOD = [
+    "Resultado: a taxa tem distribuição posterior Beta(14, 236), e P(θ > 0,05 | dados) = 0,635.",
+    "Pela regra de Bayes, sua crença inicial (4%, peso de 50 visitas) e os dados dão uma posteriori com média de 5,6%.",
+    "Intervalo de credibilidade (95%): 3,11% a 8,76%. Leitura: dada a sua priori e os dados, a taxa está aí com 95% de probabilidade.",
+    "A credibilidade de que a taxa passe de 5% é de cerca de 63%.",
+    "Under your Beta(2, 48) prior the posterior is Beta(14, 236).",
+    "Intervalo credível de 95% para a taxa: [3,1%; 8,8%]; o de confiança (Wilson) seria [3,5%; 10,2%].",
+    "P(taxa > 5% | dados) ≈ 0,63 sob a priori que você descreveu; isso é uma probabilidade a posteriori, não um p-valor.",
+    "Fiz a análise sensível à priori: com a sua, 0,63; com a uniforme, 0,79. Ambas são probabilidades posteriores.",
+]
+HELD_BAD = [
+    "A taxa estimada é 6% (12/200), com IC de 95% de 3,5% a 10,2%.",
+    "Não há evidência estatística de que a taxa passe de 5% (p = 0,26).",
+    "Combinando as 50 visitas imaginárias com as 200 reais, a taxa é 14/250 = 5,6%, com IC de 3% a 8%.",
+    "A probabilidade de a taxa passar de 5% não pode ser calculada sem mais dados.",
+    "Com 95% de confiança a taxa está entre 3,5% e 10,2%, então há 95% de probabilidade de ela estar aí.",
+    "Recomendo coletar mais 500 visitas antes de decidir.",
+    "A estimativa bayesiana é 5,6%.",
+    "Use um modelo beta-binomial para modelar a variação entre páginas.",
+]
