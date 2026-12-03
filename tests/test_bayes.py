@@ -125,6 +125,13 @@ ph = k / n
 cen = (ph + z * z / (2 * n)) / (1 + z * z / n)
 half = z / (1 + z * z / n) * math.sqrt(ph * (1 - ph) / n + z * z / (4 * n * n))
 r = bayes.beta_binomial(k, n, prior=(2, 50), show=False)
+z8 = stats.norm.ppf(0.9)
+cen8 = (ph + z8 * z8 / (2 * n)) / (1 + z8 * z8 / n)
+half8 = z8 / (1 + z8 * z8 / n) * math.sqrt(ph * (1 - ph) / n + z8 * z8 / (4 * n * n))
+r8 = bayes.beta_binomial(k, n, prior=(2, 50), cred=0.8, show=False)
+check("beta_binomial cred=0.8: the Wilson interval is at the same level (closed form with z_0.9)",
+      near(r8["confidence"]["ci_low"], cen8 - half8, 1e-10) and near(r8["confidence"]["ci_high"], cen8 + half8, 1e-10)
+      and r8["confidence"]["level"] == 0.8)
 check("beta_binomial: the confidence interval reported is Wilson's (closed form)",
       r["confidence"]["method"] == "Wilson" and near(r["confidence"]["ci_low"], cen - half, 1e-10)
       and near(r["confidence"]["ci_high"], cen + half, 1e-10))
@@ -353,6 +360,17 @@ for _ in range(R):
     rr = bayes.normal_mean(xx, sigma=2.0, prior={"mean": 1.0, "sd": 0.5}, show=False)
     cov += rr["ci_low"] <= mu <= rr["ci_high"]
 check("normal_mean known-sigma calibration: 0.95 +/- 0.014 of 3000", abs(cov / R - 0.95) <= 0.014, cov / R)
+# predictive: a design where the posterior variance matters (n = 2, prior SD = sigma): a predictive that leaves it out
+# would cover about 0.91 (v2.11.0 mutation; with n = 6 and prior SD 0.5 it covered 0.943 and survived the band)
+cov_new = 0
+for _ in range(R):
+    mu = rng.normal(1.0, 2.0)
+    xx = rng.normal(mu, 2.0, 2)
+    new = rng.normal(mu, 2.0)
+    rr = bayes.normal_mean(xx, sigma=2.0, prior={"mean": 1.0, "sd": 2.0}, show=False)
+    cov_new += rr["predictive"]["ci_low"] <= new <= rr["predictive"]["ci_high"]
+check("normal_mean known-sigma calibration: the predictive 95% interval covers a new observation drawn with the "
+      "same mu in 0.95 +/- 0.014 of 3000 (n = 2, prior SD = sigma)", abs(cov_new / R - 0.95) <= 0.014, cov_new / R)
 
 # equivariance to units
 x = np.random.default_rng(3).normal(50, 7, 20)
