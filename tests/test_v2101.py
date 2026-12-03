@@ -43,25 +43,21 @@ check("SKILL.md is the v2.10.0 file byte for byte (CRLF read as LF): no routing 
 ir = read("econometrics/references/interpretation-rules.md")
 sec = ir.split("## Rules added in v2.10.0", 1)[1].split("\n## ", 1)[0] if "## Rules added in v2.10.0" in ir else ""
 rule = next((l_ for l_ in sec.splitlines() if "empty identified set" in l_), "")
-check("the v2.10.0 rule on the empty identified set is marked as revised and names the F reference, n_clusters, the "
-      "chi2 over-rejection and the low power",
-      all(w in rule for w in ("Revised in v2.10.1", "F(q, n − q)", "n_clusters=", "over-rejects", "little power",
-                              "do not discard the linear extrapolation")), rule[-400:])
+check("the v2.10.0 rule on the empty identified set is marked as revised: the curvature test is indicative only, "
+      "nothing about the pre-trend's shape, do not discard the linear extrapolation; its reference, cut and floor; "
+      "why it over-rejects and that it has little power",
+      all(w in rule for w in ("Revised in v2.10.1", "indicative", "neither that it bends nor that it is linear",
+                              "do not discard the linear extrapolation", "F(q, n − q)", "n_clusters=", "4 times",
+                              "below 3", "pre_support", "over-rejects", "level the treatment is assigned at",
+                              "little power")), rule[-400:])
 ci = read("econometrics/references/causal-inference.md")
 s63 = ci.split("### 6.3", 1)[1].split("\n## 7.", 1)[0] if "### 6.3" in ci else ""
 step4 = next((l_ for l_ in s63.splitlines() if l_.startswith("4. **Read the identified set**")), "")
-check("causal-inference.md §6.3 step 4: Hotelling's F reference, n_clusters, the chi2 fallback and the low power",
-      all(w in step4 for w in ("Hotelling", "F(q, n − q)", "n_clusters=", "little power", "52%", "4.3%")), step4[-500:])
-
-check("review r1 (S1, S2, S3-5) in the rule and in §6.3: the support of the earliest pre-period coefficients (4 times, "
-      "not below 3), clusters counted at the level of treatment assignment, the event study's units, n_boot >= 999",
-      all(all(w in t_ for w in ("4 times", "below 3", "level the treatment is assigned at", "n_boot >= 999"))
-          for t_ in (rule, step4)) and "pre_support" in rule and 'res["dynamic_support"]' in step4,
-      (rule[-300:], step4[-300:]))
-check("the CHANGELOG reports the support rule with the held-out check and the event-study notice",
-      all(w in e for w in ("dynamic_support", "min(n, 4 × support)", "not used to choose the 4", "91%"))
-      if (e := cl.split("## v2.10.1 — ", 1)[1].split("\n## v", 1)[0] if "## v2.10.1 — " in (cl := read("CHANGELOG.md"))
-          else "") else False, "")
+check("causal-inference.md §6.3 step 4: indicative only, Hotelling's F, n_clusters, the support cut and floor, the "
+      "reasons it over-rejects, the low power, nothing about the shape",
+      all(w in step4 for w in ("indicative", "never as a finding", "Hotelling", "F(q, n − q)", "n_clusters=", "4 times",
+                               "below 3", 'res["dynamic_support"]', "level the treatment is assigned at",
+                               "little power", "Say nothing about the shape")), step4[-500:])
 
 # ------------------------------------------------------------------ 3. version, CHANGELOG, VALIDATION
 cl = read("CHANGELOG.md")
@@ -73,9 +69,14 @@ check("the v2.10.1 entry names the cause, the fix, both functions and the tests,
       all(w in e for w in ("honest_did_from", "n_clusters", "Hotelling", "F(q, n − q)", "52%", "4.3%",
                            "test_did_sensitivity.py", "SKILL.md")) and "PLACEHOLDER" not in e, e[-300:])
 # the sizes quoted in the rule, §6.3 and the CHANGELOG are the same (from the 1000 panels of the measurement)
-check("the sizes quoted agree: 52% (chi2) and 4.3% (F) in the CHANGELOG, §6.3; 52% in the rule",
-      "52% at 5% with 12 clusters" in rule and "52%" in step4 and "4.3%" in step4 and "52% of the time" in e
-      and "4.3% (1000 panels)" in e)
+check("the sizes quoted agree: 52% (chi2, 12 clusters) in the rule, §6.3 and the CHANGELOG; up to 76% in the three; "
+      "4.3% (F) in the CHANGELOG",
+      "52% at 5% with the χ² and 12 clusters" in rule and "52% at 5% with 12 clusters" in step4
+      and "52% of the time" in e and all("76%" in t_ for t_ in (rule, step4, e)) and "4.3% in 1000 panels" in e)
+check("the CHANGELOG reports the decision (always a notice, indicative only), the reviews' designs, dynamic_support "
+      "and the held-out check",
+      all(w in e for w in ("always a notice", "indicative only", "76.5%", "55%", "dynamic_support",
+                           "not used to choose the 4", "140 configurations")), e[:300])
 mk = json.loads(read(".claude-plugin/marketplace.json"))
 vers = {p.get("version") for p in mk.get("plugins", [])}
 check("SKILL_VERSION is 2.10.1 or later and equals the marketplace's version",
