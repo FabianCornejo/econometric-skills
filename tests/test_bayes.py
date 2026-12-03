@@ -41,6 +41,11 @@ def near(a, b, tol):
     return abs(float(a) - float(b)) <= tol
 
 
+def same(mine, theirs, tol):
+    """Relative agreement with an external reference (tools/validation_diffs.py measures these calls)."""
+    return abs(float(mine) - float(theirs)) <= tol * max(abs(float(theirs)), 1e-300)
+
+
 def raises(fn, text=None):
     try:
         fn()
@@ -207,6 +212,33 @@ check("beta_binomial show: prints the posterior, both intervals with what each s
                            "with probability 95%", "covers the true theta", "One-sided 95% credible bound: theta <=",
                            "not a p-value", "Predictive for 10 new trials", "Sensitivity to the prior:",
                            "WARNING:", "NOTICE:", "action:"]), s)
+
+# R 4.6.2 reference (tools/r_reference/bayes_v2110_reference.R, run on notebook 1 on 2026-12-03, script SHA-256
+# 73552222..., output in tools/r_reference/output/bayes_v2110_reference.out): qbeta/pbeta of Rmath, the beta-binomial
+# predictive written with choose() and beta(), and R's t.test.
+R_BETA = {  # (k, n, a, b): (q025, q975, P(theta > 0.3), mean)
+    (12, 200, 2, 50): (0.030825738269306596, 0.086938968818140228, 4.5535917371929441e-23, 0.055555555555555552),
+    (3, 10, 1, 1): (0.1092634438190981, 0.60974255957242118, 0.56956233880000029, 0.33333333333333331),
+    (0, 25, 0.5, 0.5): (1.9445770898158759e-05, 0.094682764109583428, 2.1879625433658099e-05, 0.019230769230769232),
+    (40, 40, 3, 2): (0.8797584177936526, 0.99444704800462946, 1.0, 0.9555555555555556),
+    (7, 13, 10, 4): (0.4433280739576097, 0.79773975634497973, 0.99979491082093641, 0.62962962962962965),
+}
+for (k, n, a, b), (q1, q2, sf, mn) in R_BETA.items():
+    r = bayes.beta_binomial(k, n, prior=(a, b), threshold=0.3, show=False)
+    check(f"beta_binomial k={k} n={n} prior=({a},{b}) against R qbeta/pbeta (relative 1e-9; tail 1e-6)",
+          same(r["ci_low"], q1, 1e-9) and same(r["ci_high"], q2, 1e-9) and same(r["prob_above"], sf, 1e-6)
+          and same(r["estimate"], mn, 1e-12), (r["ci_low"], q1, r["ci_high"], q2, r["prob_above"], sf))
+rp = bayes.beta_binomial(12, 200, prior=(2, 50), n_new=40, show=False)["predictive"].set_index("k_new")["prob"]
+check("beta_binomial predictive against R (choose x beta), relative 1e-9",
+      same(rp[0], 0.11982189104713194, 1e-9) and same(rp[2], 0.2567208935478475, 1e-9)
+      and same(rp[7], 0.0075289838388960268, 1e-9), (rp[0], rp[2], rp[7]))
+check("beta_binomial one-sided bound (k = 0, n = 30, uniform) against R qbeta(0.95, 1, 31)",
+      same(bayes.beta_binomial(0, 30, show=False)["one_sided"]["bound"], 0.09211405994732369, 1e-9))
+xr = np.random.default_rng(8).lognormal(1, 0.6, 17)
+rr_ = bayes.normal_mean(xr, show=False)
+check("normal_mean reference prior against R t.test on the same 17 values (relative 1e-9)",
+      same(rr_["ci_low"], 2.1301696109702637, 1e-9) and same(rr_["ci_high"], 4.0539794980378234, 1e-9)
+      and same(rr_["estimate"], 3.0920745545040433, 1e-12), (rr_["ci_low"], rr_["ci_high"]))
 
 # ============================================================================================ normal_mean
 # known sigma, by quadrature

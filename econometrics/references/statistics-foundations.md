@@ -1,6 +1,6 @@
 # Statistics foundations (Module 0)
 
-The layer under every regression: probability, distributions, sampling, estimation and tests. Use it for questions on one or two variables (compare groups, a proportion, a variance, an association in a table, "is this normal?"), for Teacher mode's first module, and whenever a regression result needs its statistical meaning explained. Functions: `scripts/inference.py`; teaching demos: `simulation.demo_clt`, `demo_ci_coverage`, `demo_estimator_mse`, `demo_multiple_testing`; estimation engine: `estimation.mle`, `delta_method`, `bootstrap`.
+The layer under every regression: probability, distributions, sampling, estimation and tests. Use it for questions on one or two variables (compare groups, a proportion, a variance, an association in a table, "is this normal?"), for Teacher mode's first module, and whenever a regression result needs its statistical meaning explained. Functions: `scripts/inference.py`; Bayesian updating: `scripts/bayes.py` (§15); teaching demos: `simulation.demo_clt`, `demo_ci_coverage`, `demo_estimator_mse`, `demo_multiple_testing`, `demo_credible_coverage`; estimation engine: `estimation.mle`, `delta_method`, `bootstrap`.
 
 ## Contents
 1. Probability
@@ -17,12 +17,14 @@ The layer under every regression: probability, distributions, sampling, estimati
 12. Traps found in course material
 13. Bridge to regression
 14. Sequential tests, sample size from divergences, and peeking (v2.8.0)
+15. Bayesian updating with conjugate priors (v2.11.0)
 
 ## 1. Probability
 
 - **Rules.** P(A or B) = P(A) + P(B) - P(A and B); conditional P(A|B) = P(A and B) / P(B); independence means P(A and B) = P(A) P(B), equivalently P(A|B) = P(A). Mutually exclusive events with positive probabilities are *dependent* (one rules out the other).
 - **Total probability and Bayes.** P(A) = sum_i P(A|B_i) P(B_i) over a partition; P(B|A) = P(A|B) P(B) / P(A). Typical uses: credit class given a default, condition given a positive test, fraud given an alert. The base rate decides: a 95%-accurate test for a condition with 1% prevalence gives a positive predictive value near 16%.
 - **Randomized response** (sensitive questions): with a known randomization probability, the share answering yes identifies the sensitive share (for a fair coin that sends half the people to an innocuous yes/no question, theta = 2 * share_yes - 0.5 when the innocuous yes rate is 1/2).
+  - **Warner (1965)**: each person answers, truthfully, "I have the trait" with probability p and "I do not" with probability 1 − p (p ≠ 1/2), chosen by a private device. With λ = P(yes) = πp + (1 − π)(1 − p), the estimator is π̂ = (p − 1)/(2p − 1) + share_yes/(2p − 1), unbiased, with Var(π̂) = λ(1 − λ) / [(2p − 1)² n] = [1/(16 (p − 1/2)²) − (π − 1/2)²] / n: the sampling variance (1/4 − (π − 1/2)²)/n plus the price of privacy [1/(16 (p − 1/2)²) − 1/4]/n. Example (computed): p = 0.7, n = 1000 and 40% yes give π̂ = 0.25 with SE 0.0387, 2.8 times the SE of a direct question with the same answer (0.0137), the cost of the privacy that makes people answer. The divisor is n, not n²: a derivation that writes λ(1 − λ)/[(2p − 1)² n²] (seen in course material) understates the variance n-fold (§12).
 - **Simpson's paradox.** An association can reverse once a third variable is held fixed (treatment A better within small and large kidney stones, worse overall, because A was used on the harder cases). The crude comparison is confounded; report the stratified one (`inference.contingency(..., strata=)`, Mantel-Haenszel). It is the categorical face of omitted-variable bias (`ols-regression.md` §14).
 
 ## 2. Random variables and distributions
@@ -56,11 +58,11 @@ The layer under every regression: probability, distributions, sampling, estimati
 - **Bias** E(theta_hat) - theta; **variance**; **MSE = variance + bias^2**; **consistency** (theta_hat converges to theta as n grows); **efficiency** (smallest variance in a class; Gauss-Markov for OLS). Unbiased is not best: dividing the sum of squares by n (the MLE) gives a variance estimator with lower MSE than S^2 (`simulation.demo_estimator_mse`).
 - **Method of moments**: equate sample moments to their population formulas (uniform(0, theta): theta_hat = 2 X̄; gamma: shape = mean^2 / variance). Simple, consistent, often inefficient.
 - **Maximum likelihood**: maximize the log likelihood; the score is its derivative; the Fisher information I(theta) = -E[second derivative]; asymptotically theta_hat ~ N(theta, I(theta)^{-1}), which gives the Wald interval theta_hat +/- z / sqrt(I(theta_hat)). Examples: Poisson lambda_hat = X̄; exponential lambda_hat = 1 / X̄; Pareto with known minimum m, theta_hat = n / sum ln(x_i / m); uniform(0, theta), theta_hat = max(x) (biased down; (n + 1)/n max(x) is unbiased). Any likelihood: `estimation.mle`; a function of parameters (P(X > 20) = (m/20)^theta): `estimation.delta_method`; LR/Wald/LM tests: `estimation.trinity_test` (`estimation-theory.md`).
-- **Bayes with a conjugate normal prior**: prior mu ~ N(m0, t0^2), data X̄ ~ N(mu, sigma^2 / n): the posterior mean is the precision-weighted average (m0 / t0^2 + n X̄ / sigma^2) / (1 / t0^2 + n / sigma^2) with variance 1 / (1 / t0^2 + n / sigma^2). The data dominate as n grows.
+- **Bayes with a conjugate normal prior**: prior mu ~ N(m0, t0^2), data X̄ ~ N(mu, sigma^2 / n): the posterior mean is the precision-weighted average (m0 / t0^2 + n X̄ / sigma^2) / (1 / t0^2 + n / sigma^2) with variance 1 / (1 / t0^2 + n / sigma^2). The data dominate as n grows. Compute it with `bayes.normal_mean` (§15), which also handles unknown sigma.
 
 ## 5. Confidence intervals
 
-- A 95% interval is a procedure that covers the true value in 95% of samples when its assumptions hold; a given interval either contains it or not. Never "95% probability that mu is in [a, b]" (that is a Bayesian credible interval).
+- A 95% interval is a procedure that covers the true value in 95% of samples when its assumptions hold; a given interval either contains it or not. Never "95% probability that mu is in [a, b]" (that is a Bayesian credible interval, which needs a prior: §15).
 - **Mean**: X̄ +/- t_{n-1} S / sqrt(n) (`inference.one_sample`); z only with sigma truly known. Difference of means: Welch (`inference.two_sample`); paired data: the interval of the differences (`paired=True`).
 - **Proportion**: Wilson by default (`inference.proportion_ci`); the textbook Wald interval p +/- z sqrt(p(1 - p)/n) undercovers badly when n p or n (1 - p) is below about 10 (`simulation.demo_ci_coverage`); Clopper-Pearson is exact and conservative; p +/- z / (2 sqrt(n)) is the worst case. Difference of proportions: Newcombe (`inference.proportion_test([x1, x2], [n1, n2])`).
 - **Variance**: [(n - 1) S^2 / chi2_{1-alpha/2}, (n - 1) S^2 / chi2_{alpha/2}]; ratio of two variances with F quantiles (`inference.variance_test`), both only for normal data.
@@ -129,6 +131,8 @@ Errors seen in real slides and answer keys; Reviewer and Teacher modes catch the
 - An odds ratio of 1.39 means 39% higher odds, not 139%.
 - Testing a restricted model with the R^2 form of the F test after transforming the dependent variable is wrong; use the sums of squared residuals.
 - Correct classification at a 0.5 cutoff is not goodness of fit when one class dominates; compare with the base rate.
+- Randomized response: a derivation of Warner's variance with n² in the denominator (λ(1 − λ)/[(2p − 1)² n²]) understates it n-fold; the variance of a mean of n answers divided by (2p − 1)² is λ(1 − λ)/[(2p − 1)² n] (§1; seen in the QuantEcon lecture "Randomized Response Surveys", whose final formula is right).
+- "There is a 95% probability that the effect lies in this confidence interval": that is the reading of a credible interval, which needs a prior; the confidence interval's 95% is a property of the procedure (§5, §15).
 
 ## 13. Bridge to regression
 
@@ -160,3 +164,19 @@ r["decision"], r["n_stop"]                                                     #
 
 References: Wald (1947), *Sequential Analysis*; Armitage, McPherson and Rowe (1969), *JRSS A*; Pocock (1977), *Biometrika*; Chernoff (1952), *Annals of Mathematical Statistics*; Cover and Thomas, *Elements of Information Theory*; QuantEcon lectures "A Problem that Stumped Milton Friedman", "Statistical Divergence Measures", "Likelihood Ratio Processes", "Mean of a Likelihood Ratio Process".
 
+## 15. Bayesian updating with conjugate priors (v2.11.0)
+
+Functions: `scripts/bayes.py` (`import bayes`). Rules: `interpretation-rules.md`, v2.11.0.
+
+**Two meanings of probability.** A frequentist probability is a long-run frequency: a 95% confidence interval is a procedure that covers the fixed, unknown parameter in 95% of samples. A Bayesian probability describes uncertainty about the parameter itself: a prior distribution is updated by the data, through Bayes' rule, into a posterior, and a 95% credible interval contains the parameter with probability 0.95 *given that prior and these data*. With a flat prior and a large sample the two intervals often share numbers; they never share meaning. `simulation.demo_credible_coverage` shows the difference: over repeated samples at a fixed theta a credible interval covers about 95% with a flat prior, nearly always near an informative prior's centre and almost never far from it, and 95% on average when theta is itself drawn from the prior.
+
+**Conjugate priors.** When the posterior is in the same family as the prior, updating is arithmetic on its parameters:
+- **Beta–binomial** (a probability): prior Beta(a, b), k successes in n trials, posterior Beta(a + k, b + n − k). The prior counts like a + b earlier trials with a successes. Uniform is Beta(1, 1), Jeffreys Beta(0.5, 0.5). `bayes.beta_binomial(k, n, prior=(a, b), threshold=c, n_new=m)` gives the posterior, the credible interval, P(theta > c | data), the predictive for m new trials (beta-binomial) and the Wilson confidence interval beside it. Example (computed): 12 conversions in 200 visits with a Beta(2, 50) prior give a posterior mean of 0.0556, a 95% credible interval [0.0308, 0.0869] and P(theta > 0.05 | data) = 0.62; with a uniform prior, 0.79.
+- **Normal mean, known sigma**: prior mu ~ N(m0, t0²); posterior normal with the precision-weighted mean of §4 (`bayes.normal_mean(x, sigma=s, prior={"mean": m0, "sd": t0})`). The prior is worth sigma²/t0² observations.
+- **Normal mean, unknown sigma** (normal–inverse-gamma): mu | sigma² ~ N(m0, sigma²/n0) and sigma² ~ scaled-inverse-χ²(df0, s0²); the posterior of mu is a Student t and sigma gets its own interval (`prior={"mean": m0, "n0": n0, "df": df0, "scale": s0}`). With `prior="reference"` (p(mu, sigma²) ∝ 1/sigma²) the credible interval has exactly the numbers of the t confidence interval (`inference.one_sample`): the same numbers, a different statement.
+
+**Reading and reporting.** State the prior and why; say how many observations it is worth (`prior_weight`) and run at least one alternative (pass a list of priors: the functions return a table and the range); P(theta > c | data) is a posterior probability, not a p-value; with k = 0 or k = n report the one-sided bound, which leans on the prior; with clustered or repeated measurements the conjugate posterior is too narrow (like a naive SE); a prior that rules out a hypothesis cannot test it (v2.7.5).
+
+**Kalman filtering is Bayesian updating.** With a prior N(m0, P0) for a state and an observation y = x + noise of variance R, the posterior mean is m0 + K (y − m0) with gain K = P0/(P0 + R), the weight the precision-weighted average gives the data; the posterior variance is (1 − K) P0. `state_space.kalman_filter` repeats this update every period, adding the state's own movement between periods; with a constant state (A = 1, C = 0) it returns the same posterior as `bayes.normal_mean` with known sigma after the same observations (tested). The steady-state gain of a moving state is in `state_space.kalman_steady_state`.
+
+References: Gelman et al., *Bayesian Data Analysis* (3rd ed.), ch. 2–3; Hoff, *A First Course in Bayesian Statistical Methods*, ch. 3 and 5; Warner (1965), *JASA* 60: 63–69; QuantEcon lectures "Two Meanings of Probability", "Randomized Response Surveys", "A First Look at the Kalman Filter" (`lecture-python.myst` at `cc3b856`, cited only).

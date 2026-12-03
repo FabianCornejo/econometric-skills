@@ -30,11 +30,12 @@ For the level-A rows whose reference is outside the Python scientific stack the 
 
 ## Summary
 
-309 public functions: level A 114, level B 144, level C 22, level D 29.
+312 public functions: level A 116, level B 145, level C 22, level D 29.
 
 | module | A | B | C | D |
 |---|---|---|---|---|
 | `backtest` | 3 | 2 | 1 | 6 |
+| `bayes` | 2 | 0 | 0 | 0 |
 | `causal` | 8 | 19 | 2 | 0 |
 | `dag` | 1 | 7 | 0 | 0 |
 | `data_prep` | 0 | 7 | 1 | 3 |
@@ -54,7 +55,7 @@ For the level-A rows whose reference is outside the Python scientific stack the 
 | `risk` | 3 | 12 | 1 | 2 |
 | `segments` | 1 | 3 | 1 | 0 |
 | `sequential` | 7 | 0 | 0 | 0 |
-| `simulation` | 2 | 23 | 0 | 1 |
+| `simulation` | 2 | 24 | 0 | 1 |
 | `specification` | 12 | 0 | 0 | 0 |
 | `state_space` | 4 | 4 | 2 | 0 |
 | `survival` | 1 | 4 | 0 | 0 |
@@ -89,6 +90,13 @@ For the level-A rows whose reference is outside the Python scientific stack the 
 | `backtest.bootstrap_sharpe_ci` | D | — | — | — | — |  |
 | `backtest.purged_kfold_splits` | A | purge and embargo written row by row in the test; sklearn KFold(shuffle=False) for horizon 1 | exact | not measured (closed form in the test) | test_backtest.py: purged_kfold_splits: equal to the row-by-row reference; test_backtest.py: purged_kfold_splits: horizon 1 and no embargo is sklearn's unshuffled KFold; test_backtest.py: no skill: purged K-fold accuracy | v2.7.0; known truth too: a classifier with no skill scores 0.5 (band fixed from 200 replications) |
 | `backtest.label_overlap` | A | autocovariance of overlapping sums, max(h − \|k\|, 0), summed over pairs; a hand-worked case | relative 1e-10 | not measured (closed form in the test) | test_backtest.py: label_overlap: SE ratio equal to the autocovariance formula; test_backtest.py: label_overlap: hand-worked uniqueness | v2.7.0; simulation within 4 MC SEs |
+
+## `bayes`
+
+| function | level | reference | tolerance | largest observed difference | test | note |
+|---|---|---|---|---|---|---|
+| `bayes.beta_binomial` | A | R 4.6.2 `qbeta`/`pbeta` and the beta-binomial predictive written with `choose()` and `beta()` (tools/r_reference/bayes_v2110_reference.R, output in tools/r_reference/output/bayes_v2110_reference.out), five posteriors (k = 0 and k = n included), three predictive probabilities and the one-sided bound; quadrature of prior x likelihood written in the test; the Wilson interval and the uniform-prior bound 1 - 0.05^(1/(n+1)) in closed form | relative 1e-9 against R (P(theta > c) 1e-6; it reaches 4.6e-23); 1e-7 to 1e-10 against quadrature; 1e-10 against closed forms | 2.6e-13 (relative) of 1e-09 | test_bayes.py: beta_binomial predictive against R; test_bayes.py: beta_binomial: the confidence interval reported is Wilson's; test_bayes.py: beta_binomial calibration: theta drawn from the prior | known truth: theta drawn from the prior itself is covered in 0.95 +/- 0.012 of 4000 draws and the mean of P(theta > c) matches the share above c; boundaries of the findings (a + b = n, k = 0 and 1) |
+| `bayes.normal_mean` | A | R 4.6.2 `t.test` on 17 values for the reference prior (same script); state_space.kalman_filter with a constant state for known sigma; inference.one_sample; quadrature (known sigma) and a 2-D grid over (mu, sigma) with the normal-inverse-gamma prior written from its definition | relative 1e-9 against R; 1e-10 against the Kalman filter and the t interval; 1e-7 to 1e-8 against quadrature; 1e-3 on the grid's CDF and 2e-3 of an SD on its moments | 0 (relative) of 1e-09 | test_bayes.py: normal_mean reference prior against R t.test; test_bayes.py: normal_mean known sigma equals the Kalman filter; test_bayes.py: normal_mean known-sigma calibration | known truth: mu, sigma and a new observation drawn from the prior are covered in 0.95 +/- 0.014 of 3000 draws; equivariance to units (1e6, 1e-6); boundaries of the findings (prior worth n observations; sigma equal to the sample SD at n = 29 and 30) |
 
 ## `causal`
 
@@ -399,6 +407,7 @@ For the level-A rows whose reference is outside the Python scientific stack the 
 | function | level | reference | tolerance | largest observed difference | test | note |
 |---|---|---|---|---|---|---|
 | `simulation.monte_carlo` | D | — | — | — | — | exercised by every demo_* function |
+| `simulation.demo_credible_coverage` | B | exact coverage (binomial sum) against 3000 simulated samples through bayes.beta_binomial; the Wilson column against the closed-form Wilson interval | 0.02 against the simulation; 1e-12 against the closed form; 0.002 for the average under the prior | — | test_bayes.py: demo_credible_coverage: averaged over theta drawn from each prior; test_bayes.py: demo_credible_coverage: the Wilson column equals | the default design (n = 30, Beta(8, 32)) is the one written in statistics-foundations.md §15 and interpretation-rules.md (v2.11.0) |
 | `simulation.demo_omitted_variable` | B | simulated omitted confounder; the bias the function predicts (γδ/(δ²+1)) | 0.02 | — | test_simulation_ri.py: omitted variable | the predicted bias is returned by the function, not computed in the test |
 | `simulation.demo_bad_control` | B | simulated mediator | total effect bias < 0.03; mediator-controlled bias > 0.4 | — | test_simulation_ri.py: bad control |  |
 | `simulation.demo_measurement_error` | B | simulated classical measurement error; the attenuation factor the function returns | 0.02 | — | test_simulation_ri.py: measurement error | the attenuation factor is returned by the function |

@@ -1,5 +1,5 @@
 {
- "date": "2026-12-01",
+ "date": "2026-12-03",
  "python": "3.13.18",
  "packages": {
   "numpy": "2.5.5",
@@ -12,6 +12,22 @@
   "csdid": "0.4.5"
  },
  "functions": {
+  "bayes.beta_binomial": {
+   "comparisons": 24,
+   "worst_diff": 2.589764075365361e-13,
+   "tolerance": 1e-09,
+   "kind": "rel",
+   "what": "test_bayes.py: beta_binomial predictive against R (choose x beta), relative 1e-9",
+   "all_within_tolerance": true
+  },
+  "bayes.normal_mean": {
+   "comparisons": 3,
+   "worst_diff": 0.0,
+   "tolerance": 1e-09,
+   "kind": "rel",
+   "what": "test_bayes.py: normal_mean reference prior against R t.test on the same 17 values (relative 1e-9)",
+   "all_within_tolerance": true
+  },
   "causal.att_gt": {
    "comparisons": 6,
    "worst_diff": 3.1406210965201353e-11,
