@@ -35,9 +35,15 @@ def read(rel):
 
 # ------------------------------------------------------------------ 1. SKILL.md unchanged
 SKILL_V2100 = "503b3225a1e4ed1dbc76440ba3832b00798dfbbabde8c3229ef1e96c0ac2627c"   # git show v2.10.0:econometrics/SKILL.md
-sk = (ROOT / "econometrics" / "SKILL.md").read_bytes().replace(b"\r\n", b"\n")
-check("SKILL.md is the v2.10.0 file byte for byte (CRLF read as LF): no routing run needed",
-      hashlib.sha256(sk).hexdigest() == SKILL_V2100, hashlib.sha256(sk).hexdigest())
+# v2.11.0: later releases change SKILL.md; undo their documented pairs (tests/skillmd_changes.py) instead of re-pinning
+# the hash (lesson of v2.5.1), so this keeps proving that v2.10.1 itself left SKILL.md as it was in v2.10.0
+import skillmd_changes as SC  # noqa: E402
+sk_text, sk_bad = SC.undo_since((ROOT / "econometrics" / "SKILL.md").read_bytes().replace(b"\r\n", b"\n").decode("utf-8"),
+                                "SKILL.md", "2.10.1")
+sk = sk_text.encode("utf-8")
+check("SKILL.md is the v2.10.0 file byte for byte (CRLF read as LF) once later releases' documented pairs are undone: "
+      "no routing run needed in v2.10.1", not sk_bad and hashlib.sha256(sk).hexdigest() == SKILL_V2100,
+      (sk_bad, hashlib.sha256(sk).hexdigest()))
 
 # ------------------------------------------------------------------ 2. texts
 ir = read("econometrics/references/interpretation-rules.md")
