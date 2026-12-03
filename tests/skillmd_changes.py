@@ -80,7 +80,8 @@ V2100 = (
      "base or a TWFE event study |\n| `dag.py` |", "| `dag.py` |"),
 )
 
-# v2.11.0 (CHANGELOG v2.11.0): a routing row for Bayesian updating and a script row for bayes.py; the description is
+# v2.11.0 (CHANGELOG v2.11.0): a routing row for Bayesian updating (after the sequential row, which must stay right
+# after the GMM row: test_v281) and a script row for bayes.py; the description is
 # unchanged (1017 of 1024 characters). statistics/SKILL.md: the description and item 2 name bayes.py and section 15.
 ROW_BAYES = ("| A probability or a mean updated with a prior: posterior, credible interval, the probability of exceeding a "
              "threshold, prior sensitivity; credible vs confidence intervals | `statistics-foundations.md` §15 | "
@@ -89,7 +90,7 @@ ROW_BAYES_SCRIPT = ("| `bayes.py` | Conjugate Bayesian updating: Beta-binomial (
                     "sigma or a normal-inverse-gamma prior; credible interval, P(parameter > c), predictive, prior "
                     "sensitivity table, the confidence interval side by side |\n")
 V2110 = (
-    (ROW_BAYES + "| Data arriving one at a time", "| Data arriving one at a time"),
+    (ROW_BAYES + "| Groups/experiments, outliers", "| Groups/experiments, outliers"),
     (ROW_BAYES_SCRIPT + "| `sequential.py` |", "| `sequential.py` |"),
 )
 STAT_V2110 = (
