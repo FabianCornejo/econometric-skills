@@ -71,8 +71,14 @@ check("the v2.10.1 entry names the cause, the fix, both functions and the tests,
 # the sizes quoted in the rule, §6.3 and the CHANGELOG are the same (from the 1000 panels of the measurement)
 check("the sizes quoted agree: 52% (chi2, 12 clusters) in the rule, §6.3 and the CHANGELOG; up to 76% in the three; "
       "4.3% (F) in the CHANGELOG",
-      "52% at 5% with the χ² and 12 clusters" in rule and "52% at 5% with 12 clusters" in step4
+      "52% at 5% with the χ² and 12 clusters" in rule and "52% with 12 clusters" in step4
       and "52% of the time" in e and all("76%" in t_ for t_ in (rule, step4, e)) and "4.3% in 1000 panels" in e)
+check("§6.3 step 4 no longer says the output warns when the curvature test rejects (review r3 S1), and the rule, "
+      "§6.3 and the notice attribute the over-rejection after the cut to a covariance clustered below the level of "
+      "treatment (55% to 76.5%), with the power range (5% to 41%)",
+      "warns only then" not in step4 and "only when the Wald test" not in step4
+      and all("55%" in t_ and "76.5%" in t_ for t_ in (rule, step4, read("econometrics/scripts/did_sensitivity.py")))
+      and all("41%" in t_ for t_ in (rule, step4)), step4[:300])
 check("the CHANGELOG reports the decision (always a notice, indicative only), the reviews' designs, dynamic_support "
       "and the held-out check",
       all(w in e for w in ("always a notice", "indicative only", "76.5%", "55%", "dynamic_support",

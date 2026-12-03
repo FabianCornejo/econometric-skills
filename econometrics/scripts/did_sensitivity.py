@@ -797,8 +797,8 @@ def honest_did(betahat, sigma, n_pre: int, n_post: int, restriction: str = "rela
         curv = _curvature_test(b, sig, K, n_clusters, pre_support)
         if empty:
             # v2.10.1 (decision after review r2): the empty identified set is always a notice. The curvature test is
-            # reported as indicative only: with few clusters, a small late cohort, few never-treated units or a
-            # covariance clustered below the level of treatment it rejected far too often (up to 76% at 5%), and
+            # reported as indicative only: with a covariance clustered below the level of treatment it still
+            # rejects far too often (55% to 76.5% at 5%; up to 76% before the support cut), and
             # with few clusters it has little power, so it never turns the empty set into a finding.
             where = f"the identified set at the point estimates is empty at M = {[float(f'{v:.4g}') for v in empty]}"
             msg = (where + ": computed without sampling error, it is empty whenever the estimated pre-period "
@@ -814,10 +814,10 @@ def honest_did(betahat, sigma, n_pre: int, n_post: int, restriction: str = "rela
                     ref = (f"chi2({curv['df']}), sigma treated as known" if curv["n"] is None else
                            f"{curv['reference']} reference, n = {curv['n_used']} clusters (or units){_nu_txt(curv)}")
                     msg += (f". The Wald test of their second differences (W = {curv['wald']:.3g}, {ref}, p = "
-                            f"{curv['p']:.3g}) is indicative only: it over-rejects with few clusters, a small "
-                            "cohort, few never-treated units or a covariance clustered below the level the "
-                            "treatment is assigned at (up to 76% at 5% in the skill's simulations), and it has "
-                            "little power with few clusters")
+                            f"{curv['p']:.3g}) is indicative only: it over-rejects with a covariance clustered below "
+                            "the level the treatment is assigned at (55% to 76.5% at 5% in the skill's "
+                            "simulations) or, without n_clusters, with few clusters, and it has little power with "
+                            "few clusters")
             warns.append(_finding("notice", msg, "say nothing about the shape of the pre-trend from this (neither "
                                                  "curved nor linear); read the robust CIs, valid at every M"))
         ez = table.sort_values("M")["excludes_zero"].to_numpy()
@@ -896,7 +896,7 @@ def _sd_scale(b, sig, K, T, l, alpha, target_width):
 
 def _curvature_test(b, sig, K, n=None, support=None):
     """Wald test that the second differences of the pre-period coefficients (with the reference period at 0, last)
-    are zero: is the pre-trend significantly curved? None with fewer than two pre periods.
+    are zero, reported as indicative only (v2.10.1). None with fewer than two pre periods.
     Reference (v2.10.1): with n, the number of clusters (or units) sigma was estimated from, Hotelling's
     W(n − q)/(q(n − 1)) ~ F(q, n − q), q = K − 1, as the pre-trend test of causal.att_gt (v2.5.0); the χ²(q) rejected
     52% of the time at 5% with 12 clusters and a linear pre-trend (Hotelling 4.3%). No test (p NaN, "skipped") with

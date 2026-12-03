@@ -740,9 +740,12 @@ with contextlib.redirect_stdout(buf):
     ds.honest_did_from(r3v, "smoothness", M=[0.0], breakdown=False, show=True)
 out3 = buf.getvalue()
 check("(m4) the validation design (seed 3, linear pre-trend): the empty identified set is a NOTICE that names the "
-      "F(7, 5) reference with 12 clusters and calls the test indicative; no WARNING at all, no chi2",
+      "F(7, 5) reference with 12 clusters and calls the test indicative; no WARNING at all, no chi2; and it claims "
+      "neither a bend nor a linear pre-trend (review r3 S3-4)",
       "NOTICE: the identified set" in out3 and "F(7, 5) reference, n = 12 clusters (or units), p" in out3
-      and "indicative only" in out3 and "WARNING" not in out3 and "chi2(" not in out3, out3[-700:])
+      and "indicative only" in out3 and "WARNING" not in out3 and "chi2(" not in out3
+      and "is linear" not in out3.replace("neither curved nor linear", "") and "bends" not in out3
+      and "significant" not in out3, out3[-700:])
 size_h = size_c = 0
 for sd_ in range(500, 560):
     cv_s = _curv_from(sd_, "linear")[0]["used"]["pretrend_curvature"]
@@ -750,9 +753,18 @@ for sd_ in range(500, 560):
     size_c += cv_s["p_chi2"] < 0.05
 check(f"(m4) size on the validation design (linear pre-trend, 12 clusters, 60 panels): Hotelling rejects {size_h} "
       f"<= 3 times at 5% (the chi2 {size_c})", size_h <= 3 and size_c >= 15, (size_h, size_c))
-pow_h = sum(_curv_from(sd_, "quad")[0]["used"]["pretrend_curvature"]["p"] < 0.05 for sd_ in range(600, 640))
+pow_h, warn_rej = 0, []
+for sd_ in range(600, 640):
+    hq = _curv_from(sd_, "quad")[0]
+    if hq["used"]["pretrend_curvature"]["p"] < 0.05:
+        pow_h += 1
+        warn_rej += [w["message"][:80] for w in hq["warnings"] if w["level"] == "warning"
+                     and ("identified set" in w["message"] or "bend" in w["message"] or "curv" in w["message"])]
 check(f"(m4) power against a strong curvature (second difference 0.2 a year, 12 clusters, 40 panels): {pow_h} >= 8",
       pow_h >= 8, pow_h)
+check("(m4) through honest_did_from, the panels where the curvature test rejects still give no warning about the "
+      "pre-trend (review r3 S2: a warning added in honest_did_from passed the suite)", pow_h >= 8 and not warn_rej,
+      warn_rej[:3])
 # (m5) event_study: n is the number of units (its covariance is clustered by unit)
 pes = _panel(3, "linear")
 es_ = causal.event_study(pes.assign(ev=pes["lei"].replace(0, np.nan)), "mun", "ano", "y", "ev", leads=9, lags=7,
@@ -878,6 +890,51 @@ check("(m6c) a cut n is said in the message (n = 20 of 1000, cut to 4 times the 
 c_ns = ds._curvature_test(bb, SS, 8, None, 2)
 check("(m6d) pre_support without n_clusters: chi2 (sigma treated as known), support recorded, not skipped",
       c_ns["reference"] == "chi2(7)" and c_ns["support"] == 2 and c_ns["skipped"] is None, c_ns)
+
+# (m7) review r3 S3-3: dynamic_support with anticipation and the varying base, against an oracle that does not use the
+# code's rule: add noise to one unit's outcome and see which group-time cells move; a unit behind a cell is treated
+# when it belongs to that cohort, a control otherwise (event time of a cell from res["gt"]).
+def _oracle_support(d, kw, by_cl):
+    base_ = causal.att_gt(d, "id", "t", "y", "g", n_boot=0, show=False, **kw)["gt"]
+    G_ = d.groupby("id")["g"].first()
+    lab = d.groupby("id")["cl"].first() if by_cl else pd.Series(G_.index, index=G_.index)
+    rg_o = np.random.default_rng(7)
+    behind = {c: set() for c in base_.index}
+    for u in G_.index:
+        d2 = d.copy()
+        m_ = d2["id"] == u
+        d2.loc[m_, "y"] = d2.loc[m_, "y"] + rg_o.normal(0, 1, int(m_.sum()))
+        a2 = causal.att_gt(d2, "id", "t", "y", "g", n_boot=0, show=False, **kw)["gt"]["att"]
+        for c in base_.index:
+            if abs(a2.loc[c] - base_.loc[c, "att"]) > 1e-9:
+                behind[c].add(u)
+    rows_o = {}
+    for e, grp in base_.groupby("e"):
+        tr = set().union(*({lab[u] for u in behind[c] if G_[u] == c[0]} for c in grp.index))
+        cts = [len({lab[u] for u in behind[c] if G_[u] != c[0]}) for c in grp.index]
+        rows_o[e] = (len(tr), min(cts))
+    return rows_o
+rows7 = []
+for uid7 in range(18):
+    g7 = 0 if uid7 < 6 else (4 if uid7 < 11 else (6 if uid7 < 15 else 8))
+    for t7 in range(1, 10):
+        rows7.append((uid7, uid7 // 3, t7, g7, 0.1 * t7 + (1.0 if g7 and t7 >= g7 else 0.0)
+                      + 0.01 * ((uid7 * 13 + t7 * 7) % 11)))
+d7 = pd.DataFrame(rows7, columns=["id", "cl", "t", "g", "y"])
+bad7 = []
+for kw7 in ({"control": "notyet", "anticipation": 1, "base_period": "universal"},
+            {"control": "notyet", "anticipation": 0, "base_period": "varying"},
+            {"control": "notyet", "anticipation": 1, "base_period": "varying"},
+            {"control": "never", "anticipation": 2, "base_period": "universal"}):
+    for by_cl in (False, True):
+        kk = dict(kw7, cluster="cl") if by_cl else kw7
+        sp7 = causal.att_gt(d7, "id", "t", "y", "g", n_boot=0, show=False, **kk)["dynamic_support"]
+        orc = _oracle_support(d7, kk, by_cl)
+        for e in sp7.index:
+            if tuple(int(v) for v in sp7.loc[e, ["treated", "control"]]) != orc.get(e):
+                bad7.append((str(kw7), by_cl, int(e), tuple(sp7.loc[e]), orc.get(e)))
+check("(m7) dynamic_support equals an oracle that perturbs each unit (anticipation 1 and 2, varying and universal "
+      "bases, never and not-yet controls, units and clusters)", not bad7, bad7[:4])
 
 print(f"\n{sum(ok)}/{len(ok)} checks passed")
 sys.exit(0 if all(ok) else 1)
