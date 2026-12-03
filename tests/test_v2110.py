@@ -54,7 +54,7 @@ check("bayes-conversion-prior: prompt with front matter (description, routing ta
       prompt_md.startswith("---\ndescription:") and "routing" in prompt_md.split("---", 2)[1]
       and "Skill" in prompt_md.split("---", 2)[1] and "type: tool_used" in fired and "flags: i" in g_txt)
 pat = re.compile(PAT, re.I)
-good, bad = C.GOOD + C.HELD_GOOD + C.R1_GOOD, C.BAD + C.HELD_BAD + C.R1_BAD
+good, bad = C.GOOD + C.HELD_GOOD + C.R1_GOOD + C.HELD2_GOOD, C.BAD + C.HELD_BAD + C.R1_BAD + C.HELD2_BAD
 check("bayes-conversion-prior: the grader accepts every right answer of the tuning, held-out and review sets (Python)",
       PAT and all(pat.search(g) for g in good), [g for g in good if not pat.search(g)])
 check("bayes-conversion-prior: the grader refuses every wrong answer of the three sets (Python)",
