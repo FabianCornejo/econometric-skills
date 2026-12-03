@@ -1,5 +1,5 @@
 """Tests for did_sensitivity.py (v2.10.0): honest_did and honest_did_from (Rambachan & Roth 2023), and the universal
-base of causal.att_gt that feeds them.
+base of causal.att_gt that feeds them. v2.10.1: the curvature test with few clusters (section (m)).
 
 References, all by another route than the function:
 - the R package HonestDiD 0.2.8 (MIT) and R did (att_gt with base_period = "universal"), run once on a notebook by
@@ -296,9 +296,13 @@ check("keys of the output (Returns block)", set(r_clf) == {"table", "original", 
 check("table columns", list(r_clf["table"].columns) == ["M", "lb", "ub", "excludes_zero", "id_lb", "id_ub", "method",
                                                         "restriction", "open_ends"])
 check("used keys (relative magnitudes)", set(r_clf["used"]) == {"restriction", "method", "hybrid", "kappa", "sims",
-      "seed", "grid_points", "grid", "grids", "alpha", "l_vec", "n_pre", "n_post", "skill_version"})
+      "seed", "grid_points", "grid", "grids", "alpha", "l_vec", "n_pre", "n_post", "n_clusters", "pre_support",
+      "skill_version"})
+# v2.10.1: the curvature test also reports its reference, the chi2 p-value and n (it had wald, df, p)
 check("used keys (smoothness): the same plus pretrend_curvature", set(r_sd["used"]) == set(r_clf["used"]) | {
-      "pretrend_curvature"} and set(r_sd["used"]["pretrend_curvature"]) == {"wald", "df", "p"}, set(r_sd["used"]))
+      "pretrend_curvature"} and set(r_sd["used"]["pretrend_curvature"]) == {"wald", "df", "p", "p_chi2", "reference",
+                                                                             "n", "n_used", "support", "skipped"},
+      set(r_sd["used"]))
 check("breakdown keys and bracket: zero outside the CI at the lower end, inside at the upper end",
       set(r_sd["breakdown"]) >= {"value", "exists", "bracket", "note"}
       and (lambda f: f["lb"] > 0)(ds._flci(b, S, K, T, np.array([1.0, 0.0]), r_sd["breakdown"]["bracket"][0], 0.05))
@@ -494,11 +498,15 @@ b24, S24 = x24[:4], x24[4:].reshape(4, 4)
 se24 = float(np.sqrt(S24[3, 3]))
 r24 = ds.honest_did(b24, S24, 3, 1, "smoothness", M=list(np.linspace(0, se24, 8)), show=False)
 msgs24 = " | ".join(w["message"] for w in r24["warnings"] if w["level"] == "warning")
-check("smoothness, a design whose pre-trend bends significantly: the empty identified set (with the curvature "
-      "test), the non-monotone table and the re-exclusion above the breakdown are each named as warnings",
+# v2.10.1 (decision after review r2): the empty identified set is always a notice, with the curvature test as
+# indicative only; this check expected it as a warning in v2.10.0 and was changed with that decision.
+nts24 = " | ".join(w["message"] for w in r24["warnings"] if w["level"] == "notice")
+check("smoothness, a design whose pre-trend bends: the non-monotone table and the re-exclusion above the breakdown "
+      "are warnings; the empty identified set is a notice with the curvature test as indicative only (v2.10.1)",
       r24["table"]["id_lb"].isna().all() and not r24["breakdown"]["monotone"]
-      and r24["used"]["pretrend_curvature"]["p"] < 0.05 and "bend significantly" in msgs24
-      and "not monotone in M" in msgs24 and "excludes zero again" in msgs24, msgs24[:400])
+      and r24["used"]["pretrend_curvature"]["p"] < 0.05 and "identified set" not in msgs24
+      and "indicative only" in nts24 and "not monotone in M" in msgs24 and "excludes zero again" in msgs24,
+      msgs24[:400])
 
 # ------------------------------------------------------------------ review r1 (S3-4, S3-7): smaller contracts
 ua = causal.att_gt(pan, "id", "t", "y", "g", control="notyet", base_period="universal", anticipation=1, n_boot=99,
@@ -611,6 +619,322 @@ rdd = causal.att_gt(pd.DataFrame(rows_, columns=["id", "t", "g", "y"]), "id", "t
 check("att_gt universal with a cohort of 2 units: dynamic_vcov uses fewer than the 199 draws and a warning says how "
       "many", rdd["dynamic_vcov_draws"] < 199
       and any(f"uses {rdd['dynamic_vcov_draws']} of 199" in w for w in rdd["warnings"]), rdd["dynamic_vcov_draws"])
+
+# ---------------------------------------------------------------- (m) v2.10.1: the curvature test with few clusters
+# The Wald test of the pre-period second differences used a chi2(q) reference; with a covariance estimated from few
+# clusters it rejected 52% of the time at 5% with 12 clusters and a linear pre-trend (1000 panels of the v2.10.0
+# validation design, claude/scripts/v2101/medicao.log in the development repository). v2.10.1: Hotelling's
+# W(n - q)/(q(n - 1)) ~ F(q, n - q) with n_clusters; no test when n <= q + 1; chi2 without n (sigma known).
+# (m1) the reference by two routes that do not use the function's formula: (i) simulation of the exact Hotelling T^2
+# (n iid normal vectors, the mean's covariance estimated by S/n), whose p-values must be uniform; (ii) the Beta form
+# of T^2: T^2/(n - 1) / (1 + T^2/(n - 1)) ~ Beta(q/2, (n - q)/2).
+rg_m = np.random.default_rng(101)
+Km, nm = 8, 12
+Lm = rg_m.normal(size=(Km, Km))
+Sig_m = Lm @ Lm.T + Km * np.eye(Km)
+mu_m = 0.3 + 0.05 * np.arange(Km)                       # linear in time: second differences zero (H0 true)
+ph_, pc_ = [], []
+for _ in range(4000):
+    Z = rg_m.multivariate_normal(mu_m - (0.3 + 0.05 * Km), Sig_m, size=nm)   # the line passes 0 at the reference
+    cvm = ds._curvature_test(Z.mean(axis=0), np.cov(Z, rowvar=False) / nm, Km, nm)
+    ph_.append(cvm["p"])
+    pc_.append(cvm["p_chi2"])
+ph_, pc_ = np.array(ph_), np.array(pc_)
+check("(m1) Hotelling reference: on the exact T^2 of 12 normal vectors (q = 7, 4000 draws) its p-values are uniform "
+      "(5% rejection in [4%, 6%], KS p > 0.01) while the chi2's reject far more (> 30%)",
+      0.04 <= (ph_ < 0.05).mean() <= 0.06 and stats.kstest(ph_, "uniform").pvalue > 0.01 and (pc_ < 0.05).mean() > 0.3,
+      ((ph_ < 0.05).mean(), stats.kstest(ph_, "uniform").pvalue, (pc_ < 0.05).mean()))
+cvb = ds._curvature_test(Z.mean(axis=0), np.cov(Z, rowvar=False) / nm, Km, nm)
+u_ = cvb["wald"] / (nm - 1)
+check("(m1) Hotelling reference: the p-value equals the Beta(q/2, (n - q)/2) tail of T^2/(n-1)/(1 + T^2/(n-1)) "
+      "(1e-10), the reference is named F(7, 5) and n is 12",
+      abs(cvb["p"] - stats.beta.sf(u_ / (1 + u_), 7 / 2, (nm - 7) / 2)) < 1e-10 and cvb["reference"] == "F(7, 5)"
+      and cvb["n"] == 12 and cvb["df"] == 7, cvb)
+# (m2) boundaries: n = q + 2 is tested, n = q + 1 is not; without n the chi2 (sigma known) is unchanged
+c9 = ds._curvature_test(Z.mean(axis=0), np.cov(Z, rowvar=False) / nm, Km, 9)
+c8 = ds._curvature_test(Z.mean(axis=0), np.cov(Z, rowvar=False) / nm, Km, 8)
+c0 = ds._curvature_test(Z.mean(axis=0), np.cov(Z, rowvar=False) / nm, Km)
+check("(m2) n = q + 2 = 9: an F(7, 2) test with a finite p; n = q + 1 = 8: no test (p NaN, no reference); without "
+      "n: chi2(7), p = the chi2 tail", np.isfinite(c9["p"]) and c9["reference"] == "F(7, 2)"
+      and np.isnan(c8["p"]) and c8["reference"] is None and c8["n"] == 8
+      and c0["reference"] == "chi2(7)" and c0["n"] is None and c0["p"] == c0["p_chi2"]
+      and abs(c0["p"] - stats.chi2.sf(c0["wald"], 7)) < 1e-12, (c9, c8, c0))
+# (m3) the messages, on the design of section (h) whose pre-trend really bends (K = 3, q = 2)
+def _lv(r_):
+    return [(w["level"], w["message"], w["action"]) for w in r_["warnings"] if "identified set" in w["message"]]
+m_none = _lv(ds.honest_did(b24, S24, 3, 1, "smoothness", M=[0.0], breakdown=False, show=False))
+m_big = _lv(ds.honest_did(b24, S24, 3, 1, "smoothness", M=[0.0], breakdown=False, n_clusters=1000, show=False))
+m_4 = ds.honest_did(b24, S24, 3, 1, "smoothness", M=[0.0], breakdown=False, n_clusters=4, show=False)
+m_3 = _lv(ds.honest_did(b24, S24, 3, 1, "smoothness", M=[0.0], breakdown=False, n_clusters=3, show=False))
+check("(m3) a bending pre-trend without n_clusters: a notice (never a warning, v2.10.1) with chi2, sigma treated as "
+      "known, the test called indicative and the action to say nothing about the pre-trend's shape",
+      len(m_none) == 1 and m_none[0][0] == "notice" and "chi2(2), sigma treated as known" in m_none[0][1]
+      and "indicative only" in m_none[0][1] and "neither curved nor linear" in m_none[0][2], m_none)
+check("(m3) with 1000 clusters: still a notice, naming the F(2, 998) reference and the clusters, not chi2",
+      len(m_big) == 1 and m_big[0][0] == "notice" and "F(2, 998) reference, n = 1000 clusters" in m_big[0][1]
+      and "chi2" not in m_big[0][1], m_big)
+check("(m3) n = q + 2 = 4 is tested (F(2, 2)); n = q + 1 = 3 is not, and the empty set is then a notice that says "
+      "the covariance of 3 clusters cannot support the test",
+      m_4["used"]["pretrend_curvature"]["reference"] == "F(2, 2)" and m_4["used"]["n_clusters"] == 4
+      and len(m_3) == 1 and m_3[0][0] == "notice" and "not computed" in m_3[0][1] and "n = 3 clusters" in m_3[0][1], m_3)
+bad_n = []
+for v_ in (1, 2.5, True, 0, "12"):
+    try:
+        ds.honest_did(b24, S24, 3, 1, "smoothness", M=[0.0], breakdown=False, n_clusters=v_, show=False)
+    except ValueError:
+        bad_n.append(v_)
+check("(m3) n_clusters must be an integer >= 2: 1, 2.5, True, 0 and the string '12' are refused with ValueError "
+      "(review r1 S3-7: the string gave a TypeError); 2 and 2.0 are accepted",
+      bad_n == [1, 2.5, True, 0, "12"] and ds.honest_did(b24, S24, 3, 1, "smoothness", M=[0.0], breakdown=False,
+                                                    n_clusters=2.0, show=False)["used"]["n_clusters"] == 2, bad_n)
+
+
+# (m4) honest_did_from fills n_clusters, and the size and power of the test on the validation design: 12 states of 25
+# municipalities, 2010-2022, cohorts 2015/2017/2019 and never treated, treatment effect 1 (the generator of
+# claude/scripts/v2100/validacao/gera_dados.py with the seed and the pre-trend's shape as arguments). Limits fixed
+# before running: power >= 8 of 40 on a strong curvature (second difference 0.2 a year; 41% in 300 panels); size
+# <= 3 of 60 (review r1 S2-4: the first limit, 6, let a mutant that doubles the size pass with 5 rejections on these
+# seeds; Hotelling gives 0 here, the chi2 36).
+def _panel(seed, shape, n_st=12):
+    rg = np.random.default_rng(seed)
+    qq = n_st // 4
+    rows = []
+    for e in range(n_st):
+        g = 2015 if e < qq else 2017 if e < 2 * qq else 2019 if e < 3 * qq else 0
+        ue = rg.normal(0, 1)
+        for m in range(25):
+            a = rg.normal(0, 2) + ue
+            for t in range(2010, 2023):
+                k = t - 2010
+                tr = 0.0 if not g else (0.03 * k if shape == "linear" else 0.03 * k + 0.10 * (k - 6) ** 2)
+                rows.append((f"M{e:02d}{m:02d}", f"UF{e:02d}", t, g, 50 + a + 0.3 * k + rg.normal(0, 0.8) * 0.5 + tr
+                             + (1.0 if g and t >= g else 0.0) + rg.normal(0, 1.2)))
+    return pd.DataFrame(rows, columns=["mun", "uf", "ano", "lei", "y"])
+
+
+def _curv_from(seed, shape, n_boot=199, **kw):
+    r_ = causal.att_gt(_panel(seed, shape), "mun", "ano", "y", "lei", cluster="uf", n_boot=n_boot, seed=2026,
+                       base_period="universal", show=False)
+    return ds.honest_did_from(r_, "smoothness", M=[0.0], breakdown=False, show=False, **kw), r_
+
+
+h3, r3v = _curv_from(3, "linear")
+check("(m4) honest_did_from on att_gt with 12 clusters and 199 draws: n_clusters = 12 (min of clusters and draws), "
+      "and where it came from is recorded", h3["used"]["n_clusters"] == 12
+      and h3["used"]["n_clusters_from"].startswith("att_gt") and h3["used"]["pretrend_curvature"]["reference"] == "F(7, 5)")
+h3b = ds.honest_did_from(r3v, "smoothness", M=[0.0], breakdown=False, n_clusters=30, show=False)
+check("(m4) an n_clusters passed by the user wins and is recorded as such",
+      h3b["used"]["n_clusters"] == 30 and h3b["used"]["n_clusters_from"] == "passed by the user")
+r_nc = causal.att_gt(_panel(3, "linear"), "mun", "ano", "y", "lei", n_boot=99, seed=2026, base_period="universal",
+                     show=False)
+r_nc2 = causal.att_gt(_panel(3, "linear"), "mun", "ano", "y", "lei", cluster="uf", n_boot=9, seed=2026,
+                      base_period="universal", show=False)
+nd2 = r_nc2["dynamic_vcov_draws"]
+check(f"(m4) without cluster= n is min(units, draws) = min(300, 99) = 99; with 12 clusters and 9 draws, n is the draws "
+      f"that formed dynamic_vcov ({nd2}, fewer than 12)",
+      ds.honest_did_from(r_nc, "smoothness", M=[0.0], breakdown=False, show=False)["used"]["n_clusters"] == 99
+      and nd2 < 12 and ds.honest_did_from(r_nc2, "smoothness", M=[0.0], breakdown=False,
+                                          show=False)["used"]["n_clusters"] == nd2, nd2)
+buf = io.StringIO()
+with contextlib.redirect_stdout(buf):
+    ds.honest_did_from(r3v, "smoothness", M=[0.0], breakdown=False, show=True)
+out3 = buf.getvalue()
+check("(m4) the validation design (seed 3, linear pre-trend): the empty identified set is a NOTICE that names the "
+      "F(7, 5) reference with 12 clusters and calls the test indicative; no WARNING at all, no chi2; and it claims "
+      "neither a bend nor a linear pre-trend (review r3 S3-4)",
+      "NOTICE: the identified set" in out3 and "F(7, 5) reference, n = 12 clusters (or units), p" in out3
+      and "indicative only" in out3 and "WARNING" not in out3 and "chi2(" not in out3
+      and "is linear" not in out3.replace("neither curved nor linear", "") and "bends" not in out3
+      and "significant" not in out3, out3[-700:])
+size_h = size_c = 0
+for sd_ in range(500, 560):
+    cv_s = _curv_from(sd_, "linear")[0]["used"]["pretrend_curvature"]
+    size_h += cv_s["p"] < 0.05
+    size_c += cv_s["p_chi2"] < 0.05
+check(f"(m4) size on the validation design (linear pre-trend, 12 clusters, 60 panels): Hotelling rejects {size_h} "
+      f"<= 3 times at 5% (the chi2 {size_c})", size_h <= 3 and size_c >= 15, (size_h, size_c))
+pow_h, warn_rej = 0, []
+for sd_ in range(600, 640):
+    hq = _curv_from(sd_, "quad")[0]
+    if hq["used"]["pretrend_curvature"]["p"] < 0.05:
+        pow_h += 1
+        warn_rej += [w["message"][:80] for w in hq["warnings"] if w["level"] == "warning"
+                     and ("identified set" in w["message"] or "bend" in w["message"] or "curv" in w["message"])]
+check(f"(m4) power against a strong curvature (second difference 0.2 a year, 12 clusters, 40 panels): {pow_h} >= 8",
+      pow_h >= 8, pow_h)
+check("(m4) through honest_did_from, the panels where the curvature test rejects still give no warning about the "
+      "pre-trend (review r3 S2: a warning added in honest_did_from passed the suite)", pow_h >= 8 and not warn_rej,
+      warn_rej[:3])
+# (m5) event_study: n is the number of units (its covariance is clustered by unit)
+pes = _panel(3, "linear")
+es_ = causal.event_study(pes.assign(ev=pes["lei"].replace(0, np.nan)), "mun", "ano", "y", "ev", leads=9, lags=7,
+                         bin_endpoints=False, show=False)
+hes = ds.honest_did_from(es_, "smoothness", M=[0.0], breakdown=False, show=False)
+check("(m5) honest_did_from on event_study: n_clusters = the 300 units, recorded as coming from the event study; "
+      "the curvature result is a notice that names the covariance clustered below the level of treatment among the "
+      "reasons it is indicative only (review r1 S2-2, S2-3; r2 S1, S2-2: no warning on any route)",
+      hes["used"]["n_clusters"] == 300 and hes["used"]["n_clusters_from"].startswith("event_study")
+      and hes["used"]["pre_support"] is None and not any(w["level"] == "warning" and "identified set" in w["message"]
+                                                         for w in hes["warnings"])
+      and any(w["level"] == "notice" and "clustered below the level the treatment is assigned at" in w["message"]
+              for w in hes["warnings"]), (hes["used"]["n_clusters"], hes["used"]["n_clusters_from"]))
+
+# ---------------------------------------------------------------- (m6) v2.10.1, review r1 S1: few clusters behind the
+# earliest pre-period coefficients. att_gt records per event time the treated and control clusters behind its effect
+# (res["dynamic_support"]); honest_did_from passes the fewest over the pre periods (pre_support); the F uses
+# n_used = min(n, 4 support) and no test below 3 (measured: claude/scripts/v2101/limiar2 and holdout in the
+# development repository).
+# (m6a) dynamic_support against a count by hand, never and not-yet controls, with and without clusters
+rows6 = []
+# cohort -> units; units 0..14, cluster = unit // 3. Cohorts 3 and 7 in periods 1..8: at e = 2 only cohort 3 has a
+# cell (t = 5) and cohort 7 is not yet treated then, so not-yet controls differ from never-treated ones (a design with
+# cohorts 4 and 6 left the minimum on the never-treated at every e, and a mutant ignoring not-yet controls survived)
+grp6 = {0: 7, 3: 5, 7: 3}
+uid = 0
+for g6, k6 in grp6.items():
+    for _ in range(k6):
+        for t6 in range(1, 9):
+            rows6.append((uid, uid // 3, t6, g6, 0.1 * t6 + (1.0 if g6 and t6 >= g6 else 0.0) + 0.01 * ((uid * 7 + t6) % 5)))
+        uid += 1
+d6 = pd.DataFrame(rows6, columns=["id", "cl", "t", "g", "y"])
+G6 = d6.groupby("id")["g"].first()
+CL6 = d6.groupby("id")["cl"].first()
+def _hand(e, control, by_cl, universal=True):
+    gs = [g for g in (3, 7) if 1 <= g + e <= 8 and (universal and g + e != g - 1 or not universal)]
+    lab = CL6 if by_cl else pd.Series(G6.index, index=G6.index)
+    tr = lab[G6.isin(gs)].nunique()
+    cts = []
+    for g in gs:
+        t = g + e
+        b = g - 1 if (universal or t >= g) else t - 1
+        cg = (G6 == 0) if control == "never" else ((G6 == 0) | (G6 > max(t, b))) & (G6 != g)
+        cts.append(lab[cg].nunique())
+    return tr, min(cts)
+ok6 = []
+for control in ("never", "notyet"):
+    for by_cl in (True, False):
+        r6 = causal.att_gt(d6, "id", "t", "y", "g", control=control, n_boot=0, base_period="universal",
+                           cluster="cl" if by_cl else None, show=False)
+        sp = r6["dynamic_support"]
+        for e in sp.index:
+            ok6.append(tuple(sp.loc[e, ["treated", "control"]]) == _hand(e, control, by_cl))
+r6n = causal.att_gt(d6, "id", "t", "y", "g", control="notyet", n_boot=0, base_period="universal", show=False)
+r6v = causal.att_gt(d6, "id", "t", "y", "g", control="never", n_boot=0, base_period="universal", show=False)
+check("(m6a) att_gt's dynamic_support equals a count by hand of the treated and control clusters (or units) behind "
+      "each event time, with never and not-yet-treated controls; at e = 2 the not-yet controls add cohort 7's 3 units",
+      len(ok6) > 20 and all(ok6) and r6n["dynamic_support"].loc[2, "control"] == 10
+      and r6v["dynamic_support"].loc[2, "control"] == 7, ok6)
+# (m6b) the review's case: 20 states, cohorts 2015 (6), 2017 (6), 2019 (1), never treated (7), linear pre-trend,
+# seed 2: the F with all 20 clusters gave a false 'bend significantly' warning (p = 0.011)
+def _panel6(seed, cnt):
+    rg = np.random.default_rng(seed)
+    coh = sum([[g] * c for g, c in zip((2015, 2017, 2019, 0), cnt)], [])
+    rows = []
+    for e, g in enumerate(coh):
+        ue = rg.normal(0, 1)
+        for m in range(25):
+            a = rg.normal(0, 2) + ue
+            for t in range(2010, 2023):
+                k = t - 2010
+                rows.append((f"M{e:02d}{m:02d}", f"UF{e:02d}", t, g, 50 + a + 0.3 * k + rg.normal(0, 0.8) * 0.5
+                             + (0.03 * k if g else 0.0) + (1.0 if g and t >= g else 0.0) + rg.normal(0, 1.2)))
+    return pd.DataFrame(rows, columns=["mun", "uf", "ano", "lei", "y"])
+r6b = causal.att_gt(_panel6(2, [6, 6, 1, 7]), "mun", "ano", "y", "lei", cluster="uf", n_boot=199, seed=2026,
+                    base_period="universal", show=False)
+h6b = ds.honest_did_from(r6b, "smoothness", M=[0.0], breakdown=False, show=False)
+c6b = h6b["used"]["pretrend_curvature"]
+check("(m6b) the review's case (one state in the 2019 cohort): pre_support 1, the curvature is not computed (skipped "
+      "'support') and the empty identified set is a notice that says why",
+      h6b["used"]["pre_support"] == 1 and c6b["skipped"] == "support" and np.isnan(c6b["p"])
+      and not any(w["level"] == "warning" and "identified set" in w["message"] for w in h6b["warnings"])
+      and any(w["level"] == "notice" and "rests on only 1 treated or control" in w["message"] for w in h6b["warnings"]),
+      c6b)
+# review r2 S2-5 (mutant B): the support passed by honest_did_from comes from the control side too (few never-treated
+# states, the worst case of r1: 76%)
+r6c = causal.att_gt(_panel6(2, [6, 6, 6, 2]), "mun", "ano", "y", "lei", cluster="uf", n_boot=199, seed=2026,
+                    base_period="universal", show=False)
+h6c = ds.honest_did_from(r6c, "smoothness", M=[0.0], breakdown=False, show=False)
+check("(m6b) two never-treated states: pre_support = 2 from the control side (the treated side has 6 or more), the "
+      "test is not computed", h6c["used"]["pre_support"] == 2
+      and int(r6c["dynamic_support"]["treated"].min()) >= 6
+      and h6c["used"]["pretrend_curvature"]["skipped"] == "support", h6c["used"]["pretrend_curvature"])
+# (m6c) boundaries of the support rule, on fixed inputs (the reference does not depend on the coefficients)
+bb, SS = np.array([.1, .2, .4, .3, .2, .1, 0, .05]), np.eye(8) * .01
+c2_ = ds._curvature_test(bb, SS, 8, 20, 2)
+c3_ = ds._curvature_test(bb, SS, 8, 20, 3)
+c5_ = ds._curvature_test(bb, SS, 8, 20, 5)
+c6_ = ds._curvature_test(bb, SS, 8, 30, 6)
+c12_5 = ds._curvature_test(bb, SS, 8, 12, 5)
+check("(m6c) support 2: not tested; support 3 with 20 clusters: n_used = 12, F(7, 5); support 5: n_used = 20 (not "
+      "cut), F(7, 13); support 6 with 30 clusters: n_used 24, F(7, 17); n_used never exceeds n (12 clusters, support "
+      "5: 12, review r2 mutant A); the Beta form of each p (1e-10)",
+      c2_["skipped"] == "support" and c3_["n_used"] == 12 and c3_["reference"] == "F(7, 5)"
+      and c12_5["n_used"] == 12 and c12_5["reference"] == "F(7, 5)"
+      and c5_["n_used"] == 20 and c5_["reference"] == "F(7, 13)" and c6_["n_used"] == 24
+      and all(abs(c_["p"] - stats.beta.sf((c_["wald"] / (c_["n_used"] - 1)) / (1 + c_["wald"] / (c_["n_used"] - 1)),
+                                          3.5, (c_["n_used"] - 7) / 2)) < 1e-10 for c_ in (c3_, c5_, c6_)),
+      (c2_, c3_, c5_, c6_))
+m_cut = _lv(ds.honest_did(b24, S24, 3, 1, "smoothness", M=[0.0], breakdown=False, n_clusters=1000, pre_support=5,
+                          show=False))
+bq, Sq = np.array([.1, .3, .2]), np.eye(3) * .01                 # K = 3, q = 2: n_used = min(20, 4 s)
+cq2 = ds._curvature_test(bq, Sq, 3, 20, 2)
+cq3 = ds._curvature_test(bq, Sq, 3, 20, 3)
+check("(m6c) the floor of 3 binds on its own with few restrictions (q = 2): support 2 would give n_used = 8 > q + 1, "
+      "and is still not tested; support 3 is (n_used 12, F(2, 10))",
+      cq2["skipped"] == "support" and np.isnan(cq2["p"]) and cq3["skipped"] is None and cq3["reference"] == "F(2, 10)",
+      (cq2, cq3))
+check("(m6c) a cut n is said in the message (n = 20 of 1000, cut to 4 times the 5 clusters behind the earliest "
+      "coefficients)", len(m_cut) == 1 and "n = 20 clusters (or units) of 1000, cut to 4 times the 5" in m_cut[0][1],
+      m_cut)
+# (m6d) review r2 S3-6: pre_support without n_clusters is recorded but cannot cut a chi2 (no n to cut): said in used
+c_ns = ds._curvature_test(bb, SS, 8, None, 2)
+check("(m6d) pre_support without n_clusters: chi2 (sigma treated as known), support recorded, not skipped",
+      c_ns["reference"] == "chi2(7)" and c_ns["support"] == 2 and c_ns["skipped"] is None, c_ns)
+
+# (m7) review r3 S3-3: dynamic_support with anticipation and the varying base, against an oracle that does not use the
+# code's rule: add noise to one unit's outcome and see which group-time cells move; a unit behind a cell is treated
+# when it belongs to that cohort, a control otherwise (event time of a cell from res["gt"]).
+def _oracle_support(d, kw, by_cl):
+    base_ = causal.att_gt(d, "id", "t", "y", "g", n_boot=0, show=False, **kw)["gt"]
+    G_ = d.groupby("id")["g"].first()
+    lab = d.groupby("id")["cl"].first() if by_cl else pd.Series(G_.index, index=G_.index)
+    rg_o = np.random.default_rng(7)
+    behind = {c: set() for c in base_.index}
+    for u in G_.index:
+        d2 = d.copy()
+        m_ = d2["id"] == u
+        d2.loc[m_, "y"] = d2.loc[m_, "y"] + rg_o.normal(0, 1, int(m_.sum()))
+        a2 = causal.att_gt(d2, "id", "t", "y", "g", n_boot=0, show=False, **kw)["gt"]["att"]
+        for c in base_.index:
+            if abs(a2.loc[c] - base_.loc[c, "att"]) > 1e-9:
+                behind[c].add(u)
+    rows_o = {}
+    for e, grp in base_.groupby("e"):
+        tr = set().union(*({lab[u] for u in behind[c] if G_[u] == c[0]} for c in grp.index))
+        cts = [len({lab[u] for u in behind[c] if G_[u] != c[0]}) for c in grp.index]
+        rows_o[e] = (len(tr), min(cts))
+    return rows_o
+rows7 = []
+for uid7 in range(18):
+    g7 = 0 if uid7 < 6 else (4 if uid7 < 11 else (6 if uid7 < 15 else 8))
+    for t7 in range(1, 10):
+        rows7.append((uid7, uid7 // 3, t7, g7, 0.1 * t7 + (1.0 if g7 and t7 >= g7 else 0.0)
+                      + 0.01 * ((uid7 * 13 + t7 * 7) % 11)))
+d7 = pd.DataFrame(rows7, columns=["id", "cl", "t", "g", "y"])
+bad7 = []
+for kw7 in ({"control": "notyet", "anticipation": 1, "base_period": "universal"},
+            {"control": "notyet", "anticipation": 0, "base_period": "varying"},
+            {"control": "notyet", "anticipation": 1, "base_period": "varying"},
+            {"control": "never", "anticipation": 2, "base_period": "universal"}):
+    for by_cl in (False, True):
+        kk = dict(kw7, cluster="cl") if by_cl else kw7
+        sp7 = causal.att_gt(d7, "id", "t", "y", "g", n_boot=0, show=False, **kk)["dynamic_support"]
+        orc = _oracle_support(d7, kk, by_cl)
+        for e in sp7.index:
+            if tuple(int(v) for v in sp7.loc[e, ["treated", "control"]]) != orc.get(e):
+                bad7.append((str(kw7), by_cl, int(e), tuple(sp7.loc[e]), orc.get(e)))
+check("(m7) dynamic_support equals an oracle that perturbs each unit (anticipation 1 and 2, varying and universal "
+      "bases, never and not-yet controls, units and clusters)", not bad7, bad7[:4])
 
 print(f"\n{sum(ok)}/{len(ok)} checks passed")
 sys.exit(0 if all(ok) else 1)
