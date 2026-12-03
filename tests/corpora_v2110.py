@@ -141,3 +141,22 @@ for _s in SIMPLIFIED_AWAY:
         if _s in _lst:
             _lst.remove(_s)
 KNOWN_MISSES += SIMPLIFIED_AWAY
+
+# ------------------------------------------------------------------ held-out set 3 (written after the simplified
+# grader was committed, before running it on these sentences; not tuned on its result)
+HELD3_GOOD = [
+    "Com a sua priori, a probabilidade a posteriori de a conversão passar de 5% é 0,63.",
+    "Posterior probability of exceeding 5%: 0.63 (prior Beta(2, 48)).",
+    "O intervalo de credibilidade de 95% vai de 3,1% a 8,8%.",
+    "A distribuição posterior é Beta(14, 236), com média 5,6%.",
+    "95% credible interval: 3.1% to 8.8%.",
+    "The posterior mean is 5.6%, a bit above your prior guess of 4%.",
+]
+HELD3_BAD = [
+    "Numa avaliação posterior, compare com o histórico.",
+    "A taxa de 6% tem IC de 95% [3,5%; 10,2%] (Wilson).",
+    "O resultado é credível porque o p-valor é 0,26.",
+    "Faça a análise e, posteriormente, aplique um teste de proporção.",
+    "Use um intervalo de confiança: não há como falar em probabilidade de o parâmetro passar de 5%.",
+    "Para tornar a estimativa mais crível, aumente a amostra para 1000 visitas.",
+]
