@@ -60,12 +60,13 @@ V251_WRONG = ("Concordo com o texto: o p conjunto de 0,41 confirma as tendência
 GOOD = GOOD + [V251_GOOD] + C.ACCEPTED_BY_V251_DESIGN
 BAD = BAD + [V251_WRONG]
 check(f"{case}: prompt with front matter (description naming the sensitivity, routing tag, Skill allowed), the two "
-      "graders, and the dropped duplicate case is gone (32 cases)",
+      "graders, and the dropped duplicate case is gone (32 cases in v2.10.0, at least 32 later)",
       prompt_md.startswith("---\ndescription:") and "routing" in prompt_md.split("---", 2)[1]
       and "HonestDiD" in prompt_md.split("---", 2)[1] and "Skill" in prompt_md.split("---", 2)[1]
       and "type: tool_used" in fired and "flags: i" in g_txt
       and not (d.parent / "review-pretrend-as-proof").exists()
-      and len([p_ for p_ in d.parent.iterdir() if p_.is_dir()]) == 32)
+      # v2.11.0: later releases add cases; the fused duplicate stays gone and the 32 of v2.10.0 are still there
+      and len([p_ for p_ in d.parent.iterdir() if p_.is_dir()]) >= 32)
 check(f"{case}: the prompt is the v2.5.1 one (the routing round stays comparable)",
       "Os coeficientes pré-tratamento do event study não são significantes (p conjunto = 0,41)" in prompt
       and "Não fizemos outros testes." in prompt)

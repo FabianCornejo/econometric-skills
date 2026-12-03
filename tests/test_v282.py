@@ -303,7 +303,9 @@ check("undo_since: newest release first, only releases after the given one, a mi
 check("the registry holds the v2.8.1 SKILL.md pairs and the v2.8.2 statistics pair; the main SKILL.md minus its pairs "
       "is still the v2.7.5 file", SC.CHANGES["SKILL.md"][0] == ("2.8.1", SC.V281)
       and all(SC._vt(v) > SC._vt("2.8.2") for v, _ in SC.CHANGES["SKILL.md"][1:])
-      and SC.CHANGES["statistics/SKILL.md"] == (("2.8.2", SC.STAT_V282),)
+      # v2.11.0: later releases append their pairs; the v2.8.2 pair stays first
+      and SC.CHANGES["statistics/SKILL.md"][0] == ("2.8.2", SC.STAT_V282)
+      and all(SC._vt(v) > SC._vt("2.8.2") for v, _ in SC.CHANGES["statistics/SKILL.md"][1:])
       and hashlib.sha256(SC.undo_since(skill, "SKILL.md", "2.7.5")[0].encode("utf-8")).hexdigest()
       == "35b7c6e446f8cc409bbeb979f2964972224c98b6861d75ed9e586d23ea88d86d")
 

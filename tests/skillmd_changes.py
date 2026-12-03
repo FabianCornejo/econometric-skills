@@ -80,11 +80,32 @@ V2100 = (
      "base or a TWFE event study |\n| `dag.py` |", "| `dag.py` |"),
 )
 
+# v2.11.0 (CHANGELOG v2.11.0): a routing row for Bayesian updating (after the sequential row, which must stay right
+# after the GMM row: test_v281) and a script row for bayes.py; the description is
+# unchanged (1017 of 1024 characters). statistics/SKILL.md: the description and item 2 name bayes.py and section 15.
+ROW_BAYES = ("| A probability or a mean updated with a prior: posterior, credible interval, the probability of exceeding a "
+             "threshold, prior sensitivity; credible vs confidence intervals | `statistics-foundations.md` §15 | "
+             "`bayes.beta_binomial`, `normal_mean` |\n")
+ROW_BAYES_SCRIPT = ("| `bayes.py` | Conjugate Bayesian updating: Beta-binomial (a probability) and a normal mean with known "
+                    "sigma or a normal-inverse-gamma prior; credible interval, P(parameter > c), predictive, prior "
+                    "sensitivity table, the confidence interval side by side |\n")
+V2110 = (
+    (ROW_BAYES + "| Groups/experiments, outliers", "| Groups/experiments, outliers"),
+    (ROW_BAYES_SCRIPT + "| `sequential.py` |", "| `sequential.py` |"),
+)
+STAT_V2110 = (
+    ("whether a 'not significant' result means no effect, updating a probability or a mean with a prior (Bayesian, "
+     "credible interval), or teaching basic statistics.",
+     "whether a 'not significant' result means no effect, or teaching basic statistics."),
+    ("For a probability or a mean updated with a prior (posterior, credible interval, P(theta > c)), read §15 and use "
+     "`../scripts/bayes.py` (beta_binomial, normal_mean). For an A/B test", "For an A/B test"),
+)
+
 # Every documented change, per file (path under econometrics/) and version. A new release appends its pairs here and
 # the tests that pin an older hash keep working through undo_since (v2.8.2, S3-8 of review r1 of v2.8.1).
 CHANGES = {
-    "SKILL.md": (("2.8.1", V281), ("2.9.0", V290), ("2.10.0", V2100)),
-    "statistics/SKILL.md": (("2.8.2", STAT_V282),),
+    "SKILL.md": (("2.8.1", V281), ("2.9.0", V290), ("2.10.0", V2100), ("2.11.0", V2110)),
+    "statistics/SKILL.md": (("2.8.2", STAT_V282), ("2.11.0", STAT_V2110)),
 }
 
 
