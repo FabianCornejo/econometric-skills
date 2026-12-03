@@ -796,49 +796,30 @@ def honest_did(betahat, sigma, n_pre: int, n_post: int, restriction: str = "rela
         empty = table.loc[table["id_lb"].isna(), "M"].tolist()
         curv = _curvature_test(b, sig, K, n_clusters, pre_support)
         if empty:
+            # v2.10.1 (decision after review r2): the empty identified set is always a notice. The curvature test is
+            # reported as indicative only: with few clusters, a small late cohort, few never-treated units or a
+            # covariance clustered below the level of treatment it rejected far too often (up to 76% at 5%), and
+            # with few clusters it has little power, so it never turns the empty set into a finding.
             where = f"the identified set at the point estimates is empty at M = {[float(f'{v:.4g}') for v in empty]}"
-            noise = (": computed without sampling error, it is empty whenever the estimated pre-period coefficients "
-                     "are not exactly on a line, which noise alone causes")
-            if curv is not None and curv["skipped"]:
-                why = (f"a covariance from n = {curv['n']} clusters (or units) cannot support a test of {curv['df']} "
-                       f"restrictions (it needs more than {curv['df'] + 1})" if curv["skipped"] == "rank" else
-                       f"a pre-period coefficient rests on only {curv['support']} treated or control clusters (or "
-                       f"units), too few for a test of {curv['df']} restrictions (with 1 or 2 it rejected 18% to 76% "
-                       "at 5% in the skill's simulations)")
-                warns.append(_finding("notice", where + noise + "; the curvature is not tested: " + why,
-                                      "nothing to report about the pre-trend; read the robust CIs"))
-            elif curv is not None and curv["p"] < alpha:
-                if curv["n"] is None:
-                    warns.append(_finding("warning", where + f"; the pre-period coefficients bend significantly (Wald "
-                                          f"test of their second differences: chi2({curv['df']}) = {curv['wald']:.3g}, "
-                                          f"p = {curv['p']:.3g}, sigma treated as known)",
-                                          "if sigma was estimated from few clusters, re-run with n_clusters= (the "
-                                          "chi2 over-rejects then: 52% at 5% with 12 clusters); otherwise report that "
-                                          "the pre-trend itself is not smooth (a finding); the FLCI there is valid but "
-                                          "can move or change sign as M grows"))
+            msg = (where + ": computed without sampling error, it is empty whenever the estimated pre-period "
+                   "coefficients are not exactly on a line, which noise alone causes")
+            if curv is not None:
+                if curv["skipped"]:
+                    why = (f"n = {curv['n']} clusters (or units) cannot support {curv['df']} restrictions"
+                           if curv["skipped"] == "rank" else
+                           f"a pre-period coefficient rests on only {curv['support']} treated or control clusters "
+                           "(or units)")
+                    msg += f". The Wald test of their second differences is not computed ({why})"
                 else:
-                    warns.append(_finding("warning", where + f"; the pre-period coefficients bend significantly (Wald "
-                                          f"test of their second differences: W = {curv['wald']:.3g}, "
-                                          f"{curv['reference']} reference, n = {curv['n_used']} clusters (or units)"
-                                          f"{_nu_txt(curv)}, p = {curv['p']:.3g})",
-                                          "report that the pre-trend itself is not smooth (a finding); the FLCI there "
-                                          "is valid but can move or change sign as M grows. With 30 or more clusters "
-                                          "and an att_gt covariance from fewer than 999 draws, re-run att_gt with "
-                                          "n_boot >= 999 first (199 draws: 7.4% at 5% with 40 clusters)"))
-            else:
-                if curv is None:
-                    ptxt = ""
-                elif curv["n"] is None:
-                    ptxt = (f" and their curvature is not significant (Wald test of the second differences: chi2("
-                            f"{curv['df']}) = {curv['wald']:.3g}, p = {curv['p']:.3g})")
-                else:
-                    ptxt = (f" and their curvature is not significant (Wald test of the second differences: W = "
-                            f"{curv['wald']:.3g}, {curv['reference']} reference, n = {curv['n_used']} clusters (or "
-                            f"units){_nu_txt(curv)}, p = {curv['p']:.3g}"
-                            + ("; with fewer than 30 clusters this test has little power, so it does not show that "
-                               "the pre-trend is linear)" if curv["n_used"] < 30 else ")"))
-                warns.append(_finding("notice", where + noise + ptxt,
-                                      "nothing to report about the pre-trend; read the robust CIs"))
+                    ref = (f"chi2({curv['df']}), sigma treated as known" if curv["n"] is None else
+                           f"{curv['reference']} reference, n = {curv['n_used']} clusters (or units){_nu_txt(curv)}")
+                    msg += (f". The Wald test of their second differences (W = {curv['wald']:.3g}, {ref}, p = "
+                            f"{curv['p']:.3g}) is indicative only: it over-rejects with few clusters, a small "
+                            "cohort, few never-treated units or a covariance clustered below the level the "
+                            "treatment is assigned at (up to 76% at 5% in the skill's simulations), and it has "
+                            "little power with few clusters")
+            warns.append(_finding("notice", msg, "say nothing about the shape of the pre-trend from this (neither "
+                                                 "curved nor linear); read the robust CIs, valid at every M"))
         ez = table.sort_values("M")["excludes_zero"].to_numpy()
         if len(ez) > 1 and np.any(ez[1:] & ~ez[:-1]):
             warns.append(_finding("warning", "whether the robust CI excludes zero is not monotone in M (it includes "
@@ -1089,7 +1070,7 @@ def honest_did_from(res: dict, restriction: str = "relative_magnitude", e=0, M=N
     periods) or with a window (leads, lags) that does not cover every event time of the treated units (those
     periods would be pooled with the reference); non-consecutive event times. Other keyword arguments go to honest_did.
     n_clusters (v2.10.1): att_gt -> min(resampled clusters, or units, and the draws of dynamic_vcov); event_study ->
-    the number of units (its covariance is clustered by unit; a notice says so); an n_clusters you pass wins.
+    the number of units (its covariance is clustered by unit); an n_clusters you pass wins.
     pre_support (v2.10.1, att_gt only): the fewest treated or control clusters behind a pre-period effect
     (res["dynamic_support"])."""
     if "dynamic_vcov" in res:                                   # att_gt
@@ -1187,13 +1168,4 @@ def honest_did_from(res: dict, restriction: str = "relative_magnitude", e=0, M=N
     out = honest_did(b, S, len(pre), T, restriction=restriction, M=M, l_vec=l_vec, alpha=alpha, **kwargs)
     out["used"]["event_times"] = {"pre": pre, "post": post, "reference": ref}
     out["used"]["n_clusters_from"] = n_from
-    cv_ = out["used"].get("pretrend_curvature")
-    if n_from.startswith("event_study") and cv_ is not None and not cv_["skipped"]:
-        from reporting import _finding
-        out["warnings"].append(_finding("notice", f"the curvature test counts the {n_cl} units as clusters (the TWFE "
-                                        "covariance is clustered by unit); if the treatment is assigned at a higher "
-                                        "level (a state law on municipalities) that covariance is too small and the "
-                                        "test over-rejects (91% at 5% with a state-by-year shock in the skill's "
-                                        "simulations)", "pass n_clusters= the number of groups the treatment is "
-                                        "assigned to, or use causal.att_gt(..., cluster=...)"))
     return out

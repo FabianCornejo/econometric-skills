@@ -1452,22 +1452,24 @@ def _dyn_support(cells: pd.DataFrame, G: np.ndarray, codes, T: np.ndarray, dlt: 
     treated(e): distinct clusters of the cohorts with a cell at e; control(e): the fewest distinct control clusters
     over those cells (never treated; with control='notyet' also the not-yet-treated, as the cells use them)."""
     ids = codes if codes is not None else np.arange(len(G))
+    by_g = {g: set(ids[G == g].tolist()) for g in np.unique(G)}       # clusters (units) of each cohort, once
+    never = by_g.get(0, set())
     rows = {}
     for e, grp in cells.groupby("e"):
         gs = set(grp["g"])
-        tr = len(set(ids[np.isin(G, list(gs))]))
+        tr = len(set().union(*(by_g[g] for g in gs if g in by_g)))
         ctl = []
         for g, t in zip(grp["g"], grp["t"]):
             if control == "never":
-                cg = G == 0
+                ctl.append(len(never))
+                continue
+            j = int(np.where(T == t)[0][0])
+            if base_period == "universal":
+                b = g - dlt - 1
             else:
-                j = int(np.where(T == t)[0][0])
-                if base_period == "universal":
-                    b = g - dlt - 1
-                else:
-                    b = (g - dlt - 1) if t >= g - dlt else (T[j - 1] if j > 0 else t)
-                cg = ((G == 0) | (G > max(t, b) + dlt)) & (G != g)
-            ctl.append(len(set(ids[cg])))
+                b = (g - dlt - 1) if t >= g - dlt else (T[j - 1] if j > 0 else t)
+            later = [h for h in by_g if h != 0 and h > max(t, b) + dlt and h != g]
+            ctl.append(len(never.union(*(by_g[h] for h in later))))
         rows[e] = {"treated": tr, "control": min(ctl) if ctl else 0}
     out = pd.DataFrame.from_dict(rows, orient="index")
     out.index.name = "e"
