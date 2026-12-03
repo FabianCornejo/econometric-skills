@@ -24,6 +24,9 @@ Statistics foundations (v2.4.0)
     demo_ci_coverage()             what 95% means: t vs z-with-s, skewed data, Wald vs Wilson for a proportion
     demo_estimator_mse()           bias, variance and MSE: S^2 vs MLE of a variance; MoM vs MLE for a uniform(0, theta)
     demo_multiple_testing()        m tests: family-wise error and false discovery rate, raw vs Bonferroni/Holm/BH
+    demo_credible_coverage()       a 95% credible interval over repeated samples: about 95% with a flat prior;
+                                   near the prior's centre more, far from it much less; 95% on average when
+                                   theta is drawn from the prior itself (v2.11.0)
 
 Classical regression (v2.4.2)
     demo_simultaneity()            supply and demand: OLS mixes the curves; ILS = 2SLS with a demand shifter
@@ -642,6 +645,44 @@ def demo_estimator_mse(n: int = 10, R: int = 20000, theta: float = 5.0, seed: in
             "lesson": "Judge estimators by MSE = variance + bias^2, not by bias alone: S^2 is unbiased but the MLE "
                       "(divide by n) has a lower MSE; for a uniform(0, theta) the MLE max(x) is biased yet far more "
                       "precise than the method of moments, and a small correction removes its bias."}
+
+
+def demo_credible_coverage(n: int = 30, thetas=(0.05, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.8),
+                           priors: dict | None = None, cred: float = 0.95) -> dict:
+    """Two meanings of probability: how often a Bayesian credible interval for a proportion contains the true
+    theta over repeated samples (a frequentist property it does not promise), next to the Wilson interval.
+    The coverage at each theta is exact: the binomial probability of the k whose interval contains theta.
+    Default priors: flat Beta(1, 1) and an informative Beta(8, 32) (centred at 0.2, worth 40 trials).
+    "average_under_prior" integrates each prior's coverage over theta drawn from that same prior (numerical
+    integration on a grid of 4001 points): it is cred, because a credible interval is calibrated over the prior,
+    not at each fixed theta. Returns {"table", "average_under_prior", "lesson"}."""
+    from inference import proportion_ci
+    if priors is None:
+        priors = {"flat Beta(1, 1)": (1.0, 1.0), "informative Beta(8, 32)": (8.0, 32.0)}
+    if not 0 < cred < 1:
+        raise ValueError("cred must be in (0, 1)")
+    ks = np.arange(n + 1)
+    bounds = {lab: (stats.beta.ppf((1 - cred) / 2, a + ks, b + n - ks), stats.beta.ppf((1 + cred) / 2, a + ks, b + n - ks))
+              for lab, (a, b) in priors.items()}
+    wil = [proportion_ci(int(k), n, method="wilson", alpha=1 - cred, show=False) for k in ks]
+    bounds["Wilson"] = (np.array([w["ci_low"] for w in wil]), np.array([w["ci_high"] for w in wil]))
+
+    def coverage(th, lo, hi):
+        pm = stats.binom.pmf(ks[None, :], n, np.atleast_1d(th)[:, None])
+        return (pm * ((lo[None, :] <= np.atleast_1d(th)[:, None]) & (np.atleast_1d(th)[:, None] <= hi[None, :]))).sum(1)
+
+    tab = pd.DataFrame({lab: coverage(np.asarray(thetas, float), lo, hi) for lab, (lo, hi) in bounds.items()},
+                       index=pd.Index(thetas, name="true theta"))
+    grid = np.linspace(0, 1, 4001)[1:-1]
+    avg = {}
+    for lab, (a, b) in priors.items():
+        w = stats.beta.pdf(grid, a, b)
+        avg[lab] = float(np.trapezoid(coverage(grid, *bounds[lab]) * w, grid) / np.trapezoid(w, grid))
+    return {"table": tab, "average_under_prior": avg, "n": n, "cred": cred,
+            "lesson": "A credible interval says where theta lies given the prior and the data. Over repeated samples "
+                      "at a fixed theta it covers about cred with a flat prior, more near an informative prior's "
+                      "centre and far less away from it; averaged over theta drawn from the prior itself it covers "
+                      "cred. A confidence interval (Wilson) promises cred at every theta, approximately."}
 
 
 def demo_multiple_testing(m: int = 20, n: int = 50, R: int = 1000, share_true: float = 0.25, effect: float = 0.5,

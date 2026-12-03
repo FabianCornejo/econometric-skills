@@ -406,6 +406,42 @@ check("normal_mean show: prints posterior of mu (normal and t), of sigma, both i
                            "covers the true mu", "Predictive 95% interval for a new observation", "not a p-value",
                            "Sensitivity to the prior:", "WARNING:", "NOTICE:", "action:"]), s)
 
+# ============================================================================================ demo_credible_coverage
+import simulation
+dc = simulation.demo_credible_coverage()
+rng = np.random.default_rng(31)
+for th, lab in ((0.5, "informative Beta(8, 32)"), (0.2, "informative Beta(8, 32)"), (0.3, "flat Beta(1, 1)")):
+    a_, b_ = (8, 32) if lab.startswith("informative") else (1, 1)
+    hits = 0
+    for kk in rng.binomial(30, th, 3000):
+        rr = bayes.beta_binomial(int(kk), 30, prior=(a_, b_), show=False)
+        hits += rr["ci_low"] <= th <= rr["ci_high"]
+    check(f"demo_credible_coverage: exact coverage at theta={th} ({lab}) matches 3000 simulated samples through "
+          "bayes.beta_binomial (+/- 0.02)", abs(dc["table"].loc[th, lab] - hits / 3000) <= 0.02,
+          (dc["table"].loc[th, lab], hits / 3000))
+check("demo_credible_coverage: the informative prior covers almost always near its centre (theta 0.2 > 0.99) and "
+      "rarely far from it (theta 0.5 < 0.2), while the flat prior stays within 0.92-0.98 at every theta",
+      dc["table"].loc[0.2, "informative Beta(8, 32)"] > 0.99 and dc["table"].loc[0.5, "informative Beta(8, 32)"] < 0.2
+      and dc["table"]["flat Beta(1, 1)"].between(0.92, 0.98).all())
+check("demo_credible_coverage: averaged over theta drawn from each prior, coverage is 0.95 (+/- 0.002)",
+      all(abs(v - 0.95) <= 0.002 for v in dc["average_under_prior"].values()), dc["average_under_prior"])
+wcol = dc["table"]["Wilson"]
+k_ = np.arange(31)
+wil_closed = []
+for th in dc["table"].index:
+    ph = k_ / 30
+    zz = stats.norm.ppf(0.975)
+    cen = (ph + zz * zz / 60) / (1 + zz * zz / 30)
+    hw = zz / (1 + zz * zz / 30) * np.sqrt(ph * (1 - ph) / 30 + zz * zz / 3600)
+    wil_closed.append(stats.binom.pmf(k_, 30, th)[(cen - hw <= th) & (th <= cen + hw)].sum())
+check("demo_credible_coverage: the Wilson column equals the exact coverage of the closed-form Wilson interval",
+      np.allclose(wcol.to_numpy(), wil_closed, atol=1e-12))
+dc2 = simulation.demo_credible_coverage(n=10, thetas=(0.5,), priors={"p": (2, 2)}, cred=0.8)
+check("demo_credible_coverage: custom n, thetas, priors and cred are used",
+      list(dc2["table"].columns) == ["p", "Wilson"] and dc2["n"] == 10 and dc2["cred"] == 0.8
+      and abs(dc2["average_under_prior"]["p"] - 0.8) <= 0.002)
+check("demo_credible_coverage refuses cred = 1", raises(lambda: simulation.demo_credible_coverage(cred=1.0), "cred"))
+
 check("both functions: 'used' carries the skill version and warnings are dicts with level, message and action",
       all(r_["used"]["skill_version"] for r_ in (rm, base, kb))
       and all(set(w) == {"level", "message", "action"} for r_ in (rm, rw, r0, base, s29) for w in r_["warnings"]))
