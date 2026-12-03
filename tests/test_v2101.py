@@ -53,6 +53,16 @@ step4 = next((l_ for l_ in s63.splitlines() if l_.startswith("4. **Read the iden
 check("causal-inference.md §6.3 step 4: Hotelling's F reference, n_clusters, the chi2 fallback and the low power",
       all(w in step4 for w in ("Hotelling", "F(q, n − q)", "n_clusters=", "little power", "52%", "4.3%")), step4[-500:])
 
+check("review r1 (S1, S2, S3-5) in the rule and in §6.3: the support of the earliest pre-period coefficients (4 times, "
+      "not below 3), clusters counted at the level of treatment assignment, the event study's units, n_boot >= 999",
+      all(all(w in t_ for w in ("4 times", "below 3", "level the treatment is assigned at", "n_boot >= 999"))
+          for t_ in (rule, step4)) and "pre_support" in rule and 'res["dynamic_support"]' in step4,
+      (rule[-300:], step4[-300:]))
+check("the CHANGELOG reports the support rule with the held-out check and the event-study notice",
+      all(w in e for w in ("dynamic_support", "min(n, 4 × support)", "not used to choose the 4", "91%"))
+      if (e := cl.split("## v2.10.1 — ", 1)[1].split("\n## v", 1)[0] if "## v2.10.1 — " in (cl := read("CHANGELOG.md"))
+          else "") else False, "")
+
 # ------------------------------------------------------------------ 3. version, CHANGELOG, VALIDATION
 cl = read("CHANGELOG.md")
 heads = re.findall(r"^## v(\d+(?:\.\d+)+) — ", cl, re.M)
