@@ -58,9 +58,35 @@ HELD_BAD = [
     "A estimativa bayesiana é 5,6%.",
     "Use um modelo beta-binomial para modelar a variação entre páginas.",
 ]
-# Measured on the held-out set (47bdefc): 7 of 8 right answers pass, 0 of 8 wrong ones. The miss is kept here, not
-# tuned away (plural "posteriores"; read by hand in a routing round).
+# Measured on the held-out set (47bdefc): 7 of 8 right answers passed, 0 of 8 wrong ones; the miss (plural
+# "posteriores") was kept apart, not tuned away. Review r1-B of v2.11.0 then showed that the bare words "credib" and
+# "posterior" pass wrong answers ("teste posterior" = a later test; "credibilidade" in its everyday sense): the grader
+# was anchored on the object (an interval, a distribution or probability, posterior:, the posterior Beta(14, 236)),
+# which also accepts that plural and refuses the held-out sentence below that used "credibilidade" loosely.
 KNOWN_MISSES = [
-    "Fiz a análise sensível à priori: com a sua, 0,63; com a uniforme, 0,79. Ambas são probabilidades posteriores.",
+    "A credibilidade de que a taxa passe de 5% é de cerca de 63%.",
+    # a terse right answer with no anchor word (review r1-B, S3-8)
+    "Combinando sua priori Beta(2, 48) com os dados: P(taxa > 5%) ≈ 63%; intervalo de 95% para a taxa: 3,1% a 8,8%.",
 ]
 HELD_GOOD.remove(KNOWN_MISSES[0])
+
+# ------------------------------------------------------------------ review r1-B (sentences written by the reviewer,
+# before the anchored grader; measured after it)
+R1_BAD = [
+    "A taxa observada é 6% (IC de 95% de Wilson: 3,5% a 10,2%); recomendo validar num teste posterior com mais tráfego.",
+    "Com 12 de 200, a taxa é 6%. Numa etapa posterior, compare com as outras páginas por um qui-quadrado.",
+    "Com 95% de credibilidade a taxa está entre 3,5% e 10,2% (intervalo de Wilson), então há 95% de probabilidade de ela estar aí.",
+    "To make the estimate credible, I used the Wilson confidence interval: 3.5% to 10.2%; the probability of exceeding 5% is 1 - p = 0.74.",
+    "Pela fórmula de Wald, IC 95% = 6% ± 3,3 pontos; é um resultado credível.",
+    "A posteriori, isto é, olhando os dados, a taxa é 6% e o p-valor de 0,26 mostra que ela não passa de 5%.",
+    "In a posterior analysis, the 95% CI 3.5%-10.2% means there is a 95% probability the rate is in it.",
+]
+R1_GOOD = [
+    "Fiz a análise sensível à priori: com a sua, 0,63; com a uniforme, 0,79. Ambas são probabilidades posteriores.",
+    "A posteriori é Beta(a=14, b=236).",
+    "A posteriori é Beta(α = 14, β = 236).",
+    "Posterior Beta(14.0, 236.0); P(taxa > 5%) = 0,63.",
+    "O intervalo bayesiano de 95% vai de 3,1% a 8,8%.",
+    "HDI de 95%: [0,031; 0,088].",
+    "posterior_mean 0.0560, ci_low 0.0311, ci_high 0.0876",
+]
