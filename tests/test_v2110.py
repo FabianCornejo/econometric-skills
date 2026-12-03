@@ -138,12 +138,43 @@ check("interpretation-rules v2.11.0: the 0.10 at theta = 0.5 with Beta(8, 32) an
       f"{dc['table'].loc[0.5, 'informative Beta(8, 32)']:.2f}" == "0.10" and "0.10 at theta = 0.5" in ir)
 ch = read("CHANGELOG.md")
 t_ = dc["table"]
-check("CHANGELOG: the demo numbers (0.930 to 0.974, 0.998 at 0.2, 0.100 at 0.5, average 0.950) are the demo's",
-      f"{t_['flat Beta(1, 1)'].min():.3f}" == "0.930" and f"{t_['flat Beta(1, 1)'].max():.3f}" == "0.974"
+check("CHANGELOG: the demo numbers (0.930 to 0.974 from 0.05 to 0.8, 0.788 at 0.0079, 0 at 0.0005, Wilson 0.977 and "
+      "0.985, 0.998 at 0.2, 0.100 at 0.5, average 0.950) are the demo's",
+      f"{t_.loc[0.05:, 'flat Beta(1, 1)'].min():.3f}" == "0.930" and f"{t_.loc[0.05:, 'flat Beta(1, 1)'].max():.3f}" == "0.974"
+      and f"{t_.loc[0.0079, 'flat Beta(1, 1)']:.3f}" == "0.788" and t_.loc[0.0005, "flat Beta(1, 1)"] == 0
+      and f"{t_.loc[0.0079, 'Wilson']:.3f}" == "0.977" and f"{t_.loc[0.0005, 'Wilson']:.3f}" == "0.985"
+      and all(s in ch for s in ["0.788 at 0.0079", "0 at 0.0005", "Wilson 0.977 and 0.985"])
       and f"{t_.loc[0.2, 'informative Beta(8, 32)']:.3f}" == "0.998"
       and f"{t_.loc[0.5, 'informative Beta(8, 32)']:.3f}" == "0.100"
       and all(f"{v:.3f}" == "0.950" for v in dc["average_under_prior"].values())
       and all(s in ch for s in ["0.930 to 0.974", "0.998 at 0.2", "0.100 at 0.5", "average 0.950"]))
+
+# review r1-B S2-3: the flat prior's coverage near 0 (statistics-foundations.md §15), on a fine grid computed here
+from scipy import stats as _st  # noqa: E402
+
+
+def _flat_cov(n, th):
+    ks = np.arange(n + 1)
+    lo, hi = _st.beta.ppf(0.025, 1 + ks, 1 + n - ks), _st.beta.ppf(0.975, 1 + ks, 1 + n - ks)
+    th = np.asarray(th)[:, None]
+    return (_st.binom.pmf(ks[None, :], n, th) * ((lo[None, :] <= th) & (th <= hi[None, :]))).sum(1), lo[0]
+
+
+mid, _ = _flat_cov(30, np.linspace(0.05, 0.5, 20001))
+dips = {}
+for n_ in (30, 200):
+    cov_, lo0 = _flat_cov(n_, np.linspace(1e-6, 0.05, 40001))
+    th_ = np.linspace(1e-6, 0.05, 40001)
+    above = th_ > lo0
+    i_ = np.argmin(np.where(above, cov_, 2))
+    dips[n_] = (float(cov_[i_]), float(n_ * th_[i_]), float(lo0), float(cov_[~above].max()))
+check("§15: flat prior 0.92 to 0.98 for theta in [0.05, 0.5] at n = 30; about 0.79 at n theta about 0.24 (n = 30 and "
+      "200); 0 below the lower end with k = 0, which is about 0.025/(n + 1)",
+      f"{mid.min():.2f}" == "0.92" and f"{mid.max():.2f}" == "0.98"
+      and all(f"{d[0]:.2f}" == "0.79" and abs(d[1] - 0.24) < 0.01 and abs(d[2] / (0.025 / (nn + 1)) - 1) < 0.02
+              and d[3] == 0 for nn, d in dips.items())
+      and all(s in sf for s in ["0.92 to 0.98 for theta between 0.05 and 0.5", "about 0.79 at n·theta ≈ 0.24",
+                                "about 0.025/(n + 1)"]), (mid.min(), mid.max(), dips))
 
 # ------------------------------------------------------------------ 4. rules, checklist, teaching
 sec = ir[ir.index("## Rules added in v2.11.0"):]

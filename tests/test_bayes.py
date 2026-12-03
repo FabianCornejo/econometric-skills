@@ -90,6 +90,8 @@ for k, n, (a, b) in cases:
           (q["cdf"](r["ci_low"]), q["cdf"](r["ci_high"])))
     check(f"beta_binomial k={k} n={n}: P(theta > 0.3) matches quadrature",
           near(r["prob_above"], q["above"], 1e-7), (r["prob_above"], q["above"]))
+    check(f"beta_binomial k={k} n={n}: the posterior median sits at the 50% point of the quadrature CDF "
+          "(review r1-A, S2-4)", near(q["cdf"](r["posterior"]["median"]), 0.5, 1e-7), q["cdf"](r["posterior"]["median"]))
     check(f"beta_binomial k={k} n={n}: posterior parameters are prior + counts",
           r["posterior"]["a"] == a + k and r["posterior"]["b"] == b + n - k)
 
@@ -115,6 +117,15 @@ check("beta_binomial k=1 and k=n-1: no one-sided bound and no tail notice (bound
       r1["one_sided"] is None and r29["one_sided"] is None
       and not any("trials: the posterior leans" in w["message"] for w in r1["warnings"] + r29["warnings"]))
 r0 = bayes.beta_binomial(0, 30, prior="uniform", show=False)
+ni_in = bayes.beta_binomial(0, 30, prior=(0.009, 1), show=False)
+ni_out = bayes.beta_binomial(0, 30, prior=(0.01, 1), show=False)
+ni_k1 = bayes.beta_binomial(1, 30, prior=(0.009, 1), show=False)
+check("beta_binomial: a prior with a or b below 0.01 and k in {0, n} adds a notice (interval collapses); a = 0.01 or "
+      "k = 1 does not (review r1-A, S3-7)", any("nearly improper" in w["message"] for w in ni_in["warnings"])
+      and not any("nearly improper" in w["message"] for w in ni_out["warnings"] + ni_k1["warnings"]))
+check("beta_binomial accepts a numpy float cred (review r1-A, S3-5)",
+      near(bayes.beta_binomial(3, 10, cred=np.float32(0.9), show=False)["ci_low"],
+           bayes.beta_binomial(3, 10, cred=0.9, show=False)["ci_low"], 1e-7))
 check("beta_binomial k=0: a notice (not a warning) with the one-sided bound in its action",
       [w["level"] for w in r0["warnings"]] == ["notice"] and "one-sided 95% bound (upper" in r0["warnings"][0]["action"])
 
@@ -306,9 +317,15 @@ def nig_by_grid(x, m0, n0, df0, s0, c):
     ps = w.sum(0)
     ps /= ps.sum()
     mean = float((mus * pm).sum())
+    wj = w / w.sum()                                   # joint posterior weights on the (mu, sigma) grid
+    pred_mean = float((wj * M).sum())                  # E[new] = E[mu]
+    pred_var = float((wj * (S ** 2 + M ** 2)).sum()) - pred_mean ** 2   # E[sigma^2] + Var(mu)
+    # CDF of a new observation: E[Phi((c - mu) / sigma)] over the joint posterior
+    pred_cdf = lambda c_: float((wj * stats.norm.cdf((c_ - M) / S)).sum())  # noqa: E731
     return {"mean": mean, "sd": math.sqrt(float(((mus - mean) ** 2 * pm).sum())),
             "cdf": lambda u: float(np.interp(u, mus, cdf)), "above": 1 - float(np.interp(c, mus, cdf)),
-            "sig_median": float(np.interp(0.5, np.cumsum(ps) - ps / 2, sig))}
+            "sig_median": float(np.interp(0.5, np.cumsum(ps) - ps / 2, sig)),
+            "pred_mean": pred_mean, "pred_sd": math.sqrt(pred_var), "pred_cdf": pred_cdf}
 
 
 rng = np.random.default_rng(5)
@@ -316,13 +333,22 @@ for x, pr_ in [(rng.normal(9, 2, 15), {"mean": 8, "n0": 5, "df": 4, "scale": 2})
                (rng.normal(-1, 0.5, 40), {"mean": 0, "n0": 2, "df": 0, "scale": 0})]:
     r = bayes.normal_mean(x, prior=pr_, threshold=float(np.mean(x)), show=False)
     g = nig_by_grid(x, pr_["mean"], pr_["n0"], pr_["df"], pr_["scale"], float(np.mean(x)))
+    # tolerances from the grid's own accuracy (v2.11.0 review r1-A, S3-9): sums of a smooth, fast-decaying density on an
+    # even grid give the moments to ~1e-15; the CDF of mu is linearly interpolated (errors 5e-5 to 9e-5 measured), the
+    # median of sigma to 1e-6 to 4e-6, the predictive CDF is a sum of normal CDFs (~1e-16)
     check(f"normal_mean NIG df0={pr_['df']}: mean, SD, credible bounds, P(mu > c) and the median of sigma match a "
-          "2-D grid", near(r["estimate"], g["mean"], 2e-4 * abs(g["sd"])) and near(r["se"], g["sd"], 2e-3 * g["sd"])
-          and near(g["cdf"](r["ci_low"]), 0.025, 1e-3) and near(g["cdf"](r["ci_high"]), 0.975, 1e-3)
-          and near(r["prob_above"], g["above"], 1e-3) and near(r["sigma_posterior"]["median"], g["sig_median"],
-                                                               3e-3 * g["sig_median"]),
+          "2-D grid", near(r["estimate"], g["mean"], 1e-8 * g["sd"]) and near(r["se"], g["sd"], 1e-8 * g["sd"])
+          and near(g["cdf"](r["ci_low"]), 0.025, 3e-4) and near(g["cdf"](r["ci_high"]), 0.975, 3e-4)
+          and near(r["prob_above"], g["above"], 3e-4) and near(r["sigma_posterior"]["median"], g["sig_median"],
+                                                               2e-5 * g["sig_median"]),
           (r["estimate"], g["mean"], r["se"], g["sd"], g["cdf"](r["ci_low"]), r["prob_above"], g["above"],
            r["sigma_posterior"]["median"], g["sig_median"]))
+    pp = r["predictive"]
+    check(f"normal_mean NIG df0={pr_['df']}: the predictive mean, SD and both predictive bounds match the 2-D grid "
+          "(E[mu], E[sigma^2] + Var(mu), E[Phi((c - mu)/sigma)]) (review r1-A, S2-4)",
+          near(pp["mean"], g["pred_mean"], 1e-8 * g["pred_sd"]) and near(pp["sd"], g["pred_sd"], 1e-8 * g["pred_sd"])
+          and near(g["pred_cdf"](pp["ci_low"]), 0.025, 1e-8) and near(g["pred_cdf"](pp["ci_high"]), 0.975, 1e-8),
+          (pp, g["pred_mean"], g["pred_sd"], g["pred_cdf"](pp["ci_low"]), g["pred_cdf"](pp["ci_high"])))
 
 # reference prior reproduces the t interval of inference.one_sample
 x = np.random.default_rng(8).lognormal(1, 0.6, 17)
@@ -402,13 +428,35 @@ x29 = np.random.default_rng(4).normal(0, 1, 29)
 x30 = np.random.default_rng(4).normal(0, 1, 30)
 s29 = bayes.normal_mean(x29, sigma=float(x29.std(ddof=1)), prior="flat", show=False)
 s30 = bayes.normal_mean(x30, sigma=float(x30.std(ddof=1)), prior="flat", show=False)
-s29b = bayes.normal_mean(x29, sigma=float(x29.std(ddof=1)) * (1 + 2e-6), prior="flat", show=False)
-check("normal_mean: sigma equal to the sample SD with n = 29 is a warning; with n = 30, or 2e-6 away, it is not",
-      any("sigma equals the sample SD" in w["message"] for w in s29["warnings"]) and not s30["warnings"]
-      and not s29b["warnings"])
+SD_MSG = "of the sample SD of these"
+sdx = float(x29.std(ddof=1))
+s29in = bayes.normal_mean(x29, sigma=sdx * (1 + 0.004), prior="flat", show=False)
+s29out = bayes.normal_mean(x29, sigma=sdx * (1 + 0.006), prior="flat", show=False)
+s29np = bayes.normal_mean(x29, sigma=float(np.std(x29)), prior="flat", show=False)         # numpy's divisor n
+s29rd = bayes.normal_mean(x29, sigma=round(sdx, 2), prior="flat", show=False)
+check("normal_mean: sigma equal to the sample SD with n = 29 is a warning; with n = 30 it is not",
+      any(SD_MSG in w["message"] for w in s29["warnings"]) and not s30["warnings"])
+check("normal_mean: sigma within 0.5% of the SD warns (0.4% away, numpy's np.std with divisor n, rounded to 2 digits); "
+      "0.6% away does not (review r1-A, S2-1)",
+      all(any(SD_MSG in w["message"] for w in r_["warnings"]) for r_ in (s29in, s29np, s29rd))
+      and not s29out["warnings"], (sdx, float(np.std(x29)), round(sdx, 2)))
 s29s = bayes.normal_mean(mean=0.0, sd=1.3, n=29, sigma=1.3, prior="flat", show=False)
-check("normal_mean: the same warning when sigma equals the sd given with the summaries",
-      any("sigma equals the sample SD" in w["message"] for w in s29s["warnings"]))
+s29s0 = bayes.normal_mean(mean=0.0, sd=1.3, n=29, sigma=1.3 * math.sqrt(28 / 29), prior="flat", show=False)
+check("normal_mean: the same warning when sigma equals the sd given with the summaries, or its divisor-n version",
+      any(SD_MSG in w["message"] for w in s29s["warnings"]) and any(SD_MSG in w["message"] for w in s29s0["warnings"]))
+# a prior worth n observations about sigma (review r1-A, S2-2)
+xd = np.random.default_rng(2).normal(0, 2.66, 12)
+d_eq = bayes.normal_mean(xd, prior={"mean": 0, "n0": 0.01, "df": 12, "scale": 0.5}, show=False)
+d_lt = bayes.normal_mean(xd, prior={"mean": 0, "n0": 0.01, "df": 11.5, "scale": 0.5}, show=False)
+check("normal_mean NIG: df0 = n is a warning about sigma; df0 = n - 0.5 is not",
+      any("observations about sigma" in w["message"] for w in d_eq["warnings"]) and not d_lt["warnings"],
+      (d_eq["warnings"], d_lt["warnings"]))
+# one observation with a proper prior on sigma (review r1-A, S3-2)
+one = bayes.normal_mean([3.0], prior={"mean": 0, "n0": 1, "df": 4, "scale": 2}, show=False)
+one_s = bayes.normal_mean(mean=3.0, n=1, prior={"mean": 0, "n0": 1, "df": 4, "scale": 2}, show=False)
+check("normal_mean: one observation with a proper NIG prior gives a posterior t with df0 + 1 df, the same from x and "
+      "from the summaries", one["posterior"]["df"] == 5 and near(one["ci_low"], one_s["ci_low"], 1e-12)
+      and math.isfinite(one["ci_high"]))
 mm = bayes.normal_mean(x, prior=["reference", {"mean": 40, "n0": 10, "df": 2, "scale": 5, "label": "skeptic"}],
                        show=False)
 check("normal_mean several priors: table with one row per prior and a range notice",
@@ -441,7 +489,18 @@ for name, fn, txt in [
                                                           show=False), "scale > 0"),
         ("n0 = 0", lambda: bayes.normal_mean([1, 2, 3], prior={"mean": 0, "n0": 0, "df": 2, "scale": 1}, show=False),
          "positive"),
-        ("n float", lambda: bayes.normal_mean(mean=1, n=3.0, sd=1, show=False), "integer")]:
+        ("n float", lambda: bayes.normal_mean(mean=1, n=3.0, sd=1, show=False), "integer"),
+        ("constant x at m0 with df = 0", lambda: bayes.normal_mean([2.0, 2.0], prior={"mean": 2, "n0": 1, "df": 0,
+                                                                                    "scale": 0}, show=False), "df > 0"),
+        ("a scale with df = 0", lambda: bayes.normal_mean([1, 2, 3], prior={"mean": 0, "n0": 1, "df": 0, "scale": 5},
+                                                          show=False), "df = 0"),
+        ("sd with n = 1", lambda: bayes.normal_mean(mean=3, n=1, sd=1.0, show=False), "single observation"),
+        ("mean as a string", lambda: bayes.normal_mean(mean="3", n=4, sd=1.0, show=False), "mean"),
+        ("sd as a bool", lambda: bayes.normal_mean(mean=3, n=4, sd=True, show=False), "sd"),
+        ("an empty label", lambda: bayes.normal_mean([1, 2, 3], prior={"mean": 0, "n0": 1, "df": 0, "scale": 0,
+                                                                        "label": ""}, show=False), "label"),
+        ("a label that is not a string", lambda: bayes.beta_binomial(1, 4, prior={"a": 1, "b": 1, "label": 3},
+                                                                     show=False), "label")]:
     check(f"normal_mean refuses {name} with a ValueError", raises(fn, txt))
 
 buf = io.StringIO()
@@ -470,9 +529,31 @@ for th, lab in ((0.5, "informative Beta(8, 32)"), (0.2, "informative Beta(8, 32)
           "bayes.beta_binomial (+/- 0.02)", abs(dc["table"].loc[th, lab] - hits / 3000) <= 0.02,
           (dc["table"].loc[th, lab], hits / 3000))
 check("demo_credible_coverage: the informative prior covers almost always near its centre (theta 0.2 > 0.99) and "
-      "rarely far from it (theta 0.5 < 0.2), while the flat prior stays within 0.92-0.98 at every theta",
+      "rarely far from it (theta 0.5 < 0.2), while the flat prior stays within 0.92-0.98 from theta 0.05 to 0.8",
       dc["table"].loc[0.2, "informative Beta(8, 32)"] > 0.99 and dc["table"].loc[0.5, "informative Beta(8, 32)"] < 0.2
-      and dc["table"]["flat Beta(1, 1)"].between(0.92, 0.98).all())
+      and dc["table"].loc[0.05:, "flat Beta(1, 1)"].between(0.92, 0.98).all())
+fl = dc["table"]["flat Beta(1, 1)"]
+check("demo_credible_coverage: near 0 the flat prior fails (0.788 at theta 0.0079, 0 at 0.0005) where Wilson covers "
+      "0.977 and 0.985 (review r1-B, S2-3)", f"{fl.loc[0.0079]:.3f}" == "0.788" and fl.loc[0.0005] == 0
+      and f"{dc['table'].loc[0.0079, 'Wilson']:.3f}" == "0.977" and f"{dc['table'].loc[0.0005, 'Wilson']:.3f}" == "0.985")
+hits = 0
+for kk in rng.binomial(30, 0.0079, 3000):
+    rr = bayes.beta_binomial(int(kk), 30, prior=(1, 1), show=False)
+    hits += rr["ci_low"] <= 0.0079 <= rr["ci_high"]
+check("demo_credible_coverage: the 0.788 at theta 0.0079 matches 3000 samples through bayes.beta_binomial (+/- 0.02)",
+      abs(fl.loc[0.0079] - hits / 3000) <= 0.02, hits / 3000)
+dj = simulation.demo_credible_coverage(n=5, priors={"jeffreys": (0.5, 0.5), "skewed": (0.5, 5)})
+check("demo_credible_coverage: the average under a U-shaped or skewed prior is still cred (Jeffreys and Beta(0.5, 5) "
+      "with n = 5; the old grid gave 0.9615 and 0.9661; review r1-A, S2-3)",
+      all(abs(v - 0.95) <= 1e-9 for v in dj["average_under_prior"].values()), dj["average_under_prior"])
+# the average under the prior, by simulation (theta drawn from Jeffreys, an interval from bayes.beta_binomial)
+hits = 0
+for th in rng.beta(0.5, 0.5, 4000):
+    kk = int(rng.binomial(5, th))
+    rr = bayes.beta_binomial(kk, 5, prior="jeffreys", show=False)
+    hits += rr["ci_low"] <= th <= rr["ci_high"]
+check("demo_credible_coverage: Jeffreys n = 5 average matches 4000 draws from the prior (0.95 +/- 0.012)",
+      abs(hits / 4000 - 0.95) <= 0.012, hits / 4000)
 check("demo_credible_coverage: averaged over theta drawn from each prior, coverage is 0.95 (+/- 0.002)",
       all(abs(v - 0.95) <= 0.002 for v in dc["average_under_prior"].values()), dc["average_under_prior"])
 wcol = dc["table"]["Wilson"]
@@ -491,10 +572,14 @@ check("demo_credible_coverage: custom n, thetas, priors and cred are used",
       list(dc2["table"].columns) == ["p", "Wilson"] and dc2["n"] == 10 and dc2["cred"] == 0.8
       and abs(dc2["average_under_prior"]["p"] - 0.8) <= 0.002)
 check("demo_credible_coverage refuses cred = 1", raises(lambda: simulation.demo_credible_coverage(cred=1.0), "cred"))
+check("demo_credible_coverage refuses a or b below 0.1, thetas outside [0, 1] and n = 0 (review r1-A, S3-8)",
+      raises(lambda: simulation.demo_credible_coverage(priors={"h": (0.05, 0.05)}), "0.1")
+      and raises(lambda: simulation.demo_credible_coverage(thetas=(1.2,)), "thetas")
+      and raises(lambda: simulation.demo_credible_coverage(n=0), "n"))
 
 check("both functions: 'used' carries the skill version and warnings are dicts with level, message and action",
       all(r_["used"]["skill_version"] for r_ in (rm, base, kb))
-      and all(set(w) == {"level", "message", "action"} for r_ in (rm, rw, r0, base, s29) for w in r_["warnings"]))
+      and all(set(w) == {"level", "message", "action"} for r_ in (rm, rw, r0, base, s29, d_eq, ni_in) for w in r_["warnings"]))
 
 print(f"\n{sum(ok)}/{len(ok)} checks passed")
 sys.exit(0 if all(ok) else 1)
