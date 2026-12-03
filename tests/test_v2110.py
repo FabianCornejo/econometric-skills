@@ -54,7 +54,8 @@ check("bayes-conversion-prior: prompt with front matter (description, routing ta
       prompt_md.startswith("---\ndescription:") and "routing" in prompt_md.split("---", 2)[1]
       and "Skill" in prompt_md.split("---", 2)[1] and "type: tool_used" in fired and "flags: i" in g_txt)
 pat = re.compile(PAT, re.I)
-good, bad = C.GOOD + C.HELD_GOOD + C.R1_GOOD + C.HELD2_GOOD, C.BAD + C.HELD_BAD + C.R1_BAD + C.HELD2_BAD
+good = C.GOOD + C.HELD_GOOD + C.R1_GOOD + C.HELD2_GOOD + C.R2_GOOD
+bad = C.BAD + C.HELD_BAD + C.R1_BAD + C.HELD2_BAD + C.R2_BAD
 check("bayes-conversion-prior: the grader accepts every right answer of the tuning, held-out and review sets (Python)",
       PAT and all(pat.search(g) for g in good), [g for g in good if not pat.search(g)])
 check("bayes-conversion-prior: the grader refuses every wrong answer of the three sets (Python)",
@@ -62,9 +63,9 @@ check("bayes-conversion-prior: the grader refuses every wrong answer of the thre
 check("bayes-conversion-prior: the prompt itself does not satisfy the grader", PAT and not pat.search(prompt))
 check("KNOWN_MISSES are missed and KNOWN_FALSE_PASSES pass (presence grader; read by hand in a routing round)",
       not any(pat.search(s) for s in C.KNOWN_MISSES) and all(pat.search(s) for s in C.KNOWN_FALSE_PASSES))
-check("the held-out set keeps 7 right and 8 wrong answers after the known miss is set apart; review r1-B adds 7 and 7",
-      len(C.HELD_GOOD) == 7 and len(C.HELD_BAD) == 8 and len(C.KNOWN_MISSES) == 2 and len(C.R1_GOOD) == 7
-      and len(C.R1_BAD) == 7)
+check("corpus sizes after the simplification of review r2: 31 right and 36 wrong answers measured, 7 known misses "
+      "(5 dropped with the fragile branches)", len(good) == 31 and len(bad) == 36 and len(C.KNOWN_MISSES) == 7
+      and len(C.SIMPLIFIED_AWAY) == 5, (len(good), len(bad), len(C.KNOWN_MISSES)))
 node = shutil.which("node")
 if node:
     every = good + bad + C.KNOWN_MISSES + C.KNOWN_FALSE_PASSES + [prompt]

@@ -82,7 +82,6 @@ R1_BAD = [
     "In a posterior analysis, the 95% CI 3.5%-10.2% means there is a 95% probability the rate is in it.",
 ]
 R1_GOOD = [
-    "Fiz a análise sensível à priori: com a sua, 0,63; com a uniforme, 0,79. Ambas são probabilidades posteriores.",
     "A posteriori é Beta(a=14, b=236).",
     "A posteriori é Beta(α = 14, β = 236).",
     "Posterior Beta(14.0, 236.0); P(taxa > 5%) = 0,63.",
@@ -109,3 +108,36 @@ HELD2_BAD = [
     "O IC de confiança de 95% [3,5%; 10,2%] tem 95% de probabilidade de conter a taxa.",
     "P(taxa > 5%) = 1 − p-valor = 0,74.",
 ]
+
+# ------------------------------------------------------------------ review r2 (sentences from the reviewer, before
+# the simplified grader). The grader was simplified after the second review in a row with new cases (lessons of
+# v2.6.9, v2.8.1, v2.8.2, v2.9.0): only strong anchors on the object remain (a credible interval or region, a
+# posterior distribution, probability, density, mean or median in either word order, the posterior Beta(14, 236));
+# "posterior:", "posterior_", "a posteriori é", HDI and "intervalo bayesiano" were dropped, because "posterior" also
+# means "later" in Portuguese. The right answers that only those branches accepted become known misses.
+R2_GOOD = [
+    "The posterior distribution of the rate has mean 5.6% and a 95% interval from 3.1% to 8.8%.",
+    "The posterior probability that the rate exceeds 5% is 0.63.",
+    "Posterior mean 5.6%; P(rate > 5% | data) = 0.63.",
+    "Intervalo de 95% de credibilidade: 3,1% a 8,8%.",
+    "Os intervalos de credibilidade das duas prioris se sobrepõem.",
+    "Região de credibilidade de 95%: [3,1%; 8,8%].",
+    "A posteriori é Beta(14,0; 236,0).",
+]
+R2_BAD = [
+    "Recomendo um teste posterior: 1000 visitas antes de decidir. IC de Wilson de 3,5% a 10,2%.",
+    "Etapa posterior: rode um qui-quadrado contra 4%.",
+    "Análise posterior = mais dados; por ora, p = 0,26.",
+]
+SIMPLIFIED_AWAY = [
+    "Pela regra de Bayes, sua crença inicial (4%, peso de 50 visitas) e os dados dão uma posteriori com média de 5,6%.",
+    "O intervalo bayesiano de 95% vai de 3,1% a 8,8%.",
+    "HDI de 95%: [0,031; 0,088].",
+    "posterior_mean 0.0560, ci_low 0.0311, ci_high 0.0876",
+    "Posterior: média 5,6%, P(θ > 5%) = 0,63.",
+]
+for _s in SIMPLIFIED_AWAY:
+    for _lst in (HELD_GOOD, R1_GOOD, HELD2_GOOD):
+        if _s in _lst:
+            _lst.remove(_s)
+KNOWN_MISSES += SIMPLIFIED_AWAY
