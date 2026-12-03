@@ -609,7 +609,8 @@ def _min_bias_z(Ep, l, n):
 # ------------------------------------------------------------------------------------------------------------------
 def honest_did(betahat, sigma, n_pre: int, n_post: int, restriction: str = "relative_magnitude", M=None,
                l_vec=None, alpha: float = 0.05, hybrid: str = "LF", grid_points: int = 1000, sims: int = 1000,
-               seed: int = 0, breakdown: bool = True, n_clusters: int | None = None, show: bool = True) -> dict:
+               seed: int = 0, breakdown: bool = True, n_clusters: int | None = None, pre_support: int | None = None,
+               show: bool = True) -> dict:
     """Robust CIs for theta = l'tau_post when parallel trends may fail (Rambachan & Roth 2023).
 
     Returns a dict (v2.10.0: keys exact):
@@ -624,10 +625,11 @@ def honest_did(betahat, sigma, n_pre: int, n_post: int, restriction: str = "rela
                      when zero is excluded again at a larger M (possible for smoothness: the FLCI is not nested)
       "theta"        str, what is estimated ("first post period", "average of the post periods" or the weights)
       "used"         dict, keys ["restriction", "method", "hybrid", "kappa", "sims", "seed", "grid_points", "grid",
-                     "grids", "alpha", "l_vec", "n_pre", "n_post", "n_clusters", "skill_version"]; "grids" (Mbar):
+                     "grids", "alpha", "l_vec", "n_pre", "n_post", "n_clusters", "pre_support", "skill_version"]; "grids" (Mbar):
                      per row, the grid's ends, step, and whether it was centred or widened; "pretrend_curvature" (M):
-                     dict ["wald", "df", "p", "p_chi2", "reference", "n"], Wald test that the pre-period second
-                     differences are zero (F reference with n_clusters, v2.10.1; chi2 without; p NaN when n <= df + 1)
+                     dict ["wald", "df", "p", "p_chi2", "reference", "n", "n_used", "support", "skipped"], Wald
+                     test that the pre-period second differences are zero (F reference with n_used = min(n_clusters,
+                     4 pre_support), v2.10.1; chi2 without n; p NaN and skipped when n_used <= df + 1 or support < 3)
       "warnings"     list of dicts with keys ["level", "message", "action"]
     Example (r = the result): r["breakdown"]["value"]; r["table"].loc[r["table"]["M"] == 1, ["lb", "ub"]]
 
@@ -644,7 +646,10 @@ def honest_did(betahat, sigma, n_pre: int, n_post: int, restriction: str = "rela
               runs with other seeds move the CI ends by about one grid step.
     breakdown : also search the breakdown value (bisection on M; for relative magnitudes it tests theta = 0 directly).
     n_clusters : the number of clusters (or units, unclustered) sigma was estimated from; honest_did_from fills it.
-              Used by the smoothness curvature test (Hotelling F reference); without it sigma is treated as known."""
+              Used by the smoothness curvature test (Hotelling F reference); without it sigma is treated as known.
+              Count the clusters at the level the treatment is assigned at (states for a state law).
+    pre_support : the fewest treated or control clusters behind any pre-period coefficient (honest_did_from fills it
+              from att_gt); the F then uses min(n_clusters, 4 pre_support), and below 3 the test is not run."""
     from reporting import _finding, _print_findings
     if restriction not in _RESTRICTIONS:
         raise ValueError(f"restriction must be one of {_RESTRICTIONS}")
@@ -671,10 +676,17 @@ def honest_did(betahat, sigma, n_pre: int, n_post: int, restriction: str = "rela
     ev = np.linalg.eigvalsh(sig / np.sqrt(np.outer(np.diag(sig), np.diag(sig))))
     if np.any(np.diag(sig) <= 0) or ev.min() < -1e-8:
         raise ValueError("sigma must be positive semidefinite with positive variances")
-    if n_clusters is not None:
-        if isinstance(n_clusters, bool) or not float(n_clusters).is_integer() or n_clusters < 2:
-            raise ValueError("n_clusters must be an integer >= 2 (or None)")
-        n_clusters = int(n_clusters)
+    for nm_, v_, lo_ in (("n_clusters", n_clusters, 2), ("pre_support", pre_support, 0)):
+        if v_ is None:
+            continue
+        try:
+            okv = not isinstance(v_, (bool, str)) and float(v_).is_integer() and v_ >= lo_
+        except (TypeError, ValueError):
+            okv = False
+        if not okv:
+            raise ValueError(f"{nm_} must be an integer >= {lo_} (or None)")
+    n_clusters = None if n_clusters is None else int(n_clusters)
+    pre_support = None if pre_support is None else int(pre_support)
     l = _lvec(l_vec, T)
     kappa = alpha / 10
     warns = []
@@ -782,16 +794,19 @@ def honest_did(betahat, sigma, n_pre: int, n_post: int, restriction: str = "rela
     curv = None
     if restriction == "smoothness":
         empty = table.loc[table["id_lb"].isna(), "M"].tolist()
-        curv = _curvature_test(b, sig, K, n_clusters)
+        curv = _curvature_test(b, sig, K, n_clusters, pre_support)
         if empty:
             where = f"the identified set at the point estimates is empty at M = {[float(f'{v:.4g}') for v in empty]}"
-            if curv is not None and curv["n"] is not None and not np.isfinite(curv["p"]):
-                warns.append(_finding("notice", where + ": computed without sampling error, it is empty whenever the "
-                                      "estimated pre-period coefficients are not exactly on a line, which noise alone "
-                                      f"causes; the curvature is not tested: a covariance from {curv['n']} clusters "
-                                      f"cannot support a test of {curv['df']} restrictions (it needs more than "
-                                      f"{curv['df'] + 1})", "nothing to report about the pre-trend; read the robust "
-                                                             "CIs"))
+            noise = (": computed without sampling error, it is empty whenever the estimated pre-period coefficients "
+                     "are not exactly on a line, which noise alone causes")
+            if curv is not None and curv["skipped"]:
+                why = (f"a covariance from n = {curv['n']} clusters (or units) cannot support a test of {curv['df']} "
+                       f"restrictions (it needs more than {curv['df'] + 1})" if curv["skipped"] == "rank" else
+                       f"a pre-period coefficient rests on only {curv['support']} treated or control clusters (or "
+                       f"units), too few for a test of {curv['df']} restrictions (with 1 or 2 it rejected 18% to 76% "
+                       "at 5% in the skill's simulations)")
+                warns.append(_finding("notice", where + noise + "; the curvature is not tested: " + why,
+                                      "nothing to report about the pre-trend; read the robust CIs"))
             elif curv is not None and curv["p"] < alpha:
                 if curv["n"] is None:
                     warns.append(_finding("warning", where + f"; the pre-period coefficients bend significantly (Wald "
@@ -804,10 +819,12 @@ def honest_did(betahat, sigma, n_pre: int, n_post: int, restriction: str = "rela
                 else:
                     warns.append(_finding("warning", where + f"; the pre-period coefficients bend significantly (Wald "
                                           f"test of their second differences: W = {curv['wald']:.3g}, "
-                                          f"{curv['reference']} reference with {curv['n']} clusters, "
-                                          f"p = {curv['p']:.3g})",
+                                          f"{curv['reference']} reference, n = {curv['n_used']} clusters (or units)"
+                                          f"{_nu_txt(curv)}, p = {curv['p']:.3g})",
                                           "report that the pre-trend itself is not smooth (a finding); the FLCI there "
-                                          "is valid but can move or change sign as M grows"))
+                                          "is valid but can move or change sign as M grows. With 30 or more clusters "
+                                          "and an att_gt covariance from fewer than 999 draws, re-run att_gt with "
+                                          "n_boot >= 999 first (199 draws: 7.4% at 5% with 40 clusters)"))
             else:
                 if curv is None:
                     ptxt = ""
@@ -816,12 +833,12 @@ def honest_did(betahat, sigma, n_pre: int, n_post: int, restriction: str = "rela
                             f"{curv['df']}) = {curv['wald']:.3g}, p = {curv['p']:.3g})")
                 else:
                     ptxt = (f" and their curvature is not significant (Wald test of the second differences: W = "
-                            f"{curv['wald']:.3g}, {curv['reference']} reference with {curv['n']} clusters, p = "
-                            f"{curv['p']:.3g}; with few clusters this test has little power, so it does not show "
-                            "that the pre-trend is linear)")
-                warns.append(_finding("notice", where + ": computed without sampling error, it is empty whenever the "
-                                      "estimated pre-period coefficients are not exactly on a line, which noise alone "
-                                      "causes" + ptxt, "nothing to report about the pre-trend; read the robust CIs"))
+                            f"{curv['wald']:.3g}, {curv['reference']} reference, n = {curv['n_used']} clusters (or "
+                            f"units){_nu_txt(curv)}, p = {curv['p']:.3g}"
+                            + ("; with fewer than 30 clusters this test has little power, so it does not show that "
+                               "the pre-trend is linear)" if curv["n_used"] < 30 else ")"))
+                warns.append(_finding("notice", where + noise + ptxt,
+                                      "nothing to report about the pre-trend; read the robust CIs"))
         ez = table.sort_values("M")["excludes_zero"].to_numpy()
         if len(ez) > 1 and np.any(ez[1:] & ~ez[:-1]):
             warns.append(_finding("warning", "whether the robust CI excludes zero is not monotone in M (it includes "
@@ -848,7 +865,7 @@ def honest_did(betahat, sigma, n_pre: int, n_post: int, restriction: str = "rela
             "sims": sims if restriction != "smoothness" else None, "seed": seed,
             "grid_points": grid_points if restriction != "smoothness" else None,
             "grid": list(grid_used) if grid_used else None, "grids": grids or None, "alpha": alpha, "l_vec": list(map(float, l)),
-            "n_pre": K, "n_post": T, "n_clusters": n_clusters, "skill_version": _sv()}
+            "n_pre": K, "n_post": T, "n_clusters": n_clusters, "pre_support": pre_support, "skill_version": _sv()}
     if restriction == "smoothness":
         used["pretrend_curvature"] = curv
     out = {"table": table, "original": original, "breakdown": bd, "theta": theta_txt, "used": used,
@@ -896,12 +913,15 @@ def _sd_scale(b, sig, K, T, l, alpha, target_width):
     return hi
 
 
-def _curvature_test(b, sig, K, n=None):
+def _curvature_test(b, sig, K, n=None, support=None):
     """Wald test that the second differences of the pre-period coefficients (with the reference period at 0, last)
     are zero: is the pre-trend significantly curved? None with fewer than two pre periods.
     Reference (v2.10.1): with n, the number of clusters (or units) sigma was estimated from, Hotelling's
     W(n − q)/(q(n − 1)) ~ F(q, n − q), q = K − 1, as the pre-trend test of causal.att_gt (v2.5.0); the χ²(q) rejected
-    52% of the time at 5% with 12 clusters and a linear pre-trend (Hotelling 4.3%). With n <= q + 1 no test (p NaN).
+    52% of the time at 5% with 12 clusters and a linear pre-trend (Hotelling 4.3%). No test (p NaN, "skipped") with
+    n <= q + 1 ("rank"), or when a pre-period coefficient rests on fewer than _MIN_SUPPORT treated or control clusters
+    ("support": the F with all 20 clusters rejected 47% with one treated cluster behind the earliest coefficients).
+    With support s the F uses n_used = min(n, 4 s) (measured; see _SUPPORT_MULT).
     Without n, χ²(q): sigma treated as known."""
     if K < 2:
         return None
@@ -915,12 +935,36 @@ def _curvature_test(b, sig, K, n=None):
     q = K - 1
     w = float(d @ np.linalg.solve(D @ Sp @ D.T, d))
     p_chi2 = float(stats.chi2.sf(w, q))
+    out = {"wald": w, "df": q, "p": p_chi2, "p_chi2": p_chi2, "reference": f"chi2({q})", "n": None, "n_used": None,
+           "support": None if support is None else int(support), "skipped": None}
     if n is None:
-        return {"wald": w, "df": q, "p": p_chi2, "p_chi2": p_chi2, "reference": f"chi2({q})", "n": None}
-    if n <= q + 1:
-        return {"wald": w, "df": q, "p": np.nan, "p_chi2": p_chi2, "reference": None, "n": int(n)}
-    p = float(stats.f.sf(w * (n - q) / (q * (n - 1)), q, n - q))
-    return {"wald": w, "df": q, "p": p, "p_chi2": p_chi2, "reference": f"F({q}, {int(n) - q})", "n": int(n)}
+        return out
+    n = int(n)
+    nu = n if support is None else min(n, _SUPPORT_MULT * int(support))
+    out.update(n=n, n_used=nu)
+    if support is not None and support < _MIN_SUPPORT:
+        out.update(p=np.nan, reference=None, skipped="support")
+    elif nu <= q + 1:
+        out.update(p=np.nan, reference=None, skipped="rank" if nu == n else "support")
+    else:
+        out.update(p=float(stats.f.sf(w * (nu - q) / (q * (nu - 1)), q, nu - q)), reference=f"F({q}, {nu - q})")
+    return out
+
+
+# v2.10.1, measured on att_gt panels of 12 to 25 clusters with a linear pre-trend (claude/scripts/v2101/limiar2 in the
+# development repository): with s treated or control clusters behind the earliest pre-period coefficients, the F
+# with all n clusters rejected 76%, 32% and 13% at 5% for s = 1, 2, 3 (controls) and 47%, 18%, 10% (treated); with
+# n_used = min(n, 4 s) every design stayed at or below 6%. Below 3 the test is not run.
+_MIN_SUPPORT = 3
+_SUPPORT_MULT = 4
+
+
+def _nu_txt(curv):
+    """' (of N; ...)' when the support cut n down."""
+    if curv["n_used"] is not None and curv["n_used"] < curv["n"]:
+        return (f" of {curv['n']}, cut to 4 times the {curv['support']} treated or control clusters behind the "
+                "earliest pre-period coefficients")
+    return ""
 
 
 _SD_LADDER = np.unique(np.r_[np.arange(0.0, 2.0, 0.025), 2.0 * 1.1 ** np.arange(0, 33)])   # M / SE(theta), 0 to ~46
@@ -1045,7 +1089,9 @@ def honest_did_from(res: dict, restriction: str = "relative_magnitude", e=0, M=N
     periods) or with a window (leads, lags) that does not cover every event time of the treated units (those
     periods would be pooled with the reference); non-consecutive event times. Other keyword arguments go to honest_did.
     n_clusters (v2.10.1): att_gt -> min(resampled clusters, or units, and the draws of dynamic_vcov); event_study ->
-    the number of units (its covariance is clustered by unit); an n_clusters you pass wins."""
+    the number of units (its covariance is clustered by unit; a notice says so); an n_clusters you pass wins.
+    pre_support (v2.10.1, att_gt only): the fewest treated or control clusters behind a pre-period effect
+    (res["dynamic_support"])."""
     if "dynamic_vcov" in res:                                   # att_gt
         if res.get("base_period") != "universal":
             raise ValueError("honest_did_from: att_gt was run with the short (varying) base; re-run it with "
@@ -1064,7 +1110,9 @@ def honest_did_from(res: dict, restriction: str = "relative_magnitude", e=0, M=N
         coef = dyn["att"]
         n_res = (res.get("pretrend") or {}).get("n_resampled")
         n_cl = min(int(n_res), nd) if n_res else None
-        n_from = "att_gt: min(resampled clusters or units, bootstrap draws)"
+        n_from = ("att_gt: min(resampled clusters or units, bootstrap draws)" if n_cl is not None else
+                  "att_gt: no count of resampled clusters (n_clusters left out)")
+        sup = res.get("dynamic_support")
         alpha = res.get("alpha", 0.05) if alpha is None else alpha
     elif "coefs" in res and "result" in res:                   # event_study
         if res.get("bin_endpoints", True):
@@ -1095,6 +1143,7 @@ def honest_did_from(res: dict, restriction: str = "relative_magnitude", e=0, M=N
         cov = r.cov
         n_cl = int(r.entity_info["total"])                     # event_study clusters by unit
         n_from = "event_study: units (the TWFE covariance is clustered by unit)"
+        sup = None
         V = pd.DataFrame(cov.loc[list(names.values()), list(names.values())].to_numpy(), index=list(names),
                          columns=list(names))
         alpha = 0.05 if alpha is None else alpha
@@ -1131,7 +1180,20 @@ def honest_did_from(res: dict, restriction: str = "relative_magnitude", e=0, M=N
         n_from = "passed by the user"
     else:
         kwargs["n_clusters"] = n_cl
+    if "pre_support" not in kwargs and sup is not None and len(pre):
+        s_ = sup.reindex(pre)
+        if s_.notna().all().all():
+            kwargs["pre_support"] = int(s_[["treated", "control"]].min(axis=1).min())
     out = honest_did(b, S, len(pre), T, restriction=restriction, M=M, l_vec=l_vec, alpha=alpha, **kwargs)
     out["used"]["event_times"] = {"pre": pre, "post": post, "reference": ref}
     out["used"]["n_clusters_from"] = n_from
+    cv_ = out["used"].get("pretrend_curvature")
+    if n_from.startswith("event_study") and cv_ is not None and not cv_["skipped"]:
+        from reporting import _finding
+        out["warnings"].append(_finding("notice", f"the curvature test counts the {n_cl} units as clusters (the TWFE "
+                                        "covariance is clustered by unit); if the treatment is assigned at a higher "
+                                        "level (a state law on municipalities) that covariance is too small and the "
+                                        "test over-rejects (91% at 5% with a state-by-year shock in the skill's "
+                                        "simulations)", "pass n_clusters= the number of groups the treatment is "
+                                        "assigned to, or use causal.att_gt(..., cluster=...)"))
     return out

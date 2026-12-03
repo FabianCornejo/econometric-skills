@@ -1446,6 +1446,34 @@ def _wald_boot(b: np.ndarray, draws: np.ndarray, max_rank: int, n_obs: int | Non
     return W, rank, p_chi2, rank, p_chi2, f"chi2({rank})"
 
 
+def _dyn_support(cells: pd.DataFrame, G: np.ndarray, codes, T: np.ndarray, dlt: int, control: str,
+                 base_period: str) -> pd.DataFrame:
+    """Treated and control clusters (units without cluster=) behind each event-time effect of att_gt (v2.10.1).
+    treated(e): distinct clusters of the cohorts with a cell at e; control(e): the fewest distinct control clusters
+    over those cells (never treated; with control='notyet' also the not-yet-treated, as the cells use them)."""
+    ids = codes if codes is not None else np.arange(len(G))
+    rows = {}
+    for e, grp in cells.groupby("e"):
+        gs = set(grp["g"])
+        tr = len(set(ids[np.isin(G, list(gs))]))
+        ctl = []
+        for g, t in zip(grp["g"], grp["t"]):
+            if control == "never":
+                cg = G == 0
+            else:
+                j = int(np.where(T == t)[0][0])
+                if base_period == "universal":
+                    b = g - dlt - 1
+                else:
+                    b = (g - dlt - 1) if t >= g - dlt else (T[j - 1] if j > 0 else t)
+                cg = ((G == 0) | (G > max(t, b) + dlt)) & (G != g)
+            ctl.append(len(set(ids[cg])))
+        rows[e] = {"treated": tr, "control": min(ctl) if ctl else 0}
+    out = pd.DataFrame.from_dict(rows, orient="index")
+    out.index.name = "e"
+    return out
+
+
 def att_gt(df: pd.DataFrame, unit: str, time: str, y: str, gvar: str, control: str = "never",
            n_boot: int = 199, seed: int = 0, anticipation: int = 0, covariates: list[str] | None = None,
            est_method: str = "dr", x_periods: str = "base", verify: bool = True, cluster: str | None = None,
@@ -1456,6 +1484,8 @@ def att_gt(df: pd.DataFrame, unit: str, time: str, y: str, gvar: str, control: s
     g-δ-1, the reference event time e = -δ-1 reported as 0 (as R did::att_gt(base_period="universal")), the input
     did_sensitivity.honest_did_from needs. res["dynamic_vcov"] (both bases) is the covariance of the event-time
     effects across the bootstrap draws (draws where every event time exists; count in res["dynamic_vcov_draws"]).
+    res["dynamic_support"] (v2.10.1): per event time, the treated and control clusters (units without cluster=)
+    behind its effect; honest_did_from uses the fewest behind the pre-period effects.
     gvar = first treated period (0 or NaN = never treated). control = 'never' or 'notyet'.
     anticipation = δ periods in which units may react before g (law announced before it
     takes effect): post cells (t >= g-δ) use base g-δ-1, not-yet controls must be untreated
@@ -1573,6 +1603,13 @@ def att_gt(df: pd.DataFrame, unit: str, time: str, y: str, gvar: str, control: s
     dyn_vcov.index.name = dyn_vcov.columns.name = "e"
     dyn_tab["ci_low"], dyn_tab["ci_high"] = _ci(dyn_tab["att"], dyn_tab["se"], alpha)
     gt = base.set_index(["g", "t"]).join(cell_se.rename("se"))
+    codes_ = None
+    if eng["cluster"]:
+        codes_ = np.empty(len(G), dtype=int)
+        for c_, mem_ in enumerate(eng["cl_members"]):
+            codes_[mem_] = c_
+    dyn_support = _dyn_support(base, G, codes_, np.asarray(eng["T"]), dlt, control,
+                               base_period)
     # Jump right before the (anticipation-adjusted) date: with the short t-1 base, the cell
     # e = -δ-1 measures the change from g-δ-2 to g-δ-1, which is ~0 if the date is right.
     # Check the two cells right before it (a date one or two periods too late), each at alpha/2.
@@ -1692,7 +1729,7 @@ def att_gt(df: pd.DataFrame, unit: str, time: str, y: str, gvar: str, control: s
            "dynamic": dyn_tab, "gt": gt, "flags": {"effect_before_date": flag},
            "cohorts_dropped": dropped, "warnings": warns, "pretrend": pt, "pretrend_p": pt["p"],
            "pretrend_df": pt["df"], "alpha": alpha, "base_period": base_period, "dynamic_vcov": dyn_vcov,
-           "dynamic_vcov_draws": n_vcov}
+           "dynamic_vcov_draws": n_vcov, "dynamic_support": dyn_support}
     if covs:
         out["cross_check"] = cross
         out["overlap"] = {k: diag[k] for k in ("ps_max", "trimmed", "ps_failed", "cells")}

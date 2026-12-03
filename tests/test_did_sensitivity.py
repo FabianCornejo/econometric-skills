@@ -296,11 +296,13 @@ check("keys of the output (Returns block)", set(r_clf) == {"table", "original", 
 check("table columns", list(r_clf["table"].columns) == ["M", "lb", "ub", "excludes_zero", "id_lb", "id_ub", "method",
                                                         "restriction", "open_ends"])
 check("used keys (relative magnitudes)", set(r_clf["used"]) == {"restriction", "method", "hybrid", "kappa", "sims",
-      "seed", "grid_points", "grid", "grids", "alpha", "l_vec", "n_pre", "n_post", "n_clusters", "skill_version"})
+      "seed", "grid_points", "grid", "grids", "alpha", "l_vec", "n_pre", "n_post", "n_clusters", "pre_support",
+      "skill_version"})
 # v2.10.1: the curvature test also reports its reference, the chi2 p-value and n (it had wald, df, p)
 check("used keys (smoothness): the same plus pretrend_curvature", set(r_sd["used"]) == set(r_clf["used"]) | {
       "pretrend_curvature"} and set(r_sd["used"]["pretrend_curvature"]) == {"wald", "df", "p", "p_chi2", "reference",
-                                                                             "n"}, set(r_sd["used"]))
+                                                                             "n", "n_used", "support", "skipped"},
+      set(r_sd["used"]))
 check("breakdown keys and bracket: zero outside the CI at the lower end, inside at the upper end",
       set(r_sd["breakdown"]) >= {"value", "exists", "bracket", "note"}
       and (lambda f: f["lb"] > 0)(ds._flci(b, S, K, T, np.array([1.0, 0.0]), r_sd["breakdown"]["bracket"][0], 0.05))
@@ -664,28 +666,30 @@ check("(m3) without n_clusters: still a warning (chi2, sigma treated as known) w
       len(m_none) == 1 and m_none[0][0] == "warning" and "chi2(2)" in m_none[0][1]
       and "sigma treated as known" in m_none[0][1] and "n_clusters=" in m_none[0][2], m_none)
 check("(m3) with 1000 clusters: a warning that names the F(2, 998) reference and the clusters, not chi2",
-      len(m_big) == 1 and m_big[0][0] == "warning" and "F(2, 998) reference with 1000 clusters" in m_big[0][1]
+      len(m_big) == 1 and m_big[0][0] == "warning" and "F(2, 998) reference, n = 1000 clusters" in m_big[0][1]
       and "chi2" not in m_big[0][1] and "bend significantly" in m_big[0][1], m_big)
 check("(m3) n = q + 2 = 4 is tested (F(2, 2)); n = q + 1 = 3 is not, and the empty set is then a notice that says "
       "the covariance of 3 clusters cannot support the test",
       m_4["used"]["pretrend_curvature"]["reference"] == "F(2, 2)" and m_4["used"]["n_clusters"] == 4
-      and len(m_3) == 1 and m_3[0][0] == "notice" and "not tested" in m_3[0][1] and "3 clusters" in m_3[0][1], m_3)
+      and len(m_3) == 1 and m_3[0][0] == "notice" and "not tested" in m_3[0][1] and "n = 3 clusters" in m_3[0][1], m_3)
 bad_n = []
-for v_ in (1, 2.5, True, 0):
+for v_ in (1, 2.5, True, 0, "12"):
     try:
         ds.honest_did(b24, S24, 3, 1, "smoothness", M=[0.0], breakdown=False, n_clusters=v_, show=False)
     except ValueError:
         bad_n.append(v_)
-check("(m3) n_clusters must be an integer >= 2: 1, 2.5, True and 0 are refused; 2 and 2.0 are accepted",
-      bad_n == [1, 2.5, True, 0] and ds.honest_did(b24, S24, 3, 1, "smoothness", M=[0.0], breakdown=False,
+check("(m3) n_clusters must be an integer >= 2: 1, 2.5, True, 0 and the string '12' are refused with ValueError "
+      "(review r1 S3-7: the string gave a TypeError); 2 and 2.0 are accepted",
+      bad_n == [1, 2.5, True, 0, "12"] and ds.honest_did(b24, S24, 3, 1, "smoothness", M=[0.0], breakdown=False,
                                                     n_clusters=2.0, show=False)["used"]["n_clusters"] == 2, bad_n)
 
 
 # (m4) honest_did_from fills n_clusters, and the size and power of the test on the validation design: 12 states of 25
 # municipalities, 2010-2022, cohorts 2015/2017/2019 and never treated, treatment effect 1 (the generator of
 # claude/scripts/v2100/validacao/gera_dados.py with the seed and the pre-trend's shape as arguments). Limits fixed
-# before running: size <= 6 of 60 (5% nominal, catches a 2x inflation; the chi2 gave 52%), power >= 8 of 40 on a
-# strong curvature (second difference 0.2 a year; 41% in 300 panels).
+# before running: power >= 8 of 40 on a strong curvature (second difference 0.2 a year; 41% in 300 panels); size
+# <= 3 of 60 (review r1 S2-4: the first limit, 6, let a mutant that doubles the size pass with 5 rejections on these
+# seeds; Hotelling gives 0 here, the chi2 36).
 def _panel(seed, shape, n_st=12):
     rg = np.random.default_rng(seed)
     qq = n_st // 4
@@ -732,7 +736,7 @@ with contextlib.redirect_stdout(buf):
 out3 = buf.getvalue()
 check("(m4) the validation design (seed 3, linear pre-trend): the empty identified set is a NOTICE that names the "
       "F(7, 5) reference with 12 clusters and the test's low power; no 'bend significantly' warning, no chi2",
-      "NOTICE: the identified set" in out3 and "F(7, 5) reference with 12 clusters" in out3
+      "NOTICE: the identified set" in out3 and "F(7, 5) reference, n = 12 clusters (or units), p" in out3
       and "does not show that the pre-trend is linear" in out3 and "bend significantly" not in out3
       and "chi2(" not in out3, out3[-700:])
 size_h = size_c = 0
@@ -741,7 +745,7 @@ for sd_ in range(500, 560):
     size_h += cv_s["p"] < 0.05
     size_c += cv_s["p_chi2"] < 0.05
 check(f"(m4) size on the validation design (linear pre-trend, 12 clusters, 60 panels): Hotelling rejects {size_h} "
-      f"<= 6 times at 5% (the chi2 {size_c})", size_h <= 6 and size_c >= 15, (size_h, size_c))
+      f"<= 3 times at 5% (the chi2 {size_c})", size_h <= 3 and size_c >= 15, (size_h, size_c))
 pow_h = sum(_curv_from(sd_, "quad")[0]["used"]["pretrend_curvature"]["p"] < 0.05 for sd_ in range(600, 640))
 check(f"(m4) power against a strong curvature (second difference 0.2 a year, 12 clusters, 40 panels): {pow_h} >= 8",
       pow_h >= 8, pow_h)
@@ -750,9 +754,105 @@ pes = _panel(3, "linear")
 es_ = causal.event_study(pes.assign(ev=pes["lei"].replace(0, np.nan)), "mun", "ano", "y", "ev", leads=9, lags=7,
                          bin_endpoints=False, show=False)
 hes = ds.honest_did_from(es_, "smoothness", M=[0.0], breakdown=False, show=False)
-check("(m5) honest_did_from on event_study: n_clusters = the 300 units, recorded as coming from the event study",
-      hes["used"]["n_clusters"] == 300 and hes["used"]["n_clusters_from"].startswith("event_study"),
+check("(m5) honest_did_from on event_study: n_clusters = the 300 units, recorded as coming from the event study, "
+      "and a notice says that units are counted as clusters and what to do when the treatment is assigned higher "
+      "up (review r1 S2-2, S2-3)", hes["used"]["n_clusters"] == 300
+      and hes["used"]["n_clusters_from"].startswith("event_study") and hes["used"]["pre_support"] is None
+      and any(w["level"] == "notice" and "counts the 300 units as clusters" in w["message"]
+              and "n_clusters=" in w["action"] for w in hes["warnings"]),
       (hes["used"]["n_clusters"], hes["used"]["n_clusters_from"]))
+check("(m5) the att_gt route has no such notice (its covariance is resampled by cluster)",
+      not any("counts the" in w["message"] for w in h3["warnings"]))
+
+# ---------------------------------------------------------------- (m6) v2.10.1, review r1 S1: few clusters behind the
+# earliest pre-period coefficients. att_gt records per event time the treated and control clusters behind its effect
+# (res["dynamic_support"]); honest_did_from passes the fewest over the pre periods (pre_support); the F uses
+# n_used = min(n, 4 support) and no test below 3 (measured: claude/scripts/v2101/limiar2 and holdout in the
+# development repository).
+# (m6a) dynamic_support against a count by hand, never and not-yet controls, with and without clusters
+rows6 = []
+grp6 = {0: 7, 4: 5, 6: 3}                                  # cohort -> units; units 0..14, cluster = unit // 3
+uid = 0
+for g6, k6 in grp6.items():
+    for _ in range(k6):
+        for t6 in range(1, 9):
+            rows6.append((uid, uid // 3, t6, g6, 0.1 * t6 + (1.0 if g6 and t6 >= g6 else 0.0) + 0.01 * ((uid * 7 + t6) % 5)))
+        uid += 1
+d6 = pd.DataFrame(rows6, columns=["id", "cl", "t", "g", "y"])
+G6 = d6.groupby("id")["g"].first()
+CL6 = d6.groupby("id")["cl"].first()
+def _hand(e, control, by_cl, universal=True):
+    gs = [g for g in (4, 6) if 1 <= g + e <= 8 and (universal and g + e != g - 1 or not universal)]
+    lab = CL6 if by_cl else pd.Series(G6.index, index=G6.index)
+    tr = lab[G6.isin(gs)].nunique()
+    cts = []
+    for g in gs:
+        t = g + e
+        b = g - 1 if (universal or t >= g) else t - 1
+        cg = (G6 == 0) if control == "never" else ((G6 == 0) | (G6 > max(t, b))) & (G6 != g)
+        cts.append(lab[cg].nunique())
+    return tr, min(cts)
+ok6 = []
+for control in ("never", "notyet"):
+    for by_cl in (True, False):
+        r6 = causal.att_gt(d6, "id", "t", "y", "g", control=control, n_boot=0, base_period="universal",
+                           cluster="cl" if by_cl else None, show=False)
+        sp = r6["dynamic_support"]
+        for e in sp.index:
+            ok6.append(tuple(sp.loc[e, ["treated", "control"]]) == _hand(e, control, by_cl))
+check("(m6a) att_gt's dynamic_support equals a count by hand of the treated and control clusters (or units) behind "
+      "each event time, with never and not-yet-treated controls", len(ok6) > 20 and all(ok6), ok6)
+# (m6b) the review's case: 20 states, cohorts 2015 (6), 2017 (6), 2019 (1), never treated (7), linear pre-trend,
+# seed 2: the F with all 20 clusters gave a false 'bend significantly' warning (p = 0.011)
+def _panel6(seed, cnt):
+    rg = np.random.default_rng(seed)
+    coh = sum([[g] * c for g, c in zip((2015, 2017, 2019, 0), cnt)], [])
+    rows = []
+    for e, g in enumerate(coh):
+        ue = rg.normal(0, 1)
+        for m in range(25):
+            a = rg.normal(0, 2) + ue
+            for t in range(2010, 2023):
+                k = t - 2010
+                rows.append((f"M{e:02d}{m:02d}", f"UF{e:02d}", t, g, 50 + a + 0.3 * k + rg.normal(0, 0.8) * 0.5
+                             + (0.03 * k if g else 0.0) + (1.0 if g and t >= g else 0.0) + rg.normal(0, 1.2)))
+    return pd.DataFrame(rows, columns=["mun", "uf", "ano", "lei", "y"])
+r6b = causal.att_gt(_panel6(2, [6, 6, 1, 7]), "mun", "ano", "y", "lei", cluster="uf", n_boot=199, seed=2026,
+                    base_period="universal", show=False)
+h6b = ds.honest_did_from(r6b, "smoothness", M=[0.0], breakdown=False, show=False)
+c6b = h6b["used"]["pretrend_curvature"]
+check("(m6b) the review's case (one state in the 2019 cohort): pre_support 1, the curvature is not tested (skipped "
+      "'support') and the empty identified set is a notice, not the false 'bend significantly' warning",
+      h6b["used"]["pre_support"] == 1 and c6b["skipped"] == "support" and np.isnan(c6b["p"])
+      and not any("bend significantly" in w["message"] for w in h6b["warnings"])
+      and any(w["level"] == "notice" and "rests on only 1 treated or control" in w["message"] for w in h6b["warnings"]),
+      c6b)
+# (m6c) boundaries of the support rule, on fixed inputs (the reference does not depend on the coefficients)
+bb, SS = np.array([.1, .2, .4, .3, .2, .1, 0, .05]), np.eye(8) * .01
+c2_ = ds._curvature_test(bb, SS, 8, 20, 2)
+c3_ = ds._curvature_test(bb, SS, 8, 20, 3)
+c5_ = ds._curvature_test(bb, SS, 8, 20, 5)
+c6_ = ds._curvature_test(bb, SS, 8, 30, 6)
+check("(m6c) support 2: not tested; support 3 with 20 clusters: n_used = 12, F(7, 5); support 5: n_used = 20 (not "
+      "cut), F(7, 13); support 6 with 30 clusters: n_used 24, F(7, 17); the Beta form of each p (1e-10)",
+      c2_["skipped"] == "support" and c3_["n_used"] == 12 and c3_["reference"] == "F(7, 5)"
+      and c5_["n_used"] == 20 and c5_["reference"] == "F(7, 13)" and c6_["n_used"] == 24
+      and all(abs(c_["p"] - stats.beta.sf((c_["wald"] / (c_["n_used"] - 1)) / (1 + c_["wald"] / (c_["n_used"] - 1)),
+                                          3.5, (c_["n_used"] - 7) / 2)) < 1e-10 for c_ in (c3_, c5_, c6_)),
+      (c2_, c3_, c5_, c6_))
+m_cut = _lv(ds.honest_did(b24, S24, 3, 1, "smoothness", M=[0.0], breakdown=False, n_clusters=1000, pre_support=5,
+                          show=False))
+check("(m6c) a cut n is said in the message (n = 20 of 1000, cut to 4 times the 5 clusters behind the earliest "
+      "coefficients)", len(m_cut) == 1 and "n = 20 clusters (or units) of 1000, cut to 4 times the 5" in m_cut[0][1],
+      m_cut)
+# (m6d) review r1 S3-6: the low-power caveat only with fewer than 30 clusters behind the test
+cv30 = []
+for n_ in (29, 30):
+    w_ = [w["message"] for w in ds.honest_did(b, S, K, T, "smoothness", M=[0.0], breakdown=False, n_clusters=n_,
+                                              show=False)["warnings"] if "identified set" in w["message"]]
+    cv30.append(bool(w_) and "little power" in w_[0])
+check("(m6d) Medicaid with 29 clusters: the notice says the test has little power; with 30 it does not", cv30 == [True, False],
+      cv30)
 
 print(f"\n{sum(ok)}/{len(ok)} checks passed")
 sys.exit(0 if all(ok) else 1)
