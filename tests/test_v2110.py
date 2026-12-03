@@ -54,16 +54,17 @@ check("bayes-conversion-prior: prompt with front matter (description, routing ta
       prompt_md.startswith("---\ndescription:") and "routing" in prompt_md.split("---", 2)[1]
       and "Skill" in prompt_md.split("---", 2)[1] and "type: tool_used" in fired and "flags: i" in g_txt)
 pat = re.compile(PAT, re.I)
-good, bad = C.GOOD + C.HELD_GOOD, C.BAD + C.HELD_BAD
-check("bayes-conversion-prior: the grader accepts every right answer of the tuning and held-out sets (Python)",
+good, bad = C.GOOD + C.HELD_GOOD + C.R1_GOOD, C.BAD + C.HELD_BAD + C.R1_BAD
+check("bayes-conversion-prior: the grader accepts every right answer of the tuning, held-out and review sets (Python)",
       PAT and all(pat.search(g) for g in good), [g for g in good if not pat.search(g)])
-check("bayes-conversion-prior: the grader refuses every wrong answer of both sets (Python)",
+check("bayes-conversion-prior: the grader refuses every wrong answer of the three sets (Python)",
       PAT and not any(pat.search(b) for b in bad), [b for b in bad if pat.search(b)])
 check("bayes-conversion-prior: the prompt itself does not satisfy the grader", PAT and not pat.search(prompt))
 check("KNOWN_MISSES are missed and KNOWN_FALSE_PASSES pass (presence grader; read by hand in a routing round)",
       not any(pat.search(s) for s in C.KNOWN_MISSES) and all(pat.search(s) for s in C.KNOWN_FALSE_PASSES))
-check("the held-out set keeps 7 right and 8 wrong answers after the known miss is set apart",
-      len(C.HELD_GOOD) == 7 and len(C.HELD_BAD) == 8 and len(C.KNOWN_MISSES) == 1)
+check("the held-out set keeps 7 right and 8 wrong answers after the known miss is set apart; review r1-B adds 7 and 7",
+      len(C.HELD_GOOD) == 7 and len(C.HELD_BAD) == 8 and len(C.KNOWN_MISSES) == 2 and len(C.R1_GOOD) == 7
+      and len(C.R1_BAD) == 7)
 node = shutil.which("node")
 if node:
     every = good + bad + C.KNOWN_MISSES + C.KNOWN_FALSE_PASSES + [prompt]
@@ -108,13 +109,16 @@ check("statistics/SKILL.md description stays within 1024 characters", len(desc(s
 
 # ------------------------------------------------------------------ 3. numbers written in the texts
 sf = read("econometrics/references/statistics-foundations.md")
-r = bayes.beta_binomial(12, 200, prior=[(2, 50), "uniform"], threshold=0.05, show=False)
+r = bayes.beta_binomial(12, 200, prior=[(2, 48), "uniform"], threshold=0.05, show=False)
 tab = r["table"]
-check("§15 example: posterior mean 0.0556, interval [0.0308, 0.0869], P 0.62 with Beta(2, 50) and 0.79 uniform "
-      "are the function's numbers", f"{r['estimate']:.4f}" == "0.0556" and f"{r['ci_low']:.4f}" == "0.0308"
-      and f"{r['ci_high']:.4f}" == "0.0869" and f"{tab.loc['Beta(2, 50)', 'prob_above']:.2f}" == "0.62"
-      and f"{tab.loc['uniform', 'prob_above']:.2f}" == "0.79"
-      and all(s in sf for s in ["0.0556", "[0.0308, 0.0869]", "= 0.62", "uniform prior, 0.79"]))
+# review r1-B S3-1: the example uses the prompt's prior (a guess of 4% worth 50 visits = Beta(0.04 x 50, 0.96 x 50))
+check("§15 example: Beta(2, 48) is 4% worth 50 visits; posterior Beta(14, 236), mean 0.0560, interval [0.0311, 0.0876], "
+      "P 0.63, and 0.79 with a uniform prior are the function's numbers",
+      (0.04 * 50, 0.96 * 50) == (2.0, 48.0) and "Beta(m·w, (1 − m)·w)" in sf and "Beta(2, 48)" in sf
+      and r["posterior"]["a"] == 14 and r["posterior"]["b"] == 236 and f"{r['estimate']:.4f}" == "0.0560"
+      and f"{r['ci_low']:.4f}" == "0.0311" and f"{r['ci_high']:.4f}" == "0.0876"
+      and f"{tab.loc['Beta(2, 48)', 'prob_above']:.2f}" == "0.63" and f"{tab.loc['uniform', 'prob_above']:.2f}" == "0.79"
+      and all(s in sf for s in ["mean 0.0560", "[0.0311, 0.0876]", "= 0.63", "uniform prior, 0.79"]))
 # Warner example, computed here by simulation of the design (not by the text's formula)
 rng = np.random.default_rng(1965)
 p_, n_, pi_ = 0.7, 1000, 0.25
