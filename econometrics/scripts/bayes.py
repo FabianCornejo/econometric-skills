@@ -36,7 +36,7 @@ import _console  # noqa: F401  (Windows-safe console output, see _console.py)
 
 CRED = 0.95
 _SMALL_N_KNOWN_SIGMA = 30      # normal_mean: below this n, sigma equal to the sample SD is flagged
-_SIGMA_MATCH = 5e-3            # ... "equal" up to 0.5% (a value rounded to 2-3 digits, or numpy's divisor n)
+_SIGMA_MATCH = 5e-3            # ... "equal" up to 0.5% (rounded to 3 significant digits, or numpy's divisor n)
 
 
 def _sv():
@@ -163,7 +163,7 @@ def beta_binomial(k: int, n: int, prior=(1, 1), cred: float = CRED, threshold: f
 
     Findings: a prior that weighs at least as much as the data (a + b >= n) is a warning; k = 0 or k = n is a
     notice (the posterior then leans on the prior's tail: report the one-sided bound and the sensitivity), with a
-    second notice when a or b is below 0.01 (the interval collapses at 0 or 1); with several priors, a notice with the range of the posterior mean (and of P(theta > threshold)) across them.
+    second notice when the posterior mean falls outside the credible interval (a nearly improper prior); with several priors, a notice with the range of the posterior mean (and of P(theta > threshold)) across them.
     Assumes the trials are independent given theta; clustered trials make the posterior too narrow."""
     from reporting import _finding, _print_findings
     from inference import proportion_ci
@@ -215,10 +215,12 @@ def beta_binomial(k: int, n: int, prior=(1, 1), cred: float = CRED, threshold: f
                               f"{0 if k == 0 else 1}",
                               f"report the one-sided {cred:.0%} bound ({one_sided['side']} "
                               f"{one_sided['bound']:.4g}) and how it moves with the prior"))
-    if one_sided is not None and min(a, b) < 0.01:
-        warns.append(_finding("notice", f"the prior {lab} is nearly improper (a or b below 0.01) and the data are all "
-                              f"{'failures' if k == 0 else 'successes'}: the posterior piles up at "
-                              f"{0 if k == 0 else 1} and the interval collapses there",
+    if not main["ci_low"] <= main["posterior_mean"] <= main["ci_high"]:
+        # v2.11.0 review r2: the pathology itself, not a threshold on a or b (a nearly improper prior with data all
+        # on one side piles the posterior at 0 or 1, and the equal-tailed interval collapses away from its mean)
+        warns.append(_finding("notice", f"the posterior mean {main['posterior_mean']:.3g} lies outside the credible "
+                              f"interval [{main['ci_low']:.3g}, {main['ci_high']:.3g}]: the prior {lab} is nearly "
+                              "improper and the posterior piles up at an end",
                               "report the result with a proper prior (e.g. 'jeffreys' or 'uniform') next to it"))
     if len(priors) > 1:
         msg = (f"across the {len(priors)} priors the posterior mean ranges from {table['posterior_mean'].min():.4g} "
@@ -394,7 +396,8 @@ def normal_mean(x=None, *, mean: float | None = None, sd: float | None = None, n
     has n - 1 df; df0 = 0 gives n df and a shorter interval. With one observation, unknown sigma needs df0 > 0.
     Findings: a prior worth at least n observations about mu (n0, or sigma^2/t0^2) or about sigma (df0) (warning);
     `sigma` within 0.5% of the sample SD of the data passed (divisor n - 1 or n) with n < 30 (warning: use
-    sigma=None, unless sigma comes from another source); several priors (notice with the range)."""
+    sigma=None, unless sigma comes from another source; with sigma truly known it also fires by chance, in about
+    2% of samples at n = 5 and 6% at n = 29); several priors (notice with the range)."""
     from reporting import _finding, _print_findings
     data = "raw" if x is not None else "summaries"
     if x is not None:
@@ -441,9 +444,9 @@ def normal_mean(x=None, *, mean: float | None = None, sd: float | None = None, n
     if known:
         rows = {p["label"]: _normal_known_row(p, xbar, n_, sigma, cred, threshold) for p in parsed}
     else:
-        if n_ == 1 and any(p["kind"] == "reference" for p in parsed):
-            raise ValueError("with unknown sigma and the 'reference' prior give at least 2 observations (a single "
-                             "observation needs a prior on sigma: df > 0 and a scale)")
+        if n_ == 1 and any(p["kind"] == "reference" or p["df"] == 0 for p in parsed):
+            raise ValueError("a single observation with unknown sigma needs a prior on sigma (df > 0 and a scale); "
+                             "with the 'reference' prior or df = 0 give at least 2 observations")
         rows = {p["label"]: _normal_nig_row(p, xbar, 0.0 if s is None else s ** 2, n_, cred, threshold)
                 for p in parsed}
     table = pd.DataFrame.from_dict(rows, orient="index").drop(columns=["_scale", "_pred_scale"], errors="ignore")

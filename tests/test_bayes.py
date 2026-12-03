@@ -117,12 +117,18 @@ check("beta_binomial k=1 and k=n-1: no one-sided bound and no tail notice (bound
       r1["one_sided"] is None and r29["one_sided"] is None
       and not any("trials: the posterior leans" in w["message"] for w in r1["warnings"] + r29["warnings"]))
 r0 = bayes.beta_binomial(0, 30, prior="uniform", show=False)
-ni_in = bayes.beta_binomial(0, 30, prior=(0.009, 1), show=False)
-ni_out = bayes.beta_binomial(0, 30, prior=(0.01, 1), show=False)
-ni_k1 = bayes.beta_binomial(1, 30, prior=(0.009, 1), show=False)
-check("beta_binomial: a prior with a or b below 0.01 and k in {0, n} adds a notice (interval collapses); a = 0.01 or "
-      "k = 1 does not (review r1-A, S3-7)", any("nearly improper" in w["message"] for w in ni_in["warnings"])
-      and not any("nearly improper" in w["message"] for w in ni_out["warnings"] + ni_k1["warnings"]))
+NI = "lies outside the credible interval"
+ni_in = bayes.beta_binomial(0, 30, prior=(0.005, 1), show=False)
+ni_out = bayes.beta_binomial(0, 30, prior=(0.006, 1), show=False)
+ni_side = bayes.beta_binomial(0, 30, prior=(1, 0.005), show=False)        # tiny b, but no successes: b is not the issue
+ni_n = bayes.beta_binomial(30, 30, prior=(1, 0.005), show=False)
+check("beta_binomial: a notice when the posterior mean falls outside the credible interval (a = 0.005, k = 0; b = 0.005, "
+      "k = n); none at a = 0.006 (the boundary is about 0.0054 with b = 1, n = 30) nor for a tiny parameter on the side "
+      "the data do not push toward (review r2, S2-2)",
+      any(NI in w["message"] for w in ni_in["warnings"]) and any(NI in w["message"] for w in ni_n["warnings"])
+      and not any(NI in w["message"] for w in ni_out["warnings"] + ni_side["warnings"])
+      and not ni_in["ci_low"] <= ni_in["estimate"] <= ni_in["ci_high"]
+      and ni_out["ci_low"] <= ni_out["estimate"] <= ni_out["ci_high"], (ni_in["ci_high"], ni_in["estimate"]))
 check("beta_binomial accepts a numpy float cred (review r1-A, S3-5)",
       near(bayes.beta_binomial(3, 10, cred=np.float32(0.9), show=False)["ci_low"],
            bayes.beta_binomial(3, 10, cred=0.9, show=False)["ci_low"], 1e-7))
@@ -436,7 +442,8 @@ s29np = bayes.normal_mean(x29, sigma=float(np.std(x29)), prior="flat", show=Fals
 s29rd = bayes.normal_mean(x29, sigma=round(sdx, 2), prior="flat", show=False)
 check("normal_mean: sigma equal to the sample SD with n = 29 is a warning; with n = 30 it is not",
       any(SD_MSG in w["message"] for w in s29["warnings"]) and not s30["warnings"])
-check("normal_mean: sigma within 0.5% of the SD warns (0.4% away, numpy's np.std with divisor n, rounded to 2 digits); "
+check("normal_mean: sigma within 0.5% of the SD warns (0.4% away, numpy's np.std with divisor n, rounded to 3 "
+      "significant digits); "
       "0.6% away does not (review r1-A, S2-1)",
       all(any(SD_MSG in w["message"] for w in r_["warnings"]) for r_ in (s29in, s29np, s29rd))
       and not s29out["warnings"], (sdx, float(np.std(x29)), round(sdx, 2)))
@@ -477,7 +484,7 @@ for name, fn, txt in [
         ("x and summaries", lambda: bayes.normal_mean([1, 2, 3], mean=2, n=3, show=False), "not both"),
         ("no data", lambda: bayes.normal_mean(show=False), "pass x"),
         ("NaN in x", lambda: bayes.normal_mean([1, np.nan, 3], show=False), "finite"),
-        ("one value, reference", lambda: bayes.normal_mean([1.0], show=False), "at least 2"),
+        ("one value, reference", lambda: bayes.normal_mean([1.0], show=False), "needs a prior on sigma"),
         ("constant x, reference", lambda: bayes.normal_mean([2.0, 2.0, 2.0], show=False), "improper"),
         ("sigma = 0", lambda: bayes.normal_mean([1, 2], sigma=0, show=False), "sigma"),
         ("flat with unknown sigma", lambda: bayes.normal_mean([1, 2, 3], prior="flat", show=False), "reference"),
@@ -495,6 +502,10 @@ for name, fn, txt in [
         ("a scale with df = 0", lambda: bayes.normal_mean([1, 2, 3], prior={"mean": 0, "n0": 1, "df": 0, "scale": 5},
                                                           show=False), "df = 0"),
         ("sd with n = 1", lambda: bayes.normal_mean(mean=3, n=1, sd=1.0, show=False), "single observation"),
+        ("one observation, df = 0 (review r2, S3-2)", lambda: bayes.normal_mean(mean=1.0, n=1, prior={
+            "mean": 0, "n0": 1, "df": 0, "scale": 0}, show=False), "needs a prior on sigma"),
+        ("one observation by summaries, reference", lambda: bayes.normal_mean(mean=3.0, n=1, show=False),
+         "needs a prior on sigma"),
         ("mean as a string", lambda: bayes.normal_mean(mean="3", n=4, sd=1.0, show=False), "mean"),
         ("sd as a bool", lambda: bayes.normal_mean(mean=3, n=4, sd=True, show=False), "sd"),
         ("an empty label", lambda: bayes.normal_mean([1, 2, 3], prior={"mean": 0, "n0": 1, "df": 0, "scale": 0,
@@ -572,8 +583,16 @@ check("demo_credible_coverage: custom n, thetas, priors and cred are used",
       list(dc2["table"].columns) == ["p", "Wilson"] and dc2["n"] == 10 and dc2["cred"] == 0.8
       and abs(dc2["average_under_prior"]["p"] - 0.8) <= 0.002)
 check("demo_credible_coverage refuses cred = 1", raises(lambda: simulation.demo_credible_coverage(cred=1.0), "cred"))
-check("demo_credible_coverage refuses a or b below 0.1, thetas outside [0, 1] and n = 0 (review r1-A, S3-8)",
-      raises(lambda: simulation.demo_credible_coverage(priors={"h": (0.05, 0.05)}), "0.1")
+hard = simulation.demo_credible_coverage(n=30, thetas=(0.0, 1.0),
+                                       priors={"a": (0.1, 0.1), "b": (1, 0.1), "c": (0.1, 1), "d": (0.01, 0.01)})
+hard200 = simulation.demo_credible_coverage(n=200, thetas=(0.5,), priors={"a": (0.1, 0.1), "d": (0.01, 0.01)})
+check("demo_credible_coverage: priors with mass near 0 or 1 still average cred (the upper end handled as the lower end "
+      "of 1 - theta; before, (0.1, 0.1) gave 0.9586 and (1, 0.1) 0.9669; review r2, S2-1), and coverage is symmetric at "
+      "theta 0 and 1", all(abs(v - 0.95) <= 1e-9 for v in list(hard["average_under_prior"].values())
+                           + list(hard200["average_under_prior"].values()))
+      and (hard["table"].drop(columns="Wilson") == 0).all().all(), (hard["average_under_prior"], hard["table"]))
+check("demo_credible_coverage refuses a or b below 0.01, thetas outside [0, 1] and n = 0 (review r1-A, S3-8; r2)",
+      raises(lambda: simulation.demo_credible_coverage(priors={"h": (0.009, 1)}), "0.01")
       and raises(lambda: simulation.demo_credible_coverage(thetas=(1.2,)), "thetas")
       and raises(lambda: simulation.demo_credible_coverage(n=0), "n"))
 

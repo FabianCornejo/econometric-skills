@@ -54,8 +54,8 @@ check("bayes-conversion-prior: prompt with front matter (description, routing ta
       prompt_md.startswith("---\ndescription:") and "routing" in prompt_md.split("---", 2)[1]
       and "Skill" in prompt_md.split("---", 2)[1] and "type: tool_used" in fired and "flags: i" in g_txt)
 pat = re.compile(PAT, re.I)
-good = C.GOOD + C.HELD_GOOD + C.R1_GOOD + C.HELD2_GOOD + C.R2_GOOD
-bad = C.BAD + C.HELD_BAD + C.R1_BAD + C.HELD2_BAD + C.R2_BAD
+good = C.GOOD + C.HELD_GOOD + C.R1_GOOD + C.HELD2_GOOD + C.R2_GOOD + C.HELD3_GOOD
+bad = C.BAD + C.HELD_BAD + C.R1_BAD + C.HELD2_BAD + C.R2_BAD + C.HELD3_BAD
 check("bayes-conversion-prior: the grader accepts every right answer of the tuning, held-out and review sets (Python)",
       PAT and all(pat.search(g) for g in good), [g for g in good if not pat.search(g)])
 check("bayes-conversion-prior: the grader refuses every wrong answer of the three sets (Python)",
@@ -63,8 +63,8 @@ check("bayes-conversion-prior: the grader refuses every wrong answer of the thre
 check("bayes-conversion-prior: the prompt itself does not satisfy the grader", PAT and not pat.search(prompt))
 check("KNOWN_MISSES are missed and KNOWN_FALSE_PASSES pass (presence grader; read by hand in a routing round)",
       not any(pat.search(s) for s in C.KNOWN_MISSES) and all(pat.search(s) for s in C.KNOWN_FALSE_PASSES))
-check("corpus sizes after the simplification of review r2: 31 right and 36 wrong answers measured, 7 known misses "
-      "(5 dropped with the fragile branches)", len(good) == 31 and len(bad) == 36 and len(C.KNOWN_MISSES) == 7
+check("corpus sizes after the simplification of review r2: 37 right and 42 wrong answers measured (held-out set 3: 6 and "
+      "6), 7 known misses (5 dropped with the fragile branches)", len(good) == 37 and len(bad) == 42 and len(C.KNOWN_MISSES) == 7
       and len(C.SIMPLIFIED_AWAY) == 5, (len(good), len(bad), len(C.KNOWN_MISSES)))
 node = shutil.which("node")
 if node:
@@ -168,13 +168,15 @@ for n_ in (30, 200):
     th_ = np.linspace(1e-6, 0.05, 40001)
     above = th_ > lo0
     i_ = np.argmin(np.where(above, cov_, 2))
-    dips[n_] = (float(cov_[i_]), float(n_ * th_[i_]), float(lo0), float(cov_[~above].max()))
-check("§15: flat prior 0.92 to 0.98 for theta in [0.05, 0.5] at n = 30; about 0.79 at n theta about 0.24 (n = 30 and "
-      "200); 0 below the lower end with k = 0, which is about 0.025/(n + 1)",
+    lo1 = float(_st.beta.ppf(0.025, 2, n_))                      # lower end of the interval after one success
+    back = float(_flat_cov(n_, [lo1 * (1 + 1e-9)])[0][0])
+    dips[n_] = (float(cov_[i_]), float(n_ * th_[i_]), float(lo0), float(cov_[~above].max()), back)
+check("§15: flat prior 0.92 to 0.98 for theta in [0.05, 0.5] at n = 30; as low as 0.79 just below n theta about 0.24 "
+      "and about 0.98 just above (n = 30 and 200); 0 below the lower end with k = 0, which is about 0.025/(n + 1)",
       f"{mid.min():.2f}" == "0.92" and f"{mid.max():.2f}" == "0.98"
       and all(f"{d[0]:.2f}" == "0.79" and abs(d[1] - 0.24) < 0.01 and abs(d[2] / (0.025 / (nn + 1)) - 1) < 0.02
-              and d[3] == 0 for nn, d in dips.items())
-      and all(s in sf for s in ["0.92 to 0.98 for theta between 0.05 and 0.5", "about 0.79 at n·theta ≈ 0.24",
+              and d[3] == 0 and f"{d[4]:.2f}" == "0.98" for nn, d in dips.items())
+      and all(s in sf for s in ["0.92 to 0.98 for theta between 0.05 and 0.5", "as low as 0.79 just below n·theta ≈ 0.24",
                                 "about 0.025/(n + 1)"]), (mid.min(), mid.max(), dips))
 
 # ------------------------------------------------------------------ 4. rules, checklist, teaching
