@@ -4,9 +4,19 @@ level of a credible interval in statistics-foundations.md §15.
 - inference._wilson (one implementation, also used by forecasting): 0 exactly at x = 0, 1 exactly at x = n, never
   outside [0, 1], checked against an independent route (bisection of the score equation in 60-digit decimal
   arithmetic, which does not use the closed form) and through every public function that shows a Wilson limit;
-- (sections added below with the graders and the texts).
+- the graders of review-optional-stopping, review-automl-leaderboard and causal-checklist-post-treatment, rewritten
+  with anchors on the object of the error read within one sentence, and of review-smoothed-backtest, widened: every
+  stored corpus (v2.7.0 to v2.11.0, the adversarial sets of v2.8.2), a held-out set written after the graders
+  (tests/corpora_v2111.py) and 30 real answers of the routing rounds (tests/data/v2111_routing_answers.json), in
+  Python and JavaScript; the register of verdict changes (tests/data/v2111_grader_changes.json) is exact;
+- (texts, version and CHANGELOG below).
 """
+import json
+import re
+import shutil
+import subprocess
 import sys
+import time
 from decimal import Decimal, getcontext
 from pathlib import Path
 
@@ -24,6 +34,13 @@ import bayes  # noqa: E402
 import forecasting  # noqa: E402
 import inference  # noqa: E402
 import simulation  # noqa: E402
+import yaml  # noqa: E402
+
+import corpora_v280 as C80  # noqa: E402
+import corpora_v282 as C82  # noqa: E402
+import corpora_v290 as C90  # noqa: E402
+import corpora_v2111 as C  # noqa: E402
+import grader_changes as GC  # noqa: E402
 
 ok = []
 
@@ -148,6 +165,105 @@ with contextlib.redirect_stdout(io.StringIO()):
 check("demo_credible_coverage: the Wilson interval covers theta = 0 and theta = 1 with probability 1 (theta = 1 "
       "gave 0 because the upper limit at k = n was 0.9999999999999999); theta = 0.5 unchanged (0.9572)",
       cov[0.0] == 1.0 and cov[1.0] == 1.0 and abs(cov[0.5] - 0.9572260547429323) < 1e-12, cov.to_dict())
+
+# ------------------------------------------------------------------ 3. graders
+SK = ROOT / "econometrics"
+CASES = ("review-optional-stopping", "review-smoothed-backtest", "review-automl-leaderboard",
+         "causal-checklist-post-treatment")
+OLD = json.loads(read("tests/data/v2111_patterns_v2110.json"))["patterns"]
+REAL = json.loads(read("tests/data/v2111_routing_answers.json"))["answers"]
+node = shutil.which("node")
+JS = ("const d=JSON.parse(require('fs').readFileSync(0,'utf8'));const p=new RegExp(d.pat,'i');"
+      "console.log(JSON.stringify(d.items.map(t=>p.test(t))))")
+
+
+def stored(case):
+    """(label, text) of every stored sentence of the case: right, wrong, neg (negation or dismissal: wrong, but a
+    presence grader cannot promise to refuse it), refused (right, refused by design in v2.8.2 or v2.9.0)."""
+    out = []
+    if case == "review-optional-stopping":
+        out += [("right", t) for t in C80.PEEK["good"]] + [("wrong", t) for t in C80.PEEK["bad"]]
+        out += [("neg", t) for t in C80.KNOWN_FALSE_PASSES["PEEK"]]
+    if case in C82.TUNING:
+        for part in ("TUNING", "HELD", "HELD2"):
+            out += [("right", t) for t in getattr(C82, part)[case]["good"]]
+            out += [("wrong", t) for t in getattr(C82, part)[case]["bad"]]
+        out += [("refused", t) for t in C82.REFUSED_BY_DESIGN[case]] + [("neg", t) for t in C82.KNOWN_FALSE_PASSES[case]]
+        for i in json.loads(read("tests/data/v282_adversarial_sets.json"))[case]:
+            out.append(("right" if i["kind"] == "right" else ("neg" if i["dismissal"] else "wrong"), i["text"]))
+        out += [("right", a["answer"]) for a in json.loads(read("tests/data/v282_routing_answers.json")).values()
+                if a["case"] == case]
+    if case == "review-automl-leaderboard":
+        for d in json.loads(read("tests/data/v270_grader_corpus.json"))[case].values():
+            out += [("right", t) for t in d["good"]] + [("wrong", t) for t in d["bad"]]
+    if case == "review-smoothed-backtest":
+        for n in dir(C90):
+            if n.startswith("SMOOTH_"):
+                out += [("right" if n.endswith("GOOD") else "wrong", t) for t in getattr(C90, n)]
+        out += [("refused", t) for t in C90.REFUSED_BY_DESIGN] + [("neg", t) for t in C90.KNOWN_FALSE_PASSES]
+    return out
+
+
+inline = [(r["case"], r["text"]) for r in GC.CHANGES.values() if r["source"] == "inline"]
+for case in CASES:
+    folder = SK / "evals" / "routing" / case
+    text = (folder / "prompt.md").read_text(encoding="utf-8")
+    request = text.split("---", 2)[2]
+    g = yaml.safe_load((folder / "graders" / "answer.md").read_text(encoding="utf-8").split("---")[1])
+    check(f"{case}: regex grader on the last message, case-insensitive; the skill-fired grader is the standard one",
+          g["type"] == "regex" and g["target"] == "last_message" and g.get("flags") == "i"
+          and (folder / "graders" / "skill-fired.md").read_text(encoding="utf-8")
+          == (SK / "evals" / "routing" / "two-groups" / "graders" / "skill-fired.md").read_text(encoding="utf-8"))
+    pat = re.compile(g["pattern"], re.I)
+    old = re.compile(OLD[case], re.I)
+    check(f"{case}: the request echoed back does not pass", not pat.search(request))
+    held_g, held_b = C.HELD[case]["good"], C.HELD[case]["bad"]
+    miss = [t for t in held_g if not pat.search(t)]
+    fpass = [t for t in held_b if pat.search(t)]
+    check(f"{case}: held-out set (written after the grader): every right answer passes but the KNOWN_MISSES, every "
+          "wrong one is refused but the KNOWN_FALSE_PASSES, and both lists are exact",
+          len(held_g) >= 10 and len(held_b) >= 10 and miss == C.KNOWN_MISSES[case] and fpass == C.KNOWN_FALSE_PASSES[case],
+          (miss, fpass))
+    rows = stored(case)
+    wrong_pass = [t for lab, t in rows if lab == "wrong" and pat.search(t)]
+    check(f"{case}: no wrong answer of any stored corpus passes ({sum(l == 'wrong' for l, _ in rows)} wrong answers; "
+          "negations and dismissals apart)", not wrong_pass, wrong_pass)
+    right = [t for lab, t in rows if lab == "right"]
+    rec = sum(bool(pat.search(t)) for t in right) / len(right)
+    rec_old = sum(bool(old.search(t)) for t in right) / len(right)
+    floor = {"review-optional-stopping": 0.96, "review-smoothed-backtest": 1.0, "review-automl-leaderboard": 0.98,
+             "causal-checklist-post-treatment": 1.0}[case]
+    check(f"{case}: right answers of the stored corpora accepted: {rec:.1%} (v2.11.0: {rec_old:.1%}), at least "
+          f"{floor:.0%} and never below v2.11.0", rec >= floor and rec >= rec_old, (rec, rec_old))
+    real = [a["answer"] for a in REAL.values() if a["case"] == case]
+    check(f"{case}: the {len(real)} real answers of the routing rounds pass, the ones the old grader failed included "
+          f"({sum(not old.search(t) for t in real)} of them)", len(real) >= 4 and all(pat.search(t) for t in real),
+          [t[:120] for t in real if not pat.search(t)])
+    items = [t for _, t in rows] + held_g + held_b + real + [request]
+    if node:
+        out = subprocess.run([node, "-e", JS], input=json.dumps({"pat": g["pattern"], "items": items}),
+                             capture_output=True, text=True, encoding="utf-8")
+        check(f"{case}: the same verdicts in JavaScript (the eval runner's engine) on all {len(items)} texts",
+              out.returncode == 0 and json.loads(out.stdout) == [bool(pat.search(t)) for t in items], out.stderr[:300])
+    else:
+        print("SKIP JavaScript check: node not found")
+    # the register is exact: every stored sentence whose verdict changed is in it, and every entry does change
+    texts = {t for _, t in rows} | {t for c, t in inline if c == case}
+    changed = {t for t in texts if bool(old.search(t)) != bool(pat.search(t))}
+    listed = {t for (c, t) in GC.CHANGES if c == case}
+    check(f"{case}: tests/data/v2111_grader_changes.json lists exactly the stored sentences whose verdict changed "
+          f"({len(changed)}), with the old and new verdicts right",
+          changed == listed and all(bool(old.search(t)) == GC.CHANGES[(case, t)]["old"]
+                                    and bool(pat.search(t)) == GC.CHANGES[(case, t)]["new"] for t in listed),
+          (sorted(changed - listed)[:3], sorted(listed - changed)[:3]))
+    t0 = time.time()
+    pat.search("palavra " * 15000 + ".")
+    pat.search(("olhar " * 30 + "funcionários depois da adesão, ") * 400)
+    check(f"{case}: a 100-kilobyte text without a match is read in under 2 s (no catastrophic backtracking)",
+          time.time() - t0 < 2, time.time() - t0)
+check("the register gives a reason for each change, and every change in a right answer refused is a KNOWN miss",
+      all(r["reason"] for r in GC.CHANGES.values())
+      and all(r["reason"].startswith("known miss") for r in GC.CHANGES.values() if r["label"] == "right" and not r["new"]))
 
 print(f"\n{sum(ok)}/{len(ok)} checks passed")
 sys.exit(0 if all(ok) else 1)

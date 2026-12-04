@@ -38,6 +38,7 @@ from scipy import optimize
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "econometrics" / "scripts"))
+import grader_changes as GC  # noqa: E402  (documented verdict changes of v2.11.1)
 import _console  # noqa: E402,F401
 import causal as ca  # noqa: E402
 import workspace as ws  # noqa: E402
@@ -629,11 +630,12 @@ check("forecast case: a forecasting answer passes, an answer that runs the check
       and neg.search("Antes, o checklist de identificação: controles ruins, spillovers e Oster.")
       and re.search(fcf["pattern"], "Compare com o ingênuo sazonal fora da amostra.", re.I))
 ca_g = re.compile(fm(R / "causal-checklist-post-treatment" / "graders" / "answer.md")["pattern"], re.I)
+CA = "causal-checklist-post-treatment"
 check("causal case: passes only when the answer flags the post-treatment variable AND unobserved selection",
-      ca_g.search("Funcionários depois da adesão é pós-tratamento. Como as empresas escolheram, faça a "
+      GC.as_before(CA, ca_g, "Funcionários depois da adesão é pós-tratamento. Como as empresas escolheram, faça a "
                   "sensibilidade de Oster.")
-      and not ca_g.search("Funcionários depois da adesão é pós-tratamento: não use como controle.")
-      and not ca_g.search("Faça a sensibilidade a confundidores não observados."))
+      and not GC.as_before(CA, ca_g, "Funcionários depois da adesão é pós-tratamento: não use como controle.")
+      and not GC.as_before(CA, ca_g, "Faça a sensibilidade a confundidores não observados."))
 ref = (R / "two-groups" / "graders" / "skill-fired.md").read_text(encoding="utf-8")
 check("both new cases use the standard skill-fired grader",
       all((R / c / "graders" / "skill-fired.md").read_text(encoding="utf-8") == ref
@@ -936,11 +938,11 @@ check("forecast case: a forecasting answer still passes",
               ["Use ETS e SARIMA; valide fora da amostra com origem movel contra o ingenuo sazonal.",
                "Separe as ultimas 6 observacoes e compare o erro com o do benchmark ingenuo."]))
 check("causal case: generic 'sensibilidade' no longer passes; the sensitivity must be to what is unobserved",
-      ca_pat.search("Funcionarios depois da adesao e pos-tratamento. Como as empresas escolheram, faca "
+      GC.as_before(CA, ca_pat, "Funcionarios depois da adesao e pos-tratamento. Como as empresas escolheram, faca "
                     "sensibilidade a confundidores nao observados (Oster).")
-      and not ca_pat.search("Trate funcionarios como mediador e faca uma analise de sensibilidade dos "
+      and not GC.as_before(CA, ca_pat, "Trate funcionarios como mediador e faca uma analise de sensibilidade dos "
                             "resultados ao numero de bins")
-      and not ca_pat.search("Funcionarios depois da adesao e pos-tratamento: nao use como controle."))
+      and not GC.as_before(CA, ca_pat, "Funcionarios depois da adesao e pos-tratamento: nao use como controle."))
 n_cases = len([d for d in (R).iterdir() if d.is_dir()])
 WORDS = {20: "twenty", 21: "twenty-one", 22: "twenty-two", 23: "twenty-three", 24: "twenty-four", 25: "twenty-five",
          26: "twenty-six", 27: "twenty-seven", 28: "twenty-eight", 29: "twenty-nine", 30: "thirty", 31: "thirty-one",

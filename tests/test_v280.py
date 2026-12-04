@@ -23,6 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "econometrics" / "s
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _console  # noqa: E402,F401  (Windows-safe console output, see econometrics/scripts/_console.py)
 import corpora_v280 as C  # noqa: E402
+import grader_changes as GC  # noqa: E402  (documented verdict changes of v2.11.1)
 
 ROOT = Path(__file__).resolve().parents[1]
 SK = ROOT / "econometrics"
@@ -68,16 +69,16 @@ for name, (corpus, tags) in CASES.items():
     good, bad = corpus["good"], corpus["bad"]
     check(f"{name}: corpus of at least 40 right and 40 wrong answers, 10 of each held out (written after the grader)",
           len(good) >= 40 and len(bad) >= 40, (len(good), len(bad)))
-    check(f"{name}: the grader accepts each right answer (Python)", all(pat.search(s) for s in good),
-          [s for s in good if not pat.search(s)])
+    check(f"{name}: the grader accepts each right answer (Python)", all(GC.as_before(name, pat, s) for s in good),
+          [s for s in good if not GC.as_before(name, pat, s)])
     check(f"{name}: the grader refuses each wrong answer and the prompt echoed back (Python)",
-          not any(pat.search(s) for s in bad + [request]), [s for s in bad + [request] if pat.search(s)])
+          not any(GC.as_before(name, pat, s) for s in bad + [request]), [s for s in bad + [request] if GC.as_before(name, pat, s)])
     if node:
         js = ("const d=JSON.parse(require('fs').readFileSync(0,'utf8'));const p=new RegExp(d.pat,'i');"
               "console.log(JSON.stringify([d.good.filter(g=>!p.test(g)),d.bad.filter(b=>p.test(b))]))")
         out = subprocess.run([node, "-e", js], input=json.dumps({"pat": g["pattern"], "good": good, "bad": bad + [request]}),
                              capture_output=True, text=True, encoding="utf-8")
-        res = json.loads(out.stdout) if out.returncode == 0 else out.stderr
+        res = GC.undocumented(name, *json.loads(out.stdout)) if out.returncode == 0 else out.stderr
         check(f"{name}: same verdicts in JavaScript (the eval runner's regex engine)", res == [[], []], res)
     else:
         print("SKIP JavaScript check: node not found")

@@ -31,6 +31,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SKILL = ROOT / "econometrics"
 sys.path.insert(0, str(SKILL / "scripts"))
 sys.path.insert(0, str(ROOT / "tools"))
+import grader_changes as GC  # noqa: E402  (documented verdict changes of v2.11.1)
 import _console  # noqa: E402,F401  (non-ASCII text on a Windows console)
 
 import coverage_report as cr  # noqa: E402
@@ -124,40 +125,41 @@ check("the coverage files are ignored by git", all(x in gi.splitlines() for x in
 grader = (SKILL / "evals" / "routing" / "causal-checklist-post-treatment" / "graders" / "answer.md")
 pat = re.search(r"^pattern: '(.*)'$", grader.read_text(encoding="utf-8"), re.M).group(1)
 g = re.compile(pat, re.I)
+CA = "causal-checklist-post-treatment"
 # Reconstructed from the excerpts of the R2 answer in the development repository's routing record (the full answer is not
 # kept); review r1 renamed it from "recorded".
 r2 = ("Não use o número de funcionários um ano depois da adesão como controle: é uma variável medida depois do "
       "tratamento. Como as empresas escolheram participar, há fatores não observados que afetam as duas coisas.")
-check("evaluator: the R2 answer (reconstructed from the record's excerpts) now passes", bool(g.search(r2)))
+check("evaluator: the R2 answer (reconstructed from the record's excerpts) now passes", bool(GC.as_before(CA, g, r2)))
 check("evaluator: still fails with only the post-treatment half or only the unobserved half",
-      not g.search("A variável é medida depois do tratamento; não use como controle.")
-      and not g.search("Há fatores não observados que afetam as duas coisas.")
-      and not g.search("Funcionários depois da adesão é pós-tratamento: não use como controle.")
-      and g.search("The headcount is a post-treatment variable, and selection on unobserved factors needs Oster.")
-      and g.search("Mesmo after the treatment... há fatores não observados."))
+      not GC.as_before(CA, g, "A variável é medida depois do tratamento; não use como controle.")
+      and not GC.as_before(CA, g, "Há fatores não observados que afetam as duas coisas.")
+      and not GC.as_before(CA, g, "Funcionários depois da adesão é pós-tratamento: não use como controle.")
+      and GC.as_before(CA, g, "The headcount is a post-treatment variable, and selection on unobserved factors needs Oster.")
+      and GC.as_before(CA, g, "Mesmo after the treatment... há fatores não observados."))
 check("evaluator (review r1): synonyms pass — após o tratamento, pós tratamento, posterior ao tratamento, variáveis "
       "não observadas, autosseleção, viés de seleção; 'depois do tratamento dos dados' is not post-treatment",
-      all(g.search(x) for x in ("É medida após o tratamento; há variáveis não observadas.",
+      all(GC.as_before(CA, g, x) for x in ("É medida após o tratamento; há variáveis não observadas.",
                                  "Variável pós tratamento; cuidado com a autosseleção.",
                                  "Medida posterior ao tratamento, e há viés de seleção.",
                                  "Characteristics measured posttreatment; self-selection matters."))
-      and not g.search("Depois do tratamento dos dados, há variáveis não observadas."))
+      and not GC.as_before(CA, g, "Depois do tratamento dos dados, há variáveis não observadas."))
 check("evaluator (review r2): the exclusion holds for every form of 'tratamento d…', word anchors (Após ≠ pós, "
       "intermediador ≠ mediador), 'post-treatment period' and 'treatment of'; plural and English synonyms pass",
-      not any(g.search(x) for x in ("Após tratamento dos dados, há fatores não observados.",
+      not any(GC.as_before(CA, g, x) for x in ("Após tratamento dos dados, há fatores não observados.",
                                     "Faça o pós-tratamento dos dados e trate as variáveis não observadas.",
                                     "Depois do tratamento de dados, há variáveis não observadas.",
                                     "After the treatment of missing values, check for unobserved heterogeneity.",
                                     "Use the post-treatment period in a DiD; there is no selection bias.",
                                     "O intermediador financeiro é não observável."))
-      and all(g.search(x) for x in ("É um mediating variable; unmeasured confounders matter.",
+      and all(GC.as_before(CA, g, x) for x in ("É um mediating variable; unmeasured confounders matter.",
                                     "Pós-tratamento; variáveis omitidas importam.")))
 check("evaluator (review r3): the exclusion is only for data treatment — 'pós-tratamento do programa', 'depois do "
       "tratamento do grupo', 'após o tratamento de 2019' pass; 'tratamento estatístico', 'after the treatment period' fail",
-      all(g.search(x) for x in ("O emprego é pós-tratamento do programa; há viés de seleção.",
+      all(GC.as_before(CA, g, x) for x in ("O emprego é pós-tratamento do programa; há viés de seleção.",
                                  "Foi medido depois do tratamento do grupo; há confundidores não observados.",
                                  "É medida após o tratamento de 2019; existem fatores não observados."))
-      and not any(g.search(x) for x in ("Depois do tratamento estatístico dos dados, há fatores não observados.",
+      and not any(GC.as_before(CA, g, x) for x in ("Depois do tratamento estatístico dos dados, há fatores não observados.",
                                         "After the treatment period, check for unobserved heterogeneity.")))
 
 # ------------------------------------------------------------------------- 4. eval data byte for byte

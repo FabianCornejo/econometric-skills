@@ -115,4 +115,12 @@ HELD = {
 
 # Filled after measuring HELD and the review sets (never by adjusting the graders to them).
 KNOWN_MISSES = {c: [] for c in HELD}
-KNOWN_FALSE_PASSES = {c: [] for c in HELD}
+KNOWN_MISSES["review-optional-stopping"] += [   # "muito além de 5%" is not one of the comparisons the grader reads
+    "Acompanhar o p-valor diariamente e parar no primeiro p < 0,05 faz a taxa de falsos positivos ir muito além de 5%."]
+KNOWN_MISSES["review-smoothed-backtest"] += [   # "t + 1 em diante" with no word for the future
+    "Com suavização, a tendência do dia t depende dos preços de t + 1 em diante."]
+KNOWN_FALSE_PASSES = {c: [] for c in HELD}     # dismissals and negations: the executor has no negative grader (v2.7.5)
+KNOWN_FALSE_PASSES["review-optional-stopping"] += [
+    "Use um SPRT da próxima vez só se quiser economizar tráfego; desta vez a conclusão está certa."]
+KNOWN_FALSE_PASSES["causal-checklist-post-treatment"] += [
+    "Os funcionários depois da adesão não são colisor nem mediador; inclua-os. Considere variáveis omitidas."]
