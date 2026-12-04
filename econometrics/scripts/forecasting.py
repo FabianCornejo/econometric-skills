@@ -445,12 +445,10 @@ def evaluate(actual: pd.Series, forecasts: dict[str, pd.Series], benchmark: str 
 # Prediction intervals for any forecaster (conformal)
 # ---------------------------------------------------------------------------
 def _wilson(k: int, n: int, level: float = 0.95):
-    z = stats.norm.ppf(1 - (1 - level) / 2)
-    p = k / n
-    d = 1 + z ** 2 / n
-    c = (p + z ** 2 / (2 * n)) / d
-    hw = z * np.sqrt(p * (1 - p) / n + z ** 2 / (4 * n ** 2)) / d
-    return c - hw, c + hw
+    """Wilson interval for a coverage of k in n; one implementation with inference._wilson (v2.11.1: 1 exactly at
+    k = n, the usual case of full coverage, and 0 exactly at k = 0)."""
+    from inference import _wilson as _wilson_z
+    return _wilson_z(k, n, stats.norm.ppf(1 - (1 - level) / 2))
 
 
 def _pct(x: float) -> str:

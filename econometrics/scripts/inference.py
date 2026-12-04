@@ -431,12 +431,26 @@ def variance_test(x, y=None, sigma2: float | None = None, groups: list | None = 
 # =============================================================================
 # Proportions
 # =============================================================================
+def _wilson_low(x: float, n: float, z: float) -> float:
+    """Lower Wilson limit in a form without cancellation: (centre - half) multiplied by (centre + half) over itself
+    gives x^2 / (n (x + z^2/2 + z sqrt(x (n - x) / n + z^2/4))), exactly 0 at x = 0 and accurate near 0 (v2.11.1)."""
+    if x <= 0:
+        return 0.0
+    return x * x / (n * (x + z * z / 2 + z * np.sqrt(x * (n - x) / n + z * z / 4)))
+
+
 def _wilson(x, n, z):
-    p = x / n
-    den = 1 + z ** 2 / n
-    centre = (p + z ** 2 / (2 * n)) / den
-    half = z * np.sqrt(p * (1 - p) / n + z ** 2 / (4 * n ** 2)) / den
-    return centre - half, centre + half
+    """Wilson score interval for x successes in n trials (z = the normal quantile). v2.11.1: 0 exactly at x = 0 and
+    1 exactly at x = n, never outside [0, 1]; the upper limit is the direct sum (only positive terms) while x <= n/2
+    and the mirror 1 - lower(n - x) above, so both limits keep their relative precision (the old centre +/- half
+    gave 0.9999999999999999 at x = n, 5.6e-17 or a negative number at x = 0, and values above 1)."""
+    x, n, z = float(x), float(n), float(z)
+    lo = _wilson_low(x, n, z)
+    if 2 * x <= n:
+        hi = min(1.0, (x + z * z / 2 + z * np.sqrt(x * (n - x) / n + z * z / 4)) / (n + z * z))
+    else:
+        hi = 1.0 - _wilson_low(n - x, n, z)
+    return lo, hi
 
 
 def _prop_intervals(x, n, alpha):
