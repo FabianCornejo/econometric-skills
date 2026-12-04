@@ -588,3 +588,5 @@ HELD2 = {
 }
 HELD2_KNOWN_MISSES = {c: [] for c in HELD2}       # filled after measuring HELD2, never by tuning the graders
 HELD2_KNOWN_FALSE_PASSES = {c: [] for c in HELD2}
+HELD2_KNOWN_FALSE_PASSES["causal-checklist-post-treatment"] += [   # a negation of the anchored remark
+    "Os funcionários após a adesão não são afetados pelo programa, então podem entrar; há autosseleção."]

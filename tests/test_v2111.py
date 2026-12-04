@@ -239,6 +239,12 @@ for case in CASES:
           "wrong one is refused but the KNOWN_FALSE_PASSES, and both lists are exact",
           len(held_g) >= 10 and len(held_b) >= 10 and miss == C.KNOWN_MISSES[case] and fpass == C.KNOWN_FALSE_PASSES[case],
           (miss, fpass))
+    h2g, h2b = C.HELD2[case]["good"], C.HELD2[case]["bad"]
+    check(f"{case}: second held-out set (written after the r1 corrections): every right answer passes and every wrong "
+          "one is refused, but the HELD2 known lists, which are exact",
+          [t for t in h2g if not pat.search(t)] == C.HELD2_KNOWN_MISSES[case]
+          and [t for t in h2b if pat.search(t)] == C.HELD2_KNOWN_FALSE_PASSES[case], ([t for t in h2g if not pat.search(t)],
+                                                                                      [t for t in h2b if pat.search(t)]))
     r1g, r1b = C.R1[case]["good"], C.R1[case]["bad"] + C.R1[case]["dismissals"]
     check(f"{case}: the review r1-B set and probes: what is still missed and still accepted is exactly R1_KNOWN_MISSES and "
           "R1_KNOWN_FALSE_PASSES (read, not tuned away)",
@@ -261,7 +267,7 @@ for case in CASES:
     check(f"{case}: the {len(real)} real answers of the routing rounds pass, the ones the old grader failed included "
           f"({sum(not old.search(t) for t in real)} of them)", len(real) >= 4 and all(pat.search(t) for t in real),
           [t[:120] for t in real if not pat.search(t)])
-    items = [t for _, t in rows] + held_g + held_b + real + [request] + C.R1[case]["good"] + C.R1[case]["bad"] + C.R1[case]["dismissals"]
+    items = [t for _, t in rows] + held_g + held_b + real + [request] + C.R1[case]["good"] + C.R1[case]["bad"] + C.R1[case]["dismissals"] + h2g + h2b
     if node:
         out = subprocess.run([node, "-e", JS], input=json.dumps({"pat": g["pattern"], "items": items}),
                              capture_output=True, text=True, encoding="utf-8")
@@ -317,7 +323,7 @@ check("CHANGELOG: the counts of the Wilson defect, the register and the corpora 
       "placeholder left",
       "CHECKS_PLACEHOLDER" not in top and all(k in top for k in ("3958 of 8000", "exceeded 1 in 1450", "negative in 954", "144 stored sentences",
                              "16 → 0, 19 → 0 and 9 → 0", "94% → 97%, 89% → 98% and 82% → 100%", "30 real answers",
-                             "38 of 40 right", "2 of 40 wrong", "255 sentences", "Eight right answers", "ten sentences"))
+                             "38 of 40 right", "2 of 40 wrong", "255 sentences", "21 of 21 right", "1 of 21 wrong", "Eight right answers", "ten sentences"))
       and len(GC.CHANGES) == 144 and sum(len(C.R1[c][k]) for c in C.R1 for k in C.R1[c]) == 255 and len(REAL) == 30
       and sum(len(C.HELD[c]["good"]) - len(C.KNOWN_MISSES[c]) for c in CASES) == 38
       and sum(len(C.KNOWN_FALSE_PASSES[c]) for c in CASES) == 2
