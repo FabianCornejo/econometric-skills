@@ -9,7 +9,8 @@ level of a credible interval in statistics-foundations.md §15.
   stored corpus (v2.7.0 to v2.11.0, the adversarial sets of v2.8.2), a held-out set written after the graders
   (tests/corpora_v2111.py) and 30 real answers of the routing rounds (tests/data/v2111_routing_answers.json), in
   Python and JavaScript; the register of verdict changes (tests/data/v2111_grader_changes.json) is exact;
-- (texts, version and CHANGELOG below).
+- statistics-foundations.md §15 (the level of a credible interval), version, CHANGELOG and VALIDATION.md, with the
+  numbers of the CHANGELOG recomputed here.
 """
 import json
 import re
@@ -275,6 +276,45 @@ check("review-smoothed-backtest: each of the three new branches has a sentence o
 check("the register gives a reason for each change, and every change in a right answer refused is a KNOWN miss",
       all(r["reason"] for r in GC.CHANGES.values())
       and all(r["reason"].startswith("known miss") for r in GC.CHANGES.values() if r["label"] == "right" and not r["new"]))
+
+# ------------------------------------------------------------------ 4. texts, version, CHANGELOG
+import reporting  # noqa: E402
+sf = read("econometrics/references/statistics-foundations.md")
+s15 = sf[sf.index("## 15."):]
+check("statistics-foundations.md §15: use the functions' 95% unless the user asks, and state the level in the answer",
+      "**Level** (v2.11.1)" in s15 and "95% (`cred=0.95`, the default)" in s15 and "unless the user asks for another level"
+      in s15 and "state the level in the answer" in s15 and bayes.CRED == 0.95
+      and "cred: float = CRED" in read("econometrics/scripts/bayes.py"))
+mk = json.loads(read(".claude-plugin/marketplace.json"))["plugins"][0]
+ch = read("CHANGELOG.md")
+top = ch[ch.index("## v"):ch.index("## v", ch.index("## v") + 4)]
+check("version 2.11.1 in reporting.SKILL_VERSION, the marketplace and the top CHANGELOG entry",
+      reporting.SKILL_VERSION == "2.11.1" and mk["version"] == "2.11.1" and top.startswith("## v2.11.1 — "))
+check("CHANGELOG: the counts of the Wilson defect, the register and the corpora are the ones measured here",
+      all(k in top for k in ("3958 of 8000", "exceeded 1 in 1450", "negative in 954", "142 stored sentences",
+                             "16 → 0, 19 → 0 and 9 → 0", "94% → 97%, 89% → 99% and 82% → 100%", "30 real answers",
+                             "38 of 40 right", "2 of 40 wrong", "Seven right answers", "ten sentences"))
+      and len(GC.CHANGES) == 142 and len(REAL) == 30
+      and sum(len(C.HELD[c]["good"]) - len(C.KNOWN_MISSES[c]) for c in CASES) == 38
+      and sum(len(C.KNOWN_FALSE_PASSES[c]) for c in CASES) == 2
+      and sum(1 for r in GC.CHANGES.values() if r["label"] == "right" and not r["new"] and r["source"] != "inline") == 7
+      and sum(1 for r in GC.CHANGES.values() if r["source"] == "inline") == 10)
+fresh = {"x=n": 0, "x=n>1": 0, "x=0<0": 0}
+for n in range(1, 2001):
+    for a in LEVELS:
+        z = float(stats.norm.ppf(1 - a / 2))
+        den = 1 + z ** 2 / n                                  # the v2.10.x formula, to recount the defect
+        c_n, h_n = (1 + z ** 2 / (2 * n)) / den, z * np.sqrt(z ** 2 / (4 * n ** 2)) / den
+        c_0 = (z ** 2 / (2 * n)) / den
+        fresh["x=n"] += c_n + h_n != 1.0
+        fresh["x=n>1"] += c_n + h_n > 1.0
+        fresh["x=0<0"] += c_0 - h_n < 0.0
+check("the counts of the old defect in the CHANGELOG are recomputed from the old formula (3958, 1450, 954)",
+      fresh == {"x=n": 3958, "x=n>1": 1450, "x=0<0": 954}, fresh)
+va = read("VALIDATION.md")
+check("VALIDATION.md: the rows of proportion_ci and proportion_test name the v2.11.1 checks",
+      "test_v2111.py: Wilson: both limits agree with the bisection" in va
+      and "test_v2111.py: proportion_test, two samples (Newcombe)" in va)
 
 print(f"\n{sum(ok)}/{len(ok)} checks passed")
 sys.exit(0 if all(ok) else 1)
