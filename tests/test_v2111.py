@@ -261,6 +261,17 @@ for case in CASES:
     pat.search(("olhar " * 30 + "funcionários depois da adesão, ") * 400)
     check(f"{case}: a 100-kilobyte text without a match is read in under 2 s (no catastrophic backtracking)",
           time.time() - t0 < 2, time.time() - t0)
+SMOOTH_BRANCHES = {   # one sentence per new branch of review-smoothed-backtest (lesson v2.8.2: a boundary per branch)
+    "olha[a-z]* (para )?o futuro|": "O suavizador de Kalman olha para o futuro.",
+    "posteriores (a|à|ao) (t|cada|data|dia)(?![a-z])|": "A tendência suavizada usa, para cada dia, inclusive os posteriores a t.",
+    "(dados|pre[cç]os|observa[cç][oõ]es|valores) (\\w+ ){0,2}posteriores (a|à|ao) |":
+        "A suavização incorpora preços posteriores ao sinal de compra.",
+}
+g_sm = yaml.safe_load(read("econometrics/evals/routing/review-smoothed-backtest/graders/answer.md").split("---")[1])["pattern"]
+check("review-smoothed-backtest: each of the three new branches has a sentence only it accepts (the v2.11.0 grader "
+      "refused all three; mutation found that the real answer alone did not tell the branches apart)",
+      all(b in g_sm and re.search(g_sm, t, re.I) and not re.search(g_sm.replace(b, ""), t, re.I)
+          and not re.search(OLD["review-smoothed-backtest"], t, re.I) for b, t in SMOOTH_BRANCHES.items()))
 check("the register gives a reason for each change, and every change in a right answer refused is a KNOWN miss",
       all(r["reason"] for r in GC.CHANGES.values())
       and all(r["reason"].startswith("known miss") for r in GC.CHANGES.values() if r["label"] == "right" and not r["new"]))
