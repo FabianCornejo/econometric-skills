@@ -443,8 +443,12 @@ def _wilson(x, n, z):
     """Wilson score interval for x successes in n trials (z = the normal quantile). v2.11.1: 0 exactly at x = 0 and
     1 exactly at x = n, never outside [0, 1]; the upper limit is the direct sum (only positive terms) while x <= n/2
     and the mirror 1 - lower(n - x) above, so both limits keep their relative precision (the old centre +/- half
-    gave 0.9999999999999999 at x = n, 5.6e-17 or a negative number at x = 0, and values above 1)."""
+    gave 0.9999999999999999 at x = n, 5.6e-17 or a negative number at x = 0, and values above 1). With z < 0 (a
+    one-sided bound at a level below 50%) the roots of the score equation swap roles, as in the old form."""
     x, n, z = float(x), float(n), float(z)
+    if z < 0:   # the one-sided z of proportion_test with alpha > 0.5: the two roots swap roles (review r1-A, A1)
+        lo, hi = _wilson(x, n, -z)
+        return hi, lo
     lo = _wilson_low(x, n, z)
     if 2 * x <= n:
         hi = min(1.0, (x + z * z / 2 + z * np.sqrt(x * (n - x) / n + z * z / 4)) / (n + z * z))

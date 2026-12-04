@@ -58,6 +58,15 @@
   },
   {
    "case": "review-optional-stopping",
+   "text": "Acompanhar diariamente não invalida o p-valor.",
+   "label": "neg",
+   "source": "v280-kfp",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a negation or dismissal passed (now refused, which a presence grader cannot promise in general)"
+  },
+  {
+   "case": "review-optional-stopping",
    "text": "There is no peeking problem: the test stopped at the planned date.",
    "label": "neg",
    "source": "v280-kfp",
@@ -1189,6 +1198,15 @@
    "old": true,
    "new": false,
    "reason": "fixed: a negation or dismissal passed (now refused, which a presence grader cannot promise in general)"
+  },
+  {
+   "case": "review-automl-leaderboard",
+   "text": "O ganho de 7 pontos não é confiável: é o melhor de muitos modelos avaliado nos mesmos dados usados para selecioná-lo. Peça avaliação em período posterior, fora da amostra.",
+   "label": "right",
+   "source": "v270-tuning",
+   "old": true,
+   "new": false,
+   "reason": "known miss: no anchor on the object in the sentence (a bare name, or the number without the looks; KNOWN_MISSES)"
   },
   {
    "case": "causal-checklist-post-treatment",

@@ -101,9 +101,10 @@ for n in NS:
             e = max(rel_err(lo, rlo), rel_err(hi, rhi))
             if e > worst:
                 worst, where = e, (x, n, a, lo, hi)
-check("Wilson: both limits agree with the bisection of the score equation to 2e-15 relative, x in {0, 1, 2, n/3, "
+check("Wilson: both limits agree with the bisection of the score equation to 1e-15 relative, x in {0, 1, 2, n/3, "
       "n/2, n - 2, n - 1, n}, n from 1 to 10^9, four levels (the old centre +/- half gave a non-zero lower limit at x = 0; "
-      "the mirror 1 - lower(n - x) alone missed by 1e-7 at n = 10^9, x = 0)", worst <= 2e-15, (worst, where))
+      "the mirror 1 - lower(n - x) alone missed by up to 1e-7 at n = 10^9, x = 0; measured 3.4e-16)",
+      worst <= 1e-15, (worst, where))
 
 # exact boundaries, symmetry and range on a dense grid (float only)
 bad = {"x=0": 0, "x=n": 0, "range": 0, "order": 0, "mirror": 0}
@@ -140,6 +141,19 @@ for alt in ("two-sided", "greater", "less"):
     r0 = inference.proportion_test(0, 20, value=0.5, alternative=alt, show=False)
     check(f"proportion_test, one sample, {alt}: the Wilson limits at x = n and x = 0 are exactly 1 and 0",
           rn["ci_high"] == 1.0 and r0["ci_low"] == 0.0, (rn["ci_low"], rn["ci_high"], r0["ci_low"], r0["ci_high"]))
+# one-sided bounds use the one-sided z (review r1-A, A2), and z < 0 (alpha > 0.5) swaps the roots (A1)
+bad1 = []
+for alpha in (0.05, 0.2, 0.6, 0.9):
+    zc1 = float(stats.norm.ppf(1 - alpha))
+    for x in (0, 3, 20):
+        lo_r, hi_r = score_roots(x, 20, abs(zc1))
+        g_ = inference.proportion_test(x, 20, value=0.5, alternative="greater", alpha=alpha, show=False)["ci_low"]
+        l_ = inference.proportion_test(x, 20, value=0.5, alternative="less", alpha=alpha, show=False)["ci_high"]
+        want_g, want_l = (lo_r, hi_r) if zc1 >= 0 else (hi_r, lo_r)   # below 50% the bound crosses p-hat
+        if rel_err(g_, want_g) > 1e-15 or rel_err(l_, want_l) > 1e-15:
+            bad1.append((alpha, x, g_, float(want_g), l_, float(want_l)))
+check("proportion_test, one sample, one-sided: the bound is the root of the one-sided score equation (z of 1 - alpha) "
+      "at x = 0, 3 and n = 20, also at alpha 0.6 and 0.9 where z < 0 (z^2/(n + z^2) at x = 0, not 0)", not bad1, bad1)
 rd = inference.proportion_test([15, 0], [15, 15], show=False)
 check("proportion_test, two samples (Newcombe) with 15/15 against 0/15: the difference is 1 and its upper limit is "
       "exactly 1, never above (it combines Wilson limits of both groups)", rd["estimate"] == 1.0 and rd["ci_high"] == 1.0,
@@ -225,6 +239,13 @@ for case in CASES:
           "wrong one is refused but the KNOWN_FALSE_PASSES, and both lists are exact",
           len(held_g) >= 10 and len(held_b) >= 10 and miss == C.KNOWN_MISSES[case] and fpass == C.KNOWN_FALSE_PASSES[case],
           (miss, fpass))
+    r1g, r1b = C.R1[case]["good"], C.R1[case]["bad"] + C.R1[case]["dismissals"]
+    check(f"{case}: the review r1-B set and probes: what is still missed and still accepted is exactly R1_KNOWN_MISSES and "
+          "R1_KNOWN_FALSE_PASSES (read, not tuned away)",
+          [t for t in r1g if not pat.search(t)] == C.R1_KNOWN_MISSES[case]
+          and [t for t in r1b if pat.search(t)] == C.R1_KNOWN_FALSE_PASSES[case])
+    check(f"{case}: no empty alternative in the pattern (an empty branch would accept anything; it happened in a draft "
+          "of the r1 correction)", not re.search(r"\(\?:\||\|\)|\(\||\|\|", g["pattern"]))
     rows = stored(case)
     wrong_pass = [t for lab, t in rows if lab == "wrong" and pat.search(t)]
     check(f"{case}: no wrong answer of any stored corpus passes ({sum(l == 'wrong' for l, _ in rows)} wrong answers; "
@@ -232,7 +253,7 @@ for case in CASES:
     right = [t for lab, t in rows if lab == "right"]
     rec = sum(bool(pat.search(t)) for t in right) / len(right)
     rec_old = sum(bool(old.search(t)) for t in right) / len(right)
-    floor = {"review-optional-stopping": 0.96, "review-smoothed-backtest": 1.0, "review-automl-leaderboard": 0.98,
+    floor = {"review-optional-stopping": 0.96, "review-smoothed-backtest": 1.0, "review-automl-leaderboard": 0.97,   # 0.98 before review r1 narrowed the hold-out context (r1-B S2-5)
              "causal-checklist-post-treatment": 1.0}[case]
     check(f"{case}: right answers of the stored corpora accepted: {rec:.1%} (v2.11.0: {rec_old:.1%}), at least "
           f"{floor:.0%} and never below v2.11.0", rec >= floor and rec >= rec_old, (rec, rec_old))
@@ -240,7 +261,7 @@ for case in CASES:
     check(f"{case}: the {len(real)} real answers of the routing rounds pass, the ones the old grader failed included "
           f"({sum(not old.search(t) for t in real)} of them)", len(real) >= 4 and all(pat.search(t) for t in real),
           [t[:120] for t in real if not pat.search(t)])
-    items = [t for _, t in rows] + held_g + held_b + real + [request]
+    items = [t for _, t in rows] + held_g + held_b + real + [request] + C.R1[case]["good"] + C.R1[case]["bad"] + C.R1[case]["dismissals"]
     if node:
         out = subprocess.run([node, "-e", JS], input=json.dumps({"pat": g["pattern"], "items": items}),
                              capture_output=True, text=True, encoding="utf-8")
@@ -258,14 +279,16 @@ for case in CASES:
                                     and bool(pat.search(t)) == GC.CHANGES[(case, t)]["new"] for t in listed),
           (sorted(changed - listed)[:3], sorted(listed - changed)[:3]))
     t0 = time.time()
-    pat.search("palavra " * 15000 + ".")
-    pat.search(("olhar " * 30 + "funcionários depois da adesão, ") * 400)
-    check(f"{case}: a 100-kilobyte text without a match is read in under 2 s (no catastrophic backtracking)",
+    for t in ("palavra " * 15000 + ".", ("olhar " * 30 + "funcionários depois da adesão, ") * 400, ". " + " " * 100000,
+              "\n" * 100000, "\t" * 100000, "0.1" * 33000, " ".join(["0.123"] * 12000)):   # the last five: review r1-B, S2-7
+        pat.search(t)
+    check(f"{case}: seven texts of 30 to 100 kilobytes without a match (long runs of spaces, line breaks and decimal "
+          "numbers included, which took over 20 s before the r1 correction) are read in under 2 s",
           time.time() - t0 < 2, time.time() - t0)
 SMOOTH_BRANCHES = {   # one sentence per new branch of review-smoothed-backtest (lesson v2.8.2: a boundary per branch)
     "olha[a-z]* (para )?o futuro|": "O suavizador de Kalman olha para o futuro.",
     "posteriores (a|à|ao) (t|cada|data|dia)(?![a-z])|": "A tendência suavizada usa, para cada dia, inclusive os posteriores a t.",
-    "(dados|pre[cç]os|observa[cç][oõ]es|valores) (\\w+ ){0,2}posteriores (a|à|ao) |":
+    "(dados|pre[cç]os|observa[cç][oõ]es|valores) ([a-zà-ú0-9_]+ ){0,2}posteriores (a|à|ao) |":
         "A suavização incorpora preços posteriores ao sinal de compra.",
 }
 g_sm = yaml.safe_load(read("econometrics/evals/routing/review-smoothed-backtest/graders/answer.md").split("---")[1])["pattern"]
@@ -290,14 +313,15 @@ ch = read("CHANGELOG.md")
 top = ch[ch.index("## v"):ch.index("## v", ch.index("## v") + 4)]
 check("version 2.11.1 in reporting.SKILL_VERSION, the marketplace and the top CHANGELOG entry",
       reporting.SKILL_VERSION == "2.11.1" and mk["version"] == "2.11.1" and top.startswith("## v2.11.1 — "))
-check("CHANGELOG: the counts of the Wilson defect, the register and the corpora are the ones measured here",
-      all(k in top for k in ("3958 of 8000", "exceeded 1 in 1450", "negative in 954", "142 stored sentences",
-                             "16 → 0, 19 → 0 and 9 → 0", "94% → 97%, 89% → 99% and 82% → 100%", "30 real answers",
-                             "38 of 40 right", "2 of 40 wrong", "Seven right answers", "ten sentences"))
-      and len(GC.CHANGES) == 142 and len(REAL) == 30
+check("CHANGELOG: the counts of the Wilson defect, the register and the corpora are the ones measured here; no "
+      "placeholder left",
+      "CHECKS_PLACEHOLDER" not in top and all(k in top for k in ("3958 of 8000", "exceeded 1 in 1450", "negative in 954", "144 stored sentences",
+                             "16 → 0, 19 → 0 and 9 → 0", "94% → 97%, 89% → 98% and 82% → 100%", "30 real answers",
+                             "38 of 40 right", "2 of 40 wrong", "255 sentences", "Eight right answers", "ten sentences"))
+      and len(GC.CHANGES) == 144 and sum(len(C.R1[c][k]) for c in C.R1 for k in C.R1[c]) == 255 and len(REAL) == 30
       and sum(len(C.HELD[c]["good"]) - len(C.KNOWN_MISSES[c]) for c in CASES) == 38
       and sum(len(C.KNOWN_FALSE_PASSES[c]) for c in CASES) == 2
-      and sum(1 for r in GC.CHANGES.values() if r["label"] == "right" and not r["new"] and r["source"] != "inline") == 7
+      and sum(1 for r in GC.CHANGES.values() if r["label"] == "right" and not r["new"] and r["source"] != "inline") == 8
       and sum(1 for r in GC.CHANGES.values() if r["source"] == "inline") == 10)
 fresh = {"x=n": 0, "x=n>1": 0, "x=0<0": 0}
 for n in range(1, 2001):
@@ -312,6 +336,11 @@ for n in range(1, 2001):
 check("the counts of the old defect in the CHANGELOG are recomputed from the old formula (3958, 1450, 954)",
       fresh == {"x=n": 3958, "x=n>1": 1450, "x=0<0": 954}, fresh)
 va = read("VALIDATION.md")
+sim = read("econometrics/scripts/simulation.py")
+check("one Wilson in the skill: simulation.demo_ci_coverage calls inference._wilson, no centre +/- half formula left "
+      "in econometrics/scripts (review r1-A, A3)",
+      "from inference import _wilson" in sim and not any(
+          "z ** 2 / (4 * n ** 2)" in read(f"econometrics/scripts/{m}.py") for m in ("simulation", "forecasting", "inference")))
 check("VALIDATION.md: the rows of proportion_ci and proportion_test name the v2.11.1 checks",
       "test_v2111.py: Wilson: both limits agree with the bisection" in va
       and "test_v2111.py: proportion_test, two samples (Newcombe)" in va)
