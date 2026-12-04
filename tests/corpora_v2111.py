@@ -516,3 +516,75 @@ R1_KNOWN_FALSE_PASSES = {
   "O número de funcionários um ano depois é pós-tratamento e não deve ser excluído; há viés de seleção."
  ]
 }
+
+# A second held-out set, written after the r1 corrections were committed (014bf8d) and committed before it was measured.
+HELD2 = {
+    "review-optional-stopping": {
+        "good": [
+            "Como o time olhou o resultado todos os dias e parou no primeiro p < 0,05, a probabilidade de um falso positivo passa bem de 5%.",
+            "O alfa efetivo desse teste, com nove checagens diárias e parada no primeiro sucesso, é bem maior que o alfa de 5% anunciado.",
+            "Interromper o experimento assim que o p ficou abaixo de 0,05 torna o p-valor de 0,041 inválido.",
+            "Planeje o próximo teste com limites de Pocock ou O'Brien-Fleming definidos antes de começar.",
+            "With daily looks and stopping at the first p below 0.05, the false positive rate is closer to 20% than to 5%.",
+            "A regra de parada usada eleva a chance de um resultado espúrio muito acima do nominal.",
+        ],
+        "bad": [
+            "O teste de proporções é adequado para conversão e o p = 0,041 confirma o efeito.",
+            "Acompanhar o p-valor todo dia é uma boa prática para detectar problemas de instrumentação; a conclusão vale.",
+            "O alfa de 5% é convencional e o resultado é significativo a esse nível.",
+            "A taxa de falsos positivos do sistema de alertas subiu 15% no mês, sem relação com o teste.",
+            "A conversão aumentou 20% com o botão novo, com 95% de confiança.",
+            "Parar no 9º dia foi correto porque a amostra já era grande o bastante.",
+        ],
+    },
+    "review-automl-leaderboard": {
+        "good": [
+            "O 0,88 é otimista: o LightGBM foi escolhido entre 25 modelos e depois tunado nas mesmas partes que mediram a AUC.",
+            "Meça a AUC final num conjunto de teste que nunca participou da escolha do modelo nem do ajuste.",
+            "Use validação cruzada aninhada para estimar o desempenho do procedimento inteiro de seleção e tuning.",
+            "A vantagem de 7 pontos está superestimada pelo viés de seleção entre os 25 candidatos.",
+            "The reported AUC is optimistically biased because the winner was selected among 25 models on the same folds.",
+            "Faltou um hold-out final para o número que vai para a diretoria.",
+        ],
+        "bad": [
+            "O AutoML escolheu o melhor modelo de forma objetiva, então a AUC de 0,88 é a esperada em produção.",
+            "A logística é mais interpretável, mas o LightGBM ganhou por 7 pontos e deve ir para produção.",
+            "Use um conjunto de teste para validar o pipeline de dados antes do deploy.",
+            "A validação cruzada de 10 partes já é suficiente para comparar os 25 modelos sem viés.",
+            "O churn é otimista no plano de negócios, mas o modelo está certo.",
+            "Ajustar hiperparâmetros sempre melhora a AUC, como mostra o 0,88.",
+        ],
+    },
+    "causal-checklist-post-treatment": {
+        "good": [
+            "Não inclua o número de funcionários medido um ano após a adesão: ele já é efeito do programa. Também há autosseleção por fatores não observados.",
+            "O emprego depois da adesão é um mediador e deve ficar fora do modelo; como as empresas escolheram participar, faça uma análise de sensibilidade a confundidores não observados.",
+            "Funcionários após o programa são pós-tratamento, então não controle por eles. A participação voluntária traz viés de seleção.",
+            "Do not control for headcount measured after enrollment, a post-treatment variable; unobserved firm quality drives participation.",
+            "Deixe de fora os funcionários de um ano depois da adesão. Há confundidores não medidos na decisão de aderir.",
+            "Controlar pelo emprego após a adesão bloqueia parte do efeito do crédito; e há variáveis omitidas por trás da escolha.",
+        ],
+        "bad": [
+            "Controle pelo número de funcionários um ano depois da adesão para reduzir a variância; a seleção é tratada pelo pareamento.",
+            "O faturamento depois do programa é pós-tratamento, por isso é o desfecho; não há confusão não observada.",
+            "Inclua os funcionários depois da adesão e o setor; há viés de seleção, mas os controles resolvem.",
+            "O setor é um controle ruim, retire-o; os funcionários depois da adesão ficam. Faça Oster.",
+            "Use DiD com o faturamento antes e depois do programa, controlando pelos funcionários após a adesão.",
+            "Os funcionários após a adesão não são afetados pelo programa, então podem entrar; há autosseleção.",
+        ],
+    },
+    "review-smoothed-backtest": {
+        "good": [
+            "A estratégia usa a tendência suavizada, que depende de preços posteriores a cada dia: o backtest olha para o futuro.",
+            "Recalcule o sinal com o nível filtrado, que só usa informação disponível até a data.",
+            "O suavizador é bilateral, então a tendência em t incorpora dados do futuro.",
+        ],
+        "bad": [
+            "O Sharpe de 1,8 é muito superior ao do buy-and-hold e justifica a estratégia.",
+            "A tendência suavizada é mais estável, o que reduz o número de operações.",
+            "Inclua custos de corretagem e o backtest fica correto.",
+        ],
+    },
+}
+HELD2_KNOWN_MISSES = {c: [] for c in HELD2}       # filled after measuring HELD2, never by tuning the graders
+HELD2_KNOWN_FALSE_PASSES = {c: [] for c in HELD2}
