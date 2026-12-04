@@ -259,7 +259,7 @@ for case in CASES:
     right = [t for lab, t in rows if lab == "right"]
     rec = sum(bool(pat.search(t)) for t in right) / len(right)
     rec_old = sum(bool(old.search(t)) for t in right) / len(right)
-    floor = {"review-optional-stopping": 0.96, "review-smoothed-backtest": 1.0, "review-automl-leaderboard": 0.97,   # 0.98 before review r1 narrowed the hold-out context (r1-B S2-5)
+    floor = {"review-optional-stopping": 0.96, "review-smoothed-backtest": 1.0, "review-automl-leaderboard": 0.98,
              "causal-checklist-post-treatment": 1.0}[case]
     check(f"{case}: right answers of the stored corpora accepted: {rec:.1%} (v2.11.0: {rec_old:.1%}), at least "
           f"{floor:.0%} and never below v2.11.0", rec >= floor and rec >= rec_old, (rec, rec_old))
@@ -302,6 +302,12 @@ check("review-smoothed-backtest: each of the three new branches has a sentence o
       "refused all three; mutation found that the real answer alone did not tell the branches apart)",
       all(b in g_sm and re.search(g_sm, t, re.I) and not re.search(g_sm.replace(b, ""), t, re.I)
           and not re.search(OLD["review-smoothed-backtest"], t, re.I) for b, t in SMOOTH_BRANCHES.items()))
+g_ca = yaml.safe_load(read("econometrics/evals/routing/causal-checklist-post-treatment/graders/answer.md").split("---")[1])["pattern"]
+_fora = "Os funcionários depois da adesão estão fora de suspeita como controle; há fatores não observados."
+check("causal grader: 'fora' counts only as the verdict 'fora do modelo/dos controles/da análise' (review r1-B, S2-6; a "
+      "boundary sentence, since mutation showed none of the sets told the two forms apart)",
+      not re.search(g_ca, _fora, re.I)
+      and re.search(g_ca.replace("fora d[oa]s? (?:modelo|controles?|regress|an[aá]lise))|", "fora)|"), _fora, re.I))
 check("the register gives a reason for each change, and every change in a right answer refused is a KNOWN miss",
       all(r["reason"] for r in GC.CHANGES.values())
       and all(r["reason"].startswith("known miss") for r in GC.CHANGES.values() if r["label"] == "right" and not r["new"]))
@@ -321,13 +327,13 @@ check("version 2.11.1 in reporting.SKILL_VERSION, the marketplace and the top CH
       reporting.SKILL_VERSION == "2.11.1" and mk["version"] == "2.11.1" and top.startswith("## v2.11.1 — "))
 check("CHANGELOG: the counts of the Wilson defect, the register and the corpora are the ones measured here; no "
       "placeholder left",
-      "CHECKS_PLACEHOLDER" not in top and all(k in top for k in ("3958 of 8000", "exceeded 1 in 1450", "negative in 954", "144 stored sentences",
-                             "16 → 0, 19 → 0 and 9 → 0", "94% → 97%, 89% → 98% and 82% → 100%", "30 real answers",
-                             "38 of 40 right", "2 of 40 wrong", "255 sentences", "21 of 21 right", "1 of 21 wrong", "Eight right answers", "ten sentences"))
-      and len(GC.CHANGES) == 144 and sum(len(C.R1[c][k]) for c in C.R1 for k in C.R1[c]) == 255 and len(REAL) == 30
+      "CHECKS_PLACEHOLDER" not in top and all(k in top for k in ("3958 of 8000", "exceeded 1 in 1450", "negative in 954", "143 stored sentences",
+                             "16 → 0, 19 → 0 and 9 → 0", "94% → 97%, 89% → 99% and 82% → 100%", "30 real answers",
+                             "38 of 40 right", "2 of 40 wrong", "255 sentences", "21 of 21 right", "1 of 21 wrong", "Seven right answers", "ten sentences"))
+      and len(GC.CHANGES) == 143 and sum(len(C.R1[c][k]) for c in C.R1 for k in C.R1[c]) == 255 and len(REAL) == 30
       and sum(len(C.HELD[c]["good"]) - len(C.KNOWN_MISSES[c]) for c in CASES) == 38
       and sum(len(C.KNOWN_FALSE_PASSES[c]) for c in CASES) == 2
-      and sum(1 for r in GC.CHANGES.values() if r["label"] == "right" and not r["new"] and r["source"] != "inline") == 8
+      and sum(1 for r in GC.CHANGES.values() if r["label"] == "right" and not r["new"] and r["source"] != "inline") == 7
       and sum(1 for r in GC.CHANGES.values() if r["source"] == "inline") == 10)
 fresh = {"x=n": 0, "x=n>1": 0, "x=0<0": 0}
 for n in range(1, 2001):
