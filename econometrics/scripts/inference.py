@@ -477,7 +477,8 @@ def _prop_intervals(x, n, alpha):
 def proportion_ci(count: int, nobs: int, method: str = "wilson", alpha: float = ALPHA, show: bool = True) -> dict:
     """Confidence interval for a proportion, with every common method side by side.
 
-    wilson (default): inverts the score test, good coverage even for small n or p near 0 or 1.
+    wilson (default): inverts the score test, good coverage even for small n or p near 0 or 1; its limits are 0 and 1
+    exactly at count = 0 and count = nobs (v2.11.1).
     clopper_pearson: exact, conservative (coverage at least 1 - alpha). agresti_coull: 'add z^2/2 successes
     and failures'. wald: p +/- z sqrt(p(1-p)/n), taught everywhere but with poor coverage when n p or
     n (1 - p) is small (Brown, Cai and DasGupta 2001). conservative: p +/- z / (2 sqrt(n)), the worst case p = 1/2."""
