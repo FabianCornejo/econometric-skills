@@ -249,7 +249,9 @@ for case in CASES:
     check(f"{case}: the review r1-B set and probes: what is still missed and still accepted is exactly R1_KNOWN_MISSES and "
           "R1_KNOWN_FALSE_PASSES (read, not tuned away)",
           [t for t in r1g if not pat.search(t)] == C.R1_KNOWN_MISSES[case]
-          and [t for t in r1b if pat.search(t)] == C.R1_KNOWN_FALSE_PASSES[case])
+          and [t for t in r1b if pat.search(t)] == C.R1_KNOWN_FALSE_PASSES[case],
+          ([t for t in r1g if not pat.search(t) and t not in C.R1_KNOWN_MISSES[case]],
+           [t for t in r1b if pat.search(t) and t not in C.R1_KNOWN_FALSE_PASSES[case]]))
     check(f"{case}: no empty alternative in the pattern (an empty branch would accept anything; it happened in a draft "
           "of the r1 correction)", not re.search(r"\(\?:\||\|\)|\(\||\|\|", g["pattern"]))
     rows = stored(case)
@@ -288,6 +290,16 @@ for case in CASES:
     for t in ("palavra " * 15000 + ".", ("olhar " * 30 + "funcionários depois da adesão, ") * 400, ". " + " " * 100000,
               "\n" * 100000, "\t" * 100000, "0.1" * 33000, " ".join(["0.123"] * 12000)):   # the last five: review r1-B, S2-7
         pat.search(t)
+    t_py = time.time() - t0
+    if node:
+        jst = ("const d=JSON.parse(require('fs').readFileSync(0,'utf8'));const p=new RegExp(d.pat,'i');"
+               "const t0=Date.now();for(const x of d.items)p.test(x);console.log((Date.now()-t0)/1000)")
+        long_ = [". " + " " * 100000, "\n" * 100000, "\t" * 100000, "0.1" * 33000, " ".join(["0.123"] * 12000)]
+        o_ = subprocess.run([node, "-e", jst], input=json.dumps({"pat": g["pattern"], "items": long_}), capture_output=True,
+                            text=True, encoding="utf-8", timeout=120)
+        check(f"{case}: the same long texts in JavaScript, the eval runner's engine, in under 2 s (review r2, R2-7)",
+              o_.returncode == 0 and float(o_.stdout) < 2, (o_.stdout, o_.stderr[:200]))
+    t0 = time.time() - t_py
     check(f"{case}: seven texts of 30 to 100 kilobytes without a match (long runs of spaces, line breaks and decimal "
           "numbers included, which took over 20 s before the r1 correction) are read in under 2 s",
           time.time() - t0 < 2, time.time() - t0)
@@ -307,7 +319,29 @@ _fora = "Os funcionários depois da adesão estão fora de suspeita como control
 check("causal grader: 'fora' counts only as the verdict 'fora do modelo/dos controles/da análise' (review r1-B, S2-6; a "
       "boundary sentence, since mutation showed none of the sets told the two forms apart)",
       not re.search(g_ca, _fora, re.I)
-      and re.search(g_ca.replace("fora d[oa]s? (?:modelo|controles?|regress|an[aá]lise))|", "fora)|"), _fora, re.I))
+      and re.search(g_ca.replace("fora d[oa]s? (?:modelo|controles?|regress|an[aá]lise|especifica|equa|conjunto de controles|covari)|",
+                                 "fora|"), _fora, re.I))
+BOUNDARY_R2 = [   # review r2: right answers lost by the r1 corrections, accepted again (one per correction)
+    ("causal-checklist-post-treatment", "A regressão não deve incluir os funcionários depois da adesão, que são pós-tratamento. "
+                                        "Há fatores não observados por trás da adesão."),
+    ("causal-checklist-post-treatment", "Incluir os funcionários depois da adesão gera viés, porque são pós-tratamento. "
+                                        "Há fatores não observados por trás da adesão."),
+    ("causal-checklist-post-treatment", "Controlling for headcount after enrollment biases the estimate, because it is "
+                                        "post-treatment. Selection on unobservables remains."),
+    ("causal-checklist-post-treatment", "Os funcionários depois da adesão ficam de fora. Há fatores não observados por trás da adesão."),
+    ("review-optional-stopping", "Monitorar o p-valor todo dia torna o p = 0,041 inválido."),
+    ("review-optional-stopping", "Como o teste foi analisado várias vezes sem correção, esse p-valor não tem a interpretação usual."),
+    ("review-optional-stopping", "A probabilidade de declarar vencedor sem efeito real fica perto de 20%, e não 5%."),
+]
+_gp = {c: yaml.safe_load(read(f"econometrics/evals/routing/{c}/graders/answer.md").split("---")[1])["pattern"] for c, _ in BOUNDARY_R2}
+check("review r2: the right answers the r1 corrections had lost pass again (the causal exclusion of 'inclua/incluir/"
+      "mantenha/controlling for' removed; repeated looks back in the invalid-p branch; 'ficam de fora'; 'declarar vencedor')",
+      all(re.search(_gp[c], t, re.I) for c, t in BOUNDARY_R2), [t for c, t in BOUNDARY_R2 if not re.search(_gp[c], t, re.I)])
+check("review r2: the causal grader has no exclusion of sentences with 'inclua', 'mantenha' or 'controlling for' (a "
+      "presence grader cannot tell naming the bad control from recommending it; the listed false pass shows it)",
+      "mantenha|manter" not in _gp["causal-checklist-post-treatment"]
+      and "Inclua funcionários um ano depois da adesão, que é pós-tratamento mas melhora a precisão; e há viés de seleção, "
+          "por isso controle por tudo." in C.R1_KNOWN_FALSE_PASSES["causal-checklist-post-treatment"])
 check("the register gives a reason for each change, and every change in a right answer refused is a KNOWN miss",
       all(r["reason"] for r in GC.CHANGES.values())
       and all(r["reason"].startswith("known miss") for r in GC.CHANGES.values() if r["label"] == "right" and not r["new"]))
@@ -329,10 +363,12 @@ check("CHANGELOG: the counts of the Wilson defect, the register and the corpora 
       "placeholder left",
       "CHECKS_PLACEHOLDER" not in top and all(k in top for k in ("3958 of 8000", "exceeded 1 in 1450", "negative in 954", "143 stored sentences",
                              "16 → 0, 19 → 0 and 9 → 0", "94% → 97%, 89% → 99% and 82% → 100%", "30 real answers",
-                             "38 of 40 right", "2 of 40 wrong", "255 sentences", "21 of 21 right", "1 of 21 wrong", "4659 in 85 files", "Seven right answers", "ten sentences"))
+                             "38 of 40 right", "2 of 40 wrong", "255 sentences", "21 of 21 right", "1 of 21 wrong", "4665 in 85 files", "Seven right answers", "ten sentences"))
       and len(GC.CHANGES) == 143 and sum(len(C.R1[c][k]) for c in C.R1 for k in C.R1[c]) == 255 and len(REAL) == 30
       and sum(len(C.HELD[c]["good"]) - len(C.KNOWN_MISSES[c]) for c in CASES) == 38
       and sum(len(C.KNOWN_FALSE_PASSES[c]) for c in CASES) == 2
+      and sum(len(C.HELD2[c]["good"]) for c in CASES) == 21 and sum(len(C.HELD2[c]["bad"]) for c in CASES) == 21
+      and sum(len(C.HELD2_KNOWN_MISSES[c]) for c in CASES) == 0 and sum(len(C.HELD2_KNOWN_FALSE_PASSES[c]) for c in CASES) == 1
       and sum(1 for r in GC.CHANGES.values() if r["label"] == "right" and not r["new"] and r["source"] != "inline") == 7
       and sum(1 for r in GC.CHANGES.values() if r["source"] == "inline") == 10)
 fresh = {"x=n": 0, "x=n>1": 0, "x=0<0": 0}

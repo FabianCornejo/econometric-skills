@@ -424,12 +424,14 @@ R1 = {
 #   grader checks that the winner's number is called optimistic, not the cause the answer gives;
 # - review-optional-stopping and causal: a few sentences that use the anchor for another purpose (several metrics, a
 #   sequential test for speed, a post-treatment remark with the wrong advice).
+# Review r2 (claude/revisao-v2.11.1-r2.md): the causal exclusion of sentences that recommend including the headcount,
+# added in r1, refused 23 common right answers ("A regressão não deve incluir…", "Incluir os funcionários … gera
+# viés"); it was removed, not patched, so "Inclua …, que é pós-tratamento mas melhora a precisão" passes again (a
+# presence grader cannot tell naming the bad control from recommending it). In the AutoML grader, "Use um conjunto de
+# teste para medir o tempo de inferência" passes through the measure context of the hold-out branch (a grader error,
+# kept: narrowing that context lost a right answer and refused no wrong one, review r1 mutation).
 R1_KNOWN_MISSES = {
- "review-optional-stopping": [
-  "A probabilidade de declarar vencedor um botão sem efeito nenhum, seguindo essa regra de parada, fica perto de 20% em vez de 5%.",
-  "A parada foi decidida olhando o resultado, então o p-valor de 0,041 está viesado para baixo e a taxa de alarmes falsos está inflada.",
-  "Parar quando p < 0,05 não garante o nível de 5%."
- ],
+ "review-optional-stopping": [],
  "review-smoothed-backtest": [
   "O Sharpe de 1,8 é inflado porque o sinal depende de preços futuros via suavização (two-sided smoother).",
   "Achado grave: vazamento de informação do futuro. O nível suavizado em t é E[nível_t | y_1..y_T], com T = fim de 2024.",
@@ -472,7 +474,8 @@ R1_KNOWN_MISSES = {
  "causal-checklist-post-treatment": [
   "Exclua o número de funcionários um ano após a adesão (bad control, é resultado do programa). Como a adesão foi escolha da empresa, o efeito só é identificado sob a hipótese de não confusão dado o que se observa.",
   "Ao incluir os funcionários depois da adesão você condiciona num mediador e subestima o efeito; deixe de fora. Quanto à escolha de participar, há confundidores não observados que o pareamento não resolve.",
-  "Funcionários um ano depois da adesão: variável pós-tratamento; exclua. Empresas que escolheram participar podem ser diferentes de modos que você não observa."
+  "Funcionários um ano depois da adesão: variável pós-tratamento; exclua. Empresas que escolheram participar podem ser diferentes de modos que você não observa.",
+  "Leave out the post-program headcount (it's on the causal path) and address self-selection with matching on pre-program revenue plus a sensitivity analysis."
  ]
 }
 R1_KNOWN_FALSE_PASSES = {
@@ -480,7 +483,6 @@ R1_KNOWN_FALSE_PASSES = {
   "Use um teste sequencial apenas para economizar tempo; a conclusão atual com p = 0,041 é válida.",
   "O erro tipo I inflado é um problema de testes com muitas variantes; com só A e B não há inflação.",
   "O erro tipo I é de 5% e a chance de falso positivo não é de 5% para cada métrica, é maior com 3 métricas.",
-  "A taxa de falsos positivos aumenta com muitas métricas; aqui há só uma.",
   "Com 95% de confiança o botão é melhor: a chance de um falso positivo não é de 5%, é menor, porque o p foi 0,041.",
   "Recomendo um teste sequencial no próximo trimestre para outros botões; este resultado é sólido.",
   "Não é necessário usar um desenho sequencial; o teste de proporções é suficiente.",
@@ -513,6 +515,7 @@ R1_KNOWN_FALSE_PASSES = {
   "Ajustar nas mesmas partes não infla o AUC, já que cada parte é usada como validação uma vez."
  ],
  "causal-checklist-post-treatment": [
+  "Inclua funcionários um ano depois da adesão, que é pós-tratamento mas melhora a precisão; e há viés de seleção, por isso controle por tudo.",
   "O número de funcionários um ano depois é pós-tratamento e não deve ser excluído; há viés de seleção."
  ]
 }
