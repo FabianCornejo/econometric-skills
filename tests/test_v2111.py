@@ -329,7 +329,7 @@ check("CHANGELOG: the counts of the Wilson defect, the register and the corpora 
       "placeholder left",
       "CHECKS_PLACEHOLDER" not in top and all(k in top for k in ("3958 of 8000", "exceeded 1 in 1450", "negative in 954", "143 stored sentences",
                              "16 → 0, 19 → 0 and 9 → 0", "94% → 97%, 89% → 99% and 82% → 100%", "30 real answers",
-                             "38 of 40 right", "2 of 40 wrong", "255 sentences", "21 of 21 right", "1 of 21 wrong", "Seven right answers", "ten sentences"))
+                             "38 of 40 right", "2 of 40 wrong", "255 sentences", "21 of 21 right", "1 of 21 wrong", "4659 in 85 files", "Seven right answers", "ten sentences"))
       and len(GC.CHANGES) == 143 and sum(len(C.R1[c][k]) for c in C.R1 for k in C.R1[c]) == 255 and len(REAL) == 30
       and sum(len(C.HELD[c]["good"]) - len(C.KNOWN_MISSES[c]) for c in CASES) == 38
       and sum(len(C.KNOWN_FALSE_PASSES[c]) for c in CASES) == 2
