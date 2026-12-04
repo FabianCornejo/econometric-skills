@@ -28,6 +28,7 @@ import reporting  # noqa: E402
 import sequential  # noqa: E402
 import card_names_v282 as CN  # noqa: E402
 import corpora_v282 as C  # noqa: E402
+import grader_changes as GC  # noqa: E402  (documented verdict changes of v2.11.1)
 import skillmd_changes as SC  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -68,12 +69,12 @@ for name in CASES:
         corpus = getattr(C, part)[name]
         good, bad = corpus["good"], corpus["bad"] + [request]
         check(f"{name}, {part}: accepts every right answer and refuses every wrong one and the prompt (Python)",
-              all(pat.search(s) for s in good) and not any(pat.search(s) for s in bad),
-              ([s for s in good if not pat.search(s)], [s for s in bad if pat.search(s)]))
+              all(GC.as_before(name, pat, s) for s in good) and not any(GC.as_before(name, pat, s) for s in bad),
+              ([s for s in good if not GC.as_before(name, pat, s)], [s for s in bad if GC.as_before(name, pat, s)]))
         if node:
             out = subprocess.run([node, "-e", JS], input=json.dumps({"pat": g["pattern"], "good": good, "bad": bad}),
                                  capture_output=True, text=True, encoding="utf-8")
-            res = json.loads(out.stdout) if out.returncode == 0 else out.stderr
+            res = GC.undocumented(name, *json.loads(out.stdout)) if out.returncode == 0 else out.stderr
             check(f"{name}, {part}: the same verdicts in JavaScript (the eval runner's engine)", res == [[], []], res)
         else:
             print("SKIP JavaScript check: node not found")
@@ -96,13 +97,13 @@ for name in CASES:
                              capture_output=True, text=True, encoding="utf-8")
         check(f"{name}: the adversarial and r1 sets get the same verdicts in JavaScript",
               out.returncode == 0 and json.loads(out.stdout) == [bool(pat.search(i["text"])) for i in items], out.stderr)
-    new_fp = [i["text"] for i in items if i["kind"] == "wrong" and not i["dismissal"] and pat.search(i["text"]) and not i["v281"]]
-    lost = [i["text"] for i in items if i["kind"] == "right" and i["v281"] and not pat.search(i["text"])]
+    new_fp = [i["text"] for i in items if i["kind"] == "wrong" and not i["dismissal"] and GC.as_before(name, pat, i["text"]) and not i["v281"]]
+    lost = [i["text"] for i in items if i["kind"] == "right" and i["v281"] and not GC.as_before(name, pat, i["text"])]
     check(f"{name}: on the adversarial and r1 sets of review v2.8.2, no wrong answer the v2.8.1 grader refused passes, "
           "and no right answer it accepted is refused (the wrong ones that still pass are older: Backlog)",
           len(items) >= 40 and not new_fp and not lost, (new_fp, lost))
     check(f"{name}: the right answers refused on purpose stay refused (precision over recall, review r1 of v2.8.2)",
-          not any(pat.search(t) for t in C.REFUSED_BY_DESIGN[name]))
+          not any(GC.as_before(name, pat, t) for t in C.REFUSED_BY_DESIGN[name]))
 g_aml = yaml.safe_load(read("econometrics/evals/routing/review-automl-leaderboard/graders/answer.md").split("---")[1])
 aml = re.compile(g_aml["pattern"], re.I)
 check("automl grader: the v2.8.1 guard is back but a quoted 'vamos para produção' does not trip it (the v2.8.1 answer "

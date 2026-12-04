@@ -431,12 +431,30 @@ def variance_test(x, y=None, sigma2: float | None = None, groups: list | None = 
 # =============================================================================
 # Proportions
 # =============================================================================
+def _wilson_low(x: float, n: float, z: float) -> float:
+    """Lower Wilson limit in a form without cancellation: (centre - half) multiplied by (centre + half) over itself
+    gives x^2 / (n (x + z^2/2 + z sqrt(x (n - x) / n + z^2/4))), exactly 0 at x = 0 and accurate near 0 (v2.11.1)."""
+    if x <= 0:
+        return 0.0
+    return x * x / (n * (x + z * z / 2 + z * np.sqrt(x * (n - x) / n + z * z / 4)))
+
+
 def _wilson(x, n, z):
-    p = x / n
-    den = 1 + z ** 2 / n
-    centre = (p + z ** 2 / (2 * n)) / den
-    half = z * np.sqrt(p * (1 - p) / n + z ** 2 / (4 * n ** 2)) / den
-    return centre - half, centre + half
+    """Wilson score interval for x successes in n trials (z = the normal quantile). v2.11.1: 0 exactly at x = 0 and
+    1 exactly at x = n, never outside [0, 1]; the upper limit is the direct sum (only positive terms) while x <= n/2
+    and the mirror 1 - lower(n - x) above, so both limits keep their relative precision (the old centre +/- half
+    gave 0.9999999999999999 at x = n, 5.6e-17 or a negative number at x = 0, and values above 1). With z < 0 (a
+    one-sided bound at a level below 50%) the roots of the score equation swap roles, as in the old form."""
+    x, n, z = float(x), float(n), float(z)
+    if z < 0:   # the one-sided z of proportion_test with alpha > 0.5: the two roots swap roles (review r1-A, A1)
+        lo, hi = _wilson(x, n, -z)
+        return hi, lo
+    lo = _wilson_low(x, n, z)
+    if 2 * x <= n:
+        hi = min(1.0, (x + z * z / 2 + z * np.sqrt(x * (n - x) / n + z * z / 4)) / (n + z * z))
+    else:
+        hi = 1.0 - _wilson_low(n - x, n, z)
+    return lo, hi
 
 
 def _prop_intervals(x, n, alpha):
@@ -463,7 +481,8 @@ def _prop_intervals(x, n, alpha):
 def proportion_ci(count: int, nobs: int, method: str = "wilson", alpha: float = ALPHA, show: bool = True) -> dict:
     """Confidence interval for a proportion, with every common method side by side.
 
-    wilson (default): inverts the score test, good coverage even for small n or p near 0 or 1.
+    wilson (default): inverts the score test, good coverage even for small n or p near 0 or 1; its limits are 0 and 1
+    exactly at count = 0 and count = nobs (v2.11.1).
     clopper_pearson: exact, conservative (coverage at least 1 - alpha). agresti_coull: 'add z^2/2 successes
     and failures'. wald: p +/- z sqrt(p(1-p)/n), taught everywhere but with poor coverage when n p or
     n (1 - p) is small (Brown, Cai and DasGupta 2001). conservative: p +/- z / (2 sqrt(n)), the worst case p = 1/2."""

@@ -199,9 +199,11 @@ check("teaching.md: the demo is in the list of ready-made demos and in the table
 # ------------------------------------------------------------------ 5. version, CHANGELOG, VALIDATION
 mk = json.loads(read(".claude-plugin/marketplace.json"))
 vers = {p_["version"] for p_ in mk["plugins"]}
-check("version 2.11.0 in marketplace, SKILL_VERSION and the top of the CHANGELOG",
-      vers == {"2.11.0"} and reporting.SKILL_VERSION == "2.11.0"
-      and re.search(r"^## (v[\d.]+)", ch, re.M).group(1) == "v2.11.0")
+_ver = tuple(int(x) for x in reporting.SKILL_VERSION.split("."))   # v2.11.1: open to later releases (lesson v2.6.8)
+check("version 2.11.0 or later in marketplace, SKILL_VERSION and the top of the CHANGELOG (all equal), and a v2.11.0 entry",
+      vers == {reporting.SKILL_VERSION} and _ver >= (2, 11, 0)
+      and re.search(r"^## (v[\d.]+)", ch, re.M).group(1) == "v" + reporting.SKILL_VERSION
+      and re.search(r"^## v2\.11\.0 — ", ch, re.M) is not None)
 check("CHANGELOG v2.11.0 has its checks count (no placeholder left)", "CHECKS_TOTAL" not in ch)
 va = read("VALIDATION.md")
 check("VALIDATION.md has rows for bayes.beta_binomial, bayes.normal_mean and simulation.demo_credible_coverage",

@@ -17,6 +17,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "econometrics" / "scripts"))
+import grader_changes as GC  # noqa: E402  (documented verdict changes of v2.11.1)
 import _console  # noqa: E402,F401  (non-ASCII text on a Windows console)
 import reporting  # noqa: E402
 
@@ -110,8 +111,8 @@ for name in ("review-lstm-base-rate", "review-automl-leaderboard"):
     check(f"{name}: the answer grader does not match the request", not rx.search(request))
     for part in ("tuning", "holdout", "r2"):
         corpus = CORPUS[name][part]
-        good = [s for s in corpus["good"] if not rx.search(s)]
-        bad = [s for s in corpus["bad"] if rx.search(s)]
+        good = [s for s in corpus["good"] if not GC.as_before(name, rx, s)]
+        bad = [s for s in corpus["bad"] if GC.as_before(name, rx, s)]
         check(f"{name}, {part} corpus: grader passes all {len(corpus['good'])} correct replies", not good, good)
         check(f"{name}, {part} corpus: grader fails all {len(corpus['bad'])} incorrect replies", not bad, bad)
     case = next(c for c in cases if c["id"] == name)

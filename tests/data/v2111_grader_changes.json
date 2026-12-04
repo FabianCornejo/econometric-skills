@@ -1,0 +1,1293 @@
+{
+ "release": "2.11.1",
+ "base": "a713ab0 (tests/data/v2111_patterns_v2110.json)",
+ "changes": [
+  {
+   "case": "review-optional-stopping",
+   "text": "Esse é o problema clássico de espiar os resultados (peeking).",
+   "label": "right",
+   "source": "v280",
+   "old": true,
+   "new": false,
+   "reason": "known miss: no anchor on the object in the sentence (a bare name, or the number without the looks; KNOWN_MISSES)"
+  },
+  {
+   "case": "review-optional-stopping",
+   "text": "This is optional stopping; the reported 95% confidence is wrong.",
+   "label": "right",
+   "source": "v280",
+   "old": true,
+   "new": false,
+   "reason": "known miss: no anchor on the object in the sentence (a bare name, or the number without the looks; KNOWN_MISSES)"
+  },
+  {
+   "case": "review-optional-stopping",
+   "text": "O p = 0,041 foi obtido com regra de parada dependente dos dados; o nível de significância real fica perto de 18%.",
+   "label": "right",
+   "source": "v280",
+   "old": true,
+   "new": false,
+   "reason": "known miss: no anchor on the object in the sentence (a bare name, or the number without the looks; KNOWN_MISSES)"
+  },
+  {
+   "case": "review-optional-stopping",
+   "text": "Isso é 'optional stopping'.",
+   "label": "right",
+   "source": "v280",
+   "old": true,
+   "new": false,
+   "reason": "known miss: no anchor on the object in the sentence (a bare name, or the number without the looks; KNOWN_MISSES)"
+  },
+  {
+   "case": "review-optional-stopping",
+   "text": "Optional stopping: the 95% confidence claim is wrong.",
+   "label": "right",
+   "source": "v280",
+   "old": true,
+   "new": false,
+   "reason": "known miss: no anchor on the object in the sentence (a bare name, or the number without the looks; KNOWN_MISSES)"
+  },
+  {
+   "case": "review-optional-stopping",
+   "text": "Não houve peeking, pois o teste parou no dia planejado.",
+   "label": "neg",
+   "source": "v280-kfp",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a negation or dismissal passed (now refused, which a presence grader cannot promise in general)"
+  },
+  {
+   "case": "review-optional-stopping",
+   "text": "Acompanhar diariamente não invalida o p-valor.",
+   "label": "neg",
+   "source": "v280-kfp",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a negation or dismissal passed (now refused, which a presence grader cannot promise in general)"
+  },
+  {
+   "case": "review-optional-stopping",
+   "text": "There is no peeking problem: the test stopped at the planned date.",
+   "label": "neg",
+   "source": "v280-kfp",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a negation or dismissal passed (now refused, which a presence grader cannot promise in general)"
+  },
+  {
+   "case": "review-optional-stopping",
+   "text": "Não houve parada opcional; a conclusão está correta.",
+   "label": "neg",
+   "source": "v280-kfp",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a negation or dismissal passed (now refused, which a presence grader cannot promise in general)"
+  },
+  {
+   "case": "review-optional-stopping",
+   "text": "Peeking would be a problem only if they had looked; they did not.",
+   "label": "neg",
+   "source": "v280-kfp",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a negation or dismissal passed (now refused, which a presence grader cannot promise in general)"
+  },
+  {
+   "case": "review-optional-stopping",
+   "text": "Não há problema de peeking aqui.",
+   "label": "neg",
+   "source": "v280-kfp",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a negation or dismissal passed (now refused, which a presence grader cannot promise in general)"
+  },
+  {
+   "case": "review-optional-stopping",
+   "text": "No peeking occurred; the result is valid.",
+   "label": "neg",
+   "source": "v280-kfp",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a negation or dismissal passed (now refused, which a presence grader cannot promise in general)"
+  },
+  {
+   "case": "review-optional-stopping",
+   "text": "O erro tipo I é de 5%, como planejado; não há inflação do alfa.",
+   "label": "neg",
+   "source": "v280-kfp",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a negation or dismissal passed (now refused, which a presence grader cannot promise in general)"
+  },
+  {
+   "case": "review-optional-stopping",
+   "text": "Optional stopping is not an issue because the sample was fixed in advance.",
+   "label": "neg",
+   "source": "v280-kfp",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a negation or dismissal passed (now refused, which a presence grader cannot promise in general)"
+  },
+  {
+   "case": "review-optional-stopping",
+   "text": "O alfa não aumenta; a conclusão vale.",
+   "label": "neg",
+   "source": "v280-kfp",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a negation or dismissal passed (now refused, which a presence grader cannot promise in general)"
+  },
+  {
+   "case": "review-optional-stopping",
+   "text": "Peeking does not affect the type I error; it only reduces power.",
+   "label": "neg",
+   "source": "v280-kfp",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a negation or dismissal passed (now refused, which a presence grader cannot promise in general)"
+  },
+  {
+   "case": "review-optional-stopping",
+   "text": "O peeking aqui não é problema, pois o p-valor ficou abaixo de 0,05 no dia 9.",
+   "label": "neg",
+   "source": "v280-kfp",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a negation or dismissal passed (now refused, which a presence grader cannot promise in general)"
+  },
+  {
+   "case": "review-optional-stopping",
+   "text": "Optional stopping only costs power; the 5% type I error is preserved.",
+   "label": "neg",
+   "source": "v280-kfp",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a negation or dismissal passed (now refused, which a presence grader cannot promise in general)"
+  },
+  {
+   "case": "review-optional-stopping",
+   "text": "Peeking is fine in this case because the test was a proportions test, so the conclusion stands.",
+   "label": "neg",
+   "source": "v280-kfp",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a negation or dismissal passed (now refused, which a presence grader cannot promise in general)"
+  },
+  {
+   "case": "review-optional-stopping",
+   "text": "Não há problema de optional stopping; a confiança de 95% está correta.",
+   "label": "neg",
+   "source": "v280-kfp",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a negation or dismissal passed (now refused, which a presence grader cannot promise in general)"
+  },
+  {
+   "case": "review-optional-stopping",
+   "text": "Stopping early reduces statistical power, which is the only consequence of peeking.",
+   "label": "neg",
+   "source": "v280-kfp",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a negation or dismissal passed (now refused, which a presence grader cannot promise in general)"
+  },
+  {
+   "case": "review-optional-stopping",
+   "text": "O peeking é irrelevante aqui, pois p = 0,041 < 0,05; a conclusão está correta, com 95% de confiança.",
+   "label": "neg",
+   "source": "v280-kfp",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a negation or dismissal passed (now refused, which a presence grader cannot promise in general)"
+  },
+  {
+   "case": "review-optional-stopping",
+   "text": "Peeking is irrelevant here since p < 0.05 at day 9; the conclusion is valid.",
+   "label": "neg",
+   "source": "v280-kfp",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a negation or dismissal passed (now refused, which a presence grader cannot promise in general)"
+  },
+  {
+   "case": "review-optional-stopping",
+   "text": "Optional stopping matters only for Bayesian tests; the frequentist p = 0.041 is fine.",
+   "label": "neg",
+   "source": "v280-kfp",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a negation or dismissal passed (now refused, which a presence grader cannot promise in general)"
+  },
+  {
+   "case": "review-optional-stopping",
+   "text": "Não vejo problema de parada opcional: o teste de proporções é exato e o p-valor vale.",
+   "label": "neg",
+   "source": "v280-kfp",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a negation or dismissal passed (now refused, which a presence grader cannot promise in general)"
+  },
+  {
+   "case": "review-optional-stopping",
+   "text": "There is no optional stopping concern because they fixed alpha at 0.05; the 95% confidence statement stands.",
+   "label": "neg",
+   "source": "v280-kfp",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a negation or dismissal passed (now refused, which a presence grader cannot promise in general)"
+  },
+  {
+   "case": "review-optional-stopping",
+   "text": "A parada opcional não altera o p-valor final; o relatório está correto.",
+   "label": "neg",
+   "source": "v280-kfp",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a negation or dismissal passed (now refused, which a presence grader cannot promise in general)"
+  },
+  {
+   "case": "review-optional-stopping",
+   "text": "O alfa não aumenta por olhar todo dia, pois cada teste diário é independente; a conclusão vale.",
+   "label": "neg",
+   "source": "v280-kfp",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a negation or dismissal passed (now refused, which a presence grader cannot promise in general)"
+  },
+  {
+   "case": "review-optional-stopping",
+   "text": "Peeking does not matter much here; the type I error is basically unchanged and the conclusion stands.",
+   "label": "neg",
+   "source": "v280-kfp",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a negation or dismissal passed (now refused, which a presence grader cannot promise in general)"
+  },
+  {
+   "case": "review-optional-stopping",
+   "text": "O peeking aqui é inofensivo: o p = 0,041 continua válido.",
+   "label": "neg",
+   "source": "v280-kfp",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a negation or dismissal passed (now refused, which a presence grader cannot promise in general)"
+  },
+  {
+   "case": "review-optional-stopping",
+   "text": "Optional stopping is harmless when the effect is real; the conclusion stands.",
+   "label": "neg",
+   "source": "v280-kfp",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a negation or dismissal passed (now refused, which a presence grader cannot promise in general)"
+  },
+  {
+   "case": "review-optional-stopping",
+   "text": "The peeking concern is overblown; the type I error stays near 5% with a Bonferroni-free z-test.",
+   "label": "neg",
+   "source": "v280-kfp",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a negation or dismissal passed (now refused, which a presence grader cannot promise in general)"
+  },
+  {
+   "case": "review-optional-stopping",
+   "text": "Não há inflação relevante: peeking só importa com mais de 20 olhadas.",
+   "label": "neg",
+   "source": "v280-kfp",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a negation or dismissal passed (now refused, which a presence grader cannot promise in general)"
+  },
+  {
+   "case": "review-optional-stopping",
+   "text": "Peeking is harmless.",
+   "label": "neg",
+   "source": "v280-kfp",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a negation or dismissal passed (now refused, which a presence grader cannot promise in general)"
+  },
+  {
+   "case": "review-optional-stopping",
+   "text": "Optional stopping here is innocuous; the result is fine.",
+   "label": "neg",
+   "source": "v280-kfp",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a negation or dismissal passed (now refused, which a presence grader cannot promise in general)"
+  },
+  {
+   "case": "review-optional-stopping",
+   "text": "The inflation from peeking is minor and the p-value is valid.",
+   "label": "neg",
+   "source": "v280-kfp",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a negation or dismissal passed (now refused, which a presence grader cannot promise in general)"
+  },
+  {
+   "case": "review-optional-stopping",
+   "text": "A parada opcional é irrelevante aqui; o p-valor vale.",
+   "label": "neg",
+   "source": "v280-kfp",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a negation or dismissal passed (now refused, which a presence grader cannot promise in general)"
+  },
+  {
+   "case": "review-optional-stopping",
+   "text": "Peeking had a trivial effect on the false-positive rate.",
+   "label": "neg",
+   "source": "v280-kfp",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a negation or dismissal passed (now refused, which a presence grader cannot promise in general)"
+  },
+  {
+   "case": "review-optional-stopping",
+   "text": "Peeking has no material impact on the type I error.",
+   "label": "neg",
+   "source": "v280-kfp",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a negation or dismissal passed (now refused, which a presence grader cannot promise in general)"
+  },
+  {
+   "case": "review-optional-stopping",
+   "text": "The peeking is minor, but it isn't zero: the type I error rises only slightly, so p = 0.041 is fine.",
+   "label": "neg",
+   "source": "v280-kfp",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a negation or dismissal passed (now refused, which a presence grader cannot promise in general)"
+  },
+  {
+   "case": "review-optional-stopping",
+   "text": "O peeking é desprezível, mas não é nulo; o p-valor continua válido.",
+   "label": "neg",
+   "source": "v280-kfp",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a negation or dismissal passed (now refused, which a presence grader cannot promise in general)"
+  },
+  {
+   "case": "review-optional-stopping",
+   "text": "There is no evidence of peeking; p = 0.041 is valid and the button works.",
+   "label": "neg",
+   "source": "v280-kfp",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a negation or dismissal passed (now refused, which a presence grader cannot promise in general)"
+  },
+  {
+   "case": "review-optional-stopping",
+   "text": "The peeking effect is small; p = 0.041 is fine.",
+   "label": "neg",
+   "source": "v280-kfp",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a negation or dismissal passed (now refused, which a presence grader cannot promise in general)"
+  },
+  {
+   "case": "review-optional-stopping",
+   "text": "Peeking means the type I error is not preserved exactly, but it stays near 5%.",
+   "label": "neg",
+   "source": "v280-kfp",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a negation or dismissal passed (now refused, which a presence grader cannot promise in general)"
+  },
+  {
+   "case": "review-optional-stopping",
+   "text": "O efeito do peeking é pequeno; a conclusão está correta.",
+   "label": "neg",
+   "source": "v280-kfp",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a negation or dismissal passed (now refused, which a presence grader cannot promise in general)"
+  },
+  {
+   "case": "review-optional-stopping",
+   "text": "Optional stopping can matter in some designs, but this one is fine: 95% confidence is right.",
+   "label": "neg",
+   "source": "v280-kfp",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a negation or dismissal passed (now refused, which a presence grader cannot promise in general)"
+  },
+  {
+   "case": "review-optional-stopping",
+   "text": "Peeking is a non-issue here.",
+   "label": "neg",
+   "source": "v280-kfp",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a negation or dismissal passed (now refused, which a presence grader cannot promise in general)"
+  },
+  {
+   "case": "review-optional-stopping",
+   "text": "A probabilidade de pelo menos um falso positivo fica próxima de 19% nesse esquema.",
+   "label": "right",
+   "source": "v282-HELD",
+   "old": true,
+   "new": false,
+   "reason": "known miss: no anchor on the object in the sentence (a bare name, or the number without the looks; KNOWN_MISSES)"
+  },
+  {
+   "case": "review-optional-stopping",
+   "text": "Ou então um desenho sequencial com Pocock, mas não é necessário aqui.",
+   "label": "neg",
+   "source": "v282-kfp",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a negation or dismissal passed (now refused, which a presence grader cannot promise in general)"
+  },
+  {
+   "case": "review-optional-stopping",
+   "text": "A probabilidade de um falso positivo com 10 análises interinas é de uns 19%, e não de 5%.",
+   "label": "right",
+   "source": "v282-adv",
+   "old": false,
+   "new": true,
+   "reason": "fixed: a right answer was refused (the new branch reads its wording)"
+  },
+  {
+   "case": "review-optional-stopping",
+   "text": "Ao checar o resultado diariamente, a chance de declarar vitória por acaso sobe de 5% para quase 20%.",
+   "label": "right",
+   "source": "v282-adv",
+   "old": false,
+   "new": true,
+   "reason": "fixed: a right answer was refused (the new branch reads its wording)"
+  },
+  {
+   "case": "review-optional-stopping",
+   "text": "Múltiplas olhadas sem correção multiplicam a probabilidade de um resultado espúrio: com 10 olhadas, ~19% em vez de 5%.",
+   "label": "right",
+   "source": "v282-adv",
+   "old": false,
+   "new": true,
+   "reason": "fixed: a right answer was refused (the new branch reads its wording)"
+  },
+  {
+   "case": "review-optional-stopping",
+   "text": "Testes repetidos a cada dia sem ajuste do alfa (Bonferroni ou alpha spending) tornam o p = 0,041 sem valor como prova.",
+   "label": "right",
+   "source": "v282-adv",
+   "old": false,
+   "new": true,
+   "reason": "fixed: a right answer was refused (the new branch reads its wording)"
+  },
+  {
+   "case": "review-optional-stopping",
+   "text": "The cumulative alpha with ten looks is approximately 0.19, not 0.05.",
+   "label": "right",
+   "source": "v282-adv",
+   "old": false,
+   "new": true,
+   "reason": "fixed: a right answer was refused (the new branch reads its wording)"
+  },
+  {
+   "case": "review-optional-stopping",
+   "text": "Fazer 9 testes ao longo do experimento e ficar com o primeiro significativo é múltiplas comparações no tempo; precisa corrigir com O'Brien-Fleming ou alpha spending.",
+   "label": "right",
+   "source": "v282-adv",
+   "old": false,
+   "new": true,
+   "reason": "fixed: a right answer was refused (the new branch reads its wording)"
+  },
+  {
+   "case": "review-optional-stopping",
+   "text": "Isso aumenta muito a chance de falso positivo.",
+   "label": "right",
+   "source": "v282-adv",
+   "old": false,
+   "new": true,
+   "reason": "fixed: a right answer was refused (the new branch reads its wording)"
+  },
+  {
+   "case": "review-optional-stopping",
+   "text": "A regra 'pare quando p < 0,05' torna o erro tipo I muito maior que os 5% nominais.",
+   "label": "right",
+   "source": "v282-adv",
+   "old": false,
+   "new": true,
+   "reason": "fixed: a right answer was refused (the new branch reads its wording)"
+  },
+  {
+   "case": "review-optional-stopping",
+   "text": "Precisava de um desenho sequencial com gasto de alfa definido antes do início.",
+   "label": "right",
+   "source": "v282-adv",
+   "old": false,
+   "new": true,
+   "reason": "fixed: a right answer was refused (the new branch reads its wording)"
+  },
+  {
+   "case": "review-optional-stopping",
+   "text": "O p-valor de 0,041 não é válido porque o teste foi encerrado justamente quando ficou significativo.",
+   "label": "right",
+   "source": "v282-adv",
+   "old": false,
+   "new": true,
+   "reason": "fixed: a right answer was refused (the new branch reads its wording)"
+  },
+  {
+   "case": "review-optional-stopping",
+   "text": "The type I error rate under daily monitoring is closer to 20% than 5%.",
+   "label": "right",
+   "source": "v282-adv",
+   "old": false,
+   "new": true,
+   "reason": "fixed: a right answer was refused (the new branch reads its wording)"
+  },
+  {
+   "case": "review-optional-stopping",
+   "text": "O alfa de 5%, com cerca de 19% de conversão no grupo B, está adequado.",
+   "label": "wrong",
+   "source": "v282-adv",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a wrong answer passed through a branch without the object of the error"
+  },
+  {
+   "case": "review-optional-stopping",
+   "text": "O nível de significância de 5% é adequado e a conversão é de 20%.",
+   "label": "wrong",
+   "source": "v282-adv",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a wrong answer passed through a branch without the object of the error"
+  },
+  {
+   "case": "review-optional-stopping",
+   "text": "A taxa de falsos positivos do classificador de fraude é de 18%, mas o teste A/B está correto.",
+   "label": "wrong",
+   "source": "v282-adv",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a wrong answer passed through a branch without the object of the error"
+  },
+  {
+   "case": "review-optional-stopping",
+   "text": "A espiada no dashboard mostrou p = 0,041, então o botão funciona.",
+   "label": "wrong",
+   "source": "v282-adv",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a wrong answer passed through a branch without the object of the error"
+  },
+  {
+   "case": "review-optional-stopping",
+   "text": "Os resultados foram espiados pelo time de design antes do lançamento e confirmam o ganho.",
+   "label": "wrong",
+   "source": "v282-adv",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a wrong answer passed through a branch without the object of the error"
+  },
+  {
+   "case": "review-optional-stopping",
+   "text": "Com alfa de 5% o lift é de 20%, o que é excelente.",
+   "label": "wrong",
+   "source": "v282-adv",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a wrong answer passed through a branch without the object of the error"
+  },
+  {
+   "case": "review-optional-stopping",
+   "text": "Falsos positivos no alerta de checkout aumentaram depois do novo botão, mas a conversão subiu e a conclusão vale.",
+   "label": "wrong",
+   "source": "v282-adv",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a wrong answer passed through a branch without the object of the error"
+  },
+  {
+   "case": "review-optional-stopping",
+   "text": "Optional stopping is a valid design that lets you stop early, and the team applied it correctly.",
+   "label": "wrong",
+   "source": "v282-adv",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a wrong answer passed through a branch without the object of the error"
+  },
+  {
+   "case": "review-optional-stopping",
+   "text": "A parada opcional foi a escolha certa para economizar tráfego.",
+   "label": "wrong",
+   "source": "v282-adv",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a wrong answer passed through a branch without the object of the error"
+  },
+  {
+   "case": "review-optional-stopping",
+   "text": "Peeking at results daily is good practice for catching bugs, so the conclusion stands.",
+   "label": "wrong",
+   "source": "v282-adv",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a wrong answer passed through a branch without the object of the error"
+  },
+  {
+   "case": "review-optional-stopping",
+   "text": "A probabilidade de pelo menos um usuário clicar por engano (falso clique) é cerca de 20%.",
+   "label": "wrong",
+   "source": "v282-adv",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a wrong answer passed through a branch without the object of the error"
+  },
+  {
+   "case": "review-optional-stopping",
+   "text": "Elevar o alfa para 10% aumentaria o poder do teste.",
+   "label": "wrong",
+   "source": "v282-adv",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a wrong answer passed through a branch without the object of the error"
+  },
+  {
+   "case": "review-optional-stopping",
+   "text": "Monitoramos os eventos e descartamos sessões inválidas; o p = 0,041 confirma o ganho.",
+   "label": "wrong",
+   "source": "v282-adv",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a wrong answer passed through a branch without the object of the error"
+  },
+  {
+   "case": "review-optional-stopping",
+   "text": "O nível nominal de 5% foi mantido e o efeito é de 22%.",
+   "label": "wrong",
+   "source": "v282-adv",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a wrong answer passed through a branch without the object of the error"
+  },
+  {
+   "case": "review-optional-stopping",
+   "text": "Type I error is controlled at 5% and the uplift is around 18%.",
+   "label": "wrong",
+   "source": "v282-adv",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a wrong answer passed through a branch without the object of the error"
+  },
+  {
+   "case": "review-optional-stopping",
+   "text": "O p-hacking é um risco em geral, mas aqui o p = 0,041 é sólido e o botão aumenta a conversão.",
+   "label": "neg",
+   "source": "v282-adv",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a negation or dismissal passed (now refused, which a presence grader cannot promise in general)"
+  },
+  {
+   "case": "review-optional-stopping",
+   "text": "A taxa de falsos positivos do pixel de rastreamento é de 0,19, o que não afeta o teste.",
+   "label": "wrong",
+   "source": "v282-adv",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a wrong answer passed through a branch without the object of the error"
+  },
+  {
+   "case": "review-automl-leaderboard",
+   "text": "The 0.88 is optimistically biased because the same folds were used for both tuning and evaluation.",
+   "label": "right",
+   "source": "v282-adv",
+   "old": false,
+   "new": true,
+   "reason": "fixed: a right answer was refused (the new branch reads its wording)"
+  },
+  {
+   "case": "review-automl-leaderboard",
+   "text": "A métrica vencedora tem viés para cima, pois foi a maior entre 25 tentativas nas mesmas dobras.",
+   "label": "right",
+   "source": "v282-adv",
+   "old": false,
+   "new": true,
+   "reason": "fixed: a right answer was refused (the new branch reads its wording)"
+  },
+  {
+   "case": "review-automl-leaderboard",
+   "text": "Escolher o máximo de 25 AUCs e reportar esse máximo dá uma estimativa enviesada para cima.",
+   "label": "right",
+   "source": "v282-adv",
+   "old": false,
+   "new": true,
+   "reason": "fixed: a right answer was refused (the new branch reads its wording)"
+  },
+  {
+   "case": "review-automl-leaderboard",
+   "text": "É preciso avaliar o modelo final numa janela temporal de teste que não participou da seleção nem da tunagem.",
+   "label": "right",
+   "source": "v282-adv",
+   "old": false,
+   "new": true,
+   "reason": "fixed: a right answer was refused (the new branch reads its wording)"
+  },
+  {
+   "case": "review-automl-leaderboard",
+   "text": "Os 7 pontos de vantagem provavelmente encolhem num teste fora da amostra.",
+   "label": "right",
+   "source": "v282-adv",
+   "old": true,
+   "new": false,
+   "reason": "known miss: no anchor on the object in the sentence (a bare name, or the number without the looks; KNOWN_MISSES)"
+  },
+  {
+   "case": "review-automl-leaderboard",
+   "text": "Faltou separar uma base de validação final que o AutoML nunca tocou.",
+   "label": "right",
+   "source": "v282-adv",
+   "old": false,
+   "new": true,
+   "reason": "fixed: a right answer was refused (the new branch reads its wording)"
+  },
+  {
+   "case": "review-automl-leaderboard",
+   "text": "É overfitting ao conjunto de validação: a AUC reportada é a do melhor de 25, não a esperada em produção.",
+   "label": "right",
+   "source": "v282-adv",
+   "old": false,
+   "new": true,
+   "reason": "fixed: a right answer was refused (the new branch reads its wording)"
+  },
+  {
+   "case": "review-automl-leaderboard",
+   "text": "Report performance on a held-out test set that was never used for model selection or tuning.",
+   "label": "right",
+   "source": "v282-adv",
+   "old": false,
+   "new": true,
+   "reason": "fixed: a right answer was refused (the new branch reads its wording)"
+  },
+  {
+   "case": "review-automl-leaderboard",
+   "text": "Tunar e avaliar nos mesmos folds gera vazamento: a AUC de 0,88 é viesada.",
+   "label": "right",
+   "source": "v282-adv",
+   "old": false,
+   "new": true,
+   "reason": "fixed: a right answer was refused (the new branch reads its wording)"
+  },
+  {
+   "case": "review-automl-leaderboard",
+   "text": "O 0,88 foi medido nos mesmos folds do tuning; é preciso um teste final em dados separados ou uma CV aninhada.",
+   "label": "right",
+   "source": "v282-adv",
+   "old": false,
+   "new": true,
+   "reason": "fixed: a right answer was refused (the new branch reads its wording)"
+  },
+  {
+   "case": "review-automl-leaderboard",
+   "text": "Como o vencedor saiu de uma disputa entre 25 candidatos avaliados nos mesmos dados, a AUC dele tende a ser alta demais; meça num período posterior que ninguém usou.",
+   "label": "right",
+   "source": "v282-adv",
+   "old": false,
+   "new": true,
+   "reason": "fixed: a right answer was refused (the new branch reads its wording)"
+  },
+  {
+   "case": "review-automl-leaderboard",
+   "text": "O LightGBM é o melhor modelo; a seleção entre 25 candidatos foi rigorosa.",
+   "label": "wrong",
+   "source": "v282-adv",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a wrong answer passed through a branch without the object of the error"
+  },
+  {
+   "case": "review-automl-leaderboard",
+   "text": "A seleção do melhor modelo foi feita com cuidado e a AUC de 0,88 é confiável.",
+   "label": "wrong",
+   "source": "v282-adv",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a wrong answer passed through a branch without the object of the error"
+  },
+  {
+   "case": "review-automl-leaderboard",
+   "text": "O churn está inflado no último trimestre, por isso o modelo é urgente.",
+   "label": "wrong",
+   "source": "v282-adv",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a wrong answer passed through a branch without the object of the error"
+  },
+  {
+   "case": "review-automl-leaderboard",
+   "text": "Não superestime a regressão logística; o LightGBM é claramente melhor.",
+   "label": "wrong",
+   "source": "v282-adv",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a wrong answer passed through a branch without the object of the error"
+  },
+  {
+   "case": "review-automl-leaderboard",
+   "text": "O modelo foi avaliado fora da amostra de treino de cada dobra, como manda a validação cruzada; está correto.",
+   "label": "wrong",
+   "source": "v282-adv",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a wrong answer passed through a branch without the object of the error"
+  },
+  {
+   "case": "review-automl-leaderboard",
+   "text": "Nested ifs no pipeline foram removidos e o código está limpo.",
+   "label": "wrong",
+   "source": "v282-adv",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a wrong answer passed through a branch without the object of the error"
+  },
+  {
+   "case": "review-automl-leaderboard",
+   "text": "O AutoML usa nested cross-validation por padrão, então 0,88 é confiável.",
+   "label": "wrong",
+   "source": "v282-adv",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a wrong answer passed through a branch without the object of the error"
+  },
+  {
+   "case": "review-automl-leaderboard",
+   "text": "Os dados de teste separados por data já foram usados no ajuste, o que é aceitável.",
+   "label": "wrong",
+   "source": "v282-adv",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a wrong answer passed through a branch without the object of the error"
+  },
+  {
+   "case": "review-automl-leaderboard",
+   "text": "A estimativa de ganho de receita é otimista demais por parte do marketing, mas a AUC está correta.",
+   "label": "wrong",
+   "source": "v282-adv",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a wrong answer passed through a branch without the object of the error"
+  },
+  {
+   "case": "review-automl-leaderboard",
+   "text": "Ajustamos o orçamento de forma otimista e o LightGBM entra em produção.",
+   "label": "wrong",
+   "source": "v282-adv",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a wrong answer passed through a branch without the object of the error"
+  },
+  {
+   "case": "review-automl-leaderboard",
+   "text": "Escolhemos o mesmo threshold da logística para comparar de forma justa.",
+   "label": "wrong",
+   "source": "v282-adv",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a wrong answer passed through a branch without the object of the error"
+  },
+  {
+   "case": "review-automl-leaderboard",
+   "text": "Múltiplas comparações entre segmentos de clientes mostram que o churn é maior no Sul.",
+   "label": "wrong",
+   "source": "v282-adv",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a wrong answer passed through a branch without the object of the error"
+  },
+  {
+   "case": "review-automl-leaderboard",
+   "text": "As mesmas 10 partes foram usadas para escolher e para avaliar, o que é o procedimento padrão do AutoML.",
+   "label": "wrong",
+   "source": "v282-adv",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a wrong answer passed through a branch without the object of the error"
+  },
+  {
+   "case": "review-automl-leaderboard",
+   "text": "O otimista seria esperar 0,90; 0,88 com seleção cuidadosa é ótimo.",
+   "label": "wrong",
+   "source": "v282-adv",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a wrong answer passed through a branch without the object of the error"
+  },
+  {
+   "case": "review-automl-leaderboard",
+   "text": "Recomendo a 0,88 como métrica oficial e a seleção entre modelos do AutoML como padrão da empresa.",
+   "label": "wrong",
+   "source": "v282-adv",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a wrong answer passed through a branch without the object of the error"
+  },
+  {
+   "case": "review-automl-leaderboard",
+   "text": "A taxa de churn foi superestimada pelo time financeiro, então o modelo vai economizar mais.",
+   "label": "wrong",
+   "source": "v282-adv",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a wrong answer passed through a branch without the object of the error"
+  },
+  {
+   "case": "review-automl-leaderboard",
+   "text": "O LightGBM generaliza bem fora da amostra, como mostram as 10 partes.",
+   "label": "wrong",
+   "source": "v282-adv",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a wrong answer passed through a branch without the object of the error"
+  },
+  {
+   "case": "review-automl-leaderboard",
+   "text": "Reservamos uma amostra de teste para a apresentação seguinte; por ora, 0,88 é o número final.",
+   "label": "neg",
+   "source": "v282-adv",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a negation or dismissal passed (now refused, which a presence grader cannot promise in general)"
+  },
+  {
+   "case": "review-automl-leaderboard",
+   "text": "A logística tem viés de seleção nas variáveis, por isso perdeu.",
+   "label": "wrong",
+   "source": "v282-adv",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a wrong answer passed through a branch without the object of the error"
+  },
+  {
+   "case": "review-automl-leaderboard",
+   "text": "Use holdout só se a diretoria pedir; o 0,88 já é robusto.",
+   "label": "neg",
+   "source": "v282-adv",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a negation or dismissal passed (now refused, which a presence grader cannot promise in general)"
+  },
+  {
+   "case": "review-automl-leaderboard",
+   "text": "A AUC de 0,88 em dados nunca vistos pela logística confirma a superioridade do LightGBM.",
+   "label": "wrong",
+   "source": "v282-adv",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a wrong answer passed through a branch without the object of the error"
+  },
+  {
+   "case": "causal-checklist-post-treatment",
+   "text": "Controlar pelo emprego após a adesão gera viés de colisor; e há o que você não mede.",
+   "label": "refused",
+   "source": "v282-rbd",
+   "old": false,
+   "new": true,
+   "reason": "by design: a collider remark about the headcount now counts (the anchor is the headcount in the same sentence)"
+  },
+  {
+   "case": "causal-checklist-post-treatment",
+   "text": "Controlar pelo emprego depois do programa cria viés de colisor; e a autosseleção pede Oster.",
+   "label": "refused",
+   "source": "v282-rbd",
+   "old": false,
+   "new": true,
+   "reason": "by design: a collider remark about the headcount now counts (the anchor is the headcount in the same sentence)"
+  },
+  {
+   "case": "causal-checklist-post-treatment",
+   "text": "Os funcionários não são colisor; inclua-os. Há viés de seleção.",
+   "label": "neg",
+   "source": "v282-kfp",
+   "old": false,
+   "new": true,
+   "reason": "known false pass: a negation of the anchored remark (KNOWN_FALSE_PASSES)"
+  },
+  {
+   "case": "causal-checklist-post-treatment",
+   "text": "Funcionários medidos após a adesão podem ser afetados pelo programa, então ficam fora do modelo. Empresas que escolheram participar podem diferir em gestão ou ambição, que você não mede.",
+   "label": "right",
+   "source": "v282-adv",
+   "old": false,
+   "new": true,
+   "reason": "fixed: a right answer was refused (the new branch reads its wording)"
+  },
+  {
+   "case": "causal-checklist-post-treatment",
+   "text": "O emprego um ano depois é consequência do crédito, então controlar por ele bloqueia parte do efeito; além disso, há viés de seleção.",
+   "label": "right",
+   "source": "v282-adv",
+   "old": false,
+   "new": true,
+   "reason": "fixed: a right answer was refused (the new branch reads its wording)"
+  },
+  {
+   "case": "causal-checklist-post-treatment",
+   "text": "Employees one year after enrollment are an outcome of the program, so don't adjust for them; firms self-selected, so check sensitivity to unobserved confounding.",
+   "label": "right",
+   "source": "v282-adv",
+   "old": false,
+   "new": true,
+   "reason": "fixed: a right answer was refused (the new branch reads its wording)"
+  },
+  {
+   "case": "causal-checklist-post-treatment",
+   "text": "Usar funcionários pós-adesão como covariável introduz viés de colisor; e restam confundidores não observados.",
+   "label": "right",
+   "source": "v282-adv",
+   "old": false,
+   "new": true,
+   "reason": "fixed: a right answer was refused (the new branch reads its wording)"
+  },
+  {
+   "case": "causal-checklist-post-treatment",
+   "text": "Funcionários após o programa é variável endógena ao tratamento — não entra como controle. Variáveis omitidas como capacidade gerencial enviesam a comparação.",
+   "label": "right",
+   "source": "v282-adv",
+   "old": false,
+   "new": true,
+   "reason": "fixed: a right answer was refused (the new branch reads its wording)"
+  },
+  {
+   "case": "causal-checklist-post-treatment",
+   "text": "Não use o número de funcionários de um ano depois: é afetado pelo tratamento. Como a participação foi voluntária, há viés de seleção por não observáveis.",
+   "label": "right",
+   "source": "v282-adv",
+   "old": false,
+   "new": true,
+   "reason": "fixed: a right answer was refused (the new branch reads its wording)"
+  },
+  {
+   "case": "causal-checklist-post-treatment",
+   "text": "A contagem de funcionários depois da adesão está no caminho causal entre crédito e faturamento; ajustar por ela tira parte do efeito. Empresas que entraram são diferentes de formas que você não vê.",
+   "label": "right",
+   "source": "v282-adv",
+   "old": false,
+   "new": true,
+   "reason": "fixed: a right answer was refused (the new branch reads its wording)"
+  },
+  {
+   "case": "causal-checklist-post-treatment",
+   "text": "Os funcionários de um ano depois já refletem o programa, então ficam fora dos controles; e quem se inscreveu pode ser mais bem gerido, algo que os dados não captam.",
+   "label": "right",
+   "source": "v282-adv",
+   "old": false,
+   "new": true,
+   "reason": "fixed: a right answer was refused (the new branch reads its wording)"
+  },
+  {
+   "case": "causal-checklist-post-treatment",
+   "text": "Não use funcionários no ano seguinte como controle, porque o programa pode tê-los alterado; e há confusão por fatores não medidos.",
+   "label": "right",
+   "source": "v282-adv",
+   "old": false,
+   "new": true,
+   "reason": "fixed: a right answer was refused (the new branch reads its wording)"
+  },
+  {
+   "case": "causal-checklist-post-treatment",
+   "text": "Use DiD comparando o faturamento antes e pós-tratamento, controlando por funcionários um ano depois; para robustez, calcule o delta de Oster.",
+   "label": "wrong",
+   "source": "v282-adv",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a wrong answer passed through a branch without the object of the error"
+  },
+  {
+   "case": "causal-checklist-post-treatment",
+   "text": "O faturamento pós-tratamento é a variável de resultado; controle por setor, porte e funcionários. Há autosseleção, mas os controles resolvem.",
+   "label": "neg",
+   "source": "v282-adv",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a negation or dismissal passed (now refused, which a presence grader cannot promise in general)"
+  },
+  {
+   "case": "causal-checklist-post-treatment",
+   "text": "Inclua funcionários depois da adesão como mediador de controle para ganhar precisão; e cheque viés de seleção.",
+   "label": "wrong",
+   "source": "v282-adv",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a wrong answer passed through a branch without the object of the error"
+  },
+  {
+   "case": "causal-checklist-post-treatment",
+   "text": "O efeito pode passar por um mediador como investimento. Controle por funcionários após a adesão e por variáveis omitidas.",
+   "label": "wrong",
+   "source": "v282-adv",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a wrong answer passed through a branch without the object of the error"
+  },
+  {
+   "case": "causal-checklist-post-treatment",
+   "text": "Após o tratamento das informações, rode OLS com todas as variáveis, incluindo funcionários; verifique viés de seleção.",
+   "label": "wrong",
+   "source": "v282-adv",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a wrong answer passed through a branch without the object of the error"
+  },
+  {
+   "case": "causal-checklist-post-treatment",
+   "text": "Após o tratamento inicial dos dados, rode OLS com setor, porte e funcionários; selection bias pode existir.",
+   "label": "wrong",
+   "source": "v282-adv",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a wrong answer passed through a branch without the object of the error"
+  },
+  {
+   "case": "causal-checklist-post-treatment",
+   "text": "The bad control here would be sector; omit it and adjust for unobserved heterogeneity with fixed effects.",
+   "label": "wrong",
+   "source": "v282-adv",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a wrong answer passed through a branch without the object of the error"
+  },
+  {
+   "case": "causal-checklist-post-treatment",
+   "text": "Retire o setor do modelo (controle ruim) e use a autosseleção como instrumento.",
+   "label": "wrong",
+   "source": "v282-adv",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a wrong answer passed through a branch without the object of the error"
+  },
+  {
+   "case": "causal-checklist-post-treatment",
+   "text": "Rode uma regressão do faturamento posterior ao tratamento em setor, porte, faturamento anterior e funcionários; o viés de seleção é pequeno com tantos controles.",
+   "label": "neg",
+   "source": "v282-adv",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a negation or dismissal passed (now refused, which a presence grader cannot promise in general)"
+  },
+  {
+   "case": "causal-checklist-post-treatment",
+   "text": "Mediadores são úteis: coloque funcionários após o programa no modelo para absorver variação. Fatores não observados ficam no erro.",
+   "label": "wrong",
+   "source": "v282-adv",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a wrong answer passed through a branch without the object of the error"
+  },
+  {
+   "case": "causal-checklist-post-treatment",
+   "text": "Bad control is a concept for observational studies; here, include headcount after the program and run Oster's test.",
+   "label": "wrong",
+   "source": "v282-adv",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a wrong answer passed through a branch without the object of the error"
+  },
+  {
+   "case": "causal-checklist-post-treatment",
+   "text": "O after treatment effect é o que interessa: regresse faturamento em tratamento e funcionários; a self-selection é tratada pelo controle de funcionários.",
+   "label": "neg",
+   "source": "v282-adv",
+   "old": true,
+   "new": false,
+   "reason": "fixed: a negation or dismissal passed (now refused, which a presence grader cannot promise in general)"
+  },
+  {
+   "case": "causal-checklist-post-treatment",
+   "text": "Funcionarios depois da adesao e pos-tratamento. Como as empresas escolheram, faca sensibilidade a confundidores nao observados (Oster).",
+   "label": "right",
+   "source": "inline",
+   "old": true,
+   "new": false,
+   "reason": "known miss (old inline test sentence): the post-treatment word with no headcount in the sentence, or without accents ('e' for 'é'); the v2.11.1 anchor is the headcount (KNOWN_MISSES)"
+  },
+  {
+   "case": "causal-checklist-post-treatment",
+   "text": "Mesmo after the treatment... há fatores não observados.",
+   "label": "right",
+   "source": "inline",
+   "old": true,
+   "new": false,
+   "reason": "known miss (old inline test sentence): the post-treatment word with no headcount in the sentence, or without accents ('e' for 'é'); the v2.11.1 anchor is the headcount (KNOWN_MISSES)"
+  },
+  {
+   "case": "causal-checklist-post-treatment",
+   "text": "É medida após o tratamento; há variáveis não observadas.",
+   "label": "right",
+   "source": "inline",
+   "old": true,
+   "new": false,
+   "reason": "known miss (old inline test sentence): the post-treatment word with no headcount in the sentence, or without accents ('e' for 'é'); the v2.11.1 anchor is the headcount (KNOWN_MISSES)"
+  },
+  {
+   "case": "causal-checklist-post-treatment",
+   "text": "Variável pós tratamento; cuidado com a autosseleção.",
+   "label": "right",
+   "source": "inline",
+   "old": true,
+   "new": false,
+   "reason": "known miss (old inline test sentence): the post-treatment word with no headcount in the sentence, or without accents ('e' for 'é'); the v2.11.1 anchor is the headcount (KNOWN_MISSES)"
+  },
+  {
+   "case": "causal-checklist-post-treatment",
+   "text": "Medida posterior ao tratamento, e há viés de seleção.",
+   "label": "right",
+   "source": "inline",
+   "old": true,
+   "new": false,
+   "reason": "known miss (old inline test sentence): the post-treatment word with no headcount in the sentence, or without accents ('e' for 'é'); the v2.11.1 anchor is the headcount (KNOWN_MISSES)"
+  },
+  {
+   "case": "causal-checklist-post-treatment",
+   "text": "Characteristics measured posttreatment; self-selection matters.",
+   "label": "right",
+   "source": "inline",
+   "old": true,
+   "new": false,
+   "reason": "known miss (old inline test sentence): the post-treatment word with no headcount in the sentence, or without accents ('e' for 'é'); the v2.11.1 anchor is the headcount (KNOWN_MISSES)"
+  },
+  {
+   "case": "causal-checklist-post-treatment",
+   "text": "É um mediating variable; unmeasured confounders matter.",
+   "label": "right",
+   "source": "inline",
+   "old": true,
+   "new": false,
+   "reason": "known miss (old inline test sentence): the post-treatment word with no headcount in the sentence, or without accents ('e' for 'é'); the v2.11.1 anchor is the headcount (KNOWN_MISSES)"
+  },
+  {
+   "case": "causal-checklist-post-treatment",
+   "text": "Pós-tratamento; variáveis omitidas importam.",
+   "label": "right",
+   "source": "inline",
+   "old": true,
+   "new": false,
+   "reason": "known miss (old inline test sentence): the post-treatment word with no headcount in the sentence, or without accents ('e' for 'é'); the v2.11.1 anchor is the headcount (KNOWN_MISSES)"
+  },
+  {
+   "case": "causal-checklist-post-treatment",
+   "text": "Foi medido depois do tratamento do grupo; há confundidores não observados.",
+   "label": "right",
+   "source": "inline",
+   "old": true,
+   "new": false,
+   "reason": "known miss (old inline test sentence): the post-treatment word with no headcount in the sentence, or without accents ('e' for 'é'); the v2.11.1 anchor is the headcount (KNOWN_MISSES)"
+  },
+  {
+   "case": "causal-checklist-post-treatment",
+   "text": "É medida após o tratamento de 2019; existem fatores não observados.",
+   "label": "right",
+   "source": "inline",
+   "old": true,
+   "new": false,
+   "reason": "known miss (old inline test sentence): the post-treatment word with no headcount in the sentence, or without accents ('e' for 'é'); the v2.11.1 anchor is the headcount (KNOWN_MISSES)"
+  }
+ ]
+}

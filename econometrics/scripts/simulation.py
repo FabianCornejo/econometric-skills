@@ -588,6 +588,7 @@ def demo_ci_coverage(n_values=(10, 30, 100), R: int = 4000, alpha: float = ALPHA
     """What '95% confidence' means: the share of R intervals that contain the truth.
     Scenarios: t interval for a normal mean (exact); z interval with the sample SD (too short in small samples);
     t interval for a lognormal mean (skewness breaks it); Wald and Wilson intervals for a proportion of 0.1."""
+    from inference import _wilson
     rng = np.random.default_rng(seed)
     z = stats.norm.ppf(1 - alpha / 2)
     rows = []
@@ -608,11 +609,9 @@ def demo_ci_coverage(n_values=(10, 30, 100), R: int = 4000, alpha: float = ALPHA
         h = z * np.sqrt(ph * (1 - ph) / n)
         rows.append({"scenario": "proportion 0.1, Wald", "n": n,
                      "coverage": np.mean((ph - h <= 0.1) & (0.1 <= ph + h)), "mean_width": np.mean(2 * h)})
-        den = 1 + z ** 2 / n
-        c = (ph + z ** 2 / (2 * n)) / den
-        hw = z * np.sqrt(ph * (1 - ph) / n + z ** 2 / (4 * n ** 2)) / den
+        wl, wh = np.array([_wilson(int(k_), n, z) for k_ in k]).T     # the skill's one Wilson (v2.11.1)
         rows.append({"scenario": "proportion 0.1, Wilson", "n": n,
-                     "coverage": np.mean((c - hw <= 0.1) & (0.1 <= c + hw)), "mean_width": np.mean(2 * hw)})
+                     "coverage": np.mean((wl <= 0.1) & (0.1 <= wh)), "mean_width": np.mean(wh - wl)})
     tab = pd.DataFrame(rows).set_index(["scenario", "n"]).sort_index()
     return {"table": tab, "nominal": 1 - alpha,
             "lesson": "A 95% interval is a procedure that covers the truth in 95% of samples when its assumptions hold. "
