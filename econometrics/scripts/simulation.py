@@ -669,8 +669,8 @@ def demo_credible_coverage(n: int = 30, thetas=(0.0005, 0.0079, 0.05, 0.1, 0.2, 
     from inference import proportion_ci
     if priors is None:
         priors = {"flat Beta(1, 1)": (1.0, 1.0), "informative Beta(8, 32)": (8.0, 32.0)}
-    if not 0 < cred < 1:
-        raise ValueError("cred must be in (0, 1)")
+    if not (0 < cred < 1 and 0 < 1 - cred < 1 and 1 - (1 - cred) / 2 < 1):   # v2.11.2: alpha = 1 - cred stays finite
+        raise ValueError("cred must be in (0, 1), at least 1e-15 away from 0 and from 1")
     if isinstance(n, bool) or not isinstance(n, (int, np.integer)) or n < 1:
         raise ValueError("n must be a positive integer")
     th_arr = np.asarray(thetas, float).ravel()

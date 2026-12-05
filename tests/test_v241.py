@@ -78,8 +78,13 @@ absent = [n for n in named if not callable(getattr(inf, n, None))]
 check("every inference function the entry point names exists", named and not absent, str(absent or named[:3]))
 for rel in re.findall(r"`\.\./([^`]+)`", body):
     check(f"the entry point's path ../{rel} exists", (SKILL / rel).exists())
-check("the entry point holds no method instructions of its own (short body)", len(body.split()) < 250,
-      f"{len(body.split())} words")
+# v2.11.2: the entry point gained a documented paragraph (every number from the skill's functions, with a one-line
+# command); the limit applies to the body without it, read through the registry of documented pairs.
+sys.path.insert(0, str(ROOT / "tests"))
+import skillmd_changes as SC  # noqa: E402
+body_wo, bad_wo = SC.undo(body, SC.STAT_V2112)
+check("the entry point holds no method instructions of its own (short body, without the documented v2.11.2 rule)",
+      not bad_wo and len(body_wo.split()) < 250 and len(body.split()) < 400, f"{len(body_wo.split())} words; {bad_wo}")
 
 # ---------------------------------------------------------------- 3. the plugin declares both, the app package keeps one
 mk = json.loads((ROOT / ".claude-plugin" / "marketplace.json").read_text(encoding="utf-8"))
