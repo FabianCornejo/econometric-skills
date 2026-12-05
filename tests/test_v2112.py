@@ -10,6 +10,7 @@ check their inputs.
   proportion_ci and n_for_proportion refuse alpha outside (0, 1), and n_for_proportion a margin outside (0, 1) and a
   guessed p outside [0, 1]. Each limit is checked on both sides.
 """
+import re
 import sys
 from pathlib import Path
 
@@ -126,6 +127,62 @@ z = stats.norm.ppf(0.975)
 check("n_for_proportion: the worst case at 5 points is ceil(z^2/4/0.05^2) = 385, and 367 with p = 47/120",
       NP(0.05)["n"] == int(np.ceil(z ** 2 * 0.25 / 0.0025)) == 385
       and NP(0.05, p=47 / 120)["n"] == int(np.ceil(z ** 2 * (47 / 120) * (73 / 120) / 0.0025)) == 367)
+
+# ----------------------------------------------------------------------------- 4. the statistics entry point
+import hashlib  # noqa: E402
+import shlex  # noqa: E402
+import subprocess  # noqa: E402
+
+import yaml  # noqa: E402
+
+import skillmd_changes as SC  # noqa: E402
+
+GATE = ROOT / "econometrics" / "statistics"
+gate = read("econometrics/statistics/SKILL.md")
+head, body = gate.split("---", 2)[1:]
+desc = yaml.safe_load(head)["description"]
+check("the entry point's description is the v2.11.1 one (what fires it is unchanged)",
+      hashlib.sha256(desc.encode()).hexdigest() == "0f05d039c39f5a860a49d96fffac89c1214cf5df5265d5b01af2117c23aa4272")
+undone, bad = SC.undo_since(gate, "statistics/SKILL.md", "2.11.1")
+check("the entry point minus the documented v2.11.2 pair is the v2.11.1 file: the rule and the intro are the only change",
+      not bad and SC.STAT_RULE not in undone and "It holds no instructions of its own" in undone
+      and gate.count(SC.STAT_RULE) == 1, str(bad))
+check("the rule comes before the numbered steps, and step 1 still loads the main skill",
+      body.index("**Every number comes from the skill's functions") < body.index("\n1. Load the main skill now:")
+      and "econometrics:econometrics" in body.split("\n1. ", 1)[1].split("\n2. ", 1)[0])
+check("the rule forbids computing with statsmodels, scipy or a hand formula, says 'even in a one-line answer', and says "
+      "that a delivered script uses the locator block, never this path",
+      all(w in SC.STAT_RULE for w in ("Do not compute it with statsmodels, scipy or a hand formula",
+                                       "even in a one-line answer", "starts with the main skill's locator block",
+                                       "never with this path", "still do the steps below")))
+blocks = re.findall(r"```\n(.*?)\n```", body, re.S)
+check("the rule holds exactly one command block", len(blocks) == 1, str(blocks))
+cmd = blocks[0] if blocks else ""
+argv = shlex.split(cmd) if cmd else []
+check("the command is `py -c <code>` once split by a POSIX shell (the quotes are balanced)",
+      len(argv) == 3 and argv[:2] == ["py", "-c"], str(argv))
+code = argv[2].replace("<base directory>", str(GATE)) if len(argv) == 3 else ""
+run = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, cwd=str(ROOT.parent),
+                     env={**__import__("os").environ, "PYTHONIOENCODING": "utf-8"}) if code else None
+out = run.stdout if run else ""
+check("the command, with the entry point's folder as base directory (a path with spaces on the Windows job), runs "
+      "inference.proportion_ci from the skill and prints Wilson [0.7575, 1] for 12 of 12",
+      run is not None and run.returncode == 0 and "95% CI [0.7575, 1]" in out and re.search(r"wilson\s+0\.7575\s+1\.0000", out) is not None,
+      (run.stderr[-500:] if run else "") + out[-300:])
+res = inference.proportion_ci(12, 12, show=False)
+check("what the rule says of the skill holds: Wilson's upper limit is exactly 1 and Wald collapses to the point 1",
+      res["ci_high"] == 1.0 and res["table"].loc["wald", "ci_low"] == res["table"].loc["wald", "ci_high"] == 1.0)
+try:
+    from statsmodels.stats.proportion import proportion_confint
+    import statsmodels
+    sm_hi = proportion_confint(12, 12, method="wilson")[1]
+    check(f"what the rule says of statsmodels holds (statsmodels {statsmodels.__version__}): its Wilson upper limit at "
+          "12 of 12 is below 1 (0.9999999999999999)", sm_hi < 1.0 and abs(sm_hi - 1) < 1e-15, repr(sm_hi))
+except ImportError:
+    check("statsmodels is installed (the rule names it)", False)
+check("the command names only paths and functions that exist: ../scripts/inference.py and proportion_ci",
+      "/../scripts" in cmd and (ROOT / "econometrics" / "scripts" / "inference.py").exists()
+      and "inference.proportion_ci(" in cmd and callable(inference.proportion_ci))
 
 print(f"\n{sum(ok)}/{len(ok)} checks passed")
 sys.exit(0 if all(ok) else 1)
