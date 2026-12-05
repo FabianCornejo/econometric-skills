@@ -23,8 +23,9 @@ Output contract (shared with the other modules): a single estimand is a dict wit
 estimand, estimate, se, ci_low, ci_high, p, n (+ method, warnings); several parameters are a
 dict whose "table" is a DataFrame with columns estimate, se, z (or t), p, ci_low, ci_high.
 
-Numerical derivatives use central differences with a step scaled to each parameter. Pass an
-analytic per-observation score (`score=`) when one is available: it is faster and more accurate.
+Numerical derivatives use central differences with a step chosen for each parameter by stability
+(_stable_steps), so the results do not depend on the units of the parameters. Pass an analytic
+per-observation score (`score=`) when one is available: it is faster and more accurate.
 """
 from __future__ import annotations
 
@@ -40,14 +41,31 @@ ALPHA = 0.05
 # =============================================================================
 # Numerical derivatives
 # =============================================================================
+_EPS3 = np.finfo(float).eps ** (1 / 3)
+STEP_SE_DONE = 1e-4    # Newton stops when its next step would move no parameter by more than this many standard errors
+STEP_SE_WARN = 1e-3    # and the solution is flagged when a Newton step from it still moves one by more than this
+
+
 def _steps(theta):
-    return (np.finfo(float).eps ** (1 / 3)) * np.maximum(np.abs(theta), 1.0)
+    """eps^(1/3) max(|theta|, 1): the step every derivative here used until v2.11.2. Its floor is absolute, so a
+    parameter of 1e-4 got a step of 6% of itself (60% in the Hessian) and the standard errors were wrong without
+    any error: 22% too small for a rate of 1e-4, 0 for 5e-5 with converged = True. Kept as the last resort of
+    _jacobian; mle, nls, delta_method and trinity_test take their steps from _stable_steps (v2.11.3)."""
+    return _EPS3 * np.maximum(np.abs(theta), 1.0)
 
 
-def _obs_scores(loglik, theta, args):
-    """n x k matrix of per-observation scores by central differences."""
+def _moved(theta, at, h):
+    """Has a parameter moved by more than half its own size where the steps were chosen (or, for a parameter that
+    was about 0 there, by more than 0.0005 of the scale of its step, h / eps^(1/3))? Then the steps are chosen
+    again. The size of the parameter decides, not the scale of the step: a rate that started at 0.01 with a step of
+    scale 1 and ended at 2e-4 had not "moved" by the scale, and its Hessian was 10% off (v2.11.3, measurement M3)."""
+    return bool(np.any(np.abs(theta - at) > 0.5 * np.maximum(np.abs(at), 1e-3 * h / _EPS3)))
+
+
+def _obs_scores(loglik, theta, args, h=None):
+    """n x k matrix of per-observation scores by central differences. h: steps (default _steps(theta))."""
     theta = np.asarray(theta, float)
-    h = _steps(theta)
+    h = _steps(theta) if h is None else np.asarray(h, float)
     cols = []
     for j in range(len(theta)):
         e = np.zeros_like(theta)
@@ -56,10 +74,12 @@ def _obs_scores(loglik, theta, args):
     return np.column_stack(cols)
 
 
-def _hessian(total_grad, theta):
-    """Hessian of the total log-likelihood from central differences of its gradient (symmetrized)."""
+def _hessian(total_grad, theta, h=None):
+    """Hessian of the total log-likelihood from central differences of its gradient (symmetrized).
+    h: steps (default 10 _steps(theta))."""
     theta = np.asarray(theta, float)
-    h = _steps(theta) * 10  # gradient is itself a difference: a larger outer step limits noise
+    # default: the gradient is itself a difference, and a larger outer step limits noise
+    h = _steps(theta) * 10 if h is None else np.asarray(h, float)
     k = len(theta)
     H = np.zeros((k, k))
     for j in range(k):
@@ -117,20 +137,48 @@ def mle(loglik, theta0, args=(), names=None, method="newton", cov_type="hessian"
     score(theta, *args), optional, returns the n x k matrix of per-observation scores.
 
     method   "newton": Newton-Raphson with step halving (falls back to BFGS if the Hessian is
-             not negative definite); "bfgs": scipy's BFGS on the negative total log-likelihood.
+             not negative definite); "bfgs": scipy's BFGS on the negative total log-likelihood, in
+             parameters scaled by their starting values, followed by Newton steps when the Hessian
+             there is negative definite.
     cov_type "hessian" (inverse of the observed information; correct if the model is right),
              "opg" (outer product of gradients, BHHH), "sandwich" (robust to misspecification of
              the density, QMLE), or "cluster" (sandwich with scores summed within `cluster`).
     Report the sandwich when the likelihood is a convenient approximation (e.g. Poisson QMLE for
     overdispersed counts): the point estimate stays consistent if the mean is right, the Hessian
-    SEs do not."""
-    theta = np.asarray(theta0, float).copy()
+    SEs do not.
+
+    Units (v2.11.3): the derivative steps are chosen per parameter by stability (_stable_steps), and
+    convergence is judged by "step_se", the largest move of a parameter, in its own standard errors,
+    that one more Newton step would make (converged below 1e-4, a warning above 1e-3). The estimates,
+    the standard errors, "converged" and the warnings are then the same whether a rate is per second
+    or per day and whether returns are in decimals or in percent. A search that cannot improve the
+    log-likelihood away from the maximum ends as not converged."""
+    theta0 = np.asarray(theta0, float).copy()
+    theta = theta0.copy()
     k = len(theta)
     names = list(names) if names is not None else [f"theta{j}" for j in range(k)]
     warn = []
 
-    def scores(th):
-        return np.asarray(score(th, *args), float) if score is not None else _obs_scores(loglik, th, args)
+    def contrib(th):
+        # what the steps are chosen on: the scores when given (their derivative is the Hessian), otherwise the
+        # contributions as one column (their derivative is the scores)
+        if score is not None:
+            return np.asarray(score(th, *args), float)
+        return np.asarray(loglik(th, *args), float).reshape(-1, 1)
+
+    chosen = {"at": None, "h": None}
+
+    def steps(th):
+        # chosen again only when a parameter has left the scale they were chosen for: choosing them at every
+        # evaluation multiplied the calls of the moments by 6 in gmm (v2.8.0 review r4)
+        if chosen["at"] is None or _moved(th, chosen["at"], chosen["h"]):
+            chosen["at"], chosen["h"] = np.array(th, float), _stable_steps(contrib, th, theta0)
+        return chosen["h"]
+
+    def scores(th, h=None):
+        if score is not None:
+            return np.asarray(score(th, *args), float)
+        return _obs_scores(loglik, th, args, steps(th) if h is None else h)
 
     def total(th):
         v = np.asarray(loglik(th, *args), float)
@@ -139,45 +187,118 @@ def mle(loglik, theta0, args=(), names=None, method="newton", cov_type="hessian"
     def total_grad(th):
         return scores(th).sum(0)
 
+    def hessian(th):
+        h = steps(th)                                   # the same steps for every gradient the Hessian differences
+        with np.errstate(all="ignore"):
+            return _hessian(lambda t: scores(t, h).sum(0), th, h if score is not None else 10 * h)
+
+    def newton_move(g, H):
+        """(step, largest |step_j| / se_j) of a Newton step, or (None, nan) when -H is not positive definite."""
+        try:
+            np.linalg.cholesky(-H)
+        except np.linalg.LinAlgError:
+            return None, np.nan
+        if not (np.all(np.isfinite(g)) and np.all(np.isfinite(H))):
+            return None, np.nan
+        cov = np.linalg.inv(-H)
+        step = cov @ g
+        with np.errstate(divide="ignore", invalid="ignore"):
+            far = float(np.max(np.abs(step) / np.sqrt(np.diag(cov))))
+        return step, far
+
+    def newton(start, ll_start, iters):
+        """Newton-Raphson with step halving from `start`. Returns (theta, ll, status, iterations): status
+        "converged", "not negative definite", "no improvement" (the search found no higher log-likelihood away
+        from the maximum) or "maxiter"."""
+        x, val = start, ll_start
+        for i in range(1, iters + 1):
+            with np.errstate(all="ignore"):
+                g = total_grad(x)
+            step, far = newton_move(g, hessian(x))
+            if step is None:
+                return x, val, "not negative definite", i
+            s, new = 1.0, total(x + step)
+            floor = val - 1e-12 * (1 + abs(val))
+            while (not np.isfinite(new) or new < floor) and s > 1e-8:
+                s /= 2
+                new = total(x + s * step)
+            if not np.isfinite(new) or new < floor:
+                # no point along the step is as high as here: the maximum to rounding when the step is negligible,
+                # otherwise a failed search (until v2.11.2 this ended as converged, at the starting values)
+                return x, val, ("converged" if far < STEP_SE_DONE else "no improvement"), i
+            done = abs(new - val) < tol * (1 + abs(val)) and far < STEP_SE_DONE
+            x, val = x + s * step, new
+            if done:
+                return x, val, "converged", i
+        return x, val, "maxiter", iters
+
     converged, it = False, 0
     if method == "newton":
         ll = total(theta)
         if not np.isfinite(ll):
             raise ValueError("log-likelihood is not finite at theta0: choose other starting values")
-        for it in range(1, maxiter + 1):
-            g = total_grad(theta)
-            H = _hessian(total_grad, theta)
-            try:
-                np.linalg.cholesky(-H)
-            except np.linalg.LinAlgError:
-                warn.append("Hessian not negative definite during Newton steps: switched to BFGS")
-                method = "bfgs"
-                break
-            step = np.linalg.solve(-H, g)
-            s, ll_new = 1.0, total(theta + step)
-            while (not np.isfinite(ll_new) or ll_new < ll - 1e-12) and s > 1e-8:
-                s /= 2
-                ll_new = total(theta + s * step)
-            theta_new = theta + s * step
-            done = abs(ll_new - ll) < tol * (1 + abs(ll)) and np.max(np.abs(s * step)) < 1e-6 * (1 + np.max(np.abs(theta)))
-            theta, ll = theta_new, ll_new
-            if done:
-                converged = True
-                break
+        theta, ll, status, it = newton(theta, ll, maxiter)
+        converged = status == "converged"
+        if status == "not negative definite":
+            warn.append("Hessian not negative definite during Newton steps: switched to BFGS")
+            method = "bfgs"
+        elif status == "no improvement":
+            warn.append("Newton step halving found no higher log-likelihood although the solution is not at a "
+                        "maximum: try other starting values or method='bfgs'")
     if method == "bfgs":
-        res = optimize.minimize(lambda th: -total(th), theta, jac=lambda th: -total_grad(th),
+        # in units of the starting values, so that the optimizer's tolerances mean the same for a rate per
+        # second and per day (a parameter that starts at 0 keeps its own unit)
+        unit = np.where(theta != 0, np.abs(theta), 1.0)
+
+        def neg_grad(x):
+            with np.errstate(all="ignore"):
+                return -total_grad(x * unit) * unit
+
+        res = optimize.minimize(lambda x: -total(x * unit), theta / unit, jac=neg_grad,
                                 method="BFGS", options={"maxiter": maxiter * 50, "gtol": 1e-7})
-        theta, converged, it = res.x, bool(res.success), int(res.nit)
-        if not res.success:
+        theta, it = res.x * unit, int(res.nit)
+        ll = total(theta)
+        status = "not negative definite"
+        if np.isfinite(ll):
+            theta, ll, status, _ = newton(theta, ll, 25)
+        converged = bool(res.success) or status == "converged"
+        if not converged:
             warn.append(f"BFGS: {res.message}")
 
+    # the solution is judged, and the covariance built, with steps chosen AT the solution: the ones in use may
+    # have been chosen where the search passed, for another scale. If with them one more Newton step still moves
+    # a parameter, the search goes on from here.
+    for _ in range(3):
+        chosen["at"] = None
+        ll = total(theta)
+        with np.errstate(all="ignore"):
+            step, far = newton_move(total_grad(theta), hessian(theta)) if np.isfinite(ll) else (None, np.nan)
+        if step is None or far < STEP_SE_DONE:
+            break
+        theta, ll, status, more = newton(theta, ll, maxiter)
+        it += more
+        converged = (converged and method == "bfgs") or status == "converged"
+        if status != "converged":
+            break
     ll_obs = np.asarray(loglik(theta, *args), float)
     n = len(ll_obs)
-    G = scores(theta)
-    H = _hessian(total_grad, theta)
+    with np.errstate(all="ignore"):
+        G = scores(theta)
+    H = hessian(theta)
     grad_max = float(np.max(np.abs(G.sum(0))))
-    if grad_max > 1e-3 * max(1.0, n ** 0.5):
-        warn.append(f"gradient at the solution is not ~0 (max |g| = {grad_max:.2e}): check convergence")
+    _, step_se = newton_move(G.sum(0), H)
+    if np.isfinite(step_se):
+        if step_se > STEP_SE_WARN:
+            warn.append(f"gradient at the solution is not ~0 (one more Newton step would move a parameter by "
+                        f"{step_se:.2g} standard errors; max |g| = {grad_max:.2e}): check convergence")
+    else:
+        # no standard errors to measure the step in: the gradient per unit of each parameter's own scale
+        rel = float(np.max(np.abs(G.sum(0)) * steps(theta) / _EPS3))
+        if not rel <= 1e-3 * max(1.0, n ** 0.5):
+            warn.append(f"gradient at the solution is not ~0 (max |g| = {grad_max:.2e}): check convergence")
+        if np.all(np.isfinite(H)):
+            warn.append("Hessian not negative definite at the solution: it is not a maximum, or a parameter is not "
+                        "identified; the Hessian-based standard errors are not valid")
     try:
         Hinv = np.linalg.inv(-H)
     except np.linalg.LinAlgError:
@@ -207,8 +328,8 @@ def mle(loglik, theta0, args=(), names=None, method="newton", cov_type="hessian"
     return {"method": f"MLE ({method})", "cov_type": cov_type, "params": pd.Series(theta, index=names),
             "table": _table(theta, V, names, alpha), "cov": pd.DataFrame(V, index=names, columns=names),
             "loglik": llf, "n": n, "k": k, "aic": -2 * llf + 2 * k, "bic": -2 * llf + k * np.log(n),
-            "converged": converged, "iterations": it, "grad_max": grad_max, "n_clusters": n_clusters,
-            "hessian": H, "warnings": warn}
+            "converged": converged, "iterations": it, "grad_max": grad_max, "step_se": step_se,
+            "n_clusters": n_clusters, "hessian": H, "warnings": warn}
 
 
 def _restricted_mle(loglik, theta0, R, r, args, method, score):
@@ -219,6 +340,14 @@ def _restricted_mle(loglik, theta0, R, r, args, method, score):
     _, s, Vt = np.linalg.svd(R)
     rank = int(np.sum(s > 1e-10 * s.max()))
     N = Vt[rank:].T
+    if N.shape[1] == 0:
+        # H0 fixes every parameter: nothing to maximize (until v2.11.2 mle was called with no parameter and
+        # failed with "need at least one array to concatenate")
+        ll = np.asarray(loglik(theta_p, *args), float)
+        if not np.all(np.isfinite(ll)):
+            raise ValueError("the log-likelihood is not finite at the parameters H0 fixes (R theta = r): the "
+                             "hypothesis puts them outside the model's domain")
+        return theta_p, float(ll.sum()), rank
     phi0 = np.linalg.lstsq(N, np.asarray(theta0, float) - theta_p, rcond=None)[0]
 
     def ll_phi(phi, *a):
@@ -253,12 +382,19 @@ def trinity_test(loglik, theta0, R, r=None, args=(), names=None, method="newton"
     d = R @ th_u - r_vec
     wald = float(d @ np.linalg.solve(R @ V_u @ R.T, d))
 
+    def contrib(th):
+        if score is not None:
+            return np.asarray(score(th, *args), float)
+        return np.asarray(loglik(th, *args), float).reshape(-1, 1)
+
+    h_r = _stable_steps(contrib, th_r, th_u)
+
     def tg(th):
-        G = np.asarray(score(th, *args)) if score is not None else _obs_scores(loglik, th, args)
+        G = np.asarray(score(th, *args)) if score is not None else _obs_scores(loglik, th, args, h_r)
         return G.sum(0)
 
     s_r = tg(th_r)
-    H_r = _hessian(tg, th_r)
+    H_r = _hessian(tg, th_r, h_r if score is not None else 10 * h_r)
     lm = float(s_r @ np.linalg.solve(-H_r, s_r))
     out = pd.DataFrame({"statistic": [lr, wald, lm], "df": q,
                         "p": [stats.chi2.sf(v, q) for v in (lr, wald, lm)]},
@@ -281,12 +417,42 @@ def nls(f, theta0, y, args=(), names=None, cov_type="HC1", alpha=ALPHA) -> dict:
     theta0 = np.asarray(theta0, float)
     k = len(theta0)
     names = list(names) if names is not None else [f"theta{j}" for j in range(k)]
-    res = optimize.least_squares(lambda th: y - np.asarray(f(th, *args), float), theta0,
-                                 method="lm" if len(y) >= k else "trf", xtol=1e-12, ftol=1e-12, gtol=1e-12)
-    th = res.x
-    e = y - np.asarray(f(th, *args), float)
-    n = len(y)
-    J = _jacobian(lambda t: f(t, *args), th)
+    def fitted(t):
+        return np.asarray(f(t, *args), float).reshape(-1, 1)
+
+    chosen = {"at": None, "h": None}
+
+    def jac(t):
+        # central differences with steps chosen by stability (v2.11.3). least_squares' own differences have an
+        # absolute floor (h = sqrt(eps) max(|theta|, 1)): with a rate of 6e-6 the estimate moved in the 6th digit.
+        if chosen["at"] is None or _moved(t, chosen["at"], chosen["h"]):
+            chosen["at"], chosen["h"] = np.array(t, float), _stable_steps(fitted, t, theta0)
+        with np.errstate(all="ignore"):
+            return _jacobian(lambda u: f(u, *args), t, chosen["h"])
+
+    start = theta0
+    for _ in range(3):
+        res = optimize.least_squares(lambda th: y - np.asarray(f(th, *args), float), start, jac=lambda t: -jac(t),
+                                     x_scale="jac", method="lm" if len(y) >= k else "trf",
+                                     xtol=1e-12, ftol=1e-12, gtol=1e-12)
+        th = res.x
+        e = y - np.asarray(f(th, *args), float)
+        n = len(y)
+        # the Jacobian of the covariance, and the check of the solution, with steps chosen AT the solution (the
+        # search may have chosen its own where it passed): if a Gauss-Newton step from here still moves a parameter
+        # by more than 1e-4 of its classical standard error, the search starts again from here
+        chosen["at"], chosen["h"] = np.array(th, float), _stable_steps(fitted, th, theta0)
+        with np.errstate(all="ignore"):
+            J = _jacobian(lambda t: f(t, *args), th, chosen["h"])
+        try:
+            JtJ = np.linalg.inv(J.T @ J)
+            with np.errstate(all="ignore"):
+                far = np.max(np.abs(JtJ @ (J.T @ e)) / np.sqrt(np.diag(JtJ) * (e @ e) / max(n - k, 1)))
+        except np.linalg.LinAlgError:
+            break
+        if not far > STEP_SE_DONE:
+            break
+        start = th
     JtJ_inv = np.linalg.inv(J.T @ J)
     if cov_type == "classical":
         V = JtJ_inv * (e @ e) / (n - k)
@@ -295,7 +461,10 @@ def nls(f, theta0, y, args=(), names=None, cov_type="HC1", alpha=ALPHA) -> dict:
     else:
         raise ValueError("cov_type must be 'classical' or 'HC1'")
     warn = [] if res.success else [f"least_squares: {res.message}"]
-    cond = float(np.linalg.cond(J))
+    # of the Jacobian with its columns at unit length: the condition number of the raw one grows with the units
+    # of the parameters alone (8e5 for a decay rate per second, 6 per day, in the same regression)
+    norms = np.linalg.norm(J, axis=0)
+    cond = float(np.linalg.cond(J / np.where(norms > 0, norms, 1.0)))
     if cond > 1e8:
         warn.append(f"Jacobian condition number {cond:.1e}: parameters weakly identified or badly scaled")
     return {"method": "NLS", "cov_type": cov_type, "params": pd.Series(th, index=names),
@@ -315,7 +484,10 @@ def delta_method(g, theta, cov, names=None, alpha=ALPHA) -> pd.DataFrame:
     th = np.asarray(theta, float)
     V = np.asarray(cov, float)
     est = np.atleast_1d(np.asarray(g(th), float))
-    J = _jacobian(g, th)
+    # steps by stability, with each parameter's standard error as one of the scales tried (v2.11.3): the fixed step
+    # eps^(1/3) max(|theta|, 1) gave an SE of 1/theta 10% too large at theta = 2e-5 and 53 times too large at 6e-6
+    se = np.sqrt(np.clip(np.diag(np.atleast_2d(V)), 0, None))
+    J = _jacobian(g, th, _stable_steps(lambda t: np.atleast_1d(np.asarray(g(t), float)).reshape(1, -1), th, se))
     Vg = J @ V @ J.T
     idx = list(names) if names is not None else [f"g{j}" for j in range(len(est))]
     out = _table(est, Vg, idx, alpha)
@@ -518,8 +690,11 @@ def _gmm_pilot_steps(th, th0):
     return np.finfo(float).eps ** (1 / 3) * np.where(sc > 0, sc, 1.0)
 
 
-def _gmm_steps(G, th, th0):
-    """Central-difference steps for gmm's derivatives, chosen per parameter by stability (v2.8.0 review r3, S2-2).
+def _stable_steps(G, th, th0):
+    """Central-difference steps chosen per parameter by stability (v2.8.0 review r3, S2-2, for gmm; from v2.11.3
+    also for mle, nls, delta_method and trinity_test, with G the contributions each of them differentiates: the
+    log-likelihood contributions as one column, or the scores when given; the fitted values; g as one row. th0 is
+    a second scale for each parameter: the starting values, or the standard errors in delta_method).
 
     Candidate scales s: |theta_j|, |theta0_j|, 1 and the response scale tau_j = rms(g_i) / rms(dg_i/dtheta_j) (the
     change in theta_j that moves the contributions by their own size, with the derivative from the pilot step). For
@@ -581,6 +756,9 @@ def _gmm_steps(G, th, th0):
                 qmin = min(q for q, _ in qs)
                 out[j] = max(h for q, h in qs if q <= max(10 * qmin, 1e-11))
     return out
+
+
+_gmm_steps = _stable_steps      # the name gmm uses; one function, so gmm's numbers did not change in v2.11.3
 
 
 def _gmm_rank_test(G_of, th, lags, h=None):

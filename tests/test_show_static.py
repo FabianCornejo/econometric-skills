@@ -34,8 +34,6 @@ def check(name, cond, info=""):
 
 # (module, function, parameter): why reassigning it inside a loop is intended
 ALLOWED = {
-    ("estimation", "mle", "method"): "falls back to BFGS when the requested optimizer fails; the returned "
-                                     "'method' reports the optimizer actually used",
     ("simulation", "mde_did_sim", "lo"): "bisection bounds of the search for the minimum detectable effect",
     ("simulation", "mde_did_sim", "hi"): "bisection bounds of the search for the minimum detectable effect",
 }
