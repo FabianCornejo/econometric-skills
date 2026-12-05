@@ -393,8 +393,14 @@ _SYNCED_DIR_RE = re.compile(rf"({_UUID})_{_UUID}")
 # that was no longer signed in stayed in the old layout. With the plugin installed too, `claude plugin list --json`
 # gave {"id": "econometrics@synced", "scope": "synced", "installPath": "", "noteDetails": [{"type":
 # "synced-plugin-shadowed", ...}]}: Claude Code did not load the account's copy.
+# Turned off for one folder (workspace.py does it from v2.11.3), the entry came back with "enabled": false, the
+# installPath filled in and no note.
 PLUGIN_FORMAT = "plugin"
+SYNCED_ID = "econometrics@synced"
 SHADOWED_NOTE = "synced-plugin-shadowed"
+NOT_LOADED = {"shadowed": "the installed plugin of the same name takes precedence: claude plugin list marks the copy "
+                          "as shadowed",
+              "off": "it is turned off for this folder or in the user settings"}
 _GENERATION_RE = re.compile(r"(?P<base>.+?)(?:~g(?P<n>\d+))?")
 
 
@@ -759,8 +765,9 @@ def skill_listing(cdir: Path, run=None, which=shutil.which, cwd=None, org_id=Non
     known, skills synced for another Claude account are not counted: Claude Code signed in to one account did not
     list the other account's synced skills (notebook checks of v2.6.5 and v2.11.3); only when a synced folder of the
     signed-in account is there too (signed_in_synced), the cases that were checked. A synced plugin that Claude Code
-    does not load because an installed plugin has its name (_is_shadowed) is not counted; when it is this skill's,
-    `app_copy_shadowed` says so (v2.11.3)."""
+    does not load because an installed plugin has its name (_is_shadowed) is not counted. When the copy of this skill
+    synced as a plugin (SYNCED_ID) is listed and not loaded, `app_copy_not_loaded` says why: "shadowed", or "off"
+    when it is not enabled in this folder (v2.11.3)."""
     folder = Path(cwd) if cwd else Path.cwd()
     run = run or (lambda cmd, timeout: _run(cmd, timeout, cwd=str(folder)))
     settings = _load_json(cdir / "settings.json")
@@ -780,11 +787,11 @@ def skill_listing(cdir: Path, run=None, which=shutil.which, cwd=None, org_id=Non
         return res
     enabled, seen, n_skills = [], set(), 0
     for p in plugins:
+        if isinstance(p, dict) and p.get("id") == SYNCED_ID and (not p.get("enabled") or _is_shadowed(p)):
+            res["app_copy_not_loaded"] = "off" if not p.get("enabled") else "shadowed"
         if not (isinstance(p, dict) and p.get("enabled")):
             continue
         if _is_shadowed(p):                            # listed as enabled, not loaded (v2.11.3)
-            if str(p.get("id", "")).startswith("econometrics@"):
-                res["app_copy_shadowed"] = True
             continue
         pp = p.get("projectPath")
         if p.get("scope") in ("project", "local") and isinstance(pp, str) and pp and not _same_dir(pp, folder):
@@ -863,11 +870,12 @@ def doctor(offline: bool = False, *, cdir=None, env=None, opener=None, run=None,
         "listing": _safe(lambda: skill_listing(cdir, run=run, which=which, cwd=cwd, org_id=org_id),
                          lambda: {"checked": False}),
     }
-    if rep["listing"].get("app_copy_shadowed"):
-        # the entry `claude plugin list` marks as shadowed is the signed-in account's copy synced as a plugin
+    why = rep["listing"].get("app_copy_not_loaded")
+    if why in NOT_LOADED:
+        # the entry `claude plugin list` gives for this skill is the signed-in account's copy synced as a plugin
         for c in rep["copies"]:
             if c["kind"] == APP_COPY and c.get("format") == PLUGIN_FORMAT and c.get("account") != "other":
-                c["loaded"] = False
+                c["loaded"], c["not_loaded"] = False, why
     others = []
     for cmd in _safe(lambda: python_candidates(os_name=os_name, run=run, which=which), list):
         info = _safe(lambda: probe_interpreter(cmd, run=run), None)
@@ -952,12 +960,12 @@ def doctor_actions(rep: dict, os_name=os.name) -> list[str]:
             elif c["kind"] == APP_COPY:
                 where = f" at {c['path']}" if sum(x["kind"] == APP_COPY for x in loaded) > 1 else ""   # review 2:
                 if c.get("loaded") is False:
-                    # v2.11.3: with the plugin installed Claude Code does not load the account's copy; the item
-                    # stays (it is the copy claude.ai conversations use) and says what it is for
+                    # v2.11.3: Claude Code does not load the account's copy here (next to the plugin, or turned
+                    # off); the item stays (it is the copy claude.ai conversations use) and says what it is for
                     acts.append(f"the Claude app copy{where} is {c['version']}, the latest is {latest}. Claude Code "
-                                "on this computer loads the plugin, not that copy (claude plugin list marks it as "
-                                "shadowed by the plugin); it is the copy conversations in the Claude app use. To "
-                                f"update it there: Customize -> Skills, upload {RELEASE_ASSET}")
+                                f"does not load that copy here ({NOT_LOADED.get(c.get('not_loaded'), 'not loaded')}); "
+                                "it is the copy conversations in the Claude app use. To update it there: Customize "
+                                f"-> Skills, upload {RELEASE_ASSET}")
                 else:
                     acts.append(f"the Claude app copy{where} is {c['version']}, the latest is {latest}: in the Claude "
                                 f"app, Customize -> Skills, upload {RELEASE_ASSET} (it reaches Claude Code at its "
@@ -1087,8 +1095,8 @@ def print_doctor(rep: dict) -> None:
     owner = {"signed in": ", the signed-in account's copy",
              "other": ", another Claude account's copy: not in this account's skill list, nothing to do here"}
     for c in rep["copies"]:
-        unloaded = (", not loaded by Claude Code here (the plugin takes precedence); used by conversations in the "
-                    "Claude app") if c.get("loaded") is False else ""
+        unloaded = (f", not loaded by Claude Code here ({NOT_LOADED.get(c.get('not_loaded'), 'not loaded')}); used "
+                    "by conversations in the Claude app") if c.get("loaded") is False else ""
         print(f"  copy: {c['kind']} {c['version']}{owner.get(c.get('account'), '')}{unloaded} ({c['path']})")
     au = rep["autoupdate"]
     if au["registered"]:

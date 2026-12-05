@@ -19,7 +19,8 @@ claude.ai or with `claude plugin disable <id> --scope project` run inside the fo
 A copy of this skill uploaded in the Claude app arrives in Claude Code as the plugin econometrics@synced. While
 the plugin from the marketplace is installed too, Claude Code does not load that copy (`claude plugin list` marks
 it as shadowed), and the folder's settings turn it off, so that only the copy that runs is on there. If the
-marketplace plugin is uninstalled later, run this script again: the synced copy is then the skill and is kept on.
+marketplace plugin is uninstalled later, run this script again: the synced copy is then the skill and is turned
+back on.
 """
 from __future__ import annotations
 
@@ -40,9 +41,10 @@ def workspace_settings(installed: list[dict], keep=KEEP, existing: dict | None =
     """Merge enabledPlugins into existing settings: kept plugins true, every other enabled plugin false.
     installed: the list printed by `claude plugin list --json` (dicts with "id" and "enabled").
     keep: plugin ids ("name@marketplace") or bare names ("econometrics" keeps it from any marketplace).
-    A kept plugin that Claude Code lists as shadowed (a synced copy not loaded because an installed plugin has its
-    name: noteDetails type "synced-plugin-shadowed", Claude Code 2.1.337) is turned off, but only when another kept
-    plugin is on, so the skill is never left without a copy (v2.11.3).
+    A kept plugin synced from the Claude app (scope "synced", id name@synced) is turned off when a kept plugin of
+    the same name from a marketplace is installed: Claude Code does not load the synced copy next to it (it lists the
+    copy as shadowed, 2.1.337). With no such plugin the synced copy is the skill and stays on (v2.11.3). The rule
+    reads the ids, not the "shadowed" note, which is gone once the copy is off: a second run gives the same file.
     Returns (settings, ids turned off). Keys other than enabledPlugins are left unchanged."""
     settings = dict(existing or {})
     enabled = dict(settings.get("enabledPlugins") or {})
@@ -51,18 +53,16 @@ def workspace_settings(installed: list[dict], keep=KEEP, existing: dict | None =
     def kept(pid):
         return any(pid == k or ("@" not in k and pid.split("@")[0] == k) for k in keep)
 
-    def shadowed(p):
-        notes = p.get("noteDetails")
-        return isinstance(notes, list) and any(isinstance(n, dict) and n.get("type") == "synced-plugin-shadowed"
-                                               for n in notes)
+    def synced(p):
+        return p.get("scope") == "synced" or str(p.get("id", "")).endswith("@synced")
 
     ids = [p.get("id") for p in installed if p.get("id")]
-    loads = any(p.get("id") and kept(p["id"]) and not shadowed(p) for p in installed)
+    local = {p["id"].split("@")[0] for p in installed if p.get("id") and kept(p["id"]) and not synced(p)}
     for p in installed:
         pid = p.get("id")
         if not pid:
             continue
-        if kept(pid) and shadowed(p) and loads:
+        if kept(pid) and synced(p) and pid.split("@")[0] in local:
             if enabled.get(pid) is not False:
                 off.append(pid)
             enabled[pid] = False
