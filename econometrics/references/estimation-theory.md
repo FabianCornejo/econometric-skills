@@ -16,8 +16,10 @@ def ll_poisson(b, X, y):                       # one value per observation
     return y * xb - np.exp(xb) - gammaln(y + 1)
 
 fit = est.mle(ll_poisson, np.zeros(X.shape[1]), args=(X, y), names=names, cov_type="sandwich")
-fit["table"]; fit["converged"]; fit["grad_max"]; fit["aic"]
+fit["table"]; fit["converged"]; fit["step_se"]; fit["aic"]
 ```
+
+- **Units and convergence**: the derivative steps are chosen for each parameter by stability, so the estimates, the standard errors, `converged` and the warnings are the same whether a rate is per second or per day and whether returns are in decimals or in percent. `fit["step_se"]` is how far one more Newton step would move a parameter, in its own standard errors: `converged` is True below 1e-4, and above 1e-3 a warning says the gradient is not zero there. It is NaN when the Hessian at the solution is not negative definite (not a maximum, or a parameter that is not identified; a warning says so): report no standard error then.
 
 - **Optimizer**: `method="newton"` (Newton-Raphson with step halving: fast and exact near the optimum; falls back to BFGS if the Hessian is not negative definite) or `"bfgs"`. Try several starting values when the likelihood may have local maxima (mixtures, switching models).
 - **Covariance** (`cov_type`):

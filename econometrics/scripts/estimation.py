@@ -149,7 +149,9 @@ def mle(loglik, theta0, args=(), names=None, method="newton", cov_type="hessian"
 
     Units (v2.11.3): the derivative steps are chosen per parameter by stability (_stable_steps), and
     convergence is judged by "step_se", the largest move of a parameter, in its own standard errors,
-    that one more Newton step would make (converged below 1e-4, a warning above 1e-3). The estimates,
+    that one more Newton step would make at the solution (converged below 1e-4, a warning above 1e-3;
+    when the Hessian there is not negative definite step_se is NaN and the optimizer's own report
+    stands). The estimates,
     the standard errors, "converged" and the warnings are then the same whether a rate is per second
     or per day and whether returns are in decimals or in percent. A search that cannot improve the
     log-likelihood away from the maximum ends as not converged."""
@@ -262,24 +264,19 @@ def mle(loglik, theta0, args=(), names=None, method="newton", cov_type="hessian"
         if np.isfinite(ll):
             theta, ll, status, _ = newton(theta, ll, 25)
         converged = bool(res.success) or status == "converged"
-        if not converged:
-            warn.append(f"BFGS: {res.message}")
+        bfgs_message = str(res.message)
 
-    # the solution is judged, and the covariance built, with steps chosen AT the solution: the ones in use may
-    # have been chosen where the search passed, for another scale. If with them one more Newton step still moves
-    # a parameter, the search goes on from here.
-    for _ in range(3):
-        chosen["at"] = None
-        ll = total(theta)
-        with np.errstate(all="ignore"):
-            step, far = newton_move(total_grad(theta), hessian(theta)) if np.isfinite(ll) else (None, np.nan)
-        if step is None or far < STEP_SE_DONE:
-            break
-        theta, ll, status, more = newton(theta, ll, maxiter)
+    # The solution is judged, and the covariance built, with steps chosen AT the solution: the ones in use may
+    # have been chosen where the search passed, for another scale. When the search says it converged and, with
+    # the new steps, one more Newton step still moves a parameter, it goes on from here (a search stopped by
+    # maxiter is not continued).
+    chosen["at"] = None
+    ll = total(theta)
+    with np.errstate(all="ignore"):
+        step, far = newton_move(total_grad(theta), hessian(theta)) if np.isfinite(ll) else (None, np.nan)
+    if converged and step is not None and far >= STEP_SE_DONE:
+        theta, ll, _, more = newton(theta, ll, maxiter)
         it += more
-        converged = (converged and method == "bfgs") or status == "converged"
-        if status != "converged":
-            break
     ll_obs = np.asarray(loglik(theta, *args), float)
     n = len(ll_obs)
     with np.errstate(all="ignore"):
@@ -287,6 +284,13 @@ def mle(loglik, theta0, args=(), names=None, method="newton", cov_type="hessian"
     H = hessian(theta)
     grad_max = float(np.max(np.abs(G.sum(0))))
     _, step_se = newton_move(G.sum(0), H)
+    if np.isfinite(step_se):
+        # one rule for both methods and every unit: converged when one more Newton step would move no parameter
+        # by 1e-4 of its standard error. Without standard errors (the Hessian is not negative definite) the
+        # optimizer's own report stands.
+        converged = bool(step_se < STEP_SE_DONE)
+    if method == "bfgs" and not converged:
+        warn.append(f"BFGS: {bfgs_message}")
     if np.isfinite(step_se):
         if step_se > STEP_SE_WARN:
             warn.append(f"gradient at the solution is not ~0 (one more Newton step would move a parameter by "
@@ -433,8 +437,7 @@ def nls(f, theta0, y, args=(), names=None, cov_type="HC1", alpha=ALPHA) -> dict:
     start = theta0
     for _ in range(3):
         res = optimize.least_squares(lambda th: y - np.asarray(f(th, *args), float), start, jac=lambda t: -jac(t),
-                                     x_scale="jac", method="lm" if len(y) >= k else "trf",
-                                     xtol=1e-12, ftol=1e-12, gtol=1e-12)
+                                     method="lm" if len(y) >= k else "trf", xtol=1e-12, ftol=1e-12, gtol=1e-12)
         th = res.x
         e = y - np.asarray(f(th, *args), float)
         n = len(y)
