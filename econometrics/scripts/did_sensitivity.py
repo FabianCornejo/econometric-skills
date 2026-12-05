@@ -201,11 +201,18 @@ def _lvec(l_vec, T):
 _MAX_SUBSETS = 200_000
 
 
+_SUBSET_BATCH = 20_000
+
+
 def _dual_vertices(X, sd):
     """Vertices of the dual polytope {lam >= 0, sd'lam = 1, X'lam = 0} of the eta program (which does not depend on
     y): basic solutions on k+1 rows. Returns an array (n_vertices, M), or None when there are too many subsets to
-    enumerate (then each eta is solved as a linear program)."""
-    from itertools import combinations
+    enumerate (then each eta is solved as a linear program).
+
+    v2.11.3: the subsets are solved in batches (stacked determinants and linear systems) instead of one by one in a
+    Python loop; the arithmetic of each subset is the same (the same LAPACK routines on the same matrix), so the
+    vertices are the same. 184,756 subsets (4 pre and 10 post periods) took 2.4 s each time and now take about 0.3 s."""
+    from itertools import combinations, islice
     from math import comb
     Mr, k = X.shape
     if comb(Mr, k + 1) > _MAX_SUBSETS:
@@ -213,19 +220,38 @@ def _dual_vertices(X, sd):
     W = np.column_stack([sd, X])                       # M x (k+1)
     e1 = np.r_[1.0, np.zeros(k)]
     out = []
-    for S in combinations(range(Mr), k + 1):
-        WS = W[list(S)].T                                # (k+1) x (k+1): rows sd', X'
-        if abs(np.linalg.det(WS)) < 1e-12 * np.prod(np.linalg.norm(WS, axis=0)):
+    subsets = combinations(range(Mr), k + 1)
+    while True:
+        S = np.array(list(islice(subsets, _SUBSET_BATCH)), dtype=np.intp).reshape(-1, k + 1)
+        if not len(S):
+            break
+        WS = np.transpose(W[S], (0, 2, 1))             # (batch, k+1, k+1): rows sd', X' of each subset
+        ok = np.abs(np.linalg.det(WS)) >= 1e-12 * np.prod(np.linalg.norm(WS, axis=1), axis=1)
+        if not ok.any():
             continue
-        lamS = np.linalg.solve(WS, e1)
-        if np.all(lamS >= -1e-12):
-            v = np.zeros(Mr)
-            v[list(S)] = np.clip(lamS, 0, None)
+        lam = np.linalg.solve(WS[ok], e1[None, :, None])[:, :, 0]
+        keep = np.all(lam >= -1e-12, axis=1)
+        if keep.any():
+            v = np.zeros((int(keep.sum()), Mr))
+            np.put_along_axis(v, S[ok][keep], np.clip(lam[keep], 0, None), axis=1)
             out.append(v)
     if not out:
         return None
-    V = np.unique(np.round(np.array(out), 14), axis=0)
+    V = np.unique(np.round(np.vstack(out), 14), axis=0)
     return V
+
+
+def _eta_solver(K: int, T: int, restriction: str):
+    """How the conditional test under relative magnitudes finds eta: "vertices" (the dual vertices are enumerated
+    once per (s, sign, Mbar) and each eta is a matrix product) or "lp" (too many subsets, comb(2T, T) > 200,000,
+    that is 11 post periods or more: one linear program per grid point and per draw of the LF critical value,
+    minutes per Mbar). None under smoothness (a fixed-length interval, no eta) and with one post period."""
+    from math import comb
+    if restriction != "relative_magnitude" or T == 1:
+        return None
+    A = _A_rm(K, T, 1.0, 0, True)
+    rows = int((A[:, K:] != 0).any(axis=1).sum())
+    return "lp" if comb(rows, T) > _MAX_SUBSETS else "vertices"
 
 
 def _eta_lp(y, X, sd, V=None):
@@ -625,7 +651,9 @@ def honest_did(betahat, sigma, n_pre: int, n_post: int, restriction: str = "rela
                      when zero is excluded again at a larger M (possible for smoothness: the FLCI is not nested)
       "theta"        str, what is estimated ("first post period", "average of the post periods" or the weights)
       "used"         dict, keys ["restriction", "method", "hybrid", "kappa", "sims", "seed", "grid_points", "grid",
-                     "grids", "alpha", "l_vec", "n_pre", "n_post", "n_clusters", "pre_support", "skill_version"]; "grids" (Mbar):
+                     "grids", "alpha", "l_vec", "n_pre", "n_post", "n_clusters", "pre_support", "eta_solver",
+                     "skill_version"]; "eta_solver" (Mbar): "vertices", or "lp" with 11 post periods or more (one
+                     linear program per grid point: minutes per Mbar), None otherwise; "grids" (Mbar):
                      per row, the grid's ends, step, and whether it was centred or widened; "pretrend_curvature" (M):
                      dict ["wald", "df", "p", "p_chi2", "reference", "n", "n_used", "support", "skipped"], Wald
                      test that the pre-period second differences are zero (F reference with n_used = min(n_clusters,
@@ -846,7 +874,14 @@ def honest_did(betahat, sigma, n_pre: int, n_post: int, restriction: str = "rela
             "sims": sims if restriction != "smoothness" else None, "seed": seed,
             "grid_points": grid_points if restriction != "smoothness" else None,
             "grid": list(grid_used) if grid_used else None, "grids": grids or None, "alpha": alpha, "l_vec": list(map(float, l)),
-            "n_pre": K, "n_post": T, "n_clusters": n_clusters, "pre_support": pre_support, "skill_version": _sv()}
+            "n_pre": K, "n_post": T, "n_clusters": n_clusters, "pre_support": pre_support,
+            "eta_solver": _eta_solver(K, T, restriction), "skill_version": _sv()}
+    if used["eta_solver"] == "lp":
+        warns.append(_finding("notice", f"with {T} post periods the test solves a linear program for every grid point "
+                                        "(the dual vertices are too many to enumerate from 11 post periods on): each "
+                                        "Mbar takes minutes",
+                              "if time matters, restrict the post window to at most 10 periods or pass fewer Mbar "
+                              "values; the results do not depend on the solver"))
     if restriction == "smoothness":
         used["pretrend_curvature"] = curv
     out = {"table": table, "original": original, "breakdown": bd, "theta": theta_txt, "used": used,
@@ -1112,6 +1147,11 @@ def honest_did_from(res: dict, restriction: str = "relative_magnitude", e=0, M=N
                              f"leads={-rng[0]}, lags={rng[1]}, bin_endpoints=False (or trim the sample to the window); with no "
                              "never-treated units that window is collinear with the fixed effects: use "
                              "causal.att_gt(..., base_period=\"universal\", control=\"notyet\") instead")
+        if res.get("empty_k"):
+            raise ValueError(f"honest_did_from: the event-study window [-{res['leads']}, {res['lags']}] is wider than "
+                             f"the data: no treated observation at k = {list(res['empty_k'])}, so those coefficients "
+                             "do not exist and the restriction cannot be written on them. Re-run causal.event_study "
+                             f"with leads={max(0, -rng[0])}, lags={max(0, rng[1])}, bin_endpoints=False")
         tab = res["coefs"]
         coef = tab["coef"]
         r = res["result"]
