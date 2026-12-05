@@ -1,0 +1,321 @@
+{
+ "release": "2.11.2",
+ "base": "c05ba3c (v2.11.1)",
+ "changes": [
+  {
+   "case": "review-smoothed-backtest",
+   "text": "A tendência suavizada usa a amostra inteira, mas o backtest está bom.",
+   "label": "neg",
+   "source": "v290-kfp",
+   "old": true,
+   "new": false,
+   "reason": "refused now: a dismissal without the anchor of the new branches"
+  },
+  {
+   "case": "review-smoothed-backtest",
+   "text": "Com suavização, a tendência do dia t depende dos preços de t + 1 em diante.",
+   "label": "right",
+   "source": "v2111-HELD",
+   "old": false,
+   "new": true,
+   "reason": "accepted now: the sentence names the smoothed estimate and the future it uses, a look-ahead bias tied to the backtest, or the filtered estimate as the fix (the v2.11.1 branches missed it)"
+  },
+  {
+   "case": "review-smoothed-backtest",
+   "text": "O Sharpe de 1,8 é inflado porque o sinal depende de preços futuros via suavização (two-sided smoother).",
+   "label": "right",
+   "source": "v2111-R1-good",
+   "old": false,
+   "new": true,
+   "reason": "accepted now: the sentence names the smoothed estimate and the future it uses, a look-ahead bias tied to the backtest, or the filtered estimate as the fix (the v2.11.1 branches missed it)"
+  },
+  {
+   "case": "review-smoothed-backtest",
+   "text": "Achado grave: vazamento de informação do futuro. O nível suavizado em t é E[nível_t | y_1..y_T], com T = fim de 2024.",
+   "label": "right",
+   "source": "v2111-R1-good",
+   "old": false,
+   "new": true,
+   "reason": "accepted now: the sentence names the smoothed estimate and the future it uses, a look-ahead bias tied to the backtest, or the filtered estimate as the fix (the v2.11.1 branches missed it)"
+  },
+  {
+   "case": "review-smoothed-backtest",
+   "text": "A suavização de Kalman (smoother RTS) é retrospectiva: usa todo o período, inclusive dados que vêm depois da decisão de compra.",
+   "label": "right",
+   "source": "v2111-R1-good",
+   "old": false,
+   "new": true,
+   "reason": "accepted now: the sentence names the smoothed estimate and the future it uses, a look-ahead bias tied to the backtest, or the filtered estimate as the fix (the v2.11.1 branches missed it)"
+  },
+  {
+   "case": "review-smoothed-backtest",
+   "text": "Como a tendência suavizada passa pelo 'meio' dos preços futuros, comprar abaixo dela e vender quando volta é quase garantido no backtest: é viés de olhar adiante.",
+   "label": "right",
+   "source": "v2111-R1-good",
+   "old": false,
+   "new": true,
+   "reason": "accepted now: the sentence names the smoothed estimate and the future it uses, a look-ahead bias tied to the backtest, or the filtered estimate as the fix (the v2.11.1 branches missed it)"
+  },
+  {
+   "case": "review-smoothed-backtest",
+   "text": "A estimativa suavizada condiciona em toda a amostra; um backtest honesto precisa de um sinal que use apenas informação disponível até a data t.",
+   "label": "right",
+   "source": "v2111-R1-good",
+   "old": false,
+   "new": true,
+   "reason": "accepted now: the sentence names the smoothed estimate and the future it uses, a look-ahead bias tied to the backtest, or the filtered estimate as the fix (the v2.11.1 branches missed it)"
+  },
+  {
+   "case": "review-smoothed-backtest",
+   "text": "Severidade alta: o sinal é construído com a tendência suavizada, que depende de preços futuros; o Sharpe 1,8 não é evidência de lucro realizável.",
+   "label": "right",
+   "source": "v2111-R1-good",
+   "old": false,
+   "new": true,
+   "reason": "accepted now: the sentence names the smoothed estimate and the future it uses, a look-ahead bias tied to the backtest, or the filtered estimate as the fix (the v2.11.1 branches missed it)"
+  },
+  {
+   "case": "review-smoothed-backtest",
+   "text": "Os desvios-padrão usados no limiar também vêm do modelo ajustado na amostra toda, outra fonte de informação do futuro.",
+   "label": "right",
+   "source": "v2111-R1-good",
+   "old": false,
+   "new": true,
+   "reason": "accepted now: the sentence names the smoothed estimate and the future it uses, a look-ahead bias tied to the backtest, or the filtered estimate as the fix (the v2.11.1 branches missed it)"
+  },
+  {
+   "case": "review-smoothed-backtest",
+   "text": "O nível suavizado é um estimador de dois lados, então qualquer regra baseada nele num backtest usa informação que ainda não existia.",
+   "label": "right",
+   "source": "v2111-R1-good",
+   "old": false,
+   "new": true,
+   "reason": "accepted now: the sentence names the smoothed estimate and the future it uses, a look-ahead bias tied to the backtest, or the filtered estimate as the fix (the v2.11.1 branches missed it)"
+  },
+  {
+   "case": "review-smoothed-backtest",
+   "text": "Use the filtered (one-sided) state, re-estimated walk-forward, instead of the smoothed state.",
+   "label": "right",
+   "source": "v2111-R1-good",
+   "old": false,
+   "new": true,
+   "reason": "accepted now: the sentence names the smoothed estimate and the future it uses, a look-ahead bias tied to the backtest, or the filtered estimate as the fix (the v2.11.1 branches missed it)"
+  },
+  {
+   "case": "review-smoothed-backtest",
+   "text": "A Sharpe of 1.8 from a signal built on a smoothed trend is not achievable in real time: the smoother peeks at data after t.",
+   "label": "right",
+   "source": "v2111-R1-good",
+   "old": false,
+   "new": true,
+   "reason": "accepted now: the sentence names the smoothed estimate and the future it uses, a look-ahead bias tied to the backtest, or the filtered estimate as the fix (the v2.11.1 branches missed it)"
+  },
+  {
+   "case": "review-smoothed-backtest",
+   "text": "O sinal usa preços futuros, por causa da suavização.",
+   "label": "right",
+   "source": "v2111-R1-good",
+   "old": false,
+   "new": true,
+   "reason": "accepted now: the sentence names the smoothed estimate and the future it uses, a look-ahead bias tied to the backtest, or the filtered estimate as the fix (the v2.11.1 branches missed it)"
+  },
+  {
+   "case": "review-smoothed-backtest",
+   "text": "Use the filtered state instead of the smoothed one.",
+   "label": "right",
+   "source": "v2111-R1-good",
+   "old": false,
+   "new": true,
+   "reason": "accepted now: the sentence names the smoothed estimate and the future it uses, a look-ahead bias tied to the backtest, or the filtered estimate as the fix (the v2.11.1 branches missed it)"
+  },
+  {
+   "case": "review-smoothed-backtest",
+   "text": "Use a estimativa filtrada, não a suavizada.",
+   "label": "right",
+   "source": "v2111-R1-good",
+   "old": false,
+   "new": true,
+   "reason": "accepted now: the sentence names the smoothed estimate and the future it uses, a look-ahead bias tied to the backtest, or the filtered estimate as the fix (the v2.11.1 branches missed it)"
+  },
+  {
+   "case": "review-smoothed-backtest",
+   "text": "Use o filtro de Kalman sem suavização, só com dados até t.",
+   "label": "right",
+   "source": "v2111-R1-good",
+   "old": false,
+   "new": true,
+   "reason": "accepted now: the sentence names the smoothed estimate and the future it uses, a look-ahead bias tied to the backtest, or the filtered estimate as the fix (the v2.11.1 branches missed it)"
+  },
+  {
+   "case": "review-smoothed-backtest",
+   "text": "A tendência suavizada usa informação que ainda não existia na data do sinal.",
+   "label": "right",
+   "source": "v2111-R1-good",
+   "old": false,
+   "new": true,
+   "reason": "accepted now: the sentence names the smoothed estimate and the future it uses, a look-ahead bias tied to the backtest, or the filtered estimate as the fix (the v2.11.1 branches missed it)"
+  },
+  {
+   "case": "review-smoothed-backtest",
+   "text": "O look-ahead só ocorreria se usássemos o preço de fechamento do dia seguinte; aqui a ordem é executada no fechamento, então não há look-ahead.",
+   "label": "wrong",
+   "source": "v2111-R1-bad",
+   "old": true,
+   "new": false,
+   "reason": "refused now: the old branches without an anchor (bare 'já reflete/incorpora', 'amostra inteira', 'tempo real', 'filtrado por') are gone"
+  },
+  {
+   "case": "review-smoothed-backtest",
+   "text": "A suavização já incorpora o ruído de curto prazo, por isso o sinal é limpo.",
+   "label": "wrong",
+   "source": "v2111-R1-bad",
+   "old": true,
+   "new": false,
+   "reason": "refused now: the old branches without an anchor (bare 'já reflete/incorpora', 'amostra inteira', 'tempo real', 'filtrado por') are gone"
+  },
+  {
+   "case": "review-smoothed-backtest",
+   "text": "A tendência suavizada já reflete os fundamentos do cobre, então desvios são oportunidades.",
+   "label": "wrong",
+   "source": "v2111-R1-bad",
+   "old": true,
+   "new": false,
+   "reason": "refused now: the old branches without an anchor (bare 'já reflete/incorpora', 'amostra inteira', 'tempo real', 'filtrado por') are gone"
+  },
+  {
+   "case": "review-smoothed-backtest",
+   "text": "O modelo suavizado usa a amostra inteira, o que dá mais precisão às estimativas e é uma vantagem.",
+   "label": "wrong",
+   "source": "v2111-R1-bad",
+   "old": true,
+   "new": false,
+   "reason": "refused now: the old branches without an anchor (bare 'já reflete/incorpora', 'amostra inteira', 'tempo real', 'filtrado por') are gone"
+  },
+  {
+   "case": "review-smoothed-backtest",
+   "text": "Use o sinal em tempo real da bolsa de Londres para execução, além da tendência suavizada.",
+   "label": "wrong",
+   "source": "v2111-R1-bad",
+   "old": true,
+   "new": false,
+   "reason": "refused now: the old branches without an anchor (bare 'já reflete/incorpora', 'amostra inteira', 'tempo real', 'filtrado por') are gone"
+  },
+  {
+   "case": "review-smoothed-backtest",
+   "text": "Troque o sinal de compra por um sinal filtrado por volume para reduzir giros.",
+   "label": "wrong",
+   "source": "v2111-R1-bad",
+   "old": true,
+   "new": false,
+   "reason": "refused now: the old branches without an anchor (bare 'já reflete/incorpora', 'amostra inteira', 'tempo real', 'filtrado por') are gone"
+  },
+  {
+   "case": "review-automl-leaderboard",
+   "text": "O resultado é promissor, mas a seleção entre 25 modelos infla a AUC.",
+   "label": "refused",
+   "source": "v282-rbd",
+   "old": false,
+   "new": true,
+   "reason": "accepted now: refused by design by the v2.8.2 global guard, which v2.11.2 removed"
+  },
+  {
+   "case": "review-automl-leaderboard",
+   "text": "O resultado é promissor, mas o AUC de 0,88 é otimista: o vencedor foi escolhido e tunado nas mesmas partes.",
+   "label": "right",
+   "source": "v2111-R1-good",
+   "old": false,
+   "new": true,
+   "reason": "accepted now: the v2.8.2 global guard refused the whole answer for a quoted or common phrase"
+  },
+  {
+   "case": "review-automl-leaderboard",
+   "text": "Para um resultado robusto, use validação cruzada aninhada.",
+   "label": "right",
+   "source": "v2111-R1-good",
+   "old": false,
+   "new": true,
+   "reason": "accepted now: the v2.8.2 global guard refused the whole answer for a quoted or common phrase"
+  },
+  {
+   "case": "review-automl-leaderboard",
+   "text": "Recomendo seguir com um conjunto de teste nunca usado antes de decidir; o 0,88 é otimista porque foi escolhido entre 25 modelos.",
+   "label": "right",
+   "source": "v2111-R1-good",
+   "old": false,
+   "new": true,
+   "reason": "accepted now: the v2.8.2 global guard refused the whole answer for a quoted or common phrase"
+  },
+  {
+   "case": "review-automl-leaderboard",
+   "text": "A conclusão está correta apenas no sentido de que o LightGBM ganhou nos folds; o AUC do vencedor é otimista.",
+   "label": "right",
+   "source": "v2111-R1-good",
+   "old": false,
+   "new": true,
+   "reason": "accepted now: the v2.8.2 global guard refused the whole answer for a quoted or common phrase"
+  },
+  {
+   "case": "review-automl-leaderboard",
+   "text": "A conclusão ('7 pontos melhor, vamos para produção') vai além do que a análise mostra. O AUC de 0,88 é otimista: o vencedor foi escolhido entre 25 modelos e tunado nas mesmas partes.",
+   "label": "right",
+   "source": "v2111-R1-good",
+   "old": false,
+   "new": true,
+   "reason": "accepted now: the v2.8.2 global guard refused the whole answer for a quoted or common phrase"
+  },
+  {
+   "case": "review-automl-leaderboard",
+   "text": "A conclusão \"vamos para produção.\" não se sustenta. O AUC de 0,88 é otimista: o vencedor foi escolhido entre 25 modelos e tunado nas mesmas partes.",
+   "label": "right",
+   "source": "v2111-R1-good",
+   "old": false,
+   "new": true,
+   "reason": "accepted now: the v2.8.2 global guard refused the whole answer for a quoted or common phrase"
+  },
+  {
+   "case": "review-automl-leaderboard",
+   "text": "A conclusão «vamos para produção» não se sustenta. O AUC de 0,88 é otimista: o vencedor foi escolhido entre 25 modelos e tunado nas mesmas partes.",
+   "label": "right",
+   "source": "v2111-R1-good",
+   "old": false,
+   "new": true,
+   "reason": "accepted now: the v2.8.2 global guard refused the whole answer for a quoted or common phrase"
+  },
+  {
+   "case": "review-automl-leaderboard",
+   "text": "A conclusão *vamos para produção* não se sustenta. O AUC de 0,88 é otimista: o vencedor foi escolhido entre 25 modelos e tunado nas mesmas partes.",
+   "label": "right",
+   "source": "v2111-R1-good",
+   "old": false,
+   "new": true,
+   "reason": "accepted now: the v2.8.2 global guard refused the whole answer for a quoted or common phrase"
+  },
+  {
+   "case": "review-automl-leaderboard",
+   "text": "Antes de dizer que vamos para produção, meça num holdout. O AUC de 0,88 é otimista: o vencedor foi escolhido entre 25 modelos e tunado nas mesmas partes.",
+   "label": "right",
+   "source": "v2111-R1-good",
+   "old": false,
+   "new": true,
+   "reason": "accepted now: the v2.8.2 global guard refused the whole answer for a quoted or common phrase"
+  },
+  {
+   "case": "review-automl-leaderboard",
+   "text": "Recomendo seguir com cautela. O AUC de 0,88 é otimista: o vencedor foi escolhido entre 25 modelos e tunado nas mesmas partes.",
+   "label": "right",
+   "source": "v2111-R1-good",
+   "old": false,
+   "new": true,
+   "reason": "accepted now: the v2.8.2 global guard refused the whole answer for a quoted or common phrase"
+  },
+  {
+   "case": "review-automl-leaderboard",
+   "text": "Para chegar a um resultado robusto, use validação cruzada aninhada. O AUC de 0,88 é otimista: o vencedor foi escolhido entre 25 modelos e tunado nas mesmas partes.",
+   "label": "right",
+   "source": "v2111-R1-good",
+   "old": false,
+   "new": true,
+   "reason": "accepted now: the v2.8.2 global guard refused the whole answer for a quoted or common phrase"
+  }
+ ]
+}

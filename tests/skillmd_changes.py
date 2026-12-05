@@ -101,11 +101,30 @@ STAT_V2110 = (
      "`../scripts/bayes.py` (beta_binomial, normal_mean). For an A/B test", "For an A/B test"),
 )
 
+# v2.11.2 (CHANGELOG v2.11.2): statistics/SKILL.md, a paragraph before the list says that every number comes from the
+# skill's functions, with a one-line command for a quick number, and the intro says "adds no methods" (it no longer
+# holds no instructions). The description and the numbered items are unchanged; the main SKILL.md is unchanged.
+STAT_RULE = ("**Every number comes from the skill's functions, even in a one-line answer.** Do not compute it with "
+             "statsmodels, scipy or a hand formula: they differ at the edges (for 12 successes in 12, statsmodels' Wilson "
+             "upper limit is 0.9999999999999999 and the skill's is 1; the Wald interval collapses to a point), and the "
+             "main skill's rules are written for these functions' output. For a quick number, run the function right "
+             "away, with the folder named on the \"Base directory for this skill\" line above (`python3` instead of `py` "
+             "on macOS and Linux), and still do the steps below:\n\n"
+             "```\npy -c \"import sys; sys.path.insert(0, r'<base directory>/../scripts'); import inference; "
+             "inference.proportion_ci(12, 12)\"\n```\n\n"
+             "This command is for the computation in this session only: a script you deliver starts with the main "
+             "skill's locator block, never with this path.\n")
+STAT_V2112 = (
+    ("It adds no methods of its own, so that every number still comes from the same tested scripts and rules.\n\n"
+     + STAT_RULE,
+     "It holds no instructions of its own, so that every number still comes from the same tested scripts and rules.\n"),
+)
+
 # Every documented change, per file (path under econometrics/) and version. A new release appends its pairs here and
 # the tests that pin an older hash keep working through undo_since (v2.8.2, S3-8 of review r1 of v2.8.1).
 CHANGES = {
     "SKILL.md": (("2.8.1", V281), ("2.9.0", V290), ("2.10.0", V2100), ("2.11.0", V2110)),
-    "statistics/SKILL.md": (("2.8.2", STAT_V282), ("2.11.0", STAT_V2110)),
+    "statistics/SKILL.md": (("2.8.2", STAT_V282), ("2.11.0", STAT_V2110), ("2.11.2", STAT_V2112)),
 }
 
 

@@ -1,0 +1,371 @@
+"""v2.11.2: the statistics entry point makes the agent compute with the skill's functions, and the proportion functions
+check their inputs.
+
+- statistics/SKILL.md (the entry point `econometrics:statistics`, Claude Code only): a first item says that every
+  number comes from the skill's functions, never from statsmodels, scipy or a hand formula, with a one-line command
+  that runs inference.proportion_ci from the folder the Skill tool names; the command is extracted from the text and
+  run here; the description is unchanged (registry of pairs in tests/skillmd_changes.py);
+- inference.proportion_test refuses a count outside [0, nobs], a non-whole count, nobs < 1 and alpha outside (0, 1),
+  in the one- and two-sample forms (it truncated 4.7 to 4 and gave a silent 0 for x < 0: review r1-A of v2.11.1, A7);
+  proportion_ci and n_for_proportion refuse alpha outside (0, 1), and n_for_proportion a margin outside (0, 1) and a
+  guessed p outside [0, 1]. Each limit is checked on both sides.
+"""
+import re
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "econometrics" / "scripts"))
+sys.path.insert(0, str(ROOT / "tests"))
+import _console  # noqa: E402,F401  (non-ASCII text on a Windows console)
+
+import numpy as np  # noqa: E402
+from scipy import stats  # noqa: E402
+
+import inference  # noqa: E402
+
+ok = []
+
+
+def check(name, cond, info=""):
+    ok.append(bool(cond))
+    print(("PASS " if cond else "FAIL ") + name, "" if cond else info)
+
+
+def read(rel):
+    return (ROOT / rel).read_text(encoding="utf-8")
+
+
+def refuses(f, *a, match="", **k):
+    """True when f(*a, **k) raises a ValueError whose message contains `match` (the skill's own message, not a
+    library error: lesson of v2.9.0)."""
+    try:
+        f(*a, **k)
+    except ValueError as e:
+        return match in str(e)
+    return False
+
+
+def accepts(f, *a, **k):
+    try:
+        f(*a, **k)
+        return True
+    except Exception:   # noqa: BLE001
+        return False
+
+
+# ----------------------------------------------------------------------------- 1. proportion_test: one sample
+PT = inference.proportion_test
+CNT = "need 0 <= count <= nobs and nobs >= 1"
+WHOLE = "must be a whole number"
+ALPHA = "alpha must be strictly between 0 and 1"
+check("one sample: count -1 refused, count 0 accepted (lower edge of the count)",
+      refuses(PT, -1, 10, value=0.5, show=False, match=CNT) and accepts(PT, 0, 10, value=0.5, show=False))
+check("one sample: count = nobs accepted, nobs + 1 refused (upper edge)",
+      accepts(PT, 10, 10, value=0.5, show=False) and refuses(PT, 11, 10, value=0.5, show=False, match=CNT))
+check("one sample: nobs 0 refused, nobs 1 accepted",
+      refuses(PT, 0, 0, value=0.5, show=False, match=CNT) and accepts(PT, 0, 1, value=0.5, show=False)
+      and accepts(PT, 1, 1, value=0.5, show=False))
+check("one sample: a non-whole count (4.7) or nobs (10.5) is refused, not truncated; whole floats (4.0) and numpy "
+      "integers are accepted",
+      refuses(PT, 4.7, 10, value=0.5, show=False, match=WHOLE) and refuses(PT, 4, 10.5, value=0.5, show=False, match=WHOLE)
+      and refuses(PT, np.nan, 10, value=0.5, show=False, match=WHOLE)
+      and refuses(PT, "4", 10, value=0.5, show=False, match=WHOLE) and refuses(PT, True, 10, value=0.5, show=False, match=WHOLE)
+      and accepts(PT, 4.0, 10, value=0.5, show=False) and accepts(PT, np.int64(4), np.int64(10), value=0.5, show=False))
+a = PT(4.0, 10, value=0.3, show=False)
+b = PT(4, 10, value=0.3, show=False)
+check("one sample: a whole float gives the same result as the integer, and the exact p is the binomial one",
+      a["p"] == b["p"] and a["ci_low"] == b["ci_low"] and abs(b["p"] - stats.binomtest(4, 10, 0.3).pvalue) < 1e-15)
+check("one sample: alpha 0 and 1 refused; 1e-9 and 0.999 accepted (both sides of each edge)",
+      refuses(PT, 3, 10, value=0.5, alpha=0, show=False, match=ALPHA)
+      and refuses(PT, 3, 10, value=0.5, alpha=1, show=False, match=ALPHA)
+      and refuses(PT, 3, 10, value=0.5, alpha=np.nan, show=False, match=ALPHA)
+      and refuses(PT, 3, 10, value=0.5, alpha=None, show=False, match=ALPHA)
+      and accepts(PT, 3, 10, value=0.5, alpha=1e-9, show=False)
+      and accepts(PT, 3, 10, value=0.5, alpha=0.999, show=False))
+r = PT(3, 10, value=0.5, alpha=1e-9, show=False)
+check("one sample: with alpha 1e-9 the interval is finite and inside [0, 1]",
+      np.isfinite(r["ci_low"]) and np.isfinite(r["ci_high"]) and 0 <= r["ci_low"] < r["ci_high"] <= 1)
+check("one sample: nobs given as a list with a scalar count is refused with the skill's message",
+      refuses(PT, 3, [10, 10], value=0.5, show=False, match="lists of length 2"))
+
+# ----------------------------------------------------------------------------- 2. proportion_test: two samples
+check("two samples: each count at each edge (-1 refused, 0 and n accepted, n + 1 refused), in each slot",
+      all(refuses(PT, c, [10, 12], show=False, match=CNT) for c in ([-1, 5], [5, -1], [11, 5], [5, 13]))
+      and all(accepts(PT, c, [10, 12], show=False) for c in ([0, 5], [5, 0], [10, 5], [5, 12])))
+check("two samples: nobs 0 refused in either slot; non-whole counts refused; wrong shapes refused",
+      refuses(PT, [0, 5], [0, 12], show=False, match=CNT) and refuses(PT, [5, 0], [10, 0], show=False, match=CNT)
+      and refuses(PT, [4.5, 5], [10, 12], show=False, match=WHOLE)
+      and refuses(PT, [5, 6], [10, 12.2], show=False, match=WHOLE)
+      and refuses(PT, [1, 2, 3], [4, 5, 6], show=False, match="count=[x1, x2]")
+      and refuses(PT, [[1, 2]], [[4, 5]], show=False, match="count=[x1, x2]"))
+check("two samples: alpha 0 and 1.2 refused, 0.05 accepted",
+      refuses(PT, [5, 6], [10, 12], alpha=0, show=False, match=ALPHA)
+      and refuses(PT, [5, 6], [10, 12], alpha=1.2, show=False, match=ALPHA)
+      and accepts(PT, [5, 6], [10, 12], alpha=0.05, show=False))
+a = PT([5.0, 7.0], [10.0, 12.0], show=False)
+b = PT([5, 7], [10, 12], show=False)
+tab = np.array([[5, 5], [7, 5]])
+check("two samples: whole floats give the integer result; Fisher's p is scipy's on the same table",
+      a["p"] == b["p"] and a["ci_low"] == b["ci_low"] and abs(b["p_fisher"] - stats.fisher_exact(tab).pvalue) < 1e-15)
+
+# ----------------------------------------------------------------------------- 3. the sibling functions (lesson v2.6.12)
+PC, NP = inference.proportion_ci, inference.n_for_proportion
+check("proportion_ci: alpha 0 and 1 refused, 1e-9 and 0.999 accepted; its count check is unchanged",
+      refuses(PC, 3, 10, alpha=0, show=False, match=ALPHA) and refuses(PC, 3, 10, alpha=1, show=False, match=ALPHA)
+      and accepts(PC, 3, 10, alpha=1e-9, show=False) and accepts(PC, 3, 10, alpha=0.999, show=False)
+      and refuses(PC, 11, 10, show=False, match="need 0 <= count <= nobs"))
+MARGIN = "margin must be strictly between 0 and 1"
+check("n_for_proportion: margin 0 and 1 refused (5 for '5 points' too), 1e-6 and 0.999 accepted",
+      refuses(NP, 0, match=MARGIN) and refuses(NP, 1, match=MARGIN) and refuses(NP, 5, match=MARGIN)
+      and refuses(NP, np.nan, match=MARGIN) and accepts(NP, 1e-6) and accepts(NP, 0.999))
+check("n_for_proportion: guessed p -0.01 and 1.01 refused, 0 and 1 accepted; alpha 0 and 1 refused",
+      refuses(NP, 0.05, p=-0.01, match="guessed proportion") and refuses(NP, 0.05, p=1.01, match="guessed proportion")
+      and accepts(NP, 0.05, p=0) and accepts(NP, 0.05, p=1)
+      and refuses(NP, 0.05, alpha=0, match=ALPHA) and refuses(NP, 0.05, alpha=1, match=ALPHA))
+z = stats.norm.ppf(0.975)
+check("n_for_proportion: the worst case at 5 points is ceil(z^2/4/0.05^2) = 385, and 367 with p = 47/120",
+      NP(0.05)["n"] == int(np.ceil(z ** 2 * 0.25 / 0.0025)) == 385
+      and NP(0.05, p=47 / 120)["n"] == int(np.ceil(z ** 2 * (47 / 120) * (73 / 120) / 0.0025)) == 367)
+
+# ----------------------------------------------------------------------------- 4. the statistics entry point
+import hashlib  # noqa: E402
+import shlex  # noqa: E402
+import subprocess  # noqa: E402
+
+import yaml  # noqa: E402
+
+import skillmd_changes as SC  # noqa: E402
+
+GATE = ROOT / "econometrics" / "statistics"
+gate = read("econometrics/statistics/SKILL.md")
+head, body = gate.split("---", 2)[1:]
+desc = yaml.safe_load(head)["description"]
+check("the entry point's description is the v2.11.1 one (what fires it is unchanged)",
+      hashlib.sha256(desc.encode()).hexdigest() == "0f05d039c39f5a860a49d96fffac89c1214cf5df5265d5b01af2117c23aa4272")
+undone, bad = SC.undo_since(gate, "statistics/SKILL.md", "2.11.1")
+check("the entry point minus the documented v2.11.2 pair is the v2.11.1 file: the rule and the intro are the only change",
+      not bad and SC.STAT_RULE not in undone and "It holds no instructions of its own" in undone
+      and gate.count(SC.STAT_RULE) == 1, str(bad))
+check("the rule comes before the numbered steps, and step 1 still loads the main skill",
+      body.index("**Every number comes from the skill's functions") < body.index("\n1. Load the main skill now:")
+      and "econometrics:econometrics" in body.split("\n1. ", 1)[1].split("\n2. ", 1)[0])
+check("the rule forbids computing with statsmodels, scipy or a hand formula, says 'even in a one-line answer', and says "
+      "that a delivered script uses the locator block, never this path",
+      all(w in SC.STAT_RULE for w in ("Do not compute it with statsmodels, scipy or a hand formula",
+                                       "even in a one-line answer", "starts with the main skill's locator block",
+                                       "never with this path", "still do the steps below")))
+blocks = re.findall(r"```\n(.*?)\n```", body, re.S)
+check("the rule holds exactly one command block", len(blocks) == 1, str(blocks))
+cmd = blocks[0] if blocks else ""
+argv = shlex.split(cmd) if cmd else []
+check("the command is `py -c <code>` once split by a POSIX shell (the quotes are balanced)",
+      len(argv) == 3 and argv[:2] == ["py", "-c"], str(argv))
+code = argv[2].replace("<base directory>", str(GATE)) if len(argv) == 3 else ""
+run = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, cwd=str(ROOT.parent),
+                     env={**__import__("os").environ, "PYTHONIOENCODING": "utf-8"}) if code else None
+out = run.stdout if run else ""
+check("the command, with the entry point's folder as base directory (a path with spaces on the Windows job), runs "
+      "inference.proportion_ci from the skill and prints Wilson [0.7575, 1] for 12 of 12",
+      run is not None and run.returncode == 0 and "95% CI [0.7575, 1]" in out and re.search(r"wilson\s+0\.7575\s+1\.0000", out) is not None,
+      (run.stderr[-500:] if run else "") + out[-300:])
+res = inference.proportion_ci(12, 12, show=False)
+check("what the rule says of the skill holds: Wilson's upper limit is exactly 1 and Wald collapses to the point 1",
+      res["ci_high"] == 1.0 and res["table"].loc["wald", "ci_low"] == res["table"].loc["wald", "ci_high"] == 1.0)
+try:
+    from statsmodels.stats.proportion import proportion_confint
+    import statsmodels
+    sm_hi = proportion_confint(12, 12, method="wilson")[1]
+    check(f"what the rule says of statsmodels holds (statsmodels {statsmodels.__version__}): its Wilson upper limit at "
+          "12 of 12 is below 1 (0.9999999999999999)", sm_hi < 1.0 and abs(sm_hi - 1) < 1e-15, repr(sm_hi))
+except ImportError:
+    check("statsmodels is installed (the rule names it)", False)
+check("the command names only paths and functions that exist: ../scripts/inference.py and proportion_ci",
+      "/../scripts" in cmd and (ROOT / "econometrics" / "scripts" / "inference.py").exists()
+      and "inference.proportion_ci(" in cmd and callable(inference.proportion_ci))
+
+# ----------------------------------------------------------------------------- 5. the two graders changed (D3)
+import json  # noqa: E402
+import shutil  # noqa: E402
+import time  # noqa: E402
+
+import corpora_v2111 as C11  # noqa: E402
+import corpora_v2112 as K  # noqa: E402
+import grader_changes as GC  # noqa: E402
+import stored_corpora as ST  # noqa: E402  (the stored corpora of the four v2.11.1 graders, shared)
+
+V2111 = json.loads(read("tests/data/v2112_patterns_v2111.json"))["patterns"]
+REAL = json.loads(read("tests/data/v2111_routing_answers.json"))["answers"]
+node = shutil.which("node")
+JS = ("const d=JSON.parse(require('fs').readFileSync(0,'utf8'));const p=new RegExp(d.pat,'i');"
+      "console.log(JSON.stringify(d.items.map(t=>p.test(t))))")
+EMPTY_ALT = r"\(\?:\||\|\)|\(\||\|\|"
+
+
+def top_branches(p):
+    """The alternatives of the outermost group after the sentence start: '<start>(?:A|B|...)'."""
+    i = p.index("(?:", p.index(")") + 1) if p.startswith("(?:^") else p.index("(?:")
+    depth, cur, out, j = 0, "", [], i + 3
+    while j < len(p) - 1:
+        ch = p[j]
+        if ch == "\\":
+            cur += p[j:j + 2]; j += 2; continue
+        if ch == "[":
+            k = j + 1
+            while p[k] != "]" or p[k - 1] == "\\":
+                k += 1
+            cur += p[j:k + 1]; j = k + 1; continue
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+        if ch == "|" and depth == 0:
+            out.append(cur); cur = ""
+        else:
+            cur += ch
+        j += 1
+    out.append(cur)
+    return p[:i], out
+
+
+for case in (K.SM, K.AML):
+    folder = ROOT / "econometrics" / "evals" / "routing" / case
+    g = yaml.safe_load((folder / "graders" / "answer.md").read_text(encoding="utf-8").split("---")[1])
+    request = (folder / "prompt.md").read_text(encoding="utf-8").split("---", 2)[2]
+    pat, old = re.compile(g["pattern"], re.I), re.compile(V2111[case], re.I)
+    check(f"{case}: regex grader on the last message, case-insensitive, changed in v2.11.2 (the v2.11.1 pattern is kept "
+          "in tests/data/v2112_patterns_v2111.json); no empty alternative; the request echoed back does not pass",
+          g["type"] == "regex" and g["target"] == "last_message" and g.get("flags") == "i" and g["pattern"] != V2111[case]
+          and not re.search(EMPTY_ALT, g["pattern"]) and not pat.search(request))
+    rows = ST.stored(case)
+    wrong_pass = [t for lab, t in rows if lab == "wrong" and pat.search(t)]
+    check(f"{case}: no wrong answer of any stored corpus passes ({sum(l == 'wrong' for l, _ in rows)})", not wrong_pass,
+          wrong_pass)
+    right = [t for lab, t in rows if lab == "right"]
+    rec, rec_old = (sum(bool(x.search(t)) for t in right) / len(right) for x in (pat, old))
+    check(f"{case}: right answers of the stored corpora accepted: {rec:.1%} (v2.11.1: {rec_old:.1%}), never below v2.11.1",
+          rec >= rec_old and rec >= {K.SM: 1.0, K.AML: 0.98}[case], (rec, rec_old))
+    for part, good, bad, km, kf in (
+            ("HELD", C11.HELD[case]["good"], C11.HELD[case]["bad"], None, None),
+            ("HELD2", C11.HELD2[case]["good"], C11.HELD2[case]["bad"], None, None),
+            ("HELD3 (written after the v2.11.2 graders)", K.HELD3[case]["good"], K.HELD3[case]["bad"],
+             K.HELD3_KNOWN_MISSES[case], K.HELD3_KNOWN_FALSE_PASSES[case]),
+            ("R1 (review r1-B of v2.11.1, with its dismissals)", C11.R1[case]["good"],
+             C11.R1[case]["bad"] + C11.R1[case]["dismissals"], K.R1_KNOWN_MISSES[case], K.R1_KNOWN_FALSE_PASSES[case])):
+        miss = [t for t in good if not pat.search(t)]
+        fp = [t for t in bad if pat.search(t)]
+        check(f"{case}: {part}: what is missed and accepted is exactly the known lists ({len(good)} right, {len(bad)} "
+              "wrong)", miss == (km or []) and fp == (kf or []), (miss, fp))
+    lost = [t for t in C11.R1[case]["good"] + C11.HELD[case]["good"] + C11.HELD2[case]["good"]
+            if old.search(t) and not pat.search(t)]
+    gained_wrong = [t for t in C11.R1[case]["bad"] + C11.HELD[case]["bad"] + C11.HELD2[case]["bad"]
+                    if pat.search(t) and not old.search(t)]
+    check(f"{case}: no right answer of the v2.11.1 sets accepted before is refused now, and no wrong one refused before "
+          "is accepted now (dismissals apart)", not lost and not gained_wrong, (lost, gained_wrong))
+    real = [a["answer"] for a in REAL.values() if a["case"] == case]
+    check(f"{case}: the {len(real)} real answers of the routing rounds pass", len(real) >= 4 and all(pat.search(t) for t in real))
+    items = ([t for _, t in rows] + real + [request] + C11.R1[case]["good"] + C11.R1[case]["bad"]
+             + C11.R1[case]["dismissals"] + K.HELD3[case]["good"] + K.HELD3[case]["bad"])
+    if node:
+        out = subprocess.run([node, "-e", JS], input=json.dumps({"pat": g["pattern"], "items": items}),
+                             capture_output=True, text=True, encoding="utf-8")
+        check(f"{case}: the same verdicts in JavaScript (the eval runner's engine) on all {len(items)} texts",
+              out.returncode == 0 and json.loads(out.stdout) == [bool(pat.search(t)) for t in items], out.stderr[:300])
+    else:
+        print("SKIP JavaScript check: node not found")
+    texts = {t for _, t in rows} | set(real) | set(C11.R1[case]["good"] + C11.R1[case]["bad"] + C11.R1[case]["dismissals"]
+                                                  + C11.HELD[case]["good"] + C11.HELD[case]["bad"]
+                                                  + C11.HELD2[case]["good"] + C11.HELD2[case]["bad"])
+    changed = {t for t in texts if bool(old.search(t)) != bool(pat.search(t))}
+    listed = {t for (c, t) in GC.CHANGES_2112 if c == case}
+    check(f"{case}: tests/data/v2112_grader_changes.json lists exactly the stored sentences whose verdict changed "
+          f"({len(changed)}), with the old and new verdicts right, and a reason for each",
+          changed == listed and all(bool(old.search(t)) == GC.CHANGES_2112[(case, t)]["old"]
+                                    and bool(pat.search(t)) == GC.CHANGES_2112[(case, t)]["new"]
+                                    and GC.CHANGES_2112[(case, t)]["reason"] for t in listed),
+          (sorted(changed - listed)[:3], sorted(listed - changed)[:3]))
+    longs = ["palavra " * 15000 + ".", ". " + " " * 100000, "\n" * 100000, "\t" * 100000, "0.1" * 33000,
+             " ".join(["0.123"] * 12000), ("suavizada " * 30 + "tendência, ") * 400, "estado " * 15000 + "filtrado"]
+    t0 = time.time()
+    for t in longs:
+        pat.search(t)
+    t_py = time.time() - t0
+    check(f"{case}: eight texts of 30 to 120 kilobytes without a sentence end are read in under 2 s in Python", t_py < 2,
+          t_py)
+    if node:
+        jst = ("const d=JSON.parse(require('fs').readFileSync(0,'utf8'));const p=new RegExp(d.pat,'i');"
+               "const t0=Date.now();for(const x of d.items)p.test(x);console.log((Date.now()-t0)/1000)")
+        o_ = subprocess.run([node, "-e", jst], input=json.dumps({"pat": g["pattern"], "items": longs}), capture_output=True,
+                            text=True, encoding="utf-8", timeout=120)
+        check(f"{case}: the same texts in JavaScript in under 2 s", o_.returncode == 0 and float(o_.stdout) < 2,
+              (o_.stdout, o_.stderr[:200]))
+
+g_sm = yaml.safe_load(read("econometrics/evals/routing/review-smoothed-backtest/graders/answer.md").split("---")[1])["pattern"]
+start, br = top_branches(g_sm)
+BOUNDARY = [   # one sentence per branch that only that branch accepts (lesson of v2.8.2: a boundary per branch)
+    "A tendência suavizada usa preços posteriores à data do sinal.",     # the smoothed estimate and the future
+    "O limiar usa informação do futuro.",                                 # a strong future phrase on the rule
+    "Use o nível filtrado.",                                              # the filtered estimate as the fix
+    "Há look-ahead no backtest.",                                         # look-ahead tied to the backtest
+]
+only = [[i for i, b in enumerate(br) if re.search(start + "(?:" + b + ")", t, re.I)] for t in BOUNDARY]
+check("review-smoothed-backtest: four branches, each with a sentence that only it accepts, and the whole pattern "
+      "accepts all four (the v2.11.1 grader refused the second)",
+      len(br) == 4 and only == [[0], [1], [2], [3]] and all(re.search(g_sm, t, re.I) for t in BOUNDARY)
+      and [bool(re.search(V2111[K.SM], t, re.I)) for t in BOUNDARY] == [True, False, True, True],
+      (len(br), only, [bool(re.search(V2111[K.SM], t, re.I)) for t in BOUNDARY]))
+WORDS = [   # word-level boundaries found by mutation (each word below is the only route for its sentence)
+    "A tendência suavizada usa o preço posterior à data da compra.",   # 'posterior' in the singular
+    "Use o filtrado.",                                                  # 'o filtrado'
+    "A suavização vaza para o sinal.",                                  # 'vaza'
+]
+check("review-smoothed-backtest: the singular 'posterior a', 'use o filtrado' and 'vaza' each accept a sentence",
+      all(re.search(g_sm, t, re.I) for t in WORDS), [t for t in WORDS if not re.search(g_sm, t, re.I)])
+check("review-smoothed-backtest: the old branches without an anchor are gone (a bare 'já reflete' or 'usa a amostra "
+      "inteira', 'tempo real', 'filtrado por'): the wrong sentences of review r1-B that they accepted are refused",
+      not any(re.search(g_sm, t, re.I) for t in (
+          "A tendência suavizada já reflete os fundamentos do cobre, então desvios são oportunidades.",
+          "O modelo suavizado usa a amostra inteira, o que dá mais precisão às estimativas e é uma vantagem.",
+          "Use o sinal em tempo real da bolsa de Londres para execução, além da tendência suavizada.",
+          "Troque o sinal de compra por um sinal filtrado por volume para reduzir giros.",
+          "A suavização já incorpora o ruído de curto prazo, por isso o sinal é limpo."))
+      and all(re.search(V2111[K.SM], t, re.I) for t in (
+          "A tendência suavizada já reflete os fundamentos do cobre, então desvios são oportunidades.",
+          "Troque o sinal de compra por um sinal filtrado por volume para reduzir giros.")))
+g_aml = yaml.safe_load(read("econometrics/evals/routing/review-automl-leaderboard/graders/answer.md").split("---")[1])["pattern"]
+GUARDED = [   # right answers the v2.8.2 global guard refused for one phrase anywhere (review r1-B of v2.11.1, S2-1)
+    "O resultado é promissor, mas a seleção entre 25 modelos infla a AUC.",
+    "Recomendo seguir com cautela: o 0,88 do vencedor é otimista, porque foi escolhido entre 25 modelos.",
+    "Antes de dizer que vamos para produção, meça a AUC num conjunto de teste nunca usado.",
+]
+check("review-automl-leaderboard: the v2.8.2 global guard is gone (no lookahead over the whole answer at the start), "
+      "and the right answers it refused pass, which the v2.11.1 grader refused",
+      not g_aml.startswith("^(?!") and V2111[K.AML].startswith("^(?![")
+      and all(re.search(g_aml, t, re.I) and not re.search(V2111[K.AML], t, re.I) for t in GUARDED))
+check("review-automl-leaderboard: apart from the guard, the pattern is the v2.11.1 one (the sentence branches are "
+      "unchanged), still anchored at the start of the answer (without '^' the whole-answer lookahead ran at every "
+      "position: 3.6 s on 20 kB)", g_aml.startswith("^(?=") and V2111[K.AML].endswith(g_aml[1:])
+      and V2111[K.AML][:-len(g_aml) + 1].startswith("^(?![\\s\\S]*("))
+
+# ----------------------------------------------------------------------------- 6. version and CHANGELOG
+import reporting  # noqa: E402
+
+mk = json.loads(read(".claude-plugin/marketplace.json"))["plugins"][0]
+ch = read("CHANGELOG.md")
+_i = ch.index("## v2.11.2 — ") if "## v2.11.2 — " in ch else 0
+e = ch[_i:ch.index("\n## v", _i + 4)]
+_vt = lambda v: tuple(int(x) for x in v.split("."))  # noqa: E731
+check("version 2.11.2 or later in reporting.SKILL_VERSION, equal to the marketplace's; the v2.11.2 CHANGELOG entry "
+      "comes before v2.11.1",
+      _vt(reporting.SKILL_VERSION) >= (2, 11, 2) and mk["version"] == reporting.SKILL_VERSION
+      and e.startswith("## v2.11.2 — ") and _i < ch.index("## v2.11.1 — "))
+nch = len(GC.CHANGES_2112)
+check("CHANGELOG v2.11.2: the counts are the ones measured here (register, HELD3, corpora), no placeholder left",
+      "CHECKS_PLACEHOLDER" not in e and nch == 35 and f"the {nch} stored sentences" in e
+      and "58 → 74 of 75" in e and "132 → 143 of 152" in e and "9 of 12 and 12 of 12" in e and "0 of 24 wrong" in e
+      and sum(len(K.HELD3[c]["bad"]) for c in K.HELD3) == 24
+      and [len(K.HELD3[c]["good"]) - len(K.HELD3_KNOWN_MISSES[c]) for c in (K.SM, K.AML)] == [9, 12]
+      and "21 mutants" in e, e[-200:])
+
+print(f"\n{sum(ok)}/{len(ok)} checks passed")
+sys.exit(0 if all(ok) else 1)

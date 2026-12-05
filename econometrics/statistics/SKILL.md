@@ -5,7 +5,15 @@ description: "Statistics and hypothesis tests in Python, including quick calcula
 
 # Statistics (entry point)
 
-This is the door to the statistics module of the `econometrics` skill in the same plugin. It holds no instructions of its own, so that every number still comes from the same tested scripts and rules.
+This is the door to the statistics module of the `econometrics` skill in the same plugin. It adds no methods of its own, so that every number still comes from the same tested scripts and rules.
+
+**Every number comes from the skill's functions, even in a one-line answer.** Do not compute it with statsmodels, scipy or a hand formula: they differ at the edges (for 12 successes in 12, statsmodels' Wilson upper limit is 0.9999999999999999 and the skill's is 1; the Wald interval collapses to a point), and the main skill's rules are written for these functions' output. For a quick number, run the function right away, with the folder named on the "Base directory for this skill" line above (`python3` instead of `py` on macOS and Linux), and still do the steps below:
+
+```
+py -c "import sys; sys.path.insert(0, r'<base directory>/../scripts'); import inference; inference.proportion_ci(12, 12)"
+```
+
+This command is for the computation in this session only: a script you deliver starts with the main skill's locator block, never with this path.
 
 1. Load the main skill now: call the Skill tool with `econometrics:econometrics` and follow it (Consultant, Teacher or Reviewer mode, environment check, script skeleton, manifest). If the Skill tool cannot load it, read `../SKILL.md` (the folder above this one) and follow it the same way.
 2. For the question at hand, read `../references/statistics-foundations.md` and use `../scripts/inference.py` (describe_dist, one_sample, two_sample, variance_test, proportion_ci, proportion_test, n_for_proportion, chisq_fit, normality, contingency, nonparametric, correlation_test, power_curve, adjust_pvalues) and the Module 0 demos in `../scripts/simulation.py`. For a probability or a mean updated with a prior (posterior, credible interval, P(theta > c)), read §15 and use `../scripts/bayes.py` (beta_binomial, normal_mean). For an A/B test or other data looked at as they arrive (daily looks, stopping at the first p < 0.05, a sequential design), read §14 of the same file and use `../scripts/sequential.py` (peeking_size, sprt_design, sprt, n_for_error).

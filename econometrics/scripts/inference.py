@@ -42,6 +42,7 @@ Every function prints a short summary unless show=False.
 """
 from __future__ import annotations
 
+import numbers
 import warnings
 
 import numpy as np
@@ -69,6 +70,29 @@ def _clean(x, name="x"):
 def _check_alt(alternative):
     if alternative not in _ALTS:
         raise ValueError(f"alternative must be one of {_ALTS}")
+
+
+def _check_alpha(alpha):
+    """alpha strictly between 0 and 1 (v2.11.2: outside it the critical values are NaN or infinite)."""
+    try:
+        ok = 0 < float(alpha) < 1
+    except (TypeError, ValueError):
+        ok = False
+    if not ok:
+        raise ValueError(f"alpha must be strictly between 0 and 1, got {alpha!r}")
+
+
+def _check_counts(x, n):
+    """A count x of n trials: whole numbers with 0 <= x <= n and n >= 1 (v2.11.2: int() used to truncate 4.7 to 4,
+    and x < 0 or x > n gave a silent 0 or a scipy error)."""
+    for name, v in (("count", x), ("nobs", n)):
+        if isinstance(v, (bool, np.bool_)) or not isinstance(v, (numbers.Real, np.integer, np.floating)):
+            raise ValueError(f"{name} must be a whole number, got {v!r}")
+        fv = float(v)
+        if not np.isfinite(fv) or fv != np.floor(fv):
+            raise ValueError(f"{name} must be a whole number, got {v!r}")
+    if not (int(n) >= 1 and 0 <= int(x) <= int(n)):
+        raise ValueError(f"need 0 <= count <= nobs and nobs >= 1, got count = {x!r}, nobs = {n!r}")
 
 
 def _p_value(stat, dist, alternative):
@@ -488,6 +512,7 @@ def proportion_ci(count: int, nobs: int, method: str = "wilson", alpha: float = 
     n (1 - p) is small (Brown, Cai and DasGupta 2001). conservative: p +/- z / (2 sqrt(n)), the worst case p = 1/2."""
     if not (0 <= count <= nobs) or nobs <= 0:
         raise ValueError("need 0 <= count <= nobs and nobs > 0")
+    _check_alpha(alpha)
     tab = _prop_intervals(count, nobs, alpha)
     if method not in tab.index:
         raise ValueError(f"method must be one of {list(tab.index)}")
@@ -510,9 +535,13 @@ def proportion_test(count, nobs, value: float | None = None, alternative: str = 
     One sample: score z test (SE under H0) and the exact binomial p-value; Wilson CI. Two samples: pooled z
     test, Newcombe's hybrid score CI for p1 - p2 and Fisher's exact p-value (use it when counts are small)."""
     _check_alt(alternative)
+    _check_alpha(alpha)
     sym = {"two-sided": "=", "greater": "<=", "less": ">="}[alternative]
     zc2, zc1 = stats.norm.ppf(1 - alpha / 2), stats.norm.ppf(1 - alpha)
     if np.ndim(count) == 0:
+        if np.ndim(nobs) != 0:
+            raise ValueError("for one proportion pass count and nobs as numbers; for two, both as lists of length 2")
+        _check_counts(count, nobs)
         x, n = int(count), int(nobs)
         if value is None or not 0 < value < 1:
             raise ValueError("give value, the proportion under H0, strictly between 0 and 1")
@@ -530,10 +559,12 @@ def proportion_test(count, nobs, value: float | None = None, alternative: str = 
             _print(res, [f"x = {x} of {n}; score z = {z:.4g} (p = {p_score:.3g}); exact binomial p = {p_exact:.3g}"])
         return res
 
-    x = np.asarray(count, int)
-    n = np.asarray(nobs, int)
-    if x.size != 2 or n.size != 2:
+    if np.size(count) != 2 or np.size(nobs) != 2 or np.ndim(count) != 1 or np.ndim(nobs) != 1:
         raise ValueError("for two proportions pass count=[x1, x2] and nobs=[n1, n2]")
+    for xi, ni in zip(np.asarray(count, dtype=object), np.asarray(nobs, dtype=object)):
+        _check_counts(xi, ni)
+    x = np.asarray([int(float(v)) for v in np.asarray(count, dtype=object)])
+    n = np.asarray([int(float(v)) for v in np.asarray(nobs, dtype=object)])
     p1, p2 = x / n
     diff = p1 - p2
     pp = x.sum() / n.sum()
@@ -568,6 +599,11 @@ def n_for_proportion(margin: float, p: float | None = None, alpha: float = ALPHA
     """Sample size so that the half-width of a (Wald) CI for a proportion is at most `margin`:
     n0 = z^2 p (1 - p) / margin^2, with p = 0.5 (the worst case) when no prior guess is given, and the
     finite-population correction n = n0 / (1 + (n0 - 1) / N) when the population size N is known."""
+    _check_alpha(alpha)
+    if not (np.isfinite(margin) and 0 < margin < 1):
+        raise ValueError(f"margin must be strictly between 0 and 1 (a proportion, 0.05 for 5 points), got {margin!r}")
+    if p is not None and not 0 <= p <= 1:
+        raise ValueError(f"p, the guessed proportion, must be between 0 and 1, got {p!r}")
     z = stats.norm.ppf(1 - alpha / 2)
     pp = 0.5 if p is None else p
     n0 = z ** 2 * pp * (1 - pp) / margin ** 2
