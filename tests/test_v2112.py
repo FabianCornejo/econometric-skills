@@ -427,6 +427,7 @@ REVIEW_WRONG = [   # review r1 of v2.11.2, S2-1: wrong answers the first v2.11.2
     "O modelo deve ser estimado com a tendência filtrada pela média móvel de 200 dias para reduzir o ruído.",
     "A tendência suavizada usa a amostra toda, inclusive para robustez.",
     "The smoothed trend is not a problem in real time trading.",
+    "Shorts open on prices after the close.",   # 'rts' inside 'shorts' is no longer an object word
 ]
 check("review-smoothed-backtest: the wrong answers of review r1 (futures contracts, 'starts', the days after the trade, "
       "'filtrada por/pela', 'inclusive' as an adverb, 'not … in real time') are refused",
