@@ -314,6 +314,13 @@ check("review-smoothed-backtest: four branches, each with a sentence that only i
       len(br) == 4 and only == [[0], [1], [2], [3]] and all(re.search(g_sm, t, re.I) for t in BOUNDARY)
       and [bool(re.search(V2111[K.SM], t, re.I)) for t in BOUNDARY] == [True, False, True, True],
       (len(br), only, [bool(re.search(V2111[K.SM], t, re.I)) for t in BOUNDARY]))
+WORDS = [   # word-level boundaries found by mutation (each word below is the only route for its sentence)
+    "A tendência suavizada usa o preço posterior à data da compra.",   # 'posterior' in the singular
+    "Use o filtrado.",                                                  # 'o filtrado'
+    "A suavização vaza para o sinal.",                                  # 'vaza'
+]
+check("review-smoothed-backtest: the singular 'posterior a', 'use o filtrado' and 'vaza' each accept a sentence",
+      all(re.search(g_sm, t, re.I) for t in WORDS), [t for t in WORDS if not re.search(g_sm, t, re.I)])
 check("review-smoothed-backtest: the old branches without an anchor are gone (a bare 'já reflete' or 'usa a amostra "
       "inteira', 'tempo real', 'filtrado por'): the wrong sentences of review r1-B that they accepted are refused",
       not any(re.search(g_sm, t, re.I) for t in (
