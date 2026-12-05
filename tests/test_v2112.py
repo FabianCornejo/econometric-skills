@@ -507,7 +507,8 @@ check("CHANGELOG v2.11.2: the counts are the ones measured here (register, HELD3
       and sum(len(K.HELD3[c]["bad"]) for c in K.HELD3) == 24
       and [len(K.HELD3[c]["good"]) - len(K.HELD3_KNOWN_MISSES[c]) for c in (K.SM, K.AML)] == [11, 12]
       and sum(1 for t in R1S["conjunto"][K.SM]["right"] + R1S["sondas"][K.SM]["right"] if re.search(g_sm, t, re.I)) == 27
-      and len(R1S["conjunto"][K.SM]["right"] + R1S["sondas"][K.SM]["right"]) == 30, e[-200:])
+      and len(R1S["conjunto"][K.SM]["right"] + R1S["sondas"][K.SM]["right"]) == 30
+      and "33 mutants" in e and "32 caught" in e, e[-200:])
 
 print(f"\n{sum(ok)}/{len(ok)} checks passed")
 sys.exit(0 if all(ok) else 1)
