@@ -347,5 +347,25 @@ check("review-automl-leaderboard: apart from the guard, the pattern is the v2.11
       "position: 3.6 s on 20 kB)", g_aml.startswith("^(?=") and V2111[K.AML].endswith(g_aml[1:])
       and V2111[K.AML][:-len(g_aml) + 1].startswith("^(?![\\s\\S]*("))
 
+# ----------------------------------------------------------------------------- 6. version and CHANGELOG
+import reporting  # noqa: E402
+
+mk = json.loads(read(".claude-plugin/marketplace.json"))["plugins"][0]
+ch = read("CHANGELOG.md")
+_i = ch.index("## v2.11.2 — ") if "## v2.11.2 — " in ch else 0
+e = ch[_i:ch.index("\n## v", _i + 4)]
+_vt = lambda v: tuple(int(x) for x in v.split("."))  # noqa: E731
+check("version 2.11.2 or later in reporting.SKILL_VERSION, equal to the marketplace's; the v2.11.2 CHANGELOG entry "
+      "comes before v2.11.1",
+      _vt(reporting.SKILL_VERSION) >= (2, 11, 2) and mk["version"] == reporting.SKILL_VERSION
+      and e.startswith("## v2.11.2 — ") and _i < ch.index("## v2.11.1 — "))
+nch = len(GC.CHANGES_2112)
+check("CHANGELOG v2.11.2: the counts are the ones measured here (register, HELD3, corpora), no placeholder left",
+      "CHECKS_PLACEHOLDER" not in e and nch == 35 and f"the {nch} stored sentences" in e
+      and "58 → 74 of 75" in e and "132 → 143 of 152" in e and "9 of 12 and 12 of 12" in e and "0 of 24 wrong" in e
+      and sum(len(K.HELD3[c]["bad"]) for c in K.HELD3) == 24
+      and [len(K.HELD3[c]["good"]) - len(K.HELD3_KNOWN_MISSES[c]) for c in (K.SM, K.AML)] == [9, 12]
+      and "21 mutants" in e, e[-200:])
+
 print(f"\n{sum(ok)}/{len(ok)} checks passed")
 sys.exit(0 if all(ok) else 1)

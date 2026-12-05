@@ -335,9 +335,14 @@ check("statistics-foundations.md §15: use the functions' 95% unless the user as
       and "cred: float = CRED" in read("econometrics/scripts/bayes.py"))
 mk = json.loads(read(".claude-plugin/marketplace.json"))["plugins"][0]
 ch = read("CHANGELOG.md")
-top = ch[ch.index("## v"):ch.index("## v", ch.index("## v") + 4)]
-check("version 2.11.1 in reporting.SKILL_VERSION, the marketplace and the top CHANGELOG entry",
-      reporting.SKILL_VERSION == "2.11.1" and mk["version"] == "2.11.1" and top.startswith("## v2.11.1 — "))
+# the v2.11.1 entry is found by its title, and the version may be a later one (lesson of v2.6.8; v2.11.2 broke both)
+_i = ch.index("## v2.11.1 — ") if "## v2.11.1 — " in ch else 0
+top = ch[_i:ch.index("\n## v", _i + 4)]
+_vt = lambda v: tuple(int(x) for x in v.split("."))  # noqa: E731
+check("version 2.11.1 or later in reporting.SKILL_VERSION, equal to the marketplace's; the CHANGELOG has the v2.11.1 "
+      "entry, below any later one",
+      _vt(reporting.SKILL_VERSION) >= (2, 11, 1) and mk["version"] == reporting.SKILL_VERSION
+      and top.startswith("## v2.11.1 — ") and ch.index("## v") <= _i)
 check("CHANGELOG: the counts of the Wilson defect, the register and the corpora are the ones measured here; no "
       "placeholder left",
       "CHECKS_PLACEHOLDER" not in top and all(k in top for k in ("3958 of 8000", "exceeded 1 in 1450", "negative in 954", "143 stored sentences",
