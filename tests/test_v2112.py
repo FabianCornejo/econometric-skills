@@ -111,10 +111,10 @@ check("two samples: whole floats give the integer result; Fisher's p is scipy's 
 
 # ----------------------------------------------------------------------------- 3. the sibling functions (lesson v2.6.12)
 PC, NP = inference.proportion_ci, inference.n_for_proportion
-check("proportion_ci: alpha 0 and 1 refused, 1e-9 and 0.999 accepted; its count check is unchanged",
+check("proportion_ci: alpha 0 and 1 refused, 1e-9 and 0.999 accepted; a count above nobs refused",
       refuses(PC, 3, 10, alpha=0, show=False, match=ALPHA) and refuses(PC, 3, 10, alpha=1, show=False, match=ALPHA)
       and accepts(PC, 3, 10, alpha=1e-9, show=False) and accepts(PC, 3, 10, alpha=0.999, show=False)
-      and refuses(PC, 11, 10, show=False, match="need 0 <= count <= nobs"))
+      and refuses(PC, 11, 10, show=False, match=CNT))
 MARGIN = "margin must be strictly between 0 and 1"
 check("n_for_proportion: margin 0 and 1 refused (5 for '5 points' too), 1e-6 and 0.999 accepted",
       refuses(NP, 0, match=MARGIN) and refuses(NP, 1, match=MARGIN) and refuses(NP, 5, match=MARGIN)
@@ -148,8 +148,24 @@ check("non-whole Decimal and Fraction, inf, nan, None, a dict and a ragged list 
       and refuses(PT, None, 10, value=0.3, show=False, match=WHOLE)
       and refuses(PT, [5, [7]], [10, 10], show=False, match=WHOLE)
       and refuses(PT, {1: 2}, [3, 4], show=False, match="count=[x1, x2]"))
-check("counts too large for a double are refused with the skill's message (10**400 gave an OverflowError)",
-      refuses(PT, 10 ** 400, 10 ** 401, value=0.3, show=False, match="too large for double precision"))
+check("counts above 2**63 - 1 are refused with the skill's message (10**400 gave an OverflowError, and 1e20 a TypeError "
+      "of scipy's Clopper-Pearson: reviews r1 and r2); 2**63 - 1 is accepted",
+      refuses(PT, 10 ** 400, 10 ** 401, value=0.3, show=False, match="too large")
+      and refuses(PC, 3e19, 1e20, show=False, match="too large")
+      and inference._check_counts(5, 2 ** 63 - 1) == (5, 2 ** 63 - 1)
+      and refuses(inference._check_counts, 5, 2 ** 63, match="too large"))
+check("a set, a generator or a dict as the two counts is refused (no order; review r2): only lists, tuples, arrays and "
+      "Series", refuses(PT, {12, 7}, [40, 41], show=False, match="count=[x1, x2]")
+      and refuses(PT, (x for x in (5, 7)), [10, 12], show=False, match="count=[x1, x2]")
+      and accepts(PT, np.array([5, 7]), pd.Series([10, 12]), show=False))
+import bayes  # noqa: E402
+import simulation  # noqa: E402
+check("bayes.beta_binomial and simulation.demo_credible_coverage refuse a cred within 1e-15 of 0 or 1 with a message on "
+      "cred, not on alpha (review r2, S3-2); 0.95 and 0.999999 work",
+      refuses(bayes.beta_binomial, 3, 20, cred=0.9999999999999999, match="cred must be")
+      and refuses(bayes.beta_binomial, 3, 20, cred=1e-17, match="cred must be")
+      and refuses(simulation.demo_credible_coverage, n=5, thetas=[0.3], cred=1e-17, match="cred must be")
+      and accepts(bayes.beta_binomial, 3, 20, cred=0.999999, show=False))
 big = 2 ** 53 + 1
 check("the count check keeps large integers exact (the first draft's int(float(v)) lost the last unit above 2**53; "
       "checked on the helper, since Fisher's exact test on such counts takes minutes)",
@@ -161,11 +177,13 @@ check("alpha below about 1e-16 (where 1 - alpha/2 rounds to 1 and z is infinite)
       and accepts(PT, 3, 10, value=0.5, alpha=1e-15, show=False) and accepts(PC, 3, 10, alpha=1e-15, show=False)
       and PT(3, 10, value=0.5, alpha=Decimal("0.05"), show=False)["ci_low"] == PT(3, 10, value=0.5, show=False)["ci_low"]
       and refuses(PT, 3, 10, value=0.5, alpha="0.05", show=False, match=ALPHA))
-check("n_for_proportion: None or a string as margin is refused with the skill's message; population below 1 is refused "
-      "(-100 gave n = -135), 1 and 10,000 accepted (370 with 10,000)",
+check("n_for_proportion: None or a string as margin is refused with the skill's message; population below 1 or above "
+      "2**63 - 1 is refused (-100 gave n = -135), inf means an infinite population as before, 1 and 10,000 accepted (370)",
       refuses(NP, None, match=MARGIN) and refuses(NP, "0.05", match=MARGIN)
-      and refuses(NP, 0.05, population=-100, match="population must be at least 1")
-      and refuses(NP, 0.05, population=0, match="population must be at least 1")
+      and refuses(NP, 0.05, population=-100, match="population must be between 1")
+      and refuses(NP, 0.05, population=0, match="population must be between 1")
+      and refuses(NP, 0.05, population=10 ** 400, match="population must be between 1")
+      and NP(0.05, population=float("inf"))["n"] == 385
       and accepts(NP, 0.05, population=1) and NP(0.05, population=10000)["n"] == 370)
 check("proportion_ci uses the same count check as proportion_test: 4.7, inf and True are refused; whole floats and "
       "numpy integers accepted with the same numbers",
@@ -196,13 +214,13 @@ check("the rule comes before the numbered steps, and step 1 still loads the main
       body.index("**Every number comes from the skill's functions") < body.index("\n1. Load the main skill now:")
       and "econometrics:econometrics" in body.split("\n1. ", 1)[1].split("\n2. ", 1)[0])
 check("the rule forbids computing with statsmodels, scipy or a hand formula, says 'even in a one-line answer', names the "
-      "'Base directory for this skill' line, python3 off Windows and the doctor when neither starts, and says that a "
+      "'Base directory for this skill' line, python3 off Windows and the environment section when neither starts, and says that a "
       "delivered script uses the locator block, never this path",
       all(w in SC.STAT_RULE for w in ("Do not compute it with statsmodels, scipy or a hand formula",
                                        "even in a one-line answer", "starts with the main skill's locator block",
                                        "never with this path", "still do the steps below",
                                        '"Base directory for this skill" line above', "`python3` instead of `py`",
-                                       "run the main skill's doctor first and use the interpreter it names")))
+                                       "follow the environment section of the main skill")))
 blocks = re.findall(r"```\n(.*?)\n```", body, re.S)
 check("the rule holds exactly one command block", len(blocks) == 1, str(blocks))
 cmd = blocks[0] if blocks else ""
@@ -331,7 +349,8 @@ for case in (K.SM, K.AML):
              C11.R1[case]["bad"] + C11.R1[case]["dismissals"], K.R1_KNOWN_MISSES[case], K.R1_KNOWN_FALSE_PASSES[case]),
             *[(f"review r1 of v2.11.2, set '{tag}'", R1S[tag][case]["right"], R1S[tag][case]["wrong"],
                getattr(K, f"R1V2112_{tag.upper()}_KNOWN_MISSES")[case],
-               getattr(K, f"R1V2112_{tag.upper()}_KNOWN_FALSE_PASSES")[case]) for tag in ("conjunto", "sondas", "realistas")]):
+               getattr(K, f"R1V2112_{tag.upper()}_KNOWN_FALSE_PASSES")[case]) for tag in ("conjunto", "sondas", "realistas",
+                                                                               "r2conjunto")]):
         miss = [t for t in good if not pat.search(t)]
         fp = [t for t in bad if pat.search(t)]
         check(f"{case}: {part}: what is missed and accepted is exactly the known lists ({len(good)} right, {len(bad)} "
@@ -401,11 +420,12 @@ check("review-smoothed-backtest: four branches, each with a sentence that only i
 # list with a control word that must fail.
 ONLY = [
     "O filtro bidirecional usa preços posteriores à data.", "A suavização vaza para o sinal.",
-    "The smoother uses future prices.", "A tendência suavizada depende de dados que ainda não tinham sido observados.",
+    "The smoother uses future prices.",
     "A tendência suavizada já conhece os preços de 2020.", "The smoothed trend was not yet available on the trade date.",
     "O suavizador olha para frente.", "A regra vaza informação.", "Use o filtro de Kalman sem suavização.",
     "O backtest tem viés de olhar adiante.", "A tendência suavizada usa o preço posterior à data da compra.",
-    "Use o filtrado.",
+    "Use o filtrado.", "A suavização usa informação futura.", "The smoothed state uses information from the future.",
+    "The signal uses future data.", "The rule uses information from the future.",
 ]
 ANCHOR_WORDS = ["sinal", "signal", "backtest", "sharpe", "tendência", "trend", "limiar", "threshold", "estratégia",
                 "strategy", "regra", "rule", "modelo", "model", "vazamento", "leak"]
@@ -428,10 +448,22 @@ REVIEW_WRONG = [   # review r1 of v2.11.2, S2-1: wrong answers the first v2.11.2
     "A tendência suavizada usa a amostra toda, inclusive para robustez.",
     "The smoothed trend is not a problem in real time trading.",
     "Shorts open on prices after the close.",   # 'rts' inside 'shorts' is no longer an object word
+    # review r2 of v2.11.2, S2-2 and the guards whose removal survived its mutation
+    "The smoothed trend uses data after 2015 for the test period, which is appropriate.",
+    "Os dados depois de 2020 mostram que a tendência suavizada capta bem o ciclo do cobre.",
+    "A estratégia baseada na tendência suavizada não tinha custos de transação.",
+    "O modelo suavizado não via a queda de 2020.", "The smoothed trend could not see the 2020 crash coming.",
+    "The smoothed trend was not available problem-free.", "Use a filtrada por volume no sinal.",
+    "Deve-se usar a média filtrada.",
+    *[f"Os preços futuros da {w} entram na tendência suavizada." for w in ("lme", "bolsa", "comex", "cme")],
+    "Os preços futuros do contrato entram na tendência suavizada.",
 ]
-check("review-smoothed-backtest: the wrong answers of review r1 (futures contracts, 'starts', the days after the trade, "
-      "'filtrada por/pela', 'inclusive' as an adverb, 'not … in real time') are refused",
-      not any(re.search(g_sm, t, re.I) for t in REVIEW_WRONG), [t for t in REVIEW_WRONG if re.search(g_sm, t, re.I)])
+check("review-smoothed-backtest: the wrong answers of reviews r1 and r2 (futures contracts, 'starts', the days after "
+      "the trade, 'filtrada por/pela', 'inclusive' as an adverb, 'not … in real time', data after a year, 'não tinha', "
+      "'could not see') and the guard words are refused; 'preços futuros' with no market named passes",
+      not any(re.search(g_sm, t, re.I) for t in REVIEW_WRONG)
+      and re.search(g_sm, "Os preços futuros entram na tendência suavizada.", re.I),
+      [t for t in REVIEW_WRONG if re.search(g_sm, t, re.I)])
 check("review-smoothed-backtest: the old branches without an anchor are gone (a bare 'já reflete' or 'usa a amostra "
       "inteira', 'tempo real', 'filtrado por'): the wrong sentences of review r1-B that they accepted are refused",
       not any(re.search(g_sm, t, re.I) for t in (
@@ -468,6 +500,7 @@ class _P:   # a stand-in pattern: its verdict is fixed per text
 
 
 syn = (((2, 11, 1), {("c", "AAB"): {"old": True, "new": True}, ("c", "ABA"): {"old": True, "new": False},
+                     ("c", "NEW"): {"old": False, "new": True},
                      ("c", "ABB"): {"old": True, "new": False}, ("c", "AAA"): None}),
        ((2, 11, 2), {("c", "AAB"): {"old": True, "new": False}, ("c", "ABA"): {"old": False, "new": True}}))
 syn = tuple((v, {k: r for k, r in ch.items() if r}) for v, ch in syn)
@@ -477,15 +510,16 @@ GC.RELEASES = syn
 try:
     got = {t: (GC.as_before("c", now, t), GC.as_before("c", now, t, at="2.11.1"), GC.as_before("c", now, t, at="2.11.2"))
            for t in ("AAB", "ABA", "ABB", "AAA")}
-    und = GC.undocumented("c", ["ABB", "X"], ["ABA", "Y"], at="2.11.0"), GC.undocumented("c", ["ABB"], ["ABA"], at="2.11.1")
+    und = (GC.undocumented("c", ["ABB", "X", "NEW"], ["ABA", "Y"], at="2.11.0"),
+           GC.undocumented("c", ["ABB"], ["ABA"], at="2.11.1"))
 finally:
     GC.RELEASES = _saved
 check("grader_changes: the chained register turns each documented change back newest first, only for the releases "
       "after `at` (verdict histories A→A→B, A→B→A, A→B→B and A→A→A), and undocumented() drops only the changes of "
-      "those releases",
+      "those releases, in the direction listed (a refused answer whose documented change is to 'accepted' stays)",
       got == {"AAB": (True, True, False), "ABA": (True, False, True), "ABB": (True, False, False),
               "AAA": (True, True, True)}
-      and und == ([["X"], ["Y"]], [["ABB"], []]), (got, und))
+      and und == ([["X", "NEW"], ["Y"]], [["ABB"], []]), (got, und))
 
 # ----------------------------------------------------------------------------- 6. version and CHANGELOG
 import reporting  # noqa: E402
@@ -501,12 +535,13 @@ check("version 2.11.2 or later in reporting.SKILL_VERSION, equal to the marketpl
       and e.startswith("## v2.11.2 — ") and _i < ch.index("## v2.11.1 — "))
 nch = len(GC.CHANGES_2112)
 check("CHANGELOG v2.11.2: the counts are the ones measured here (register, HELD3, corpora), no placeholder left",
-      "CHECKS_PLACEHOLDER" not in e and "MUT_PLACEHOLDER" not in e and nch == 51 and f"the {nch} stored sentences" in e
-      and "58 → 74 of 75" in e and "132 → 143 of 152" in e and "9 of 12 and 12 of 12" in e and "11 of 12 after" in e
+      "CHECKS_PLACEHOLDER" not in e and "MUT_PLACEHOLDER" not in e and nch == 52 and f"the {nch} stored sentences" in e
+      and "58 → 74 of 75" in e and "132 → 143 of 152" in e and "9 of 12 and 12 of 12" in e and "10 of 12 after" in e and "18 → 21 of 22" in e and "24 of 30" in e
       and "0 of 24 wrong" in e and "15 → 27 of 30" in e and "16 of 20" in e
       and sum(len(K.HELD3[c]["bad"]) for c in K.HELD3) == 24
-      and [len(K.HELD3[c]["good"]) - len(K.HELD3_KNOWN_MISSES[c]) for c in (K.SM, K.AML)] == [11, 12]
-      and sum(1 for t in R1S["conjunto"][K.SM]["right"] + R1S["sondas"][K.SM]["right"] if re.search(g_sm, t, re.I)) == 27
+      and [len(K.HELD3[c]["good"]) - len(K.HELD3_KNOWN_MISSES[c]) for c in (K.SM, K.AML)] == [10, 12]
+      and sum(1 for t in R1S["conjunto"][K.SM]["right"] + R1S["sondas"][K.SM]["right"] if re.search(g_sm, t, re.I)) == 24
+      and sum(1 for t in R1S["r2conjunto"][K.SM]["right"] if re.search(g_sm, t, re.I)) == 21
       and len(R1S["conjunto"][K.SM]["right"] + R1S["sondas"][K.SM]["right"]) == 30
       and "33 mutants" in e and "32 caught" in e, e[-200:])
 

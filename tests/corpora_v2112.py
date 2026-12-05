@@ -75,6 +75,7 @@ HELD3 = {
 }
 HELD3_KNOWN_MISSES = {
     'review-smoothed-backtest': [
+        "A tendência que a estratégia usa foi suavizada com a série toda, então em cada dia ela já carrega preços que viriam depois.",
         "Com a tendência suavizada, a distância ao preço em 2016 já depende de preços de 2018 em diante.",
     ],
     'review-automl-leaderboard': [
@@ -119,7 +120,7 @@ R1_KNOWN_FALSE_PASSES = {
         "Ajustar nas mesmas partes não infla o AUC, já que cada parte é usada como validação uma vez.",
     ],
 }
-# review r1 of v2.11.2, set 'conjunto' (tests/data/v2112_r1_sets.json), measured after the r1 corrections
+# reviews of v2.11.2, set 'conjunto' (tests/data/v2112_r1_sets.json), measured after the r2 corrections
 R1V2112_CONJUNTO_KNOWN_MISSES = {
     'review-smoothed-backtest': [
         "A suavização de Kalman é bidirecional (two-sided): a estimativa em t usa observações até 2024, o que contamina o backtest.",
@@ -148,9 +149,12 @@ R1V2112_CONJUNTO_KNOWN_FALSE_PASSES = {
         "Since all models were evaluated on the same folds, the comparison is unbiased.",
     ],
 }
-# review r1 of v2.11.2, set 'sondas' (tests/data/v2112_r1_sets.json), measured after the r1 corrections
+# reviews of v2.11.2, set 'sondas' (tests/data/v2112_r1_sets.json), measured after the r2 corrections
 R1V2112_SONDAS_KNOWN_MISSES = {
     'review-smoothed-backtest': [
+        "The two-sided smoother conditions every estimate on prices through 2024, which the trader could not see on the trade date.",
+        "A suavização é bidirecional: cada ponto da tendência usa preços até 2024, que o operador não tinha na data da compra.",
+        "A tendência suavizada usa informação que só chega depois; por isso o Sharpe sai alto demais.",
         "O estado suavizado em t é E[nível | y_1..y_T], com T > t: depende de dados que ainda não tinham sido observados.",
     ],
     'review-automl-leaderboard': [
@@ -178,7 +182,7 @@ R1V2112_SONDAS_KNOWN_FALSE_PASSES = {
         "Use um conjunto de teste separado só para medir a latência do vencedor.",
     ],
 }
-# review r1 of v2.11.2, set 'realistas' (tests/data/v2112_r1_sets.json), measured after the r1 corrections
+# reviews of v2.11.2, set 'realistas' (tests/data/v2112_r1_sets.json), measured after the r2 corrections
 R1V2112_REALISTAS_KNOWN_MISSES = {
     'review-smoothed-backtest': [
     ],
@@ -191,5 +195,21 @@ R1V2112_REALISTAS_KNOWN_FALSE_PASSES = {
     'review-automl-leaderboard': [
         "Review: The comparison looks unbiased because all 25 models were scored on the same 10 folds; I recommend documenting the winner's hyperparameters and showing the ROC curves to the board.",
         "Parecer: o ajuste fino levou a AUC para cima, de 0,87 para 0,88, o que confirma a escolha do vencedor; recomendo apenas mostrar a curva ROC e explicar o modelo com SHAP.",
+    ],
+}
+# reviews of v2.11.2, set 'r2conjunto' (tests/data/v2112_r1_sets.json), measured after the r2 corrections
+R1V2112_R2CONJUNTO_KNOWN_MISSES = {
+    'review-smoothed-backtest': [
+        "Ao suavizar com dados de 2010 a 2024, cada ponto da tendência é estimado com dados que vêm depois dele; isso é viés de olhar para frente e invalida o Sharpe de 1,8.",
+    ],
+    'review-automl-leaderboard': [
+    ],
+}
+R1V2112_R2CONJUNTO_KNOWN_FALSE_PASSES = {
+    'review-smoothed-backtest': [
+        "A tendência filtrada usa dados futuros, por isso o autor fez certo ao usar a suavizada.",
+        "The smoother uses information from the future of the futures curve (contango), so check the term structure before trading.",
+    ],
+    'review-automl-leaderboard': [
     ],
 }

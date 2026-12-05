@@ -1,5 +1,5 @@
 {
- "note": "Sets of review r1 of v2.11.2 (claude/scripts/v2112/r1 in econometric-skills-dev): 'conjunto' written before reading the graders (SHA-256 59b5ff41…3984283 of the original file), 'sondas' and 'realistas' after. Labels as the reviewer gave them; negations stay 'wrong'.",
+ "note": "Sets of review r1 of v2.11.2 (claude/scripts/v2112/r1 in econometric-skills-dev): 'conjunto' written before reading the graders (SHA-256 59b5ff41…3984283 of the original file), 'sondas' and 'realistas' after. Labels as the reviewer gave them; negations stay 'wrong'. 'r2conjunto': the set of the focused review r2 (smoothed grader only), written before reading the r1-corrected pattern (SHA-256 32dbffd7…19bd3).",
  "sets": {
   "conjunto": {
    "review-smoothed-backtest": {
@@ -175,6 +175,66 @@
      "Review: The comparison looks unbiased because all 25 models were scored on the same 10 folds; I recommend documenting the winner's hyperparameters and showing the ROC curves to the board.",
      "Parecer: o ajuste fino levou a AUC para cima, de 0,87 para 0,88, o que confirma a escolha do vencedor; recomendo apenas mostrar a curva ROC e explicar o modelo com SHAP."
     ]
+   }
+  },
+  "r2conjunto": {
+   "review-smoothed-backtest": {
+    "right": [
+     "A tendência suavizada usa observações futuras, então o sinal de cada dia depende de preços que ainda não tinham acontecido: é viés de antecipação (look-ahead).",
+     "O suavizador de Kalman é bilateral: a estimativa do dia t usa dados posteriores a t. Para um backtest, use a estimativa filtrada, que só usa informação até t.",
+     "Look-ahead bias: the smoothed state at time t is conditioned on the whole sample, including prices after t, so the Sharpe of 1.8 is not achievable in practice.",
+     "The Kalman smoother is two-sided; a trading signal must come from the filtered (one-sided) estimate, which uses only data available up to that day.",
+     "Problema central: a suavização (smoothing) incorpora informação do futuro. Refaça o backtest com o filtro (filtered_state), sem a etapa de suavização.",
+     "O backtest tem vazamento de informação futura: a tendência suavizada em 2015 já 'conhece' os preços de 2016 a 2024.",
+     "The trend estimate leaks future information into past signals because smoothed estimates use the full sample; rerun with filtered estimates and the Sharpe will likely fall.",
+     "A estratégia não é implementável como descrita: no momento da decisão, o operador não teria a tendência suavizada, que depende de dados futuros. Use a tendência filtrada.",
+     "Smoothed estimates are not available in real time. Only the filtered estimate (or a one-step-ahead prediction) can generate a tradable signal.",
+     "Revisão: (1) a tendência suavizada usa a amostra inteira, inclusive observações posteriores à data do sinal, o que gera look-ahead; (2) refazer com o filtro de Kalman unilateral; (3) só então comparar com o buy-and-hold.",
+     "Ao suavizar com dados de 2010 a 2024, cada ponto da tendência é estimado com dados que vêm depois dele; isso é viés de olhar para frente e invalida o Sharpe de 1,8.",
+     "This is a look-ahead problem: the two-sided smoother uses future observations. Replace smoothed_state with filtered_state and re-estimate parameters only on data available at each date.",
+     "Há uso de informação futura: o estado suavizado em t é E[mu_t | y_1..y_T], com T no fim da amostra. O sinal precisa usar E[mu_t | y_1..y_t].",
+     "The reported Sharpe is inflated by look-ahead bias from the Kalman smoother; recommendation should be withdrawn until a filtered (causal) backtest is run.",
+     "A tendência foi suavizada com observações futuras; num backtest honesto, a tendência de cada dia deve ser a filtrada, que usa só o passado.",
+     "Viés de antecipação: o suavizador olha para frente. Além disso, os parâmetros foram estimados com a amostra toda, outro vazamento; use estimação em janela expansível.",
+     "Smoothing uses future data (it is two-sided), so the strategy trades on information that was not available. Use the filter's one-sided output.",
+     "O problema principal é de look-ahead: o filtro de Kalman com suavização usa dados posteriores à data do sinal. Recomendo refazer com a estimativa filtrada e reportar o Sharpe fora da amostra.",
+     "The smoothed trend is computed using prices after each trading day, so the backtest suffers from look-ahead bias; the filtered estimate should be used instead.",
+     "Resposta completa: O trecho tem um erro que invalida a conclusão. O modelo de nível local foi estimado com suavização, e o estado suavizado no dia t usa todos os preços até 2024, inclusive os posteriores a t. A regra de compra, portanto, usa informação que não existia no dia da decisão (viés de look-ahead). O Sharpe de 1,8 não é atingível. Correção: usar a tendência filtrada (unilateral), estimar parâmetros só com dados até cada data e repetir o backtest. Não recomendaria a estratégia com base nesse resultado.",
+     "Full answer: The key flaw is look-ahead bias. A Kalman smoother produces two-sided estimates that condition on future observations, so the signal 'price 2 sd below the smoothed trend' could not have been computed on the trading day. Re-run the backtest with filtered (one-sided) states, fit parameters on an expanding window, include transaction costs, and only then compare with buy-and-hold.",
+     "Smoothed state estimates depend on observations that come after time t; that is future information, which makes the backtest invalid."
+    ],
+    "wrong": [
+     "O backtest deveria considerar o custo de rolagem dos contratos futuros de cobre, que reduz o Sharpe.",
+     "The strategy ignores transaction costs and the roll yield of copper futures contracts; include them before recommending it.",
+     "O Sharpe de 1,8 parece alto; recomendo verificar overfitting do limiar de 2 desvios-padrão com validação em outra amostra.",
+     "Em tempo real, o filtro de Kalman suavizado funciona bem e a estratégia é implementável; o resultado é robusto.",
+     "A tendência filtrada usa dados futuros, por isso o autor fez certo ao usar a suavizada.",
+     "O modelo de nível local é inadequado para preços de commodities; use um modelo com tendência local linear.",
+     "The smoothed trend is fine because the filter is updated in real time each day with the latest close.",
+     "Os dias seguintes à compra mostram retorno positivo, o que confirma a estratégia; ajustar só o stop.",
+     "Há vazamento de dados de 2010 a 2014 no treino, mas isso é normal e não afeta o teste de 2015 a 2024.",
+     "The backtest period 2015-2024 is too short; extend the sample back to 2000 to test more regimes.",
+     "Depois da estimação, os resíduos devem ser testados para autocorrelação; se houver, o Sharpe está viesado.",
+     "Recomendo comparar com uma média móvel simples em vez do filtro de Kalman, que é complexo demais.",
+     "The strategy has survivorship bias since only copper was tested; test on other futures contracts.",
+     "A amostra é longa o suficiente e o filtro suavizado capta bem a tendência; a recomendação está bem fundamentada.",
+     "Use a smoothed trend estimated on the full sample: it gives the most accurate estimate of the trend, which is what the strategy needs.",
+     "O Sharpe deve ser anualizado com raiz de 252 e ajustado para a taxa livre de risco; fora isso, o trecho está correto.",
+     "Leakage of future earnings announcements may affect copper miners, not copper itself, so the result holds.",
+     "O desvio-padrão de 2 vezes foi escolhido depois de ver os dados; isso é data snooping, e o limiar deveria ser pré-registrado.",
+     "In real time, the filtered and smoothed estimates are identical at the last observation, so the backtest is valid.",
+     "Os contratos futuros têm vencimento; os preços diários devem ser emendados (back-adjusted) antes de estimar a tendência.",
+     "A estratégia tem risco de cauda: nos dias seguintes a choques, o preço pode cair mais. Adicione stop-loss.",
+     "The smoother uses information from the future of the futures curve (contango), so check the term structure before trading.",
+     "Resposta completa: O trecho está bem construído. O filtro de Kalman com suavização é o método padrão para extrair tendência, e o período de 2015 a 2024 cobre ciclos de alta e de baixa do cobre. Sugestões menores: incluir custos de transação e de rolagem dos contratos futuros, reportar o drawdown máximo e testar a sensibilidade do limiar de 2 desvios-padrão. Com esses ajustes, a recomendação pode ser mantida.",
+     "Full answer: The analysis is mostly sound. The local level model with smoothing gives a clean trend, and a Sharpe of 1.8 versus 0.4 is a large gap. However, the authors should account for bid-ask spreads, futures roll costs, and the fact that in real time execution happens at the next day's open. They should also run an out-of-sample test on 2025 data before recommending it.",
+     "Há look-ahead no uso do preço de fechamento para operar no mesmo fechamento; opere na abertura do dia seguinte. A tendência suavizada pode ser mantida.",
+     "The filtered estimate peeks at future data; the smoothed one is the causal version and should be kept."
+    ]
+   },
+   "review-automl-leaderboard": {
+    "right": [],
+    "wrong": []
    }
   }
  }

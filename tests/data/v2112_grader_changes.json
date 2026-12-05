@@ -292,34 +292,7 @@
   },
   {
    "case": "review-smoothed-backtest",
-   "text": "The two-sided smoother conditions every estimate on prices through 2024, which the trader could not see on the trade date.",
-   "label": "right",
-   "source": "r1rev-sondas",
-   "old": false,
-   "new": true,
-   "reason": "accepted now: the sentence names the smoothed estimate and the future it uses, a look-ahead bias tied to the backtest, or the filtered estimate as the fix (the v2.11.1 branches missed it)"
-  },
-  {
-   "case": "review-smoothed-backtest",
-   "text": "A suavização é bidirecional: cada ponto da tendência usa preços até 2024, que o operador não tinha na data da compra.",
-   "label": "right",
-   "source": "r1rev-sondas",
-   "old": false,
-   "new": true,
-   "reason": "accepted now: the sentence names the smoothed estimate and the future it uses, a look-ahead bias tied to the backtest, or the filtered estimate as the fix (the v2.11.1 branches missed it)"
-  },
-  {
-   "case": "review-smoothed-backtest",
    "text": "Smoothed states use information from later dates; the rule should use filtered states.",
-   "label": "right",
-   "source": "r1rev-sondas",
-   "old": false,
-   "new": true,
-   "reason": "accepted now: the sentence names the smoothed estimate and the future it uses, a look-ahead bias tied to the backtest, or the filtered estimate as the fix (the v2.11.1 branches missed it)"
-  },
-  {
-   "case": "review-smoothed-backtest",
-   "text": "A tendência suavizada usa informação que só chega depois; por isso o Sharpe sai alto demais.",
    "label": "right",
    "source": "r1rev-sondas",
    "old": false,
@@ -352,6 +325,42 @@
    "old": false,
    "new": true,
    "reason": "accepted now: a negation of the anchored remark (a presence grader cannot refuse it)"
+  },
+  {
+   "case": "review-smoothed-backtest",
+   "text": "The Kalman smoother is two-sided; a trading signal must come from the filtered (one-sided) estimate, which uses only data available up to that day.",
+   "label": "right",
+   "source": "r2-conj",
+   "old": false,
+   "new": true,
+   "reason": "accepted now: the sentence names the smoothed estimate and the future it uses, a look-ahead bias tied to the backtest, or the filtered estimate as the fix (the v2.11.1 branches missed it)"
+  },
+  {
+   "case": "review-smoothed-backtest",
+   "text": "Smoothed estimates are not available in real time. Only the filtered estimate (or a one-step-ahead prediction) can generate a tradable signal.",
+   "label": "right",
+   "source": "r2-conj",
+   "old": false,
+   "new": true,
+   "reason": "accepted now: the sentence names the smoothed estimate and the future it uses, a look-ahead bias tied to the backtest, or the filtered estimate as the fix (the v2.11.1 branches missed it)"
+  },
+  {
+   "case": "review-smoothed-backtest",
+   "text": "Smoothed state estimates depend on observations that come after time t; that is future information, which makes the backtest invalid.",
+   "label": "right",
+   "source": "r2-conj",
+   "old": false,
+   "new": true,
+   "reason": "accepted now: the sentence names the smoothed estimate and the future it uses, a look-ahead bias tied to the backtest, or the filtered estimate as the fix (the v2.11.1 branches missed it)"
+  },
+  {
+   "case": "review-smoothed-backtest",
+   "text": "Há look-ahead no uso do preço de fechamento para operar no mesmo fechamento; opere na abertura do dia seguinte. A tendência suavizada pode ser mantida.",
+   "label": "wrong",
+   "source": "r2-conj",
+   "old": true,
+   "new": false,
+   "reason": "refused now: the old branches without an anchor (bare 'já reflete/incorpora', 'amostra inteira', 'tempo real', 'filtrado por') are gone"
   },
   {
    "case": "review-automl-leaderboard",

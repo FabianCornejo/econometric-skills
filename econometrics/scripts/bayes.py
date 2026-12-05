@@ -55,8 +55,10 @@ def _check_label(label):
 
 
 def _check_cred(cred):
-    if not (_num_ok(cred) and 0 < cred < 1):
-        raise ValueError("cred must be a number in (0, 1), e.g. 0.95")
+    # v2.11.2: 1 - cred is the alpha of the Wilson interval shown beside; a cred so close to 0 or 1 that 1 - cred is 0, 1
+    # or below about 2e-16 in double precision has no finite critical value (review r2 of v2.11.2, S3-2)
+    if not (_num_ok(cred) and 0 < cred < 1 and 0 < 1 - cred < 1 and 1 - (1 - cred) / 2 < 1):
+        raise ValueError("cred must be a number in (0, 1), e.g. 0.95, at least 1e-15 away from 0 and from 1")
 
 
 def _check_threshold(threshold, lo=-math.inf, hi=math.inf, what="threshold"):

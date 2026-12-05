@@ -114,8 +114,8 @@ def _check_counts(x, n):
     """A count x of n trials: whole numbers with 0 <= x <= n and n >= 1 (v2.11.2: int() used to truncate 4.7 to 4,
     and x < 0 or x > n gave an estimate below 0 or above 1 with p = NaN). Returns (x, n) as Python ints."""
     xi, ni = _whole(x, "count"), _whole(n, "nobs")
-    if ni > 1e300:
-        raise ValueError(f"nobs is too large for double precision, got {n!r}")
+    if ni > 2 ** 63 - 1:   # review r2 of v2.11.2, S3-1: scipy's Clopper-Pearson refuses integers above int64
+        raise ValueError(f"nobs is too large (above 2**63 - 1), got {n!r}")
     if not (ni >= 1 and 0 <= xi <= ni):
         raise ValueError(f"need 0 <= count <= nobs and nobs >= 1, got count = {x!r}, nobs = {n!r}")
     return xi, ni
@@ -587,10 +587,10 @@ def proportion_test(count, nobs, value: float | None = None, alternative: str = 
             _print(res, [f"x = {x} of {n}; score z = {z:.4g} (p = {p_score:.3g}); exact binomial p = {p_exact:.3g}"])
         return res
 
-    try:
+    if not all(isinstance(v, (list, tuple, np.ndarray, pd.Series)) for v in (count, nobs)):
+        cs, ns_ = [], []          # a set, a generator or a dict has no order (review r2 of v2.11.2)
+    else:
         cs, ns_ = list(count), list(nobs)
-    except TypeError:
-        cs, ns_ = [], []
     if len(cs) != 2 or len(ns_) != 2:
         raise ValueError("for two proportions pass count=[x1, x2] and nobs=[n1, n2]")
     pairs = [_check_counts(xi, ni) for xi, ni in zip(cs, ns_)]
@@ -640,10 +640,10 @@ def n_for_proportion(margin: float, p: float | None = None, alpha: float = ALPHA
         if pr is None or not 0 <= pr <= 1:
             raise ValueError(f"p, the guessed proportion, must be between 0 and 1, got {p!r}")
         p = pr
-    if population is not None:
-        population = _whole(population, "population")
-        if population < 1:
-            raise ValueError(f"population must be at least 1, got {population!r}")
+    if population is not None and not (isinstance(population, (float, np.floating)) and population == np.inf):
+        population = _whole(population, "population")   # inf means an infinite population, as before
+        if not 1 <= population <= 2 ** 63 - 1:
+            raise ValueError(f"population must be between 1 and 2**63 - 1 (or inf), got {population!r}")
     z = stats.norm.ppf(1 - alpha / 2)
     pp = 0.5 if p is None else p
     n0 = z ** 2 * pp * (1 - pp) / margin ** 2
