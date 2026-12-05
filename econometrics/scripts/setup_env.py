@@ -10,7 +10,9 @@ Environment check and setup for the econometrics skill, the same on Windows, mac
                                      version against the latest release, other copies of the skill (plugin,
                                      Claude app) and their versions (a copy another Claude account synced is
                                      told apart when `claude auth status` gives the signed-in account and its
-                                     copy is there too), plugin auto-update, and a crowded skill listing.
+                                     own synced folder is there too; a Claude app copy that Claude Code does not
+                                     load because the plugin takes precedence is said so), plugin auto-update,
+                                     and a crowded skill listing.
                                      Installs nothing. --json for a machine-readable report;
                                      --offline skips the release check (one request to api.github.com): only without network;
                                      --folder PATH measures the listing as Claude Code sees it in that
@@ -384,6 +386,44 @@ _UUID_RE = re.compile(_UUID)
 # accounts that had synced on that computer; the folder of the account no longer signed in stayed on disk at its old
 # version. The match is on the organization: two people of one organization would share the orgId.
 _SYNCED_DIR_RE = re.compile(rf"({_UUID})_{_UUID}")
+# Seen with Claude Code 2.1.336 and 2.1.337 (2026-12-05, v2.11.3): the skills an account uploaded in the Claude app
+# became plugins of its "My Uploads" marketplace, in plugins/synced/<orgId>_<id>/<name>[~gN]/skills/<name>/, one
+# folder per generation. The current generation had <name>[~gN].meta.json next to it; the earlier one stayed on disk
+# without it. skills/synced/<orgId>_<id>/ of that account kept only its built-in skills, and the folder of an account
+# that was no longer signed in stayed in the old layout. With the plugin installed too, `claude plugin list --json`
+# gave {"id": "econometrics@synced", "scope": "synced", "installPath": "", "noteDetails": [{"type":
+# "synced-plugin-shadowed", ...}]}: Claude Code did not load the account's copy.
+PLUGIN_FORMAT = "plugin"
+SHADOWED_NOTE = "synced-plugin-shadowed"
+_GENERATION_RE = re.compile(r"(?P<base>.+?)(?:~g(?P<n>\d+))?")
+
+
+def _is_shadowed(entry) -> bool:
+    """Does this `claude plugin list --json` entry say the synced plugin is not loaded because a plugin installed on
+    this computer has the same name (noteDetails type "synced-plugin-shadowed", Claude Code 2.1.337)?"""
+    notes = entry.get("noteDetails") if isinstance(entry, dict) else None
+    return isinstance(notes, list) and any(isinstance(n, dict) and n.get("type") == SHADOWED_NOTE for n in notes)
+
+
+def _synced_plugin_copies(cdir: Path, name: str = "econometrics") -> list[tuple[str, Path]]:
+    """(account folder name, skill folder) of each copy of the skill an account synced as a plugin:
+    plugins/synced/<account>/<name>[~gN]/skills/<name>, one per account folder. Of several generations on disk,
+    the one with <folder>.meta.json next to it counts (the newest of those); when none has it, the newest."""
+    out = []
+    syn = Path(cdir) / "plugins" / "synced"
+    if not syn.is_dir():
+        return out
+    for acct in sorted(d for d in syn.iterdir() if d.is_dir()):
+        gens = []
+        for d in acct.iterdir():
+            m = _GENERATION_RE.fullmatch(d.name)
+            if m and m.group("base") == name and (d / "skills" / name / "SKILL.md").is_file():
+                gens.append((int(m.group("n") or 1), d))
+        if not gens:
+            continue
+        current = [g for g in gens if (acct / f"{g[1].name}.meta.json").is_file()]
+        out.append((acct.name, max(current or gens, key=lambda g: g[0])[1] / "skills" / name))
+    return out
 
 
 def signed_in_org(run=None, which=shutil.which, timeout: float = 20) -> dict | None:
@@ -426,15 +466,26 @@ def synced_account(parts, org_id) -> str:
     return "signed in" if m.group(1).lower() == str(org_id).strip().lower() else "other"
 
 
-def signed_in_copy(cdir: Path, org_id) -> bool:
-    """Is a copy of this skill synced by the signed-in account on disk (skills/synced/<org_id>_<id>/econometrics)?
-    The one condition under which skill_copies and skill_listing treat another account's synced folder as not in the
-    skill list: it is the case checked on a notebook (review 2: the two used different conditions)."""
-    syn = Path(cdir) / "skills" / "synced"
-    if not org_id or not syn.is_dir():
+def signed_in_synced(cdir: Path, org_id) -> bool:
+    """Is a synced folder of the signed-in account on disk (skills/synced/<org_id>_<id> or
+    plugins/synced/<org_id>_<id>)? The one condition under which skill_copies and skill_listing treat another
+    account's synced folder as not in the skill list (review 2 of v2.6.5: the two used different conditions).
+
+    It is the condition of the two notebook checks. v2.6.5 (Claude Code 2.1.322): both accounts had a copy of this
+    skill in skills/synced, and Claude Code listed the signed-in account's. v2.11.3 (2.1.336): the signed-in account's
+    skills/synced folder held 15 built-in skills and no copy of this skill (which had moved to plugins/synced), the
+    other account's held 90 skills, this one included; a session listed 39 skills, none of the other account's. Until
+    v2.11.2 the condition asked for a copy of THIS skill in skills/synced, so after the move the doctor counted the
+    other account's 90 skills (a prepared folder came out as crowded) and gave its copy an update item. Not checked:
+    what Claude Code lists when the signed-in account has no synced folder at all; then nothing is told apart."""
+    if not org_id:
         return False
-    return any(synced_account(("synced", d.name), org_id) == "signed in" and (d / "econometrics" / "SKILL.md").exists()
-               for d in syn.iterdir())
+    for kind in ("skills", "plugins"):
+        syn = Path(cdir) / kind / "synced"
+        if syn.is_dir() and any(d.is_dir() and synced_account(("synced", d.name), org_id) == "signed in"
+                                for d in syn.iterdir()):
+            return True
+    return False
 
 
 def skill_copies(cdir: Path, org_id=None) -> list[dict]:
@@ -443,10 +494,14 @@ def skill_copies(cdir: Path, org_id=None) -> list[dict]:
     Copies in skills/.trash (removed from the app) are ignored, as Claude Code ignores them.
 
     A synced copy carries "account" (synced_account): with org_id (signed_in_org) known, the copy of another
-    Claude account is marked "other", but only when a copy of the signed-in account is there too (the case checked
-    on a notebook); otherwise it stays "unknown", as every synced copy before v2.6.5. v2.6.5: the doctor told a user
-    signed in to one account to update the 2.6.3 copy that another account had left on disk; Claude Code listed only
-    the signed-in account's copy."""
+    Claude account is marked "other", but only when a synced folder of the signed-in account is there too
+    (signed_in_synced, the cases checked on a notebook); otherwise it stays "unknown", as every synced copy before
+    v2.6.5. v2.6.5: the doctor told a user signed in to one account to update the 2.6.3 copy that another account had
+    left on disk; Claude Code listed only the signed-in account's copy.
+
+    v2.11.3: a copy synced as a plugin (plugins/synced/<account>/econometrics[~gN]/skills/econometrics, see
+    _synced_plugin_copies) is listed too, with "format": "plugin"; until then the doctor did not see it and reported
+    the other account's copy as the Claude app copy."""
     out = []
     inst = _load_json(cdir / "plugins" / "installed_plugins.json")
     entry = _dict(inst.get("plugins")).get(PLUGIN_ID)
@@ -470,9 +525,13 @@ def skill_copies(cdir: Path, org_id=None) -> list[dict]:
             if "synced" in rel:
                 c["account"] = synced_account(rel, org_id)
             out.append(c)
-    # "other" only next to a copy of the signed-in account: checked on a notebook (Claude Code listed that copy, not the
-    # other account's), while what Claude Code lists when the signed-in account synced none was not checked (review 1)
-    if not signed_in_copy(cdir, org_id):
+    for acct, sk in _synced_plugin_copies(cdir):
+        out.append({"kind": APP_COPY, "path": str(sk), "version": read_skill_version(sk),
+                    "account": synced_account(("synced", acct), org_id), "format": PLUGIN_FORMAT})
+    # "other" only next to a synced folder of the signed-in account: checked on a notebook (Claude Code listed that
+    # account's skills, not the other account's), while what it lists when the signed-in account has no synced folder
+    # was not checked (review 1 of v2.6.5)
+    if not signed_in_synced(cdir, org_id):
         for c in out:
             if c.get("account") == "other":
                 c["account"] = "unknown"
@@ -682,7 +741,11 @@ def folder_settings(folder) -> dict:
     # the clean-folder offer, the only cure for a crowded listing. A folder cleaned by an older workspace.py
     # has no marker and is offered a clean folder again: the safe error, and running workspace.py twice is
     # harmless. Plugins still enabled do NOT rule out a prepared folder (--keep, and skills the app syncs).
-    skill_off = any(str(i).startswith("econometrics@") for i in off)
+    # v2.11.3: the skill is off here when an econometrics@ entry is off and none is on; workspace.py now turns off
+    # the copy synced from the Claude app (econometrics@synced) that Claude Code does not load next to the plugin,
+    # and that alone must not make a prepared folder look unprepared.
+    skill_off = (any(str(i).startswith("econometrics@") for i in off)
+                 and not any(str(i).startswith("econometrics@") for i in on))
     return {"prepared": bool(marked) and not skill_off, "plugins_off": len(off), "plugins_on": len(on),
             "skill_off": skill_off}
 
@@ -694,8 +757,10 @@ def skill_listing(cdir: Path, run=None, which=shutil.which, cwd=None, org_id=Non
     are left out, and an install folder listed twice is counted once. A project-scope install of this skill for
     this folder is reported (`project_install`): it pins the folder to that version. With org_id (signed_in_org)
     known, skills synced for another Claude account are not counted: Claude Code signed in to one account did not
-    list the other account's synced copy (v2.6.5, notebook check E1); only when the signed-in account's own synced copy
-    of this skill is there too (signed_in_copy), the case that was checked."""
+    list the other account's synced skills (notebook checks of v2.6.5 and v2.11.3); only when a synced folder of the
+    signed-in account is there too (signed_in_synced), the cases that were checked. A synced plugin that Claude Code
+    does not load because an installed plugin has its name (_is_shadowed) is not counted; when it is this skill's,
+    `app_copy_shadowed` says so (v2.11.3)."""
     folder = Path(cwd) if cwd else Path.cwd()
     run = run or (lambda cmd, timeout: _run(cmd, timeout, cwd=str(folder)))
     settings = _load_json(cdir / "settings.json")
@@ -717,6 +782,10 @@ def skill_listing(cdir: Path, run=None, which=shutil.which, cwd=None, org_id=Non
     for p in plugins:
         if not (isinstance(p, dict) and p.get("enabled")):
             continue
+        if _is_shadowed(p):                            # listed as enabled, not loaded (v2.11.3)
+            if str(p.get("id", "")).startswith("econometrics@"):
+                res["app_copy_shadowed"] = True
+            continue
         pp = p.get("projectPath")
         if p.get("scope") in ("project", "local") and isinstance(pp, str) and pp and not _same_dir(pp, folder):
             continue                                  # an install for another folder: not active here
@@ -733,7 +802,7 @@ def skill_listing(cdir: Path, run=None, which=shutil.which, cwd=None, org_id=Non
             n_skills += sum(1 for _ in ip.glob("**/SKILL.md"))
     sk = cdir / "skills"
     if sk.is_dir():
-        mine = signed_in_copy(cdir, org_id)      # the same condition as skill_copies (review 2)
+        mine = signed_in_synced(cdir, org_id)    # the same condition as skill_copies (review 2 of v2.6.5)
         n_skills += sum(1 for f in sk.glob("**/SKILL.md") if ".trash" not in f.relative_to(sk).parts
                         and not (mine and synced_account(f.relative_to(sk).parts, org_id) == "other"))
     ids = {p.get("id") for p in enabled}
@@ -773,7 +842,8 @@ def doctor(offline: bool = False, *, cdir=None, env=None, opener=None, run=None,
         cwd = (os.environ if env is None else env).get("CLAUDE_PROJECT_DIR") or None
     here = sys.version_info[:2] >= MIN_PYTHON
     # the account matters only to tell synced copies apart: no synced folder, no call (up to 20 s on a stuck CLI)
-    has_synced = _safe(lambda: (cdir / "skills" / "synced").is_dir(), False)    # review 2: an OS error here crashed
+    has_synced = _safe(lambda: (cdir / "skills" / "synced").is_dir() or (cdir / "plugins" / "synced").is_dir(),
+                       False)                                                   # review 2: an OS error here crashed
     acct = _safe(lambda: signed_in_org(run=run, which=which), None) if has_synced else None
     org_id = acct["org_id"] if acct else None
     rep = {
@@ -793,6 +863,11 @@ def doctor(offline: bool = False, *, cdir=None, env=None, opener=None, run=None,
         "listing": _safe(lambda: skill_listing(cdir, run=run, which=which, cwd=cwd, org_id=org_id),
                          lambda: {"checked": False}),
     }
+    if rep["listing"].get("app_copy_shadowed"):
+        # the entry `claude plugin list` marks as shadowed is the signed-in account's copy synced as a plugin
+        for c in rep["copies"]:
+            if c["kind"] == APP_COPY and c.get("format") == PLUGIN_FORMAT and c.get("account") != "other":
+                c["loaded"] = False
     others = []
     for cmd in _safe(lambda: python_candidates(os_name=os_name, run=run, which=which), list):
         info = _safe(lambda: probe_interpreter(cmd, run=run), None)
@@ -876,8 +951,17 @@ def doctor_actions(rep: dict, os_name=os.name) -> list[str]:
                 acts.append(f"update the plugin from {c['version']} to {latest}: {_update_steps()}")
             elif c["kind"] == APP_COPY:
                 where = f" at {c['path']}" if sum(x["kind"] == APP_COPY for x in loaded) > 1 else ""   # review 2:
-                acts.append(f"the Claude app copy{where} is {c['version']}, the latest is {latest}: in the Claude app, "
-                            f"Customize -> Skills, upload {RELEASE_ASSET} (it reaches Claude Code at its next start)")
+                if c.get("loaded") is False:
+                    # v2.11.3: with the plugin installed Claude Code does not load the account's copy; the item
+                    # stays (it is the copy claude.ai conversations use) and says what it is for
+                    acts.append(f"the Claude app copy{where} is {c['version']}, the latest is {latest}. Claude Code "
+                                "on this computer loads the plugin, not that copy (claude plugin list marks it as "
+                                "shadowed by the plugin); it is the copy conversations in the Claude app use. To "
+                                f"update it there: Customize -> Skills, upload {RELEASE_ASSET}")
+                else:
+                    acts.append(f"the Claude app copy{where} is {c['version']}, the latest is {latest}: in the Claude "
+                                f"app, Customize -> Skills, upload {RELEASE_ASSET} (it reaches Claude Code at its "
+                                "next start)")
             else:
                 acts.append(f"the {c['kind']} at {c['path']} is {c['version']}, the latest is {latest}: replace it "
                             f"with the release ({RELEASE_ASSET}) or update the clone (git pull)")
@@ -1003,7 +1087,9 @@ def print_doctor(rep: dict) -> None:
     owner = {"signed in": ", the signed-in account's copy",
              "other": ", another Claude account's copy: not in this account's skill list, nothing to do here"}
     for c in rep["copies"]:
-        print(f"  copy: {c['kind']} {c['version']}{owner.get(c.get('account'), '')} ({c['path']})")
+        unloaded = (", not loaded by Claude Code here (the plugin takes precedence); used by conversations in the "
+                    "Claude app") if c.get("loaded") is False else ""
+        print(f"  copy: {c['kind']} {c['version']}{owner.get(c.get('account'), '')}{unloaded} ({c['path']})")
     au = rep["autoupdate"]
     if au["registered"]:
         print("Plugin auto-update: " + ("on" if au["on"] else "off") + f" ({au['source']}"
