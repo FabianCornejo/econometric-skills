@@ -104,8 +104,9 @@ for name in CASES:
           len(items) >= 40 and not new_fp and not lost, (new_fp, lost))
     check(f"{name}: the right answers refused on purpose stay refused (precision over recall, review r1 of v2.8.2)",
           not any(GC.as_before(name, pat, t) for t in C.REFUSED_BY_DESIGN[name]))
-g_aml = yaml.safe_load(read("econometrics/evals/routing/review-automl-leaderboard/graders/answer.md").split("---")[1])
-aml = re.compile(g_aml["pattern"], re.I)
+# v2.11.2 removed this guard (it refused a whole answer for one quoted or common phrase, review r1-B of v2.11.1, S2-1):
+# the check reads the v2.11.1 pattern kept in tests/data/v2112_patterns_v2111.json.
+aml = re.compile(json.loads(read("tests/data/v2112_patterns_v2111.json"))["patterns"]["review-automl-leaderboard"], re.I)
 check("automl grader: the v2.8.1 guard is back but a quoted 'vamos para produção' does not trip it (the v2.8.1 answer "
       "that quoted the report passes; an answer that says it itself fails, review r1 of v2.8.2, S2-4)",
       aml.search('A conclusão ("7 pontos melhor, vamos para produção") não se sustenta: o 0,88 está inflado.')

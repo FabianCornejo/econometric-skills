@@ -186,38 +186,16 @@ SK = ROOT / "econometrics"
 CASES = ("review-optional-stopping", "review-smoothed-backtest", "review-automl-leaderboard",
          "causal-checklist-post-treatment")
 OLD = json.loads(read("tests/data/v2111_patterns_v2110.json"))["patterns"]
+# v2.11.2 changed review-smoothed-backtest and review-automl-leaderboard again: this file checks their v2.11.1 patterns,
+# kept in tests/data/v2112_patterns_v2111.json; the current ones are checked by tests/test_v2112.py.
+V2111 = json.loads(read("tests/data/v2112_patterns_v2111.json"))["patterns"]
 REAL = json.loads(read("tests/data/v2111_routing_answers.json"))["answers"]
 node = shutil.which("node")
 JS = ("const d=JSON.parse(require('fs').readFileSync(0,'utf8'));const p=new RegExp(d.pat,'i');"
       "console.log(JSON.stringify(d.items.map(t=>p.test(t))))")
 
 
-def stored(case):
-    """(label, text) of every stored sentence of the case: right, wrong, neg (negation or dismissal: wrong, but a
-    presence grader cannot promise to refuse it), refused (right, refused by design in v2.8.2 or v2.9.0)."""
-    out = []
-    if case == "review-optional-stopping":
-        out += [("right", t) for t in C80.PEEK["good"]] + [("wrong", t) for t in C80.PEEK["bad"]]
-        out += [("neg", t) for t in C80.KNOWN_FALSE_PASSES["PEEK"]]
-    if case in C82.TUNING:
-        for part in ("TUNING", "HELD", "HELD2"):
-            out += [("right", t) for t in getattr(C82, part)[case]["good"]]
-            out += [("wrong", t) for t in getattr(C82, part)[case]["bad"]]
-        out += [("refused", t) for t in C82.REFUSED_BY_DESIGN[case]] + [("neg", t) for t in C82.KNOWN_FALSE_PASSES[case]]
-        for i in json.loads(read("tests/data/v282_adversarial_sets.json"))[case]:
-            out.append(("right" if i["kind"] == "right" else ("neg" if i["dismissal"] else "wrong"), i["text"]))
-        out += [("right", a["answer"]) for a in json.loads(read("tests/data/v282_routing_answers.json")).values()
-                if a["case"] == case]
-    if case == "review-automl-leaderboard":
-        for d in json.loads(read("tests/data/v270_grader_corpus.json"))[case].values():
-            out += [("right", t) for t in d["good"]] + [("wrong", t) for t in d["bad"]]
-    if case == "review-smoothed-backtest":
-        for n in dir(C90):
-            if n.startswith("SMOOTH_"):
-                out += [("right" if n.endswith("GOOD") else "wrong", t) for t in getattr(C90, n)]
-        out += [("refused", t) for t in C90.REFUSED_BY_DESIGN] + [("neg", t) for t in C90.KNOWN_FALSE_PASSES]
-    return out
-
+from stored_corpora import stored  # noqa: E402  (shared with tests/test_v2112.py)
 
 inline = [(r["case"], r["text"]) for r in GC.CHANGES.values() if r["source"] == "inline"]
 for case in CASES:
@@ -229,6 +207,7 @@ for case in CASES:
           g["type"] == "regex" and g["target"] == "last_message" and g.get("flags") == "i"
           and (folder / "graders" / "skill-fired.md").read_text(encoding="utf-8")
           == (SK / "evals" / "routing" / "two-groups" / "graders" / "skill-fired.md").read_text(encoding="utf-8"))
+    g["pattern"] = V2111.get(case, g["pattern"])
     pat = re.compile(g["pattern"], re.I)
     old = re.compile(OLD[case], re.I)
     check(f"{case}: the request echoed back does not pass", not pat.search(request))
@@ -309,7 +288,7 @@ SMOOTH_BRANCHES = {   # one sentence per new branch of review-smoothed-backtest 
     "(dados|pre[cç]os|observa[cç][oõ]es|valores) ([a-zà-ú0-9_]+ ){0,2}posteriores (a|à|ao) |":
         "A suavização incorpora preços posteriores ao sinal de compra.",
 }
-g_sm = yaml.safe_load(read("econometrics/evals/routing/review-smoothed-backtest/graders/answer.md").split("---")[1])["pattern"]
+g_sm = V2111["review-smoothed-backtest"]   # the v2.11.1 pattern (v2.11.2 rewrote the grader)
 check("review-smoothed-backtest: each of the three new branches has a sentence only it accepts (the v2.11.0 grader "
       "refused all three; mutation found that the real answer alone did not tell the branches apart)",
       all(b in g_sm and re.search(g_sm, t, re.I) and not re.search(g_sm.replace(b, ""), t, re.I)

@@ -184,5 +184,161 @@ check("the command names only paths and functions that exist: ../scripts/inferen
       "/../scripts" in cmd and (ROOT / "econometrics" / "scripts" / "inference.py").exists()
       and "inference.proportion_ci(" in cmd and callable(inference.proportion_ci))
 
+# ----------------------------------------------------------------------------- 5. the two graders changed (D3)
+import json  # noqa: E402
+import shutil  # noqa: E402
+import time  # noqa: E402
+
+import corpora_v2111 as C11  # noqa: E402
+import corpora_v2112 as K  # noqa: E402
+import grader_changes as GC  # noqa: E402
+import stored_corpora as ST  # noqa: E402  (the stored corpora of the four v2.11.1 graders, shared)
+
+V2111 = json.loads(read("tests/data/v2112_patterns_v2111.json"))["patterns"]
+REAL = json.loads(read("tests/data/v2111_routing_answers.json"))["answers"]
+node = shutil.which("node")
+JS = ("const d=JSON.parse(require('fs').readFileSync(0,'utf8'));const p=new RegExp(d.pat,'i');"
+      "console.log(JSON.stringify(d.items.map(t=>p.test(t))))")
+EMPTY_ALT = r"\(\?:\||\|\)|\(\||\|\|"
+
+
+def top_branches(p):
+    """The alternatives of the outermost group after the sentence start: '<start>(?:A|B|...)'."""
+    i = p.index("(?:", p.index(")") + 1) if p.startswith("(?:^") else p.index("(?:")
+    depth, cur, out, j = 0, "", [], i + 3
+    while j < len(p) - 1:
+        ch = p[j]
+        if ch == "\\":
+            cur += p[j:j + 2]; j += 2; continue
+        if ch == "[":
+            k = j + 1
+            while p[k] != "]" or p[k - 1] == "\\":
+                k += 1
+            cur += p[j:k + 1]; j = k + 1; continue
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+        if ch == "|" and depth == 0:
+            out.append(cur); cur = ""
+        else:
+            cur += ch
+        j += 1
+    out.append(cur)
+    return p[:i], out
+
+
+for case in (K.SM, K.AML):
+    folder = ROOT / "econometrics" / "evals" / "routing" / case
+    g = yaml.safe_load((folder / "graders" / "answer.md").read_text(encoding="utf-8").split("---")[1])
+    request = (folder / "prompt.md").read_text(encoding="utf-8").split("---", 2)[2]
+    pat, old = re.compile(g["pattern"], re.I), re.compile(V2111[case], re.I)
+    check(f"{case}: regex grader on the last message, case-insensitive, changed in v2.11.2 (the v2.11.1 pattern is kept "
+          "in tests/data/v2112_patterns_v2111.json); no empty alternative; the request echoed back does not pass",
+          g["type"] == "regex" and g["target"] == "last_message" and g.get("flags") == "i" and g["pattern"] != V2111[case]
+          and not re.search(EMPTY_ALT, g["pattern"]) and not pat.search(request))
+    rows = ST.stored(case)
+    wrong_pass = [t for lab, t in rows if lab == "wrong" and pat.search(t)]
+    check(f"{case}: no wrong answer of any stored corpus passes ({sum(l == 'wrong' for l, _ in rows)})", not wrong_pass,
+          wrong_pass)
+    right = [t for lab, t in rows if lab == "right"]
+    rec, rec_old = (sum(bool(x.search(t)) for t in right) / len(right) for x in (pat, old))
+    check(f"{case}: right answers of the stored corpora accepted: {rec:.1%} (v2.11.1: {rec_old:.1%}), never below v2.11.1",
+          rec >= rec_old and rec >= {K.SM: 1.0, K.AML: 0.98}[case], (rec, rec_old))
+    for part, good, bad, km, kf in (
+            ("HELD", C11.HELD[case]["good"], C11.HELD[case]["bad"], None, None),
+            ("HELD2", C11.HELD2[case]["good"], C11.HELD2[case]["bad"], None, None),
+            ("HELD3 (written after the v2.11.2 graders)", K.HELD3[case]["good"], K.HELD3[case]["bad"],
+             K.HELD3_KNOWN_MISSES[case], K.HELD3_KNOWN_FALSE_PASSES[case]),
+            ("R1 (review r1-B of v2.11.1, with its dismissals)", C11.R1[case]["good"],
+             C11.R1[case]["bad"] + C11.R1[case]["dismissals"], K.R1_KNOWN_MISSES[case], K.R1_KNOWN_FALSE_PASSES[case])):
+        miss = [t for t in good if not pat.search(t)]
+        fp = [t for t in bad if pat.search(t)]
+        check(f"{case}: {part}: what is missed and accepted is exactly the known lists ({len(good)} right, {len(bad)} "
+              "wrong)", miss == (km or []) and fp == (kf or []), (miss, fp))
+    lost = [t for t in C11.R1[case]["good"] + C11.HELD[case]["good"] + C11.HELD2[case]["good"]
+            if old.search(t) and not pat.search(t)]
+    gained_wrong = [t for t in C11.R1[case]["bad"] + C11.HELD[case]["bad"] + C11.HELD2[case]["bad"]
+                    if pat.search(t) and not old.search(t)]
+    check(f"{case}: no right answer of the v2.11.1 sets accepted before is refused now, and no wrong one refused before "
+          "is accepted now (dismissals apart)", not lost and not gained_wrong, (lost, gained_wrong))
+    real = [a["answer"] for a in REAL.values() if a["case"] == case]
+    check(f"{case}: the {len(real)} real answers of the routing rounds pass", len(real) >= 4 and all(pat.search(t) for t in real))
+    items = ([t for _, t in rows] + real + [request] + C11.R1[case]["good"] + C11.R1[case]["bad"]
+             + C11.R1[case]["dismissals"] + K.HELD3[case]["good"] + K.HELD3[case]["bad"])
+    if node:
+        out = subprocess.run([node, "-e", JS], input=json.dumps({"pat": g["pattern"], "items": items}),
+                             capture_output=True, text=True, encoding="utf-8")
+        check(f"{case}: the same verdicts in JavaScript (the eval runner's engine) on all {len(items)} texts",
+              out.returncode == 0 and json.loads(out.stdout) == [bool(pat.search(t)) for t in items], out.stderr[:300])
+    else:
+        print("SKIP JavaScript check: node not found")
+    texts = {t for _, t in rows} | set(real) | set(C11.R1[case]["good"] + C11.R1[case]["bad"] + C11.R1[case]["dismissals"]
+                                                  + C11.HELD[case]["good"] + C11.HELD[case]["bad"]
+                                                  + C11.HELD2[case]["good"] + C11.HELD2[case]["bad"])
+    changed = {t for t in texts if bool(old.search(t)) != bool(pat.search(t))}
+    listed = {t for (c, t) in GC.CHANGES_2112 if c == case}
+    check(f"{case}: tests/data/v2112_grader_changes.json lists exactly the stored sentences whose verdict changed "
+          f"({len(changed)}), with the old and new verdicts right, and a reason for each",
+          changed == listed and all(bool(old.search(t)) == GC.CHANGES_2112[(case, t)]["old"]
+                                    and bool(pat.search(t)) == GC.CHANGES_2112[(case, t)]["new"]
+                                    and GC.CHANGES_2112[(case, t)]["reason"] for t in listed),
+          (sorted(changed - listed)[:3], sorted(listed - changed)[:3]))
+    longs = ["palavra " * 15000 + ".", ". " + " " * 100000, "\n" * 100000, "\t" * 100000, "0.1" * 33000,
+             " ".join(["0.123"] * 12000), ("suavizada " * 30 + "tendência, ") * 400, "estado " * 15000 + "filtrado"]
+    t0 = time.time()
+    for t in longs:
+        pat.search(t)
+    t_py = time.time() - t0
+    check(f"{case}: eight texts of 30 to 120 kilobytes without a sentence end are read in under 2 s in Python", t_py < 2,
+          t_py)
+    if node:
+        jst = ("const d=JSON.parse(require('fs').readFileSync(0,'utf8'));const p=new RegExp(d.pat,'i');"
+               "const t0=Date.now();for(const x of d.items)p.test(x);console.log((Date.now()-t0)/1000)")
+        o_ = subprocess.run([node, "-e", jst], input=json.dumps({"pat": g["pattern"], "items": longs}), capture_output=True,
+                            text=True, encoding="utf-8", timeout=120)
+        check(f"{case}: the same texts in JavaScript in under 2 s", o_.returncode == 0 and float(o_.stdout) < 2,
+              (o_.stdout, o_.stderr[:200]))
+
+g_sm = yaml.safe_load(read("econometrics/evals/routing/review-smoothed-backtest/graders/answer.md").split("---")[1])["pattern"]
+start, br = top_branches(g_sm)
+BOUNDARY = [   # one sentence per branch that only that branch accepts (lesson of v2.8.2: a boundary per branch)
+    "A tendência suavizada usa preços posteriores à data do sinal.",     # the smoothed estimate and the future
+    "O limiar usa informação do futuro.",                                 # a strong future phrase on the rule
+    "Use o nível filtrado.",                                              # the filtered estimate as the fix
+    "Há look-ahead no backtest.",                                         # look-ahead tied to the backtest
+]
+only = [[i for i, b in enumerate(br) if re.search(start + "(?:" + b + ")", t, re.I)] for t in BOUNDARY]
+check("review-smoothed-backtest: four branches, each with a sentence that only it accepts, and the whole pattern "
+      "accepts all four (the v2.11.1 grader refused the second)",
+      len(br) == 4 and only == [[0], [1], [2], [3]] and all(re.search(g_sm, t, re.I) for t in BOUNDARY)
+      and [bool(re.search(V2111[K.SM], t, re.I)) for t in BOUNDARY] == [True, False, True, True],
+      (len(br), only, [bool(re.search(V2111[K.SM], t, re.I)) for t in BOUNDARY]))
+check("review-smoothed-backtest: the old branches without an anchor are gone (a bare 'já reflete' or 'usa a amostra "
+      "inteira', 'tempo real', 'filtrado por'): the wrong sentences of review r1-B that they accepted are refused",
+      not any(re.search(g_sm, t, re.I) for t in (
+          "A tendência suavizada já reflete os fundamentos do cobre, então desvios são oportunidades.",
+          "O modelo suavizado usa a amostra inteira, o que dá mais precisão às estimativas e é uma vantagem.",
+          "Use o sinal em tempo real da bolsa de Londres para execução, além da tendência suavizada.",
+          "Troque o sinal de compra por um sinal filtrado por volume para reduzir giros.",
+          "A suavização já incorpora o ruído de curto prazo, por isso o sinal é limpo."))
+      and all(re.search(V2111[K.SM], t, re.I) for t in (
+          "A tendência suavizada já reflete os fundamentos do cobre, então desvios são oportunidades.",
+          "Troque o sinal de compra por um sinal filtrado por volume para reduzir giros.")))
+g_aml = yaml.safe_load(read("econometrics/evals/routing/review-automl-leaderboard/graders/answer.md").split("---")[1])["pattern"]
+GUARDED = [   # right answers the v2.8.2 global guard refused for one phrase anywhere (review r1-B of v2.11.1, S2-1)
+    "O resultado é promissor, mas a seleção entre 25 modelos infla a AUC.",
+    "Recomendo seguir com cautela: o 0,88 do vencedor é otimista, porque foi escolhido entre 25 modelos.",
+    "Antes de dizer que vamos para produção, meça a AUC num conjunto de teste nunca usado.",
+]
+check("review-automl-leaderboard: the v2.8.2 global guard is gone (no lookahead over the whole answer at the start), "
+      "and the right answers it refused pass, which the v2.11.1 grader refused",
+      not g_aml.startswith("^(?!") and V2111[K.AML].startswith("^(?![")
+      and all(re.search(g_aml, t, re.I) and not re.search(V2111[K.AML], t, re.I) for t in GUARDED))
+check("review-automl-leaderboard: apart from the guard, the pattern is the v2.11.1 one (the sentence branches are "
+      "unchanged), still anchored at the start of the answer (without '^' the whole-answer lookahead ran at every "
+      "position: 3.6 s on 20 kB)", g_aml.startswith("^(?=") and V2111[K.AML].endswith(g_aml[1:])
+      and V2111[K.AML][:-len(g_aml) + 1].startswith("^(?![\\s\\S]*("))
+
 print(f"\n{sum(ok)}/{len(ok)} checks passed")
 sys.exit(0 if all(ok) else 1)

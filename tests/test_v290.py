@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "econometrics" / "scripts"))
 sys.path.insert(0, str(ROOT / "tests"))
 import _console  # noqa: E402,F401  (non-ASCII text on a Windows console)
+import grader_changes as GC  # noqa: E402  (documented verdict changes of v2.11.2)
 import corpora_v290 as C  # noqa: E402
 import reporting  # noqa: E402
 import skillmd_changes as SC  # noqa: E402
@@ -80,7 +81,7 @@ pat_s = re.compile(re.search(r"^pattern: '(.*)'$", read("econometrics/evals/rout
 pat_m = re.compile(re.search(r"^pattern: '(.*)'$", read("econometrics/evals/routing/state-space-missing/graders/"
                                                          "answer.md"), re.M).group(1), re.I)
 check("KNOWN_FALSE_PASSES: the negations listed do pass (a presence grader cannot refuse them; read by hand in a round)",
-      all(pat_s.search(s) or pat_m.search(s) for s in C.KNOWN_FALSE_PASSES))
+      all(GC.as_before("review-smoothed-backtest", pat_s, s) or pat_m.search(s) for s in C.KNOWN_FALSE_PASSES))
 
 # ------------------------------------------------------------------ 2. SKILL.md
 SKILL_V282 = "d0a082c37f9580cd2f222c2cc220009dbc6c89fe59dd542ddf16da3b3b00eb14"   # git show 2ae839f:econometrics/SKILL.md
