@@ -84,7 +84,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 import skillmd_changes as SC  # noqa: E402
 body_wo, bad_wo = SC.undo(body, SC.STAT_V2112)
 check("the entry point holds no method instructions of its own (short body, without the documented v2.11.2 rule)",
-      not bad_wo and len(body_wo.split()) < 250 and len(body.split()) < 360, f"{len(body_wo.split())} words; {bad_wo}")
+      not bad_wo and len(body_wo.split()) < 250 and len(body.split()) < 400, f"{len(body_wo.split())} words; {bad_wo}")
 
 # ---------------------------------------------------------------- 3. the plugin declares both, the app package keeps one
 mk = json.loads((ROOT / ".claude-plugin" / "marketplace.json").read_text(encoding="utf-8"))

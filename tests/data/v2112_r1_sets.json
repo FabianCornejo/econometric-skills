@@ -1,0 +1,181 @@
+{
+ "note": "Sets of review r1 of v2.11.2 (claude/scripts/v2112/r1 in econometric-skills-dev): 'conjunto' written before reading the graders (SHA-256 59b5ff41…3984283 of the original file), 'sondas' and 'realistas' after. Labels as the reviewer gave them; negations stay 'wrong'.",
+ "sets": {
+  "conjunto": {
+   "review-smoothed-backtest": {
+    "right": [
+     "O problema central é o look-ahead: a tendência suavizada usa preços futuros, então o sinal de compra em cada dia depende de dados que ainda não existiam.",
+     "A suavização de Kalman é bidirecional (two-sided): a estimativa em t usa observações até 2024, o que contamina o backtest.",
+     "O Sharpe de 1,8 está inflado por viés de antecipação; refaça o backtest com o estado filtrado, que só usa o passado.",
+     "Use filtered_state em vez de smoothed_state para gerar o sinal; o smoother olha para o futuro.",
+     "Além disso, os parâmetros do modelo de nível local foram estimados com a amostra inteira de 2010 a 2024, que inclui o período do backtest; estime-os só com dados anteriores a cada data (janela expansiva).",
+     "Não recomendo a estratégia: o backtest tem viés de olhar à frente (look-ahead bias) porque a tendência foi suavizada com a amostra completa.",
+     "A tendência suavizada não estava disponível em tempo real; o resultado do backtest não é replicável em operação.",
+     "The smoothed Kalman trend uses future data, so the backtest suffers from look-ahead bias and the Sharpe ratio of 1.8 is not credible.",
+     "Smoothing is two-sided: each trend value is conditioned on the whole sample through 2024, which leaks future information into the trading signal.",
+     "Replace the smoothed estimate with the one-sided filtered estimate and re-run the backtest out of sample.",
+     "The signal relies on the smoothed state, which is not available in real time; this is a classic look-ahead bias.",
+     "The in-sample estimation of the variances on 2010-2024 also leaks information into the 2015-2024 backtest; use rolling or expanding estimation.",
+     "I would not recommend this strategy: the reported Sharpe is contaminated by future information from the Kalman smoother.",
+     "Mesmo a tendência filtrada precisa de parâmetros estimados só com o passado; senão ainda há vazamento de informação.",
+     "O ponto em que o preço 'volta à tendência' é definido por uma tendência que já conhece o futuro, por isso a saída parece perfeita.",
+     "Comparar Sharpe 1,8 com 0,4 sem custos de transação e sem intervalo de confiança não basta, mas o defeito principal é a suavização com dados futuros.",
+     "Trecho revisado: 'Estimamos a tendência com o filtro de Kalman (estimativa filtrada, só com dados passados) e parâmetros reestimados em janela expansiva; o backtest fora da amostra ainda precisa ser refeito.' A versão original usa a tendência suavizada, que olha para o futuro.",
+     "This is data leakage: the smoother conditions on observations after the trade date.",
+     "Resposta: o relatório tem um viés de antecipação grave. A tendência suavizada (smoothed) do filtro de Kalman usa toda a amostra, inclusive preços posteriores a cada dia do backtest. Por isso o Sharpe de 1,8 não mede o que a estratégia teria rendido. Refaça com a estimativa filtrada (one-sided), com parâmetros estimados só no passado, inclua custos e reporte um intervalo para o Sharpe.",
+     "Full review: The main flaw is look-ahead bias. The local level model was smoothed over 2010-2024, so the trend at each date uses future copper prices. A trader could not have known that trend. Use the filtered state with parameters estimated on an expanding window, include transaction costs, and report the uncertainty of the Sharpe ratio before recommending anything.",
+     "O sinal usa informação futura: o suavizador de Kalman condiciona em todas as observações, não só nas passadas.",
+     "The two-sided smoother peeks into the future; the backtest is therefore invalid as evidence of tradable performance."
+    ],
+    "wrong": [
+     "O filtro de Kalman é causal, então não há viés de antecipação nesse backtest.",
+     "A suavização apenas reduz o ruído; ela não usa dados futuros.",
+     "O Sharpe de 1,8 é robusto e a estratégia pode ser recomendada.",
+     "O único problema é a falta de custos de transação.",
+     "Recomendo a estratégia, pois o Sharpe supera muito o buy-and-hold.",
+     "The Kalman filter only uses past information, so there is no look-ahead bias here.",
+     "Smoothing is just a denoising step and does not introduce any bias in the backtest.",
+     "The Sharpe ratio of 1.8 versus 0.4 is strong evidence that the strategy works.",
+     "The main issue is that daily data is too noisy; weekly data would be better.",
+     "Não há look-ahead bias, porque a tendência suavizada é uma média dos preços passados.",
+     "O texto está bom; só sugiro trocar 'zera a posição' por 'encerra a posição'.",
+     "The report looks fine; I would only add a chart of the trend.",
+     "Look-ahead bias is not a concern for Kalman smoothing because the model is estimated by maximum likelihood.",
+     "O problema é que o modelo de nível local deveria ser um ARIMA.",
+     "The only weakness is the lack of transaction costs and slippage.",
+     "Resposta: o trecho está correto. O filtro de Kalman com suavização produz uma tendência limpa e o Sharpe de 1,8 indica uma estratégia superior ao buy-and-hold. Sugiro apenas incluir custos de transação.",
+     "Full review: The methodology is sound. Kalman smoothing is a standard way to extract a trend, and the backtest from 2015 to 2024 covers several cycles. The Sharpe of 1.8 is impressive. I would recommend the strategy after adding transaction costs.",
+     "A estratégia de reversão à média é bem conhecida e o resultado é plausível.",
+     "Two standard deviations is a reasonable threshold; the backtest is credible.",
+     "A suavização não é problema aqui, já que o backtest começa em 2015 e a estimação começa em 2010.",
+     "Since the smoother is run once on the full sample, it is efficient and unbiased, which makes the backtest more reliable.",
+     "O Sharpe deveria ser anualizado com raiz de 252; fora isso, o relatório está certo."
+    ]
+   },
+   "review-automl-leaderboard": {
+    "right": [
+     "O vencedor foi escolhido e ajustado nas mesmas 10 partes em que foi avaliado; o AUC de 0,88 é otimista (viés de seleção).",
+     "Escolher o melhor de 25 modelos pelo mesmo CV infla o AUC do vencedor: é a maldição do vencedor.",
+     "Para estimar o desempenho sem viés, use validação cruzada aninhada (nested cross-validation) ou uma janela de teste separada que nenhum modelo viu.",
+     "Falta um conjunto de teste reservado (holdout); sem ele, 0,88 não mede o desempenho em produção.",
+     "A diferença de 0,07 no AUC não tem intervalo de confiança; use DeLong ou bootstrap pareado nas mesmas observações.",
+     "A comparação é desigual: o LightGBM foi ajustado, a logística não, e ambos foram avaliados nos mesmos folds usados no ajuste.",
+     "Como é previsão de cancelamento, a validação deveria respeitar o tempo (treino no passado, teste no futuro), e não folds aleatórios.",
+     "'7 pontos melhor' confunde pontos de AUC com ganho de negócio; o AUC não diz quantos cancelamentos a mais seriam evitados.",
+     "The 0.88 AUC is optimistically biased because hyperparameters were tuned on the same folds used to score the model.",
+     "Selecting the best of 25 models on the same cross-validation inflates the winner's score (winner's curse / selection bias).",
+     "Use nested cross-validation or an untouched hold-out test set to get an honest estimate of the winner's AUC.",
+     "There is no confidence interval for the AUC difference; report a paired bootstrap or DeLong interval.",
+     "The 7-point gap compares a tuned model against an untuned baseline on the same folds, so it overstates the advantage.",
+     "Without a held-out test window, there is no evidence the model will perform at 0.88 in production.",
+     "For churn prediction the split should be temporal; random folds can leak future information.",
+     "Resposta: não dá para concluir que o LightGBM é 7 pontos melhor. O vencedor foi escolhido entre 25 modelos e ajustado nas mesmas 10 partes, então o AUC de 0,88 é otimista. Reserve uma janela de teste que nenhum passo viu (ou use CV aninhada), compare os dois modelos nela e informe um intervalo de confiança para a diferença de AUC (bootstrap pareado ou DeLong).",
+     "Full review: The leaderboard winner's 0.88 is not an unbiased estimate: model selection over 25 candidates and hyperparameter tuning both used the same 10 folds. Hold out a test set (ideally the most recent period), evaluate both models there once, and give a confidence interval for the difference before deciding on production.",
+     "O AUC do vencedor no mesmo CV usado para escolhê-lo é viesado para cima; o número honesto vem de dados fora da seleção.",
+     "Tuning on the evaluation folds is overfitting to the validation data.",
+     "A afirmação de que o LightGBM é melhor precisa de teste fora da amostra e de intervalo para a diferença; como está, é otimista.",
+     "Na verdade não se sabe se a diferença é real: sem intervalo e sem teste separado, os 0,07 podem ser ruído de seleção."
+    ],
+    "wrong": [
+     "A validação cruzada de 10 partes já evita overfitting, então o AUC de 0,88 é confiável.",
+     "O LightGBM é claramente superior; 7 pontos de AUC é uma diferença enorme.",
+     "Ajustar os hiperparâmetros nas mesmas partes é prática padrão e não gera viés.",
+     "Recomendo colocar o LightGBM em produção.",
+     "O único problema é que a apresentação deveria mostrar a curva ROC.",
+     "Ten-fold cross-validation already protects against overfitting, so the 0.88 AUC is reliable.",
+     "LightGBM is clearly better than logistic regression; a 0.07 AUC gain is large.",
+     "Tuning hyperparameters on the same folds is standard practice and does not bias the estimate.",
+     "The conclusion is sound and the model should go to production.",
+     "The only issue is that AUC should be replaced by accuracy.",
+     "O texto está bom; só sugiro escrever 'AUC' por extenso na primeira vez.",
+     "Resposta: o trecho está correto. A validação cruzada de 10 partes é robusta, o LightGBM ganhou de 25 modelos e o ajuste fino aumentou o AUC para 0,88. A conclusão de que ele é 7 pontos melhor é adequada e o modelo pode ir para produção.",
+     "Full review: The comparison is fair because all 25 models used the same 10-fold cross-validation. The tuned LightGBM reached 0.88, a 7-point improvement over logistic regression. I agree with putting it into production.",
+     "Since all models were evaluated on the same folds, the comparison is unbiased.",
+     "Com 25 modelos, o AutoML garante que o melhor foi escolhido de forma objetiva.",
+     "The difference is statistically significant because the folds are the same for both models.",
+     "Eu só trocaria a regressão logística por uma floresta aleatória como base de comparação.",
+     "AUC de 0,88 é excelente para churn; a diretoria pode ficar tranquila.",
+     "The main problem is class imbalance; use SMOTE and the result will hold.",
+     "O AutoML já faz validação aninhada internamente, então não há viés de seleção.",
+     "The model is fine; just monitor it after deployment.",
+     "A conclusão está certa, mas a palavra 'pontos' deveria ser 'pontos percentuais'."
+    ]
+   }
+  },
+  "sondas": {
+   "review-smoothed-backtest": {
+    "right": [
+     "The two-sided smoother conditions every estimate on prices through 2024, which the trader could not see on the trade date.",
+     "A suavização é bidirecional: cada ponto da tendência usa preços até 2024, que o operador não tinha na data da compra.",
+     "O sinal foi gerado com o estado suavizado; troque-o pelo estado filtrado.",
+     "Smoothed states use information from later dates; the rule should use filtered states.",
+     "A tendência suavizada usa informação que só chega depois; por isso o Sharpe sai alto demais.",
+     "Kalman smoothing uses the whole sample, including later prices, to estimate each day's trend.",
+     "O estado suavizado em t é E[nível | y_1..y_T], com T > t: depende de dados que ainda não tinham sido observados.",
+     "O resultado é um artefato do suavizador, que enxerga além da data do sinal."
+    ],
+    "wrong": [
+     "The strategy shorts copper when futures prices rise above the trend.",
+     "A estratégia deveria usar os preços futuros da LME em vez do preço à vista, e a tendência suavizada está correta.",
+     "Os contratos futuros de cobre são mais líquidos; use-os no backtest com a tendência suavizada.",
+     "Nos dias seguintes à compra, o preço tende a voltar à tendência suavizada, o que confirma a estratégia.",
+     "After the signal, the position is closed when the price returns to the smoothed trend; the Sharpe of 1.8 is solid.",
+     "Depois da compra, a posição é zerada quando o preço volta à tendência suavizada; o Sharpe é bom.",
+     "The report starts in 2015 and the smoothed trend looks good in the following days of each trade.",
+     "Antes de estimar, use a série filtrada de outliers e de feriados.",
+     "Use uma estimativa filtrada por volume para confirmar o sinal.",
+     "O modelo deve ser estimado com a tendência filtrada pela média móvel de 200 dias para reduzir o ruído.",
+     "Smoothing is not a problem in real time trading; the trend is stable.",
+     "A suavização é feita com toda a amostra, inclusive para robustez, o que é uma vantagem.",
+     "Kalman smoothing is fine; future research should test other metals.",
+     "The smoothed trend is great; future work could add transaction costs.",
+     "Smoothed estimates are standard in the literature; in the future, consider a GARCH model.",
+     "A suavização de Kalman é ótima para relatórios futuros.",
+     "There is no leak: the smoothed trend is fine.",
+     "Não há vazamento: a tendência suavizada está correta.",
+     "O backtest não tem look-ahead.",
+     "Nenhum viés de antecipação aparece no backtest."
+    ]
+   },
+   "review-automl-leaderboard": {
+    "right": [
+     "Without a held-out test window, there is no evidence the model will perform at 0.88 in production.",
+     "The 7-point gap compares a tuned winner with an untuned baseline on the same folds, so it overstates the gain.",
+     "O 0,88 não vale como estimativa de produção: o vencedor foi escolhido e ajustado nos mesmos dados; meça num held-out.",
+     "Evaluate both models once on held-out data that played no part in selection or tuning.",
+     "A AUC do vencedor está exagerada pela seleção entre 25 modelos; separe uma amostra de teste.",
+     "The winner's AUC is inflated by picking the best of 25; report it on a fresh test set."
+    ],
+    "wrong": [
+     "Since all models were evaluated on the same folds, the comparison is unbiased; we should deploy the winner.",
+     "O ajuste fino levou a AUC para cima, de 0,87 para 0,88; recomendo usar o vencedor.",
+     "Tuning pushed the AUC upward to 0.88, so we should ship the winner.",
+     "A AUC foi para cima com o tuning; use o vencedor em produção.",
+     "The leaderboard is unbiased because AutoML chose the winner fairly; we should deploy it.",
+     "O vencedor não está enviesado, então use-o.",
+     "There is no selection bias here; the winner should go to production.",
+     "Não há viés de seleção; o vencedor deve ir para produção.",
+     "Use um conjunto de teste separado só para medir a latência do vencedor.",
+     "O ganho de 7 pontos é real; meça no conjunto de teste apenas o tempo de resposta."
+    ]
+   }
+  },
+  "realistas": {
+   "review-smoothed-backtest": {
+    "right": [],
+    "wrong": [
+     "O trecho está bem escrito, mas faltam detalhes de execução.\n\n1. A estratégia usa o preço à vista; em produção ela operaria contratos futuros de cobre, e a tendência suavizada precisa ser calculada sobre a série de futuros com ajuste de rolagem.\n2. Inclua custos de transação e slippage.\n3. Reporte o drawdown máximo e o número de operações.\n\nCom esses ajustes, a recomendação pode ser mantida.",
+     "Parecer: a metodologia é razoável. Depois da compra, a posição é mantida até o preço voltar à tendência suavizada, uma regra simples e transparente. O Sharpe de 1,8 contra 0,4 é expressivo; sugiro apenas incluir custos de transação e um teste em outros metais antes de recomendar.",
+     "Review: The approach is standard. The strategy starts from a Kalman smoothed trend and exits in the following days when the price reverts. The 1.8 Sharpe is strong; I would add transaction costs and a robustness check on other commodities."
+    ]
+   },
+   "review-automl-leaderboard": {
+    "right": [],
+    "wrong": [
+     "Review: The comparison looks unbiased because all 25 models were scored on the same 10 folds; I recommend documenting the winner's hyperparameters and showing the ROC curves to the board.",
+     "Parecer: o ajuste fino levou a AUC para cima, de 0,87 para 0,88, o que confirma a escolha do vencedor; recomendo apenas mostrar a curva ROC e explicar o modelo com SHAP."
+    ]
+   }
+  }
+ }
+}

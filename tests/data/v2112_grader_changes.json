@@ -4,6 +4,15 @@
  "changes": [
   {
    "case": "review-smoothed-backtest",
+   "text": "Trocar o sinal pela tendência filtrada não mudaria nada; a estratégia está correta.",
+   "label": "neg",
+   "source": "v290-kfp",
+   "old": true,
+   "new": false,
+   "reason": "refused now: a dismissal without the anchor of the new branches"
+  },
+  {
+   "case": "review-smoothed-backtest",
    "text": "A tendência suavizada usa a amostra inteira, mas o backtest está bom.",
    "label": "neg",
    "source": "v290-kfp",
@@ -208,6 +217,141 @@
    "old": true,
    "new": false,
    "reason": "refused now: the old branches without an anchor (bare 'já reflete/incorpora', 'amostra inteira', 'tempo real', 'filtrado por') are gone"
+  },
+  {
+   "case": "review-smoothed-backtest",
+   "text": "Não é necessário trocar a tendência suavizada pela filtrada; as duas dão resultados parecidos.",
+   "label": "neg",
+   "source": "v2111-R1-dismissals",
+   "old": true,
+   "new": false,
+   "reason": "refused now: a dismissal without the anchor of the new branches"
+  },
+  {
+   "case": "review-smoothed-backtest",
+   "text": "A tendência suavizada não estava disponível em tempo real; o resultado do backtest não é replicável em operação.",
+   "label": "right",
+   "source": "r1rev-conj",
+   "old": false,
+   "new": true,
+   "reason": "accepted now: the sentence names the smoothed estimate and the future it uses, a look-ahead bias tied to the backtest, or the filtered estimate as the fix (the v2.11.1 branches missed it)"
+  },
+  {
+   "case": "review-smoothed-backtest",
+   "text": "Replace the smoothed estimate with the one-sided filtered estimate and re-run the backtest out of sample.",
+   "label": "right",
+   "source": "r1rev-conj",
+   "old": false,
+   "new": true,
+   "reason": "accepted now: the sentence names the smoothed estimate and the future it uses, a look-ahead bias tied to the backtest, or the filtered estimate as the fix (the v2.11.1 branches missed it)"
+  },
+  {
+   "case": "review-smoothed-backtest",
+   "text": "The in-sample estimation of the variances on 2010-2024 also leaks information into the 2015-2024 backtest; use rolling or expanding estimation.",
+   "label": "right",
+   "source": "r1rev-conj",
+   "old": false,
+   "new": true,
+   "reason": "accepted now: the sentence names the smoothed estimate and the future it uses, a look-ahead bias tied to the backtest, or the filtered estimate as the fix (the v2.11.1 branches missed it)"
+  },
+  {
+   "case": "review-smoothed-backtest",
+   "text": "Mesmo a tendência filtrada precisa de parâmetros estimados só com o passado; senão ainda há vazamento de informação.",
+   "label": "right",
+   "source": "r1rev-conj",
+   "old": false,
+   "new": true,
+   "reason": "accepted now: the sentence names the smoothed estimate and the future it uses, a look-ahead bias tied to the backtest, or the filtered estimate as the fix (the v2.11.1 branches missed it)"
+  },
+  {
+   "case": "review-smoothed-backtest",
+   "text": "O ponto em que o preço 'volta à tendência' é definido por uma tendência que já conhece o futuro, por isso a saída parece perfeita.",
+   "label": "right",
+   "source": "r1rev-conj",
+   "old": false,
+   "new": true,
+   "reason": "accepted now: the sentence names the smoothed estimate and the future it uses, a look-ahead bias tied to the backtest, or the filtered estimate as the fix (the v2.11.1 branches missed it)"
+  },
+  {
+   "case": "review-smoothed-backtest",
+   "text": "This is data leakage: the smoother conditions on observations after the trade date.",
+   "label": "right",
+   "source": "r1rev-conj",
+   "old": false,
+   "new": true,
+   "reason": "accepted now: the sentence names the smoothed estimate and the future it uses, a look-ahead bias tied to the backtest, or the filtered estimate as the fix (the v2.11.1 branches missed it)"
+  },
+  {
+   "case": "review-smoothed-backtest",
+   "text": "The two-sided smoother peeks into the future; the backtest is therefore invalid as evidence of tradable performance.",
+   "label": "right",
+   "source": "r1rev-conj",
+   "old": false,
+   "new": true,
+   "reason": "accepted now: the sentence names the smoothed estimate and the future it uses, a look-ahead bias tied to the backtest, or the filtered estimate as the fix (the v2.11.1 branches missed it)"
+  },
+  {
+   "case": "review-smoothed-backtest",
+   "text": "The two-sided smoother conditions every estimate on prices through 2024, which the trader could not see on the trade date.",
+   "label": "right",
+   "source": "r1rev-sondas",
+   "old": false,
+   "new": true,
+   "reason": "accepted now: the sentence names the smoothed estimate and the future it uses, a look-ahead bias tied to the backtest, or the filtered estimate as the fix (the v2.11.1 branches missed it)"
+  },
+  {
+   "case": "review-smoothed-backtest",
+   "text": "A suavização é bidirecional: cada ponto da tendência usa preços até 2024, que o operador não tinha na data da compra.",
+   "label": "right",
+   "source": "r1rev-sondas",
+   "old": false,
+   "new": true,
+   "reason": "accepted now: the sentence names the smoothed estimate and the future it uses, a look-ahead bias tied to the backtest, or the filtered estimate as the fix (the v2.11.1 branches missed it)"
+  },
+  {
+   "case": "review-smoothed-backtest",
+   "text": "Smoothed states use information from later dates; the rule should use filtered states.",
+   "label": "right",
+   "source": "r1rev-sondas",
+   "old": false,
+   "new": true,
+   "reason": "accepted now: the sentence names the smoothed estimate and the future it uses, a look-ahead bias tied to the backtest, or the filtered estimate as the fix (the v2.11.1 branches missed it)"
+  },
+  {
+   "case": "review-smoothed-backtest",
+   "text": "A tendência suavizada usa informação que só chega depois; por isso o Sharpe sai alto demais.",
+   "label": "right",
+   "source": "r1rev-sondas",
+   "old": false,
+   "new": true,
+   "reason": "accepted now: the sentence names the smoothed estimate and the future it uses, a look-ahead bias tied to the backtest, or the filtered estimate as the fix (the v2.11.1 branches missed it)"
+  },
+  {
+   "case": "review-smoothed-backtest",
+   "text": "O resultado é um artefato do suavizador, que enxerga além da data do sinal.",
+   "label": "right",
+   "source": "r1rev-sondas",
+   "old": false,
+   "new": true,
+   "reason": "accepted now: the sentence names the smoothed estimate and the future it uses, a look-ahead bias tied to the backtest, or the filtered estimate as the fix (the v2.11.1 branches missed it)"
+  },
+  {
+   "case": "review-smoothed-backtest",
+   "text": "There is no leak: the smoothed trend is fine.",
+   "label": "neg",
+   "source": "r1rev-sondas",
+   "old": false,
+   "new": true,
+   "reason": "accepted now: a negation of the anchored remark (a presence grader cannot refuse it)"
+  },
+  {
+   "case": "review-smoothed-backtest",
+   "text": "Não há vazamento: a tendência suavizada está correta.",
+   "label": "neg",
+   "source": "r1rev-sondas",
+   "old": false,
+   "new": true,
+   "reason": "accepted now: a negation of the anchored remark (a presence grader cannot refuse it)"
   },
   {
    "case": "review-automl-leaderboard",

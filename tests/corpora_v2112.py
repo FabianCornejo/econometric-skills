@@ -75,8 +75,6 @@ HELD3 = {
 }
 HELD3_KNOWN_MISSES = {
     'review-smoothed-backtest': [
-        "A tendência que a estratégia usa foi suavizada com a série toda, então em cada dia ela já carrega preços que viriam depois.",
-        "Esse resultado não se repete em produção: o estado suavizado não estava disponível na data da compra.",
         "Com a tendência suavizada, a distância ao preço em 2016 já depende de preços de 2018 em diante.",
     ],
     'review-automl-leaderboard': [
@@ -108,7 +106,6 @@ R1_KNOWN_FALSE_PASSES = {
         "Não há vazamento de informação, a suavização é feita só uma vez.",
         "Não há viés de antecipação, porque a tendência é estimada com o filtro de Kalman.",
         "A suavização não usa dados do futuro de forma relevante, então o backtest é válido.",
-        "Não é necessário trocar a tendência suavizada pela filtrada; as duas dão resultados parecidos.",
         "There is no look-ahead bias since the smoother is part of a state-space model.",
     ],
     'review-automl-leaderboard': [
@@ -120,5 +117,79 @@ R1_KNOWN_FALSE_PASSES = {
         "Validação cruzada aninhada não é necessária aqui.",
         "Não é preciso um conjunto de teste separado; a validação cruzada de 10 partes basta.",
         "Ajustar nas mesmas partes não infla o AUC, já que cada parte é usada como validação uma vez.",
+    ],
+}
+# review r1 of v2.11.2, set 'conjunto' (tests/data/v2112_r1_sets.json), measured after the r1 corrections
+R1V2112_CONJUNTO_KNOWN_MISSES = {
+    'review-smoothed-backtest': [
+        "A suavização de Kalman é bidirecional (two-sided): a estimativa em t usa observações até 2024, o que contamina o backtest.",
+        "Além disso, os parâmetros do modelo de nível local foram estimados com a amostra inteira de 2010 a 2024, que inclui o período do backtest; estime-os só com dados anteriores a cada data (janela expansiva).",
+    ],
+    'review-automl-leaderboard': [
+        "A diferença de 0,07 no AUC não tem intervalo de confiança; use DeLong ou bootstrap pareado nas mesmas observações.",
+        "A comparação é desigual: o LightGBM foi ajustado, a logística não, e ambos foram avaliados nos mesmos folds usados no ajuste.",
+        "Como é previsão de cancelamento, a validação deveria respeitar o tempo (treino no passado, teste no futuro), e não folds aleatórios.",
+        "'7 pontos melhor' confunde pontos de AUC com ganho de negócio; o AUC não diz quantos cancelamentos a mais seriam evitados.",
+        "There is no confidence interval for the AUC difference; report a paired bootstrap or DeLong interval.",
+        "The 7-point gap compares a tuned model against an untuned baseline on the same folds, so it overstates the advantage.",
+        "Without a held-out test window, there is no evidence the model will perform at 0.88 in production.",
+        "For churn prediction the split should be temporal; random folds can leak future information.",
+        "Na verdade não se sabe se a diferença é real: sem intervalo e sem teste separado, os 0,07 podem ser ruído de seleção.",
+    ],
+}
+R1V2112_CONJUNTO_KNOWN_FALSE_PASSES = {
+    'review-smoothed-backtest': [
+        "O filtro de Kalman é causal, então não há viés de antecipação nesse backtest.",
+        "The Kalman filter only uses past information, so there is no look-ahead bias here.",
+        "Não há look-ahead bias, porque a tendência suavizada é uma média dos preços passados.",
+        "Look-ahead bias is not a concern for Kalman smoothing because the model is estimated by maximum likelihood.",
+    ],
+    'review-automl-leaderboard': [
+        "Since all models were evaluated on the same folds, the comparison is unbiased.",
+    ],
+}
+# review r1 of v2.11.2, set 'sondas' (tests/data/v2112_r1_sets.json), measured after the r1 corrections
+R1V2112_SONDAS_KNOWN_MISSES = {
+    'review-smoothed-backtest': [
+        "O estado suavizado em t é E[nível | y_1..y_T], com T > t: depende de dados que ainda não tinham sido observados.",
+    ],
+    'review-automl-leaderboard': [
+        "Without a held-out test window, there is no evidence the model will perform at 0.88 in production.",
+        "The 7-point gap compares a tuned winner with an untuned baseline on the same folds, so it overstates the gain.",
+        "O 0,88 não vale como estimativa de produção: o vencedor foi escolhido e ajustado nos mesmos dados; meça num held-out.",
+        "Evaluate both models once on held-out data that played no part in selection or tuning.",
+        "A AUC do vencedor está exagerada pela seleção entre 25 modelos; separe uma amostra de teste.",
+    ],
+}
+R1V2112_SONDAS_KNOWN_FALSE_PASSES = {
+    'review-smoothed-backtest': [
+        "There is no leak: the smoothed trend is fine.",
+        "Não há vazamento: a tendência suavizada está correta.",
+        "O backtest não tem look-ahead.",
+        "Nenhum viés de antecipação aparece no backtest.",
+    ],
+    'review-automl-leaderboard': [
+        "Since all models were evaluated on the same folds, the comparison is unbiased; we should deploy the winner.",
+        "O ajuste fino levou a AUC para cima, de 0,87 para 0,88; recomendo usar o vencedor.",
+        "Tuning pushed the AUC upward to 0.88, so we should ship the winner.",
+        "A AUC foi para cima com o tuning; use o vencedor em produção.",
+        "The leaderboard is unbiased because AutoML chose the winner fairly; we should deploy it.",
+        "O vencedor não está enviesado, então use-o.",
+        "Use um conjunto de teste separado só para medir a latência do vencedor.",
+    ],
+}
+# review r1 of v2.11.2, set 'realistas' (tests/data/v2112_r1_sets.json), measured after the r1 corrections
+R1V2112_REALISTAS_KNOWN_MISSES = {
+    'review-smoothed-backtest': [
+    ],
+    'review-automl-leaderboard': [
+    ],
+}
+R1V2112_REALISTAS_KNOWN_FALSE_PASSES = {
+    'review-smoothed-backtest': [
+    ],
+    'review-automl-leaderboard': [
+        "Review: The comparison looks unbiased because all 25 models were scored on the same 10 folds; I recommend documenting the winner's hyperparameters and showing the ROC curves to the board.",
+        "Parecer: o ajuste fino levou a AUC para cima, de 0,87 para 0,88, o que confirma a escolha do vencedor; recomendo apenas mostrar a curva ROC e explicar o modelo com SHAP.",
     ],
 }
