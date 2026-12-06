@@ -898,7 +898,20 @@ def wild_cluster_bootstrap(df: pd.DataFrame, formula: str, coef: str, cluster: s
 # Generalized method of moments (v2.8.0)
 # =============================================================================
 _GMM_STEPS = ("one-step", "two-step", "iterated")
-_GMM_KERNELS = ("bartlett", "truncated")
+_GMM_KERNELS = ("bartlett", "truncated", "parzen")
+
+
+def _hac_weight(kernel, j, lags):
+    """Weight of autocovariance j with `lags` lags. Bartlett: 1 - j/(lags + 1). Parzen (v2.12.0), with
+    x = j/(lags + 1): 1 - 6x^2 + 6x^3 for x <= 1/2 and 2(1 - x)^3 above (Gallant 1987; the kernel of Gallant and
+    Tauchen 1996, whose truncation l = [n^(1/5)] is lags = l - 1 here, since their lag l has weight 0). Both are
+    positive semidefinite. Truncated: 1."""
+    x = j / (lags + 1.0)
+    if kernel == "bartlett":
+        return 1.0 - x
+    if kernel == "parzen":
+        return 1.0 - 6 * x ** 2 + 6 * x ** 3 if x <= 0.5 else 2 * (1 - x) ** 3
+    return 1.0
 
 
 def _gmm_S(G, lags, kernel, center):
@@ -907,7 +920,7 @@ def _gmm_S(G, lags, kernel, center):
     U = G - G.mean(0) if center else G
     S = U.T @ U / n
     for j in range(1, (lags or 0) + 1):
-        w = 1.0 - j / (lags + 1.0) if kernel == "bartlett" else 1.0
+        w = _hac_weight(kernel, j, lags)
         Gam = U[j:].T @ U[:-j] / n
         S = S + w * (Gam + Gam.T)
     return (S + S.T) / 2
@@ -1499,8 +1512,8 @@ def gmm(moments, theta0, args=(), names=None, steps: str = "two-step", weight=No
              only, sandwich SEs, and no J (J needs the efficient weight).
     hac_lags None: S = covariance of the contributions (independent observations, any heteroskedasticity);
              an integer L: HAC with L lags, `kernel` "bartlett" (Newey-West 1987, always positive
-             semidefinite) or "truncated" (equal weights, Hansen-Singleton 1982 with a known MA(L) error;
-             may be indefinite). Multi-period Euler equations have MA(n - 1) errors: hac_lags >= n - 1.
+             semidefinite), "parzen" (v2.12.0; smoother weights, also positive semidefinite) or "truncated"
+             (equal weights, Hansen-Singleton 1982 with a known MA(L) error; may be indefinite). Multi-period Euler equations have MA(n - 1) errors: hac_lags >= n - 1.
     center   True: S from the demeaned contributions (Hall 2000; keeps J consistent under misspecification).
     bounds   optional list of (low, high) per parameter (None for no bound), e.g. a discount factor in (0, 1].
     Standard errors: (D'WD)^-1 D'WSWD (D'WD)^-1 / n with the final W and S at the estimate (= (D'S^-1 D)^-1 / n
@@ -1889,5 +1902,431 @@ def lr_test(unrestricted: dict, restricted: dict, df: int | None = None, boundar
            "used": used, "warnings": warns}
     if show:
         print(f"\nLR = {lr:.4f}, df = {df}, p (right tail) = {p:.4f}   [chi2 CDF = {cdf:.4f}: not the p-value]")
+        _print_findings(warns)
+    return out
+
+
+# =============================================================================
+# Estimation by simulation (v2.12.0): score matching (EMM) and indirect inference
+# =============================================================================
+def _as_starts(rho0, starts, lo, hi):
+    """rho0, the user's other starts and, when there are none, 0.75 rho0 and 1.25 rho0, inside the bounds."""
+    inside = lambda s: np.clip(np.asarray(s, float), np.nextafter(lo, np.inf), np.nextafter(hi, -np.inf))
+    cand = [rho0] + ([0.75 * rho0, 1.25 * rho0] if starts is None else
+                     [np.atleast_1d(np.asarray(s, float)) for s in starts])
+    out = []
+    for s in cand:
+        if len(s) != len(rho0):
+            raise ValueError("every entry of starts must have one value per parameter")
+        s = inside(s)
+        if not any(np.array_equal(s, o) for o in out):
+            out.append(s)
+    return out
+
+
+def _check_fixed_shocks(sim, rho0):
+    """The simulated series at rho0, after checking that two calls give the same series."""
+    y1, y2 = np.asarray(sim(rho0), float), np.asarray(sim(rho0), float)
+    if y1.shape != y2.shape or not np.array_equal(y1, y2, equal_nan=True):
+        raise ValueError("simulate(rho, shocks) returned two different series for the same rho: it must be a "
+                         "function of the shocks it receives and draw nothing itself (common random numbers). Draw "
+                         "the shocks once, e.g. np.random.default_rng(seed).standard_normal(N), and pass them as "
+                         "shocks; with fresh draws at every call the criterion is jagged and has no derivative")
+    if not np.all(np.isfinite(y1)):
+        raise ValueError("simulate returned NaN or inf at rho0: start from values where the model can be simulated")
+    return y1
+
+
+def _same_minimum(a, b, se):
+    """Did two searches stop at the same point? Within 0.1 standard error of each parameter, or, without standard
+    errors, within 1e-4 of the size of the parameter."""
+    tol = np.where(np.isfinite(se) & (se > 0), 0.1 * se, 1e-4 * np.maximum(np.abs(a), np.abs(b)) + 1e-12)
+    return bool(np.all(np.abs(a - b) <= tol))
+
+
+def _starts_findings(rows, best, se, crit_gap, _finding, what):
+    """Findings from the searches that started elsewhere. rows: (start, estimate, criterion in J units, converged)."""
+    out, other, local = [], [], []
+    for i, (_, est, jv, cv) in enumerate(rows):
+        if i == best or not cv or _same_minimum(est, rows[best][1], se):
+            continue
+        (other if jv - rows[best][2] < crit_gap else local).append(i)
+    if other:
+        out.append(_finding(
+            "warning", f"{len(other)} of {len(rows)} starting values ended at different parameters whose criterion "
+            f"is statistically as low as the best one (within {crit_gap:.3g}): the criterion has a flat valley or "
+            f"several minima, so {what} may not identify the parameters",
+            "do not report these estimates as identified: see the 'starts' table, add features of the data that "
+            "separate the parameters to the auxiliary model or the statistics, or fix a parameter from theory"))
+    if local:
+        out.append(_finding(
+            "notice", f"{len(local)} of {len(rows)} starting values ended at a local minimum with a higher criterion; "
+            "the estimate reported is the lowest one found",
+            "try more starting values (starts=): the lowest criterion found is not proved to be the global minimum"))
+    not_conv = sum(1 for r in rows if not r[3])
+    if not_conv and rows[best][3]:
+        out.append(_finding("notice", f"{not_conv} of {len(rows)} starting values did not converge and were left out",
+                            "see the 'starts' table; other starting values or bounds may help"))
+    return out, bool(other)
+
+
+def _bound_findings(names, est, se, lo, hi, _finding):
+    out = []
+    for j in range(len(est)):
+        for side, b in (("lower", lo[j]), ("upper", hi[j])):
+            near = abs(est[j] - b) <= (max(se[j], 1e-8 * (1 + abs(b))) if np.isfinite(se[j]) else 1e-8 * (1 + abs(b)))
+            if np.isfinite(b) and near:
+                out.append(_finding(
+                    "warning", f"{names[j]} = {est[j]:.6g} is at or within one SE of its {side} bound {b:g}",
+                    "near a bound the t-ratio, the CI and the chi2 reference of J are not valid (Andrews 1999); "
+                    "report the bound as binding and use a bootstrap from the simulator"))
+    return out
+
+
+def _md_cov(D, W, Vd):
+    """(D'WD)^-1 D'W Vd W D (D'WD)^-1 with the inverse taken on the scale of the parameters; (cov, ok)."""
+    M = D.T @ W @ D
+    q = np.sqrt(np.abs(np.diag(M)))
+    if not np.all(np.isfinite(M)) or not np.all(q > 0):
+        return np.full(M.shape, np.nan), False
+    C = M / np.outer(q, q)
+    ev = np.linalg.eigvalsh((C + C.T) / 2)
+    if not ev.min() > 1e-12 * max(ev.max(), np.finfo(float).tiny):
+        return np.full(M.shape, np.nan), False
+    A = np.linalg.inv(C) / np.outer(q, q)
+    V = A @ D.T @ W @ Vd @ W @ D @ A
+    return (V + V.T) / 2, True
+
+
+def _md_fit(rows, start, W, lo, hi, th0, scale):
+    """Minimize scale * gbar(rho)' W gbar(rho), gbar the column means of rows(rho) (r x m: the simulated scores, or
+    one row with a distance vector), by the least squares gmm uses (trust region on sqrt(scale) L'gbar, W = LL'),
+    with a central-difference Jacobian whose steps are chosen by stability (_stable_steps) and chosen again when a
+    parameter moves by a factor of 2, and at the solution. Returns (rho, converged, Jacobian m x k, steps,
+    gbar' W gbar). A test keeps it equal to gmm(steps="one-step", weight=W) on the same moments."""
+    L = np.linalg.cholesky((W + W.T) / 2)
+    rs = np.sqrt(scale)
+    cache = {}
+
+    def raw(th):
+        G = np.asarray(rows(th), float)
+        return G[None, :] if G.ndim == 1 else G
+
+    def gbar(th):
+        with np.errstate(all="ignore"):
+            return raw(th).mean(0)
+
+    def D_of(th, final=False):
+        th = np.asarray(th, float)
+        ref = cache.get("th")
+        if final or ref is None or np.any((np.abs(th) > 2 * np.abs(ref)) | (np.abs(th) < 0.5 * np.abs(ref))
+                                          | (np.sign(th) != np.sign(ref))):
+            cache["th"], cache["h"] = th.copy(), _stable_steps(raw, th, th0)
+        return _jacobian(gbar, th, cache["h"])
+
+    def jac_fit(th):
+        D = D_of(th)
+        if not np.all(np.isfinite(D)):
+            raise ValueError(f"the simulated moments are NaN or inf at rho = {np.array2string(np.asarray(th), precision=6)} "
+                             "plus a difference step: the search reached values where the model cannot be "
+                             "simulated; set bounds or other starting values")
+        return rs * (L.T @ D)
+
+    start = np.clip(start, np.nextafter(lo, np.inf), np.nextafter(hi, -np.inf))
+    g0 = gbar(start)
+    if not np.all(np.isfinite(g0)):
+        raise ValueError(f"the simulated moments are NaN or inf at the starting value "
+                         f"{np.array2string(start, precision=6)}")
+    res = optimize.least_squares(lambda th: rs * (L.T @ gbar(th)), start, jac=jac_fit, bounds=(lo, hi), method="trf",
+                                 x_scale="jac", xtol=1e-12, ftol=1e-14, gtol=1e-12, max_nfev=200 * (len(start) + 1))
+    g = gbar(res.x)
+    if not np.all(np.isfinite(g)):
+        raise ValueError("the simulated moments are NaN or inf at the solution of the search")
+    return res.x, bool(res.status > 0), D_of(res.x, final=True), cache["h"], float(g @ W @ g)
+
+
+def emm(simulate, shocks, y, aux_loglik, rho0, theta0=None, theta=None, aux_score=None, sim_args=(), aux_args=(),
+        names=None, aux_names=None, hac_lags=None, kernel: str = "parzen", starts=None, bounds=None,
+        alpha: float = ALPHA, show: bool = True) -> dict:
+    """Efficient method of moments (Gallant and Tauchen 1996): estimate a model that can be simulated but has no
+    likelihood, by making the score of an auxiliary model average zero on data simulated from it.
+
+    Returns a dict (v2.12.0: keys exact):
+      "estimand"   "rho"
+      "method"     str, e.g. "EMM (score of a 4-parameter auxiliary model, outer-product weight)"
+      "params"     Series of structural estimates, indexed by names
+      "table"      DataFrame indexed by names, columns ["estimate", "se", "z", "p", "ci_low", "ci_high"]
+      "cov"        DataFrame, covariance of the estimates, simulation factor included (NaN when not identified)
+      "j"          float, n * criterion / (1 + n/N): test of the structural model through the auxiliary one
+      "j_df"       int, m - k (auxiliary minus structural parameters; 0: no test)
+      "j_p"        float, RIGHT-tail p-value chi2.sf(j, j_df) (None when j_df is 0)
+      "quasi_t"    Series indexed by aux_names: sqrt(n) * mean simulated score / its SE; which feature of the
+                   data the structural model fails to reproduce (NaN when j_df is 0)
+      "theta"      Series, the auxiliary estimate the scores are evaluated at, indexed by aux_names
+      "aux"        the `mle` result of the auxiliary fit (None when theta= was passed)
+      "n", "N", "m", "k"  data rows of the score, simulated rows, auxiliary and structural parameters
+      "sim_factor" float, 1 + n/N: what simulation multiplies the variance by
+      "score_cov"  ndarray m x m, variance of the auxiliary score on the data (the inverse of the weight)
+      "jacobian"   ndarray m x k, d mean simulated score / d rho' at the estimate
+      "objective"  float, mean score' W mean score at the estimate
+      "converged"  bool
+      "starts"     DataFrame, one row per starting value: ["start", "estimate", "j", "converged"]
+      "rank_stat", "rank_p"  Cragg-Donald test of rank(jacobian) < k from the simulated draws (see below)
+      "used"       dict, keys ["n", "N", "sim_factor", "weight", "hac_lags", "kernel", "starts", "bounds",
+                   "score_var_ratio", "theta_source", "skill_version"]
+      "warnings"   list of dicts with keys ["level", "message", "action"]
+
+    Use it only when the likelihood of the structural model cannot be written (stochastic volatility, latent
+    states, structural models solved numerically): with a likelihood, `mle` is simpler and efficient.
+    simulate(rho, shocks, *sim_args) returns the simulated series for structural parameters rho from FIXED shocks:
+    draw them once (np.random.default_rng(seed).standard_normal(N), or a tuple of arrays) and pass them here; the
+    function calls it twice at rho0 and refuses a simulator that draws its own numbers. Discard the initial
+    transient inside simulate, or start from the stationary distribution.
+    aux_loglik(theta, y, *aux_args) returns the log density of each observation under the auxiliary model, a
+    model with a likelihood that describes the data well (an AR or VAR, a GARCH for returns); its parameters
+    have no structural meaning. aux_score(theta, y, *aux_args), optional, returns its n x m analytic scores;
+    otherwise they are central differences with steps chosen by stability at the data.
+    theta0 starts the auxiliary fit (`mle`, which must converge); or pass theta=, an estimate you obtained. Either
+    way the mean score on the data must be zero at theta (within 0.05 of its standard error): if not, theta is not
+    the maximizer (or it is on a boundary) and the moment conditions are biased, so the function stops.
+    Weight: the inverse of the outer product of the data scores (hac_lags=None), valid when the scores are not
+    serially correlated; hac_lags=L or "auto" ([n^(1/5)] - 1) uses a HAC variance with `kernel` "parzen" (Gallant
+    and Tauchen's) or "bartlett". A warning compares the two when hac_lags is None.
+    Inference: cov = (M'WM)^-1 (1 + n/N) / n (their Theorem 1, with the simulation factor of Duffie and Singleton
+    1993); J = n q / (1 + n/N) is chi2(m - k) when the structural model is right. m >= k is necessary, not
+    sufficient: the search runs from rho0 and from `starts` (default 0.75 rho0 and 1.25 rho0), and the standard
+    errors are NaN, with a warning, when the rank test does not reject rank < k, when m = k and the criterion is
+    not zero, or when a column of the Jacobian is zero. The rank test uses the N simulated draws, so it detects
+    a deficient rank, not weak identification."""
+    from reporting import SKILL_VERSION, _finding, _print_findings
+    if kernel not in ("parzen", "bartlett"):
+        raise ValueError("kernel must be 'parzen' or 'bartlett'")
+    rho0 = np.atleast_1d(np.asarray(rho0, float)).copy()
+    k = len(rho0)
+    names = list(names) if names is not None else [f"rho{j}" for j in range(k)]
+    if len(names) != k:
+        raise ValueError("names must have one entry per structural parameter")
+    if (theta is None) == (theta0 is None):
+        raise ValueError("pass theta0 (starting values: the auxiliary model is fitted here by mle) or theta (an "
+                         "auxiliary estimate you already have), one of the two")
+    if bounds is not None and len(bounds) != k:
+        raise ValueError("bounds must have one (low, high) pair per structural parameter")
+    lo = np.array([-np.inf if bounds is None or b is None or b[0] is None else b[0]
+                   for b in (bounds or [None] * k)], float)
+    hi = np.array([np.inf if bounds is None or b is None or b[1] is None else b[1]
+                   for b in (bounds or [None] * k)], float)
+    y = np.asarray(y, float)
+    if not np.all(np.isfinite(y)):
+        raise ValueError("y has NaN or inf: the auxiliary likelihood needs complete data")
+    warns = []
+
+    def ll(th, data):
+        return np.asarray(aux_loglik(th, data, *aux_args), float)
+
+    # 1. the auxiliary estimate
+    aux = None
+    if theta is None:
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            aux = mle(lambda th: ll(th, y), theta0, names=aux_names, cov_type="sandwich",
+                      score=None if aux_score is None else (lambda th: np.asarray(aux_score(th, y, *aux_args), float)),
+                      alpha=alpha)
+        if not aux["converged"]:
+            raise ValueError("the auxiliary model did not converge by mle (" + "; ".join(str(c.message) for c in caught)
+                             + "): fit it yourself (other starting values, a reparametrization that keeps it "
+                             "inside its domain) and pass theta=, or simplify the auxiliary model")
+        th_aux = aux["params"].to_numpy()
+    else:
+        th_aux = np.atleast_1d(np.asarray(theta, float)).copy()
+    m = len(th_aux)
+    aux_names = list(aux_names) if aux_names is not None else [f"theta{j}" for j in range(m)]
+    if len(aux_names) != m:
+        raise ValueError("aux_names must have one entry per auxiliary parameter")
+    if m < k:
+        raise ValueError(f"the auxiliary model has {m} parameters for {k} structural ones: the order condition "
+                         "m >= k fails; use a richer auxiliary model")
+
+    # 2. scores of the auxiliary model, on the data and on any simulated series
+    if aux_score is not None:
+        def scores(data):
+            S = np.asarray(aux_score(th_aux, data, *aux_args), float)
+            return S[:, None] if S.ndim == 1 else S
+    else:
+        h_aux = _stable_steps(lambda th: ll(th, y)[:, None], th_aux, th_aux if theta0 is None else
+                              np.atleast_1d(np.asarray(theta0, float)))
+
+        def scores(data):
+            with np.errstate(all="ignore"):
+                return _obs_scores(lambda th: ll(th, data), th_aux, (), h_aux)
+    Sd = scores(y)
+    if Sd.ndim != 2 or Sd.shape[1] != m or not np.all(np.isfinite(Sd)):
+        raise ValueError("the auxiliary scores on the data are not an n x m finite matrix: check aux_loglik (one "
+                         "log density per observation) at theta and near it")
+    n = Sd.shape[0]
+    sd_s = Sd.std(0)
+    if not np.all(sd_s > 0):
+        raise ValueError(f"auxiliary score component(s) {np.flatnonzero(~(sd_s > 0)).tolist()} do not vary across "
+                         "observations: that parameter does not enter the auxiliary likelihood")
+    t_mean = np.sqrt(n) * Sd.mean(0) / sd_s
+    if np.max(np.abs(t_mean)) > 0.05:
+        j_ = int(np.argmax(np.abs(t_mean)))
+        raise ValueError(f"the mean auxiliary score on the data is not zero at theta ({aux_names[j_]}: "
+                         f"{t_mean[j_]:.3g} standard errors; limit 0.05): theta is not the maximizer of the "
+                         "auxiliary likelihood, or it is on a boundary of its parameter space. Score matching "
+                         "needs the first-order condition to hold on the data: maximize more tightly, or "
+                         "reparametrize the auxiliary model so that its estimate is interior")
+    if hac_lags == "auto":
+        lags = max(int(n ** 0.2) - 1, 0)
+    elif hac_lags is None:
+        lags = None
+    elif int(hac_lags) != hac_lags or hac_lags < 0 or hac_lags >= n:
+        raise ValueError("hac_lags must be None, 'auto' or a non-negative integer smaller than n")
+    else:
+        lags = int(hac_lags)
+    I_op = _gmm_S(Sd, None, kernel, False)
+    I_n = I_op if not lags else _gmm_S(Sd, lags, kernel, False)
+    W, s_min, pd_ok = _gmm_inv(I_n)
+    if not pd_ok:
+        raise ValueError(f"the variance of the auxiliary scores is singular (smallest eigenvalue of its correlation "
+                         f"matrix {s_min:.3g}): the auxiliary model has redundant parameters; drop or fix one")
+    lags_auto = max(int(n ** 0.2) - 1, 1)
+    ratio = float(np.max(np.diag(_gmm_S(Sd, lags_auto, "parzen", False)) / np.diag(I_op)))
+    if lags is None and ratio > 1.25:
+        warns.append(_finding(
+            "warning", f"the auxiliary scores are serially correlated on the data: a Parzen HAC variance with "
+            f"{lags_auto} lags is up to {ratio:.2f} times the outer product used as the weight, so the standard "
+            "errors are too small and J too large (the auxiliary model misses dynamics of the data)",
+            "pass hac_lags='auto' (or more lags), or better, enrich the auxiliary model until its scores are "
+            "not autocorrelated"))
+
+    # 3. the search, from each starting value, with gmm's least squares and Jacobian (its inference is not used:
+    # gmm takes the N simulated rows for the sample)
+    def sim(r):
+        return simulate(np.asarray(r, float), shocks, *sim_args)
+
+    _check_fixed_shocks(sim, np.clip(rho0, np.nextafter(lo, np.inf), np.nextafter(hi, -np.inf)))
+
+    def G_sim(r):
+        return scores(np.asarray(sim(r), float))
+
+    fits, errors = [], []
+    for s in _as_starts(rho0, starts, lo, hi):
+        try:
+            x_, c_, D_, h_, q_ = _md_fit(G_sim, s, W, lo, hi, rho0, n)
+            fits.append((s, {"params": x_, "converged": c_, "jacobian": D_, "h": h_, "objective": q_}))
+        except ValueError as e:
+            errors.append(str(e))
+    if not fits:
+        raise ValueError("the search failed from every starting value: " + errors[0])
+    N = int(np.asarray(G_sim(fits[0][1]["params"])).shape[0])
+    fac = 1.0 + n / N
+    jv = lambda f: n * f["objective"] / fac
+    conv_any = any(f["converged"] for _, f in fits)
+    best = min((i for i, (_, f) in enumerate(fits) if f["converged"] or not conv_any),
+               key=lambda i: fits[i][1]["objective"])
+    fb = fits[best][1]
+    rho, M, q = fb["params"], fb["jacobian"], fb["objective"]
+    conv = bool(fb["converged"])
+    df_j = m - k
+    J = float(jv(fb))
+
+    # 4. identification, then inference
+    zero_cols = [names[j] for j in range(k) if not np.any(M[:, j])]
+    if zero_cols:
+        rank_stat = rank_p = float("nan")
+    else:
+        def G_checked(r):
+            G = G_sim(r)
+            if not np.all(np.isfinite(G)):
+                raise ValueError("simulated scores not finite next to the estimate")
+            return G
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                rank_stat = float(_gmm_rank_test(G_checked, rho, None, fb["h"])[0])
+            rank_p = float(stats.chi2.sf(rank_stat, m - k + 1))
+        except ValueError:
+            rank_stat = rank_p = float("nan")
+    no_root = df_j == 0 and J > 1e-6
+    V, inv_ok = _md_cov(M, W, I_n)
+    V = V * fac / n
+    identified = inv_ok and not zero_cols and not no_root and bool(rank_p < alpha)
+    if not conv:
+        warns.append(_finding("warning", "the search did not converge from any starting value",
+                              "do not report these numbers: try other starting values (starts=), set bounds, or "
+                              "check that the simulator is smooth in the parameters"))
+    if zero_cols:
+        warns.append(_finding(
+            "warning", f"the mean simulated score does not change with {zero_cols} at the estimate (numerical "
+            "derivative exactly 0): the simulator has discrete choices or thresholds (a criterion in steps), or "
+            "those parameters do not affect the simulated series",
+            "a derivative-based search does not fit a step criterion: smooth the simulator, or check that every "
+            "parameter enters it; do not report these estimates"))
+    elif no_root:
+        warns.append(_finding(
+            "warning", f"with as many auxiliary as structural parameters ({m}) the simulated score should be set "
+            f"to zero exactly, but the criterion is {J:.3g} (in J units) at the estimate: the auxiliary score "
+            "cannot be matched, so it does not identify every structural parameter (the order condition is "
+            "necessary, not sufficient) or the search stopped at a bound",
+            "do not report the estimates or standard errors: use an auxiliary model that records the features "
+            "the structural parameters govern (e.g. GARCH terms for volatility dynamics)"))
+    elif not (rank_p < alpha) or not inv_ok:
+        warns.append(_finding(
+            "warning", f"the structural parameters may not be identified by this auxiliary model: the rank test "
+            f"of the Jacobian does not reject rank < {k} (statistic {rank_stat:.3g}, p = {rank_p:.3g})",
+            "do not report the estimates or standard errors: enrich the auxiliary model or fix a parameter"))
+    if not identified:
+        V = np.full((k, k), np.nan)
+    tab = _table(rho, V, names, alpha)
+    se = tab["se"].to_numpy()
+    rows = [(s, f["params"], float(jv(f)), bool(f["converged"])) for s, f in fits]
+    sf, flat = _starts_findings(rows, best, se, float(stats.chi2.ppf(1 - alpha, 1)), _finding, "this auxiliary model")
+    warns += sf
+    warns += _bound_findings(names, rho, se, lo, hi, _finding)
+    if df_j > 0 and identified:
+        A = np.linalg.inv(M.T @ W @ M)
+        dv = np.diag(fac * (I_n - M @ A @ M.T))
+        with np.errstate(divide="ignore", invalid="ignore"):
+            qt = np.where(dv > 1e-10 * np.diag(I_n), np.sqrt(n) * G_sim(rho).mean(0) / np.sqrt(np.abs(dv)), np.nan)
+        j_p = float(stats.chi2.sf(J, df_j))
+    else:
+        qt = np.full(m, np.nan)
+        j_p = None if df_j == 0 else float("nan")
+    if df_j == 0:
+        warns.append(_finding("notice", f"exactly identified ({m} auxiliary and {k} structural parameters): no "
+                              "overidentifying restriction, so J tests nothing",
+                              "to test the structural model, use an auxiliary model with more parameters"))
+    if n / N > 0.1:
+        warns.append(_finding(
+            "notice", f"simulation error is not negligible: N = {N} simulated rows for n = {n} data rows multiply "
+            f"the variance by {fac:.3g} (standard errors {100 * (np.sqrt(fac) - 1):.1f}% larger than with a long "
+            "simulation)", f"simulate more: N of at least {100 * n} keeps that under 0.5%"))
+    wtxt = "outer-product weight" if not lags else f"{kernel.capitalize()} HAC weight with {lags} lags"
+    method = f"EMM (score of a {m}-parameter auxiliary model, {wtxt})"
+    st = pd.DataFrame({"start": [r[0] for r in rows], "estimate": [r[1] for r in rows],
+                       "j": [r[2] for r in rows], "converged": [r[3] for r in rows]})
+    used = {"n": n, "N": N, "sim_factor": fac, "weight": "outer product" if not lags else "HAC",
+            "hac_lags": lags, "kernel": kernel if lags else None, "starts": len(rows),
+            "bounds": None if bounds is None else [tuple(b) if b is not None else None for b in bounds],
+            "score_var_ratio": ratio, "theta_source": "mle" if aux is not None else "user",
+            "skill_version": SKILL_VERSION}
+    out = {"estimand": "rho", "method": method, "params": pd.Series(rho, index=names), "table": tab,
+           "cov": pd.DataFrame(V, index=names, columns=names), "j": J, "j_df": df_j, "j_p": j_p,
+           "quasi_t": pd.Series(qt, index=aux_names), "theta": pd.Series(th_aux, index=aux_names), "aux": aux,
+           "n": n, "N": N, "m": m, "k": k, "sim_factor": fac, "score_cov": I_n, "jacobian": M,
+           "objective": float(q), "converged": conv, "starts": st, "rank_stat": rank_stat, "rank_p": rank_p,
+           "used": used, "warnings": warns}
+    if show:
+        print(f"\n{method}: n = {n} data rows, N = {N} simulated rows (variance x {fac:.4g})")
+        print("Auxiliary estimate (no structural meaning): "
+              + ", ".join(f"{a} = {v:.5g}" for a, v in zip(aux_names, th_aux)))
+        print(tab.to_string(float_format=lambda v: f"{v:.6g}"))
+        if df_j > 0:
+            print(f"J = {J:.4f}, df = {df_j}, p (right tail) = {j_p:.4f}   [tests the structural model through the "
+                  "auxiliary one]")
+            print("Quasi-t of each auxiliary score (|t| > 2: a feature the structural model misses): "
+                  + ", ".join(f"{a} {v:.2f}" for a, v in zip(aux_names, qt)))
+        print(f"Searches: {len(rows)} starting values, {sum(r[3] for r in rows)} converged; rank test of the "
+              f"Jacobian (simulated draws): {rank_stat:.4g}, p = {rank_p:.4g}")
         _print_findings(warns)
     return out
