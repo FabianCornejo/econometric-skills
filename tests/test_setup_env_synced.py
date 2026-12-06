@@ -466,6 +466,10 @@ check("a prepared folder whose plugin was uninstalled later (only the synced cop
 check("  ... and the prepared folder with the plugin still installed has no such item (skill_plugin_on True)",
       lp["skill_plugin_on"] is True and not any("the skill is not on in this folder" in a for a in rep_p["actions"]))
 
+only_copy = se.skill_listing(cdir, run=runner(plugins=listing(cdir, plugin=False)), which=CLAUDE, cwd=folder, org_id=ME)
+check("skill_plugin_on is about a plugin of a marketplace: with only the synced copy enabled it is False",
+      only_copy["checked"] and only_copy["skill_plugin_on"] is False and "app_copy_not_loaded" not in only_copy, only_copy)
+
 # S3-3 and the type guards: entries of another shape
 noflag = [{"id": se.PLUGIN_ID, "version": "2.11.2", "scope": "user", "enabled": True, "installPath": ""},
           {"id": "econometrics@synced", "scope": "synced", "installPath": ""}]

@@ -393,12 +393,12 @@ def mle(loglik, theta0, args=(), names=None, method="newton", cov_type="hessian"
     if method == "bfgs" and not searched:
         warn.append(f"BFGS: {bfgs_message}")
     hq = chosen.get("q") if score is None else None
-    if hq is not None and np.isfinite(step_se) and np.nanmax(np.where(np.isfinite(hq), hq, 0.0)) > 1e-3:
+    if hq is not None and np.isfinite(step_se) and np.nanmax(np.where(np.isfinite(hq), hq, 0.0)) > 1e-4:
         j = int(np.nanargmax(np.where(np.isfinite(hq), hq, 0.0)))
         warn.append(f"the numerical Hessian is not stable for {names[j]}: its second differences at two steps "
                     f"differ by {hq[j]:.1g} (relative), so the Hessian-based standard errors are approximate to "
-                    "about that much. Pass score= (analytic scores), or put the parameter in a unit where its "
-                    "estimate is not about 0 next to its standard error")
+                    "about that much (a log-likelihood that is not smooth at the solution, or one whose curvature "
+                    "no step tried could measure). Pass score= with the analytic scores, or check the model there")
     if np.isfinite(step_se):
         if step_se > STEP_SE_WARN:
             warn.append(f"gradient at the solution is not ~0 (one more Newton step would move a parameter by "
@@ -515,7 +515,12 @@ def trinity_test(loglik, theta0, R, r=None, args=(), names=None, method="newton"
             return np.asarray(score(th, *args), float)
         return np.asarray(loglik(th, *args), float).reshape(-1, 1)
 
-    h_r = _stable_steps(contrib, th_r, th_u)
+    # second scale of each step: the unrestricted estimate or, when larger, its standard error times sqrt(n) (the
+    # change that moves one observation's contribution by about 1). Under a null that puts a parameter at exactly
+    # 0 with an unrestricted estimate of about 0, neither size is a scale, and the score was 2e-5 off.
+    with np.errstate(all="ignore"):
+        wide = np.sqrt(np.diag(V_u) * unrestricted["n"])
+    h_r = _stable_steps(contrib, th_r, np.where(np.isfinite(wide), np.maximum(np.abs(th_u), wide), np.abs(th_u)))
 
     def tg(th):
         G = np.asarray(score(th, *args)) if score is not None else _obs_scores(loglik, th, args, h_r)
@@ -527,8 +532,12 @@ def trinity_test(loglik, theta0, R, r=None, args=(), names=None, method="newton"
     else:                                   # second differences with their own steps, as in mle
         def lobs(th):
             return np.asarray(loglik(th, *args), float)
+        # the unrestricted standard errors join the candidates: at a null that puts a parameter at exactly 0 its
+        # own size is no scale, and the other candidates may all miss the curvature (LM 8e-4 off: review r1 fixes)
+        with np.errstate(all="ignore"):
+            se_u = np.sqrt(np.diag(V_u))
         H_r = _hessian_values(lobs, th_r, _curvature_steps(
-            lobs, th_r, [np.abs(th_r), np.abs(th_u), np.ones(len(th_r)), h_r / _EPS3])[0])
+            lobs, th_r, [np.abs(th_r), np.abs(th_u), np.ones(len(th_r)), h_r / _EPS3], se_u)[0])
     lm = float(s_r @ np.linalg.solve(-H_r, s_r))
     out = pd.DataFrame({"statistic": [lr, wald, lm], "df": q,
                         "p": [stats.chi2.sf(v, q) for v in (lr, wald, lm)]},

@@ -535,6 +535,16 @@ check("a probability 2e-5 from the border of its domain: either the standard err
       (r["converged"] and abs(r["table"]["se"].iloc[0] / ref_se - 1) < 1e-4)
       or (not r["converged"] and np.isnan(r["table"]["se"].iloc[0])), (r["converged"], r["table"]["se"].iloc[0], ref_se, w))
 
+# the warning of an unstable numerical Hessian, both sides
+yk = np.random.default_rng(4).normal(2.0, 1.0, 300)
+rk, wk = fit(lambda t, y: -0.5 * (y - t[0]) ** 2 - 0.3 * abs(t[0] - 2.0), [1.5], args=(yk,), names=["mu"])
+rs_, ws_ = fit(lambda t, y: -0.5 * (y - t[0]) ** 2, [1.5], args=(yk,), names=["mu"])
+check("a log-likelihood with a kink at its maximum (a term -0.3 |mu - 2| per observation): a warning says the "
+      "numerical Hessian is not stable for mu and that the Hessian-based standard errors are approximate; the same "
+      "likelihood without the kink has no such warning and the standard error 1/sqrt(n) (1e-8)",
+      any("numerical Hessian is not stable for mu" in m for m in wk)
+      and not any("not stable" in m for m in ws_) and abs(rs_["table"]["se"].iloc[0] * np.sqrt(300) - 1) < 1e-8, (wk, ws_))
+
 # S2-6: maxiter and BFGS
 r0, _ = fit(ll_pois, np.r_[np.log(yp.mean()), 0, 0], args=(Xp, yp), method="bfgs", maxiter=0)
 rb, _ = fit(ll_pois, np.r_[np.log(yp.mean()), 0, 0], args=(Xp, yp), method="bfgs")
@@ -562,6 +572,37 @@ except ValueError as e:
 check("trinity_test with rows that contradict each other: a ValueError that says the restrictions have no solution, "
       "with the rank and the size of the miss (it returned LR and LM at a point outside H0)",
       "have no solution" in msg and "rank 3 out of 4" in msg, msg)
+
+# the LM statistic on the design of S1-2 (H0: slope = 0; the restricted slope is exactly 0, the unrestricted about 0).
+# Closed form: s' I^-1 s at the restricted estimate, with s = X'(y - ybar) and I = ybar X'X.
+rgL = np.random.default_rng(2)
+xL = rgL.normal(size=400) * 1000
+yL = rgL.poisson(np.exp(9.2 + 0.0 * xL)).astype(float)
+XL = np.column_stack([np.ones(400), xL])
+sL = XL.T @ (yL - yL.mean())
+lm_closed = float(sL @ np.linalg.solve(yL.mean() * XL.T @ XL, sL))
+tL = trinity(lambda b, X, y: y * (X @ b) - np.exp(X @ b), [9.0, 0.0], R=[[0.0, 1.0]], r=[0.0], args=(XL, yL))
+check("trinity_test, LM of H0: slope = 0 on the Poisson without its constant, counts of 1e4, regressor in units of "
+      "1000: the closed form s' I^-1 s to 1e-5 (the Hessian at the restricted estimate from second differences "
+      "with their own steps, not 10 times the step of the scores)",
+      abs(tL.loc["LM (score)", "statistic"] / lm_closed - 1) < 1e-5, (tL.loc["LM (score)", "statistic"], lm_closed))
+nit = {}
+real_min = est.optimize.minimize
+
+
+def spy(*a, **k):
+    res = real_min(*a, **k)
+    nit["n"] = int(res.nit)
+    return res
+
+
+est.optimize.minimize = spy
+try:
+    rs, _ = fit(ll_pois, np.r_[np.log(yp.mean()), 0, 0], args=(Xp, yp), method="bfgs")
+finally:
+    est.optimize.minimize = real_min
+check("method='bfgs': 'iterations' is BFGS's own count plus the Newton steps that follow it (more than BFGS's)",
+      rs["iterations"] > nit["n"] >= 1, (rs["iterations"], nit))
 
 # ----------------------------------------------------------------------------------- 10. gmm untouched
 src = (ROOT / "econometrics" / "scripts" / "estimation.py").read_text(encoding="utf-8").replace("\r\n", "\n")

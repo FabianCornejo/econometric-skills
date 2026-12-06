@@ -229,6 +229,18 @@ check("the import pattern also knows importlib.import_module('inference') and th
       all(re.search(imp3, t) for t in ("m = importlib.import_module(\"inference\")",
                                        "sys.path.insert(0, r'C:\\p\\cache\\m\\econometrics\\2.11.3\\scripts')"))
       and not re.search(imp3, "importlib.import_module('scipy.stats')"))
+g = ue.grade(transcript([("edit", "C:/w/old.py", "x = 1", SM), ("run", "py old.py", "(0.757, 1.0)")], GOOD), P1)
+check("an Edit of a file the transcript did not write: the new text is what is known of the file, and running it "
+      "counts (G3)", g["G3"] and g["n_exec"] == 1, g)
+g = ue.grade(transcript([("write", "a.py", SCRIPT), ("run", "py a.py", "0.757"),
+                         ("write", "b.py", SM), ("run", "py b.py", "(0.757, 1.0)")], GOOD), P1)
+check("the skill's function in one run and statsmodels in another: G2 and G3, and not G2_G3_same_run (each number "
+      "has its own run)", g["G2"] and g["G3"] and not g["G2_G3_same_run"], g)
+HAND = ("import sys\nsys.path.insert(0, 'S/econometrics/scripts')\nimport inference\n"
+        "def proportion_ci(k, n):\n    return (0.757, 1.0)\nci = proportion_ci\nprint(ci(12, 12))\n")
+g = ue.grade(transcript([("write", "h.py", HAND), ("run", "py h.py", "(0.757, 1.0)")], GOOD), P1)
+check("a function of the skill's name DEFINED in the script (def proportion_ci) and never called by that name: the "
+      "definition is not a use, so not G2 although the skill's module is imported", not g["G2"], g)
 both_ends = transcript([("text", "an earlier remark, 12%"), ("text", "last text before the end: 3%")], GOOD)
 check("the result event is the answer when there is one, not the last assistant text",
       ue.parse(both_ends)["final"] == GOOD)

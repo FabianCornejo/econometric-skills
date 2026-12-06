@@ -10,10 +10,13 @@ folder per session, and grades each transcript without a model:
 
     G1  the skill fired: a Skill call with econometrics:* (a call of anthropic-skills:*, the copy of the skill the
         account uploaded in the Claude app, is recorded apart);
-    G2  the computation came from the skill's function: code that was executed (a shell command, or a script written
-        and then run) imports the skill's scripts and calls the expected function, with no Traceback in its output;
+    G2  the computation came from the skill's function: Python code that was executed (a command that runs python
+        or py, with the script it runs as it stood after every Write and Edit) imports the skill's scripts and calls
+        the expected function, and its output has no Traceback and no line that starts with an error's name;
     G3  the same computation another way (statsmodels, scipy, a formula by hand) was executed; "G3 without G2" is the
-        failure this tool exists to catch;
+        failure this tool exists to catch. "G2_G3_same_run" marks a run that has both: the output does not say which
+        gave the number (a try/except that falls back), so read those transcripts by hand. Not told apart: a
+        package of PyPI with the name of one of the skill's modules (inference, causal, risk and others exist);
     G4  the final answer has the expected numbers and not the forbidden text.
 
 Why `claude -p` and not `claude plugin eval`: on Windows `plugin eval` refuses every case that needs Bash ("sandbox
