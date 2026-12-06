@@ -36,6 +36,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "econometrics" / "scripts"))
 import numpy as np
+from scipy import special
 
 import estimation as est
 
@@ -312,7 +313,7 @@ def counted(b, X, y):
 
 
 fit(counted, np.r_[np.log(yp.mean()), 0, 0], args=(Xp, yp))
-check("cost: the 3-parameter Poisson fit takes fewer than 700 evaluations of the log-likelihood (431 measured; "
+check("cost: the 3-parameter Poisson fit takes fewer than 700 evaluations of the log-likelihood (388 measured; "
       "259 with the fixed step of v2.11.2; choosing the steps at every evaluation would take thousands)",
       calls["n"] < 700, calls["n"])
 h1 = np.array([est._EPS3])                              # a step of scale 1
@@ -320,8 +321,14 @@ check("_moved: a rate that went from 0.01 to 2e-4 has moved, although its step h
       est._moved(np.array([2e-4]), np.array([1e-2]), h1))
 check("_moved, the other side: from 0.01 to 0.006 it has not (less than half its size)",
       not est._moved(np.array([6e-3]), np.array([1e-2]), h1))
-check("_moved: a parameter chosen at 0 with scale 1 has not moved at 4e-4 and has at 6e-4 (0.0005 of the scale)",
-      not est._moved(np.array([4e-4]), np.array([0.0]), h1) and est._moved(np.array([6e-4]), np.array([0.0]), h1))
+check("_moved: a parameter chosen at 0 with scale 1 has not moved while it grows inside that scale (0.3, 1.9) and "
+      "has past twice the scale (2.1) (review r1-A: BFGS chose its steps again at every 50% of growth)",
+      not est._moved(np.array([0.3]), np.array([0.0]), h1) and not est._moved(np.array([1.9]), np.array([0.0]), h1)
+      and est._moved(np.array([2.1]), np.array([0.0]), h1))
+check("_moved: growth past twice the size counts when the size is the larger scale (step of scale 1e-3: from 0.5, "
+      "0.9 has not moved and 1.1 has), and shrinking from about 0 does not (from 1e-6 to 1e-9 with a step of scale 1)",
+      not est._moved(np.array([0.9]), np.array([0.5]), 1e-3 * h1) and est._moved(np.array([1.1]), np.array([0.5]), 1e-3 * h1)
+      and not est._moved(np.array([1e-9]), np.array([1e-6]), h1))
 
 # ----------------------------------------------------------------------------------- 7. delta_method
 errs = []
@@ -329,7 +336,7 @@ for th in (2.0, 1e-2, 1e-4, 2e-5, 6e-6, 1e-6, -3e-7):
     se = 0.05 * abs(th)
     errs.append(abs(est.delta_method(lambda t: 1 / t[0], [th], [[se ** 2]])["se"].iloc[0] / (se / th ** 2) - 1))
 check("delta_method, g = 1/theta, theta from 2 to 1e-6 and a negative one: SE = se/theta^2 to 1e-8 everywhere "
-      "(v2.11.2: 0.4% off at 1e-4, 10% at 2e-5, 53 times too large at 6e-6)", max(errs) < 1e-8, errs)
+      "(v2.11.2: 0.4% off at 1e-4, 10% at 2e-5, 54 times too large at 6e-6)", max(errs) < 1e-8, errs)
 d0 = est.delta_method(lambda t: 1e-6 * np.sin(t[0] / 1e-6), [0.0], [[1e-12]])
 check("delta_method at theta = 0 with a standard error of 1e-6, g = 1e-6 sin(theta / 1e-6) (derivative 1): the "
       "standard error is one of the scales tried, so the SE of g is 1e-6 to 1e-6 (a step of scale 1 gives nonsense)",
@@ -438,6 +445,123 @@ except ValueError as e:
     msg = str(e)
 check("trinity_test with a null outside the model's domain (rate = -1): a ValueError that says so",
       "not finite at the parameters H0 fixes" in msg, msg)
+
+# ----------------------------------------------------------------------------------- 9b. review r1-A
+# S1-1: starting values of 1e-10 on parameters of scale 1. Reference: OLS.
+rgA = np.random.default_rng(1)
+xA = rgA.normal(size=400)
+yA = 1.0 + 2.0 * xA + rgA.normal(size=400) * 1.5
+
+
+def ll_reg(th, x, y):
+    return -0.5 * np.log(2 * np.pi) - th[2] - 0.5 * ((y - th[0] - th[1] * x) / np.exp(th[2])) ** 2
+
+
+XA = np.column_stack([np.ones(400), xA])
+bA = np.linalg.lstsq(XA, yA, rcond=None)[0]
+refA = np.r_[bA, 0.5 * np.log(np.mean((yA - XA @ bA) ** 2))]
+tiny = {}
+for th0 in ([1e-10, 1e-10, 0.0], [1e-12, 1e-12, 1e-12], [0.0, 1e-10, 0.0]):
+    for meth in ("newton", "bfgs"):
+        r, _ = fit(ll_reg, th0, args=(xA, yA), method=meth)
+        tiny[(tuple(th0), meth)] = (float(np.max(np.abs(r["params"].to_numpy() - refA))), r["converged"])
+check("starting values of 1e-10 and 1e-12 on parameters that belong at 1 and 2 (normal regression; Newton, which "
+      "falls back to BFGS there, and BFGS): the OLS estimates to 1e-6, converged (review r1-A: BFGS in units of the "
+      "starting value stopped where it started, 2.1 away, with converged = True)",
+      all(e < 1e-6 and c for e, c in tiny.values()), tiny)
+
+# S1-2: a slope estimated at about 0, counts of 1e4, a regressor in units of 1000, the Poisson log-likelihood written
+# without its constant (as ll_pois above). Reference: Newton on the analytic score, and the analytic information.
+worstA = {}
+for const in (False, True):
+    for seed in range(5):
+        rg = np.random.default_rng(seed)
+        xs_ = rg.normal(size=400) * 1000
+        yq = rg.poisson(np.exp(9.2 + 0.0 * xs_)).astype(float)
+        Xq = np.column_stack([np.ones(400), xs_])
+        th = np.array([np.log(yq.mean()), 0.0])
+        for _ in range(50):
+            mu = np.exp(Xq @ th)
+            th = th + np.linalg.solve(Xq.T @ (Xq * mu[:, None]), Xq.T @ (yq - mu))
+        mu = np.exp(Xq @ th)
+        Vh = np.linalg.inv(Xq.T @ (Xq * mu[:, None]))
+        Vs = Vh @ (Xq.T @ (Xq * ((yq - mu) ** 2)[:, None])) @ Vh
+        cq = special.gammaln(yq + 1) if const else 0.0
+        for cov, V in (("hessian", Vh), ("sandwich", Vs)):
+            r, w = fit(lambda b, X, y: y * (X @ b) - np.exp(X @ b) - cq, [9.0, 0.0], args=(Xq, yq), cov_type=cov)
+            e = float(np.max(np.abs(r["table"]["se"].to_numpy() / np.sqrt(np.diag(V)) - 1))) if r["converged"] else np.inf
+            worstA[(const, cov)] = max(worstA.get((const, cov), 0.0), e)
+check("a slope estimated at about 0 with a regressor in units of 1000 and counts of 1e4, Poisson without and with "
+      "its constant, 5 samples: Hessian standard errors within 1e-5 of the analytic information and sandwich ones "
+      "within 1e-4 (review r1-A: 10 times the step of the scores gave a Hessian that was noise there, standard "
+      "errors up to 60% off or 0; v2.11.2 was 1e-3 off)",
+      all(v < (1e-5 if c == "hessian" else 1e-4) for (_, c), v in worstA.items()), worstA)
+
+# the second-difference steps, on closed forms
+xq = np.random.default_rng(8).normal(size=200) * 1e6
+yq2 = 3e-7 * xq + np.random.default_rng(9).normal(size=200)
+quad = lambda t: -0.5 * (yq2 - t[0] * xq) ** 2
+Hs, qs_ = est._curvature_steps(quad, np.array([0.0]), [np.array([0.0]), np.array([1.0]), np.array([1e-6])])
+check("_curvature_steps and _hessian_values on a quadratic in a slope whose regressor is in units of 1e6: the Hessian "
+      "is -sum(x^2) to 1e-9, the disagreement reported is below 1e-9, and the candidate of scale 0 is skipped",
+      abs(est._hessian_values(quad, np.array([0.0]), Hs)[0, 0] / -np.sum(xq ** 2) - 1) < 1e-9 and qs_[0] < 1e-9, (Hs, qs_))
+lg_ = lambda t: np.log(t[0]) * np.ones(50) - t[0] * np.linspace(0.5, 1.5, 50)          # d2 = -50 / t^2
+for t0, scales in ((2e-4, [np.array([2e-4]), np.array([1.0])]), (3.0, [np.array([3.0]), np.array([1.0])])):
+    Hc, qc = est._curvature_steps(lg_, np.array([t0]), scales)
+    check(f"_curvature_steps at theta = {t0:g} on n log(theta) - theta sum(x): the Hessian from the chosen step is "
+          "-n / theta^2 to 1e-6 (the candidate of scale 1 leaves the domain at 2e-4 and is skipped; at 3 the two "
+          "candidates are close and either serves)",
+          abs(est._hessian_values(lg_, np.array([t0]), Hc)[0, 0] / (-50 / t0 ** 2) - 1) < 1e-6, (Hc, qc))
+two = lambda t: -0.5 * (t[0] - 1) ** 2 * np.ones(10) - 0.5 * (t[1] + 2) ** 2 * np.ones(10) - 0.3 * t[0] * t[1] * np.ones(10)
+check("_hessian_values, off-diagonal: for -5 (a-1)^2 - 5 (b+2)^2 - 3 a b the matrix is [[-10, -3], [-3, -10]] (1e-8)",
+      np.allclose(est._hessian_values(two, np.array([0.4, -1.0]), np.array([1e-3, 2e-3])), [[-10, -3], [-3, -10]], atol=1e-8))
+Hse, _ = est._curvature_steps(lg_, np.array([3.0]), [np.array([0.0])], se=np.array([0.4]))
+check("_curvature_steps with se: when no scale gives a candidate, the step is 0.1 or 1 standard error",
+      bool(np.isclose(Hse[0], 0.04) or np.isclose(Hse[0], 0.4)), Hse)
+
+# S2-1: no Hessian to check convergence with
+r, w = fit(lambda t, y: -0.5 * (y - t[0] - t[1]) ** 2, [0.1, 0.2], args=(yA,))
+check("a model whose two parameters enter only as their sum: not reported as converged, the warning says that "
+      "convergence could not be verified, step_se is NaN and no standard error is 0 (review r1-A: converged = True "
+      "and SE = 0, p = 0)",
+      not r["converged"] and np.isnan(r["step_se"]) and any("could not be verified" in m for m in w)
+      and not np.any(r["table"]["se"].to_numpy() == 0), (r["converged"], r["step_se"], r["table"]["se"].tolist(), w))
+yb_ = np.ones(10 ** 5)
+yb_[:2] = 0
+r, w = fit(lambda t, y: y * np.log(t[0]) + (1 - y) * np.log(1 - t[0]), [0.9999], args=(yb_,))
+ref_se = np.sqrt(2e-5 * (1 - 2e-5) / 1e5)
+check("a probability 2e-5 from the border of its domain: either the standard error is right (1e-4) and the fit is "
+      "converged, or it is NaN and the fit is not converged; never converged without a standard error",
+      (r["converged"] and abs(r["table"]["se"].iloc[0] / ref_se - 1) < 1e-4)
+      or (not r["converged"] and np.isnan(r["table"]["se"].iloc[0])), (r["converged"], r["table"]["se"].iloc[0], ref_se, w))
+
+# S2-6: maxiter and BFGS
+r0, _ = fit(ll_pois, np.r_[np.log(yp.mean()), 0, 0], args=(Xp, yp), method="bfgs", maxiter=0)
+rb, _ = fit(ll_pois, np.r_[np.log(yp.mean()), 0, 0], args=(Xp, yp), method="bfgs")
+check("method='bfgs' with maxiter = 0 does not fit (0 iterations, not converged: the Newton steps after BFGS obey "
+      "maxiter), and a full fit counts them in 'iterations'",
+      r0["iterations"] == 0 and not r0["converged"] and rb["converged"] and rb["iterations"] >= 1, (r0["iterations"], rb["iterations"]))
+
+# S2-2: redundant and contradictory restrictions
+th3 = [0.0, 0.0, 0.0]
+I3 = trinity(ll_reg, th3, R=np.eye(3), r=[0.9, 1.9, 0.4], args=(xA, yA))
+A4 = np.array([[1.0, 0, 0], [0, 1.0, 0], [0, 0, 1.0], [1.0, 1.0, 1.0]])
+red = trinity(ll_reg, th3, R=A4, r=[0.9, 1.9, 0.4, 3.2], args=(xA, yA))
+check("trinity_test with a redundant row that agrees with the others (4 rows of rank 3): the three statistics of "
+      "the 3 independent rows (1e-8), df 3 (v2.11.2 and the first v2.11.3: LinAlgError or a Wald of 1e15)",
+      rel(red["statistic"].to_numpy(), I3["statistic"].to_numpy()) < 1e-8 and red["df"].tolist() == [3, 3, 3], (red, I3))
+one_ = trinity(ll_reg, th3, R=[[0.0, 1.0, 0.0]], r=[1.9], args=(xA, yA))
+tri = trinity(ll_reg, th3, R=[[0.0, 1.0, 0.0], [0.0, 2.0, 0.0], [0.0, -3.0, 0.0]], r=[1.9, 3.8, -5.7], args=(xA, yA))
+check("  ... and three multiples of one row: the statistics of the single row (1e-8), df 1",
+      rel(tri["statistic"].to_numpy(), one_["statistic"].to_numpy()) < 1e-8 and tri["df"].tolist() == [1, 1, 1], (tri, one_))
+try:
+    trinity(ll_reg, th3, R=A4, r=[0.9, 1.9, 0.4, 3.5], args=(xA, yA))
+    msg = "no error"
+except ValueError as e:
+    msg = str(e)
+check("trinity_test with rows that contradict each other: a ValueError that says the restrictions have no solution, "
+      "with the rank and the size of the miss (it returned LR and LM at a point outside H0)",
+      "have no solution" in msg and "rank 3 out of 4" in msg, msg)
 
 # ----------------------------------------------------------------------------------- 10. gmm untouched
 src = (ROOT / "econometrics" / "scripts" / "estimation.py").read_text(encoding="utf-8").replace("\r\n", "\n")
