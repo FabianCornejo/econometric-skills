@@ -65,6 +65,9 @@ Use to go deeper on a topic beyond this skill: proofs, worked examples, test var
 - Greene, *Econometric Analysis*, chs. 7 (nonlinear least squares), 14 (maximum likelihood); Cameron and Trivedi (2005), chs. 5, 7 and 11 — M-estimation, the LR/Wald/LM trinity, the bootstrap.
 - White (1982), "Maximum likelihood estimation of misspecified models", *Econometrica* — sandwich covariance.
 - Cameron, Gelbach and Miller (2008), "Bootstrap-based improvements for inference with clustered errors", *REStat*; MacKinnon and Webb (2017), "Wild bootstrap inference for wildly different cluster sizes", *JAE*; Webb (2023), "Reworking wild bootstrap-based inference for clustered errors", *Canadian Journal of Economics*; Roodman, MacKinnon, Nielsen and Webb (2019), "Fast and wild: bootstrap inference in Stata using boottest", *Stata Journal*; MacKinnon, Nielsen and Webb (2023), "Cluster-robust inference: a guide to empirical practice", *Journal of Econometrics*.
+- Gallant and Tauchen (1996), "Which moments to match?", *Econometric Theory* 12(4) — the efficient method of moments: the score of an auxiliary model as moment conditions (`estimation.emm`).
+- Gouriéroux, Monfort and Renault (1993), "Indirect inference", *Journal of Applied Econometrics* 8; Smith (1993), "Estimating nonlinear time-series models using simulated vector autoregressions", same volume — matching auxiliary estimates (`estimation.indirect_inference`).
+- Duffie and Singleton (1993), "Simulated moments estimation of Markov models of asset prices", *Econometrica* 61(4) — the simulated method of moments and its simulation factor.
 
 ## Classical linear models, robust and quantile regression, selection
 - Faraway, *Linear Models with R* — diagnostics, permutation tests, lack of fit, robust regression, shrinkage, model uncertainty, ANOVA and ANCOVA.

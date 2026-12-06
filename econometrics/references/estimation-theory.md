@@ -1,6 +1,6 @@
-# Estimation engine: maximum likelihood, NLS, delta method, bootstraps and GMM
+# Estimation engine: maximum likelihood, NLS, delta method, bootstraps, GMM and estimation by simulation
 
-Use when a model is not packaged (a custom count or duration model, a structural demand equation, a likelihood from a paper), when the quantity of interest is a function of parameters (elasticity at a point, long-run multiplier, willingness to pay), or when standard errors are doubtful (few clusters, small samples, unusual statistics). Code: `scripts/estimation.py`. The theory is in Greene (chs. 7, 14), Cameron & Trivedi (chs. 5, 7, 11), Hansen (chs. 10, 22) and Sargent & Stachurski, *Intermediate Quantitative Economics with Python* (lecture "Maximum Likelihood Estimation").
+Use when a model is not packaged (a custom count or duration model, a structural demand equation, a likelihood from a paper), when the quantity of interest is a function of parameters (elasticity at a point, long-run multiplier, willingness to pay), or when standard errors are doubtful (few clusters, small samples, unusual statistics). Code: `scripts/estimation.py`. The theory is in Greene (chs. 7, 14), Cameron & Trivedi (chs. 5, 7, 11), Hansen (chs. 10, 22) and Sargent & Stachurski, *Intermediate Quantitative Economics with Python* (lectures "Maximum Likelihood Estimation" and "Which Moments to Match?").
 
 ## 1. Maximum likelihood with `mle`
 
@@ -112,4 +112,75 @@ est.lr_test(fu, fr)                                 # LR = 2(l_u - l_r), df = k_
 ```
 
 Hansen and Singleton (1983) test the cross-equation restrictions of a lognormal asset-pricing model against an unrestricted VAR this way (df = the number of restrictions the theory imposes); they print the χ² CDF in parentheses, `chi2_cdf` here. Both fits must use the same rows (a VAR with more lags loses initial rows: trim them first); `lr_test` refuses different n, but cannot see whether two fits with the same n used the same rows. A null on the boundary (a variance of 0): `boundary=True` (50:50 mixture with one restriction, Self and Liang 1987).
+
+## 9. Estimation by simulation: `emm` and `indirect_inference` (v2.12.0)
+
+For a model that can be **simulated** for any parameter value but whose likelihood cannot be written: stochastic volatility, a model with latent states, a structural model solved numerically (search, auctions, dynamic choices). With a likelihood, use `mle`: it is simpler and efficient. Both functions compare the data with simulated data through something that *can* be computed on both: the score of an auxiliary model (`emm`) or a vector of statistics (`indirect_inference`).
+
+**Fixed shocks, always.** The simulator is a function of the parameters and of shocks drawn once (common random numbers). With fresh draws at every evaluation the criterion is jagged, has no derivative and many local minima. Both functions call the simulator twice at the starting value and stop if the two series differ.
+
+### 9.1 Score matching (`emm`; Gallant and Tauchen 1996)
+
+Fit an auxiliary model f(y | x, θ) to the data once, by maximum likelihood: a model with a likelihood that describes the data well (an AR or VAR, a GARCH for returns). Its parameters have no structural meaning. Then choose the structural parameters ρ so that the auxiliary score, evaluated at that θ̃ on a long simulation from the structural model, averages as close to zero as possible in the metric of the score's variance on the data.
+
+```python
+import numpy as np
+from scipy import signal
+import estimation as est
+
+def simulate(rho, shocks):                         # stochastic volatility: y = exp(w) r_y z, w = a w(-1) + r_w eta
+    a, r_w, r_y = rho
+    z, eta = shocks
+    w0 = r_w * eta[0] / np.sqrt(1 - a * a)
+    w, _ = signal.lfilter([r_w], [1.0, -a], eta[1:], zi=[a * w0])
+    return np.exp(np.concatenate([[w0], w])) * r_y * z
+
+def garch_loglik(theta, y):                        # one log density per observation; unconstrained coordinates
+    mu, omega = theta[0], np.exp(theta[1])
+    alpha, beta = 1 / (1 + np.exp(-theta[2])), 1 / (1 + np.exp(-theta[3]))
+    u2 = (y - mu) ** 2
+    s0 = omega / max(1e-8, 1 - alpha - beta)
+    s2, _ = signal.lfilter([1.0], [1.0, -beta], omega + alpha * u2[:-1], zi=[beta * s0])
+    s2 = np.concatenate([[s0], s2])
+    return -0.5 * (np.log(2 * np.pi) + np.log(s2) + u2 / s2)
+
+rng = np.random.default_rng(0)
+N = 25 * len(y)                                    # simulated length: the variance is multiplied by 1 + n/N
+shocks = (rng.standard_normal(N), rng.standard_normal(N))
+fit = est.emm(simulate, shocks, y, garch_loglik, rho0=[0.6, 0.3, 0.5], theta0=[0.0, np.log(0.05), -2.0, 1.5],
+              names=["a", "r_w", "r_y"], bounds=[(0, 0.999), (1e-6, None), (1e-6, None)])
+fit["table"]; fit["j"], fit["j_df"], fit["j_p"]; fit["quasi_t"]; fit["starts"]; fit["warnings"]
+```
+
+- **Why the score.** The expected auxiliary score under the structural model is minus the gradient of the Kullback-Leibler divergence from the structural to the auxiliary model, so matching it to zero looks for the ρ whose projection on the auxiliary family lands where the data's projection landed. The structural model need not be nested in the auxiliary one. If it is nested (smooth embedding), the estimator has the asymptotic variance of maximum likelihood (their Theorem 2); if the auxiliary model only approximates the data well, it is close to that.
+- **Variance.** cov = (M'Ĩ⁻¹M)⁻¹ (1 + n/N) / n, M the derivative of the mean simulated score, Ĩ the variance of the score on the data (their Theorem 1). Gallant and Tauchen assume N large enough to ignore simulation; the factor 1 + n/N is the simulated-moments correction of Duffie and Singleton (1993). With N = 20n the standard errors are 2.5% larger than with an infinite simulation; `emm` gives a notice above n/N = 0.1. `n` and `N` are the rows the score actually has (an AR(2) score loses two).
+- **Weight.** The outer product of the data scores is valid when the scores are not serially correlated, which a well-fitting auxiliary model delivers. Otherwise pass `hac_lags="auto"` (Parzen weights, [n^(1/5)] − 1 lags, their recommendation) or enrich the auxiliary model, which is the better fix. `emm` warns when a Parzen variance is more than 1.25 times the outer product on some component (1.03 in the example above; 1.57 with a = 0.95, where the outer-product standard errors are about a third too small).
+- **Test of the structural model.** J = n q / (1 + n/N) is χ²(m − k), m auxiliary and k structural parameters, right-tail p-value. A rejection says the structural model cannot reproduce what the auxiliary model sees in the data, and `quasi_t` says which component: constant volatility against GARCH scores gives J = 21 with 3 df and |t| near 3 to 4 on the variance parameters. Not rejecting with an auxiliary model that fits poorly says little. A null that puts the auxiliary pseudo-true value on a boundary (no ARCH effect: α = 0, β not identified) leaves the χ² reference.
+- **Identification.** m ≥ k is necessary, not sufficient: a Gaussian AR(2) score has three parameters but sees the stochastic volatility model only through the variance of y, and the search ends at different parameters from different starts. `emm` runs from `rho0` and from `starts` (default 0.75 and 1.25 times `rho0`) and reports NaN standard errors, with a warning, when the rank test of M does not reject rank < k, when m = k and the criterion is not zero, or when a column of M is zero. The plain formula with a pseudo-inverse printed standard errors of 0.04, 0.007 and 0.04 in that unidentified case. The rank test uses the N simulated draws: it detects a deficient rank, not weak identification, which shows as wide intervals and starts that disagree.
+- **Small samples.** With n = 500 and N = 2n (400 samples from an AR(1) inside an AR(2)) the 95% intervals covered 0.92 to 0.93 and the standard errors were about 5% too small; J rejected in 0.03 of the samples at 5%. Prefer a long simulation and say so when n is in the hundreds.
+- **Requirements the function enforces.** The mean auxiliary score on the data must be zero at θ̃ (within 0.05 of its standard error): pass `theta0=` and let `mle` fit it, or `theta=` with a tight maximizer; an auxiliary estimate on a boundary fails this check (reparametrize). A simulator with discrete choices gives a criterion in steps and a zero derivative: the function says so and reports no standard errors.
+- **Checks.** `tests/test_estimation_simulated.py`: the numbers printed in the QuantEcon lecture "Which Moments to Match?" (commit `cc3b856`: an AR(1) inside an AR(2), stochastic volatility with a GARCH score, the constant-volatility null, serially correlated scores with outer-product and Parzen weights), with simulators and scores written for the test; the exact expectation of the AR(2) score under an AR(1); invariance to the parametrization of the auxiliary model and to the units of y.
+
+### 9.2 Matching statistics (`indirect_inference`; Gouriéroux, Monfort and Renault 1993; Smith 1993)
+
+Choose a vector of statistics computed the same way on data and on simulated data: the estimates of an auxiliary model (an AR by least squares), or chosen moments (variance, autocovariances, kurtosis), which is the simulated method of moments. Minimize the distance between the data's statistics and their average over H simulated data sets.
+
+```python
+def statistic(y):                                  # AR(3) by least squares and the residual sd
+    X = np.column_stack([y[2:-1], y[1:-2], y[:-3]])
+    b = np.linalg.lstsq(X, y[3:], rcond=None)[0]
+    return np.append(b, np.sqrt(np.mean((y[3:] - X @ b) ** 2)))
+
+shocks = [rng.standard_normal(len(y) + 1) for _ in range(10)]          # H = 10 simulated sets of the size of the data
+cov_shocks = [rng.standard_normal(len(y) + 1) for _ in range(200)]     # for the covariance of the statistic
+fit = est.indirect_inference(simulate_ma1, shocks, y, statistic, rho0=[0.3, 0.8], cov_shocks=cov_shocks,
+                             names=["psi", "sigma"], bounds=[(-0.99, 0.99), (1e-6, None)])
+fit["table"]; fit["statistic"], fit["simulated"], fit["distance_t"]; fit["j_p"]
+```
+
+- **Covariance of the statistics**: one of `cov=` (the covariance of the auxiliary estimates, already divided by n), `influence=` (n × m contributions; HAC with `hac_lags`), or `cov_shocks=` (at least 20 simulated data sets of the size of the data, re-simulated at the estimate, in two steps). Without one there are estimates and no standard errors.
+- **Variance**: (B'ΩB)⁻¹B'ΩVΩB(B'ΩB)⁻¹ (1 + n/N), B the derivative of the simulated statistics; with H sets of the size of the data the factor is 1 + 1/H. The default weight Ω = V⁻¹ is efficient and gives J (χ²(m − k)); another `weight=` gives sandwich standard errors and no J.
+- **Against `emm`.** With matching weights the two are asymptotically equivalent; `emm` fits the auxiliary model once, while this re-computes the statistics on every simulated set at every trial value. Simulated sets of the size of the data also carry the small-sample bias of the statistic into the simulation, which removes it from the estimate. Use `indirect_inference` when the natural summary is a set of moments or a regression, and `emm` when a likelihood-based auxiliary model fits the data well.
+- **Identification**: no rank test here (the Jacobian has no sampling variance to test against). Standard errors are NaN, with a warning, when the Jacobian has deficient rank or a zero column, or when m = k and a distance remains; starts that end at different parameters with a criterion as low get a warning.
+- **Checks**: an MA(1) through an AR(3) against classical minimum distance on the closed-form (Yule-Walker) binding function; the exactly identified case; units of the statistics; coverage 0.97 and 0.94 and J size 0.05 in 300 samples of 400 with H = 5.
 

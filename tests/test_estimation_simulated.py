@@ -41,6 +41,12 @@ def check(name, cond, info=""):
     print(("PASS " if cond else "FAIL ") + name, "" if cond else info)
 
 
+def near(a, b, tol):
+    """|a - b| <= tol, element by element: the comparisons with published numbers go through this helper, which
+    tools/validation_diffs.py wraps to record the largest difference."""
+    return bool(np.max(np.abs(np.asarray(a, float) - np.asarray(b, float))) <= tol)
+
+
 def quiet(f, *a, **kw):
     with contextlib.redirect_stdout(io.StringIO()), warnings.catch_warnings():
         warnings.simplefilter("ignore")
@@ -124,24 +130,24 @@ x_ = y1[:-1]
 r_ml = x_ @ y1[1:] / (x_ @ x_)
 s_ml = np.sqrt(np.mean((y1[1:] - r_ml * x_) ** 2))
 check("design: our simulator with the lecture's seed gives its data (ML 0.8022, 0.9784 to half the last digit)",
-      abs(r_ml - 0.8022) <= 5e-5 and abs(s_ml - 0.9784) <= 5e-5, (r_ml, s_ml))
+      near([r_ml, s_ml], [0.8022, 0.9784], 5e-5), (r_ml, s_ml))
 f1 = quiet(est.emm, sim_ar1, eps1, y1, ll_ar2, [0.5, 1.5], theta0=[0.5, 0.0, 1.0], names=["rho1", "sigma"],
            aux_names=["th1", "th2", "vs"], bounds=B_AR)
 check("emm, lecture AR(1) in AR(2): auxiliary estimate 0.8083, -0.0075, 0.9789 (<= 5e-5)",
-      np.all(np.abs(f1["theta"].to_numpy() - [0.8083, -0.0075, 0.9789]) <= 5e-5), f1["theta"].to_numpy())
+      near(f1["theta"].to_numpy(), [0.8083, -0.0075, 0.9789], 5e-5), f1["theta"].to_numpy())
 check("emm, lecture AR(1) in AR(2): estimates 0.8009 and 0.9830 (<= 5e-5)",
-      np.all(np.abs(f1["params"].to_numpy() - [0.8009, 0.9830]) <= 5e-5), f1["params"].to_numpy())
+      near(f1["params"].to_numpy(), [0.8009, 0.9830], 5e-5), f1["params"].to_numpy())
 # Convention: the lecture divides by T = 1000 and N = 20000, the lengths of the series; the AR(2) score has two rows
 # fewer, and emm counts the rows it uses (n = 998, N = 19998). The printed numbers are compared after converting
 # to the lecture's counts: the criterion q is the same, J = n q / (1 + n/N) and the variance is proportional to
 # (1 + n/N) / n. Unconverted, the SE of rho1 is 0.018855 against a printed 0.0188 (5.5e-5 away) and J is 0.1324.
 conv = (T1 / (1 + T1 / N1)) / (f1["n"] / f1["sim_factor"])
 check("emm, lecture AR(1) in AR(2): standard errors 0.0188 and 0.0241 (<= 5e-5, in the lecture's counts T and N)",
-      np.all(np.abs(f1["table"]["se"].to_numpy() / np.sqrt(conv) - [0.0188, 0.0241]) <= 5e-5),
+      near(f1["table"]["se"].to_numpy() / np.sqrt(conv), [0.0188, 0.0241], 5e-5),
       f1["table"]["se"].to_numpy() / np.sqrt(conv))
 check("emm, lecture AR(1) in AR(2): J = 0.133 with 1 df (<= 5e-4, in the lecture's counts), right-tail p, simulation "
       "factor 1 + n/N with the rows actually used (998 and 19998)",
-      abs(f1["j"] * conv - 0.133) <= 5e-4 and f1["j_df"] == 1 and abs(f1["j_p"] - stats.chi2.sf(f1["j"], 1)) < 1e-12
+      near(f1["j"] * conv, 0.133, 5e-4) and f1["j_df"] == 1 and abs(f1["j_p"] - stats.chi2.sf(f1["j"], 1)) < 1e-12
       and abs(f1["sim_factor"] - (1 + f1["n"] / f1["N"])) < 1e-15 and (f1["n"], f1["N"]) == (998, 19998)
       and abs(f1["j"] - f1["n"] * f1["objective"] / f1["sim_factor"]) < 1e-12,
       (f1["j"] * conv, f1["j_p"], f1["n"], f1["N"]))
@@ -161,6 +167,36 @@ ratio_gmm = g1["table"]["se"].to_numpy() / f1["table"]["se"].to_numpy()
 check("emm: gmm's own standard errors on simulated moments are about sqrt(n/N) of the right ones (the trap the "
       "function exists for): ratio in [0.15, 0.30]", np.all((ratio_gmm > 0.15) & (ratio_gmm < 0.30)), ratio_gmm)
 
+
+# two more designs tie the search to gmm's (condition of the user's decision of 2026-12-06 to keep emm's own search
+# helper, _md_fit, instead of calling gmm): the stochastic volatility model with a short simulation, and a badly
+# scaled one (y in units of 1e4, so sigma is 1e4 times rho1, started far from the estimate)
+def tie(sim, shocks, y, ll, start, th0, bounds):
+    fe = quiet(est.emm, sim, shocks, y, ll, start, theta0=th0, bounds=bounds, starts=[])
+    tha, Wt = fe["theta"].to_numpy(), np.linalg.inv(fe["score_cov"])
+    h = est._stable_steps(lambda th: ll(th, y)[:, None], tha, np.asarray(th0, float))
+    fg = quiet(est.gmm, lambda r: est._obs_scores(lambda th: ll(th, sim(r, shocks)), tha, (), h), start,
+               steps="one-step", weight=Wt, bounds=bounds, show=False)
+    return fe, fg
+
+
+_rs = np.random.default_rng(5)
+_ysv = sim_sv([0.80, 0.20, 0.65], (_rs.standard_normal(2000), _rs.standard_normal(2000)))
+_shs = (_rs.standard_normal(6000), _rs.standard_normal(6000))
+te, tg = tie(sim_sv, _shs, _ysv, ll_garch, [0.6, 0.3, 0.5], [0.0, np.log(0.05), -2.0, 1.5],
+             [(0.0, 0.999), (1e-6, None), (1e-6, None)])
+check("emm = gmm one-step on the same simulated scores, stochastic volatility with N = 6000: estimates (rel <= 1e-6), "
+      "Jacobian (rel <= 1e-5), criterion (rel <= 1e-6), and the same rank statistic (rel <= 1e-4)",
+      te["converged"] and tg["converged"] and np.allclose(te["params"], tg["params"], rtol=1e-6)
+      and np.allclose(te["jacobian"], tg["jacobian"], rtol=1e-5, atol=1e-8)
+      and abs(te["objective"] / tg["objective"] - 1) < 1e-6 and abs(te["rank_stat"] / tg["rank_stat"] - 1) < 1e-4,
+      (te["params"].to_numpy(), tg["params"].to_numpy(), te["objective"], tg["objective"], te["rank_stat"], tg["rank_stat"]))
+te2, tg2 = tie(sim_ar1, eps1, 1e4 * y1, ll_ar2, [0.1, 300.0], [0.1, 0.1, 3e4], [(-0.999, 0.999), (1e-6, None)])
+check("emm = gmm one-step, badly scaled (y x 1e4, started at rho1 0.1 and sigma 300): estimates (rel <= 1e-6), and "
+      "they are the well-scaled estimates with sigma x 1e4 (rel <= 1e-5)",
+      te2["converged"] and tg2["converged"] and np.allclose(te2["params"], tg2["params"], rtol=1e-6)
+      and np.allclose(te2["params"].to_numpy(), f1["params"].to_numpy() * [1, 1e4], rtol=1e-5),
+      (te2["params"].to_numpy(), tg2["params"].to_numpy(), f1["params"].to_numpy()))
 
 # closed form by another route: the exact expectation of the AR(2) score under the AR(1)
 def m_pop(r, th):
@@ -242,18 +278,18 @@ y2 = sim_sv([0.80, 0.20, 0.65], (rng.standard_normal(T2), rng.standard_normal(T2
 sh2 = (rng.standard_normal(N2), rng.standard_normal(N2))
 kurt = ((y2 - y2.mean()) ** 4).mean() / y2.var() ** 2
 check("design: the lecture's stochastic volatility data (sd 0.738, kurtosis 3.93)",
-      abs(y2.std() - 0.738) <= 5e-4 and abs(kurt - 3.93) <= 5e-3, (y2.std(), kurt))
+      near(y2.std(), 0.738, 5e-4) and near(kurt, 3.93, 5e-3), (y2.std(), kurt))
 f2 = quiet(est.emm, sim_sv, sh2, y2, ll_garch, [0.6, 0.3, 0.5], theta0=G0, names=["a", "r_w", "r_y"],
            aux_names=["mu", "log_omega", "logit_alpha", "logit_beta"], bounds=B_SV)
 check("emm, lecture SV: GARCH auxiliary estimate mu 0.0150, omega 0.0922, alpha 0.1209, beta 0.7127 (<= 5e-5)",
-      np.all(np.abs(np.array(garch_par(f2["theta"].to_numpy())) - [0.0150, 0.0922, 0.1209, 0.7127]) <= 5e-5),
+      near(np.array(garch_par(f2["theta"].to_numpy())), [0.0150, 0.0922, 0.1209, 0.7127], 5e-5),
       garch_par(f2["theta"].to_numpy()))
 check("emm, lecture SV: estimates 0.8447, 0.1794, 0.6700 (<= 5e-5)",
-      np.all(np.abs(f2["params"].to_numpy() - [0.8447, 0.1794, 0.6700]) <= 5e-5), f2["params"].to_numpy())
+      near(f2["params"].to_numpy(), [0.8447, 0.1794, 0.6700], 5e-5), f2["params"].to_numpy())
 check("emm, lecture SV: standard errors 0.0404, 0.0372, 0.0244 (<= 5e-5)",
-      np.all(np.abs(f2["table"]["se"].to_numpy() - [0.0404, 0.0372, 0.0244]) <= 5e-5), f2["table"]["se"].to_numpy())
+      near(f2["table"]["se"].to_numpy(), [0.0404, 0.0372, 0.0244], 5e-5), f2["table"]["se"].to_numpy())
 check("emm, lecture SV: J = 0.606 with 1 df (<= 5e-4); the scores are not flagged as autocorrelated; no warning",
-      abs(f2["j"] - 0.606) <= 5e-4 and f2["j_df"] == 1 and not f2["warnings"] and f2["used"]["score_var_ratio"] < 1.25,
+      near(f2["j"], 0.606, 5e-4) and f2["j_df"] == 1 and not f2["warnings"] and f2["used"]["score_var_ratio"] < 1.25,
       (f2["j"], f2["warnings"], f2["used"]["score_var_ratio"]))
 check("emm, lecture SV: identified: the rank test rejects (p < 1e-10) and the three starts agree",
       f2["rank_p"] < 1e-10 and np.ptp(np.vstack(f2["starts"]["estimate"].to_numpy()), axis=0).max() < 1e-5,
@@ -263,9 +299,9 @@ check("emm, lecture SV: identified: the rank test rejects (p < 1e-10) and the th
 f2c = quiet(est.emm, lambda r, s: sim_sv([0.5, 1e-8, r[0]], s), sh2, y2, ll_garch, [1.0], theta=f2["theta"].to_numpy(),
             names=["r_y"], aux_names=["mu", "omega", "alpha", "beta"], bounds=[(1e-6, None)])
 check("emm, lecture constant-volatility model: J = 21.0 with 3 df (<= 0.05) and it rejects at 1%",
-      abs(f2c["j"] - 21.0) <= 0.05 and f2c["j_df"] == 3 and f2c["j_p"] < 0.01, (f2c["j"], f2c["j_p"]))
+      near(f2c["j"], 21.0, 0.05) and f2c["j_df"] == 3 and f2c["j_p"] < 0.01, (f2c["j"], f2c["j_p"]))
 check("emm, lecture constant-volatility model: quasi-t -0.75, -3.04, -3.95, -2.79 (<= 0.005)",
-      np.all(np.abs(f2c["quasi_t"].to_numpy() - [-0.75, -3.04, -3.95, -2.79]) <= 0.005), f2c["quasi_t"].to_numpy())
+      near(f2c["quasi_t"].to_numpy(), [-0.75, -3.04, -3.95, -2.79], 0.005), f2c["quasi_t"].to_numpy())
 
 # identification: the order condition holds (3 >= 3) but a Gaussian AR(2) score only identifies the variance of y
 f2n = quiet(est.emm, sim_sv, sh2, y2, ll_ar2, [0.6, 0.3, 0.5], theta0=[0.0, 0.0, 0.7], names=["a", "r_w", "r_y"],
@@ -294,18 +330,18 @@ sh3 = (rng.standard_normal(N2), rng.standard_normal(N2))
 f3 = quiet(est.emm, sim_sv, sh3, y3, ll_garch, [0.6, 0.3, 0.5], theta0=G0, bounds=B_SV)
 f3p = quiet(est.emm, sim_sv, sh3, y3, ll_garch, [0.6, 0.3, 0.5], theta=f3["theta"].to_numpy(), bounds=B_SV, hac_lags="auto")
 check("emm, lecture a = 0.95, outer product: diagonal of the score variance 3.059, 0.045, 1.182, 1.701 (<= 5e-4)",
-      np.all(np.abs(np.diag(f3["score_cov"]) - [3.059, 0.045, 1.182, 1.701]) <= 5e-4), np.diag(f3["score_cov"]))
+      near(np.diag(f3["score_cov"]), [3.059, 0.045, 1.182, 1.701], 5e-4), np.diag(f3["score_cov"]))
 check("emm, lecture a = 0.95, outer product: estimates 0.9453, 0.1946, 0.5791 and SEs 0.0225, 0.0264, 0.0938 (<= 5e-5)",
-      np.all(np.abs(f3["params"].to_numpy() - [0.9453, 0.1946, 0.5791]) <= 5e-5)
-      and np.all(np.abs(f3["table"]["se"].to_numpy() - [0.0225, 0.0264, 0.0938]) <= 5e-5),
+      near(f3["params"].to_numpy(), [0.9453, 0.1946, 0.5791], 5e-5)
+      and near(f3["table"]["se"].to_numpy(), [0.0225, 0.0264, 0.0938], 5e-5),
       (f3["params"].to_numpy(), f3["table"]["se"].to_numpy()))
 check("emm, lecture a = 0.95, Parzen with [n^(1/5)] = 4 (hac_lags 'auto' = 3 lags with weight): diagonal 3.100, "
       "0.051, 1.855, 2.437 (<= 5e-4)",
       f3p["used"]["hac_lags"] == 3 and f3p["used"]["kernel"] == "parzen" and f3p["used"]["weight"] == "HAC"
-      and np.all(np.abs(np.diag(f3p["score_cov"]) - [3.100, 0.051, 1.855, 2.437]) <= 5e-4), np.diag(f3p["score_cov"]))
+      and near(np.diag(f3p["score_cov"]), [3.100, 0.051, 1.855, 2.437], 5e-4), np.diag(f3p["score_cov"]))
 check("emm, lecture a = 0.95, Parzen: estimates 0.9452, 0.1947, 0.5785 and SEs 0.0276, 0.0282, 0.1136 (<= 5e-5)",
-      np.all(np.abs(f3p["params"].to_numpy() - [0.9452, 0.1947, 0.5785]) <= 5e-5)
-      and np.all(np.abs(f3p["table"]["se"].to_numpy() - [0.0276, 0.0282, 0.1136]) <= 5e-5),
+      near(f3p["params"].to_numpy(), [0.9452, 0.1947, 0.5785], 5e-5)
+      and near(f3p["table"]["se"].to_numpy(), [0.0276, 0.0282, 0.1136], 5e-5),
       (f3p["params"].to_numpy(), f3p["table"]["se"].to_numpy()))
 check("emm: with the outer product the autocorrelated scores get a warning with the ratio (1.57) and the action; "
       "with hac_lags they do not",

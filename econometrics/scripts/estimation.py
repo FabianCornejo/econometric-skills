@@ -19,6 +19,17 @@ Resampling
                                               Miller 2008; Roodman et al. 2019) for few clusters, with a
                                               test-inversion confidence interval
 
+Moments and simulation
+    gmm(moments, theta0, ...)                 generalized method of moments from user-written moment conditions
+    lr_test(unrestricted, restricted)         likelihood ratio between two nested mle fits
+    emm(simulate, shocks, y, aux_loglik, rho0, ...)
+                                              efficient method of moments (Gallant & Tauchen 1996): a model that
+                                              can be simulated but has no likelihood, through the score of an
+                                              auxiliary model
+    indirect_inference(simulate, shocks, y, statistic, rho0, ...)
+                                              the same through statistics or moments of the data (Gourieroux,
+                                              Monfort & Renault 1993; simulated method of moments)
+
 Output contract (shared with the other modules): a single estimand is a dict with
 estimand, estimate, se, ci_low, ci_high, p, n (+ method, warnings); several parameters are a
 dict whose "table" is a DataFrame with columns estimate, se, z (or t), p, ci_low, ci_high.
