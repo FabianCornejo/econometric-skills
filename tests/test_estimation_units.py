@@ -824,7 +824,7 @@ TAIL = '''
 # =============================================================================
 '''
 tail_once = part.count(TAIL) == 1
-part = part[:part.index(TAIL) + 1] if tail_once else part      # keeps the newline that ends lr_test
+part = part[:part.index(TAIL)] if tail_once else part          # ends with the newline that ends lr_test
 UNDO += [('''        w = _hac_weight(kernel, j, lags)
 ''', '''        w = 1.0 - j / (lags + 1.0) if kernel == "bartlett" else 1.0
 '''), ('''             an integer L: HAC with L lags, `kernel` "bartlett" (Newey-West 1987, always positive
