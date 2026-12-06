@@ -814,11 +814,31 @@ UNDO = [('''def _stable_steps(G, th, th0):
 
 _gmm_steps = _stable_steps      # the name gmm uses; one function, so gmm's numbers did not change in v2.11.3
 ''', "")]
-once = all(part.count(a) == 1 for a, _ in UNDO)
+# v2.12.0: three more documented edits. The Parzen kernel (one line of _gmm_S now calls _hac_weight, defined above
+# it, and three lines of gmm's docstring name the kernel), and the functions appended after lr_test (_as_starts to
+# indirect_inference), which gmm does not call. The appended block is cut at its banner.
+TAIL = '''
+
+# =============================================================================
+# Estimation by simulation (v2.12.0): score matching (EMM) and indirect inference
+# =============================================================================
+'''
+tail_once = part.count(TAIL) == 1
+part = part[:part.index(TAIL) + 1] if tail_once else part      # keeps the newline that ends lr_test
+UNDO += [('''        w = _hac_weight(kernel, j, lags)
+''', '''        w = 1.0 - j / (lags + 1.0) if kernel == "bartlett" else 1.0
+'''), ('''             an integer L: HAC with L lags, `kernel` "bartlett" (Newey-West 1987, always positive
+             semidefinite), "parzen" (v2.12.0; smoother weights, also positive semidefinite) or "truncated"
+             (equal weights, Hansen-Singleton 1982 with a known MA(L) error; may be indefinite).''',
+         '''             an integer L: HAC with L lags, `kernel` "bartlett" (Newey-West 1987, always positive
+             semidefinite) or "truncated" (equal weights, Hansen-Singleton 1982 with a known MA(L) error;
+             may be indefinite).''')]
+once = tail_once and all(part.count(a) == 1 for a, _ in UNDO)
 for a, b in UNDO:
     part = part.replace(a, b)
-check("gmm: from _gmm_S to the end of estimation.py the source is the v2.11.2 text once the two documented edits "
-      "(the function's new name and first docstring lines; the alias) are undone (SHA-256 of that text)",
+check("gmm: from _gmm_S to the end of estimation.py the source is the v2.11.2 text once the documented edits are "
+      "undone (v2.11.3: the function's new name and first docstring lines, the alias; v2.12.0: the Parzen weight "
+      "line, three docstring lines, the block appended after lr_test) (SHA-256 of that text)",
       once and hashlib.sha256(part.encode()).hexdigest()
       == "a8d15105c1cbbe6d1d624fc1d44b018e8e15328eb74d12f1d6f3bbe1a02d527c", once)
 check("gmm: _gmm_steps is _stable_steps (one function), and the fixed step is the same number as before",
