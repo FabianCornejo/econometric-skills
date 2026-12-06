@@ -1,0 +1,670 @@
+"""
+estimation.py: results that do not depend on the units of the parameters (v2.11.3).
+
+Until v2.11.2 every numerical derivative of mle, nls, delta_method and trinity_test used the step
+eps^(1/3) max(|theta|, 1). Its floor is absolute: a parameter of 1e-4 got a step of 6% of itself, and the Hessian
+ten times that. Measured on the v2.11.2 code: the standard error of an exponential rate of 1e-4 was 22% too small
+with converged = True; at 5e-5 the estimate stayed at the starting value with a standard error of 0, still
+"converged"; the standard error of the variance of daily returns in decimals was 0.59 of the right one (0.35 with
+the sandwich) and right for the same returns in percent; nls gave a decay rate per second a standard error 59% too
+small; delta_method was 10% off at theta = 2e-5. From v2.11.3 the steps are chosen per parameter by stability
+(estimation._stable_steps, the rule gmm has had since v2.8.0), and convergence is judged by the next Newton step
+in standard errors ("step_se").
+
+References, none of them the implementation: closed forms (exponential, normal, the three covariances of the
+exponential, the LR, Wald and LM statistics of a simple null), a Newton iteration with the analytic score and
+Hessian of the Poisson regression written here, analytic Jacobians, and the same data in other units.
+
+  1. the old step was wrong where these tests look (so they pass through the defect);
+  2. mle on an exponential sample in units from 1e-6 to 1e6: closed forms and equivariance, 4 covariances x 2 methods;
+  3. mle on a normal sample (mean, variance): returns in decimals and in percent;
+  4. the limit cases of the v2.8.0 reviews of gmm's steps: a start far from the estimate, an estimate that is 0 by
+     construction, offsets, mixed scales, a parameter at the edge of its domain, a parameter the likelihood ignores;
+  5. convergence: step_se, the warning on both sides of its threshold, a search that cannot improve;
+  6. the cost in evaluations and the rule that chooses the steps again (_moved), both sides;
+  7. delta_method; 8. nls; 9. trinity_test, with a null that fixes every parameter (a crash until v2.11.2);
+ 10. gmm: its part of the source is the v2.11.2 text but for the two documented edits.
+
+Run from the repository root:  python3 tests/test_estimation_units.py
+Needs: numpy, pandas, scipy.
+"""
+import hashlib
+import sys
+import warnings
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "econometrics" / "scripts"))
+import numpy as np
+from scipy import special
+
+import estimation as est
+
+ok = []
+
+
+def check(name, cond, info=""):
+    ok.append(bool(cond))
+    print(("PASS " if cond else "FAIL ") + name, info if not cond else "")
+
+
+def fit(*a, **kw):
+    """mle with its warnings recorded: (result, sorted warning texts)."""
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        r = est.mle(*a, **kw)
+    return r, sorted({str(i.message) for i in w if issubclass(i.category, UserWarning)})
+
+
+def rel(a, b):
+    a, b = np.asarray(a, float), np.asarray(b, float)
+    return float(np.max(np.abs(a / b - 1)))
+
+
+def ll_exp(th, x):
+    return np.log(th[0]) - th[0] * x if th[0] > 0 else np.full(len(x), -np.inf)
+
+
+TOL_EST = 1e-7      # relative, estimates against closed forms (fixed before the runs; worst seen 3e-9)
+TOL_SE = 1e-5       # relative, standard errors against closed forms (worst seen 5e-7, at a rate of 1e-6)
+
+rng = np.random.default_rng(20261205)
+x1 = rng.exponential(1.0, 500)
+n = len(x1)
+groups = np.repeat(np.arange(25), n // 25)
+
+# ----------------------------------------------------------------------------------- 1. the defect region
+x4 = x1 * 1e4                                          # a rate of about 1e-4
+lam4 = 1 / x4.mean()
+old_h = est._steps(np.array([lam4]))
+H_old = est._hessian(lambda t: est._obs_scores(ll_exp, t, (x4,)).sum(0), np.array([lam4]))
+se_old = float(np.sqrt(-1 / H_old[0, 0]))
+check("the old fixed step at a rate of 1e-4 is more than 5% of the rate, and the standard error it gives is more "
+      "than 10% away from lambda / sqrt(n): these tests look where the defect was",
+      old_h[0] / lam4 > 0.05 and abs(se_old / (lam4 / np.sqrt(n)) - 1) > 0.10, (old_h[0] / lam4, se_old))
+
+# ----------------------------------------------------------------------------------- 2. exponential, units
+def closed_forms(x, g):
+    """lambda-hat and its four standard errors, from the sample alone."""
+    m = len(x)
+    lam = 1 / x.mean()
+    dev = x.mean() - x                                  # the score of observation i at lambda-hat
+    by_g = np.bincount(g, weights=dev)
+    ng = len(by_g)
+    return lam, {"hessian": lam / np.sqrt(m), "opg": 1 / np.sqrt(np.sum(dev ** 2)),
+                 "sandwich": lam ** 2 * np.sqrt(np.sum(dev ** 2)) / m,
+                 "cluster": lam ** 2 / m * np.sqrt(np.sum(by_g ** 2) * ng / (ng - 1))}
+
+
+base = {}
+worst = {"est": 0.0, "se": 0.0}
+bad, warn_sets, not_conv, far = [], set(), [], []
+for c in (1e-6, 1e-3, 1.0, 1e2, 1e4, 2e4, 1e6):
+    x = x1 * c
+    lam, ses = closed_forms(x, groups)
+    for meth in ("newton", "bfgs"):
+        for cov in ("hessian", "opg", "sandwich", "cluster"):
+            r, w = fit(ll_exp, [1.3 * lam], args=(x,), method=meth, cov_type=cov,
+                       cluster=groups if cov == "cluster" else None)
+            e, s = r["params"].iloc[0], r["table"]["se"].iloc[0]
+            worst["est"], worst["se"] = max(worst["est"], abs(e / lam - 1)), max(worst["se"], abs(s / ses[cov] - 1))
+            if abs(e / lam - 1) > TOL_EST or abs(s / ses[cov] - 1) > TOL_SE:
+                bad.append((c, meth, cov, e / lam - 1, s / ses[cov] - 1))
+            warn_sets.add((cov, tuple(w)))
+            if not r["converged"]:
+                not_conv.append((c, meth, cov))
+            far.append(r["step_se"])
+            base.setdefault((meth, cov), []).append((e * c, s * c))
+check(f"mle, exponential, rates from 1e6 to 1e-6, 2 methods x 4 covariances (56 fits): every estimate within "
+      f"{TOL_EST:g} of 1/mean and every standard error within {TOL_SE:g} of its closed form", not bad,
+      (bad[:3], worst))
+check("  ... every fit converged, in every unit (until v2.11.2: not below 1e-5, and 'converged' at the start "
+      "value at 5e-5)", not not_conv, not_conv[:5])
+check("  ... the warnings are the same in every unit: none but the few-clusters one of cov_type='cluster'",
+      warn_sets == {("hessian", ()), ("opg", ()), ("sandwich", ()),
+                    ("cluster", ("only 25 clusters: clustered SEs are fragile (see wild_cluster_bootstrap)",))},
+      warn_sets)
+check("  ... step_se is finite and below the 1e-4 that ends the search", all(np.isfinite(f) and f < 1e-4 for f in far),
+      max(far))
+spread = max(rel([v[0] for v in vals], vals[0][0]) for vals in base.values())
+spread_se = max(rel([v[1] for v in vals], vals[0][1]) for vals in base.values())
+check("  ... equivariance: rescaled back, the estimates agree across the 7 units to 1e-7 and the standard errors to "
+      "1e-5", spread < 1e-7 and spread_se < 1e-5, (spread, spread_se))
+
+# ----------------------------------------------------------------------------------- 3. normal: returns
+def ll_norm(th, y):
+    mu, v = th
+    if v <= 0:
+        return np.full(len(y), -np.inf)
+    return -0.5 * np.log(2 * np.pi * v) - 0.5 * (y - mu) ** 2 / v
+
+
+ret = 0.0004 + 0.011 * np.random.default_rng(7).standard_normal(750)
+out = {}
+for scale in (1.0, 100.0, 1e4):                         # decimals, percent, basis points
+    yv = ret * scale
+    v_hat = yv.var()
+    for cov in ("hessian", "opg", "sandwich"):
+        r, w = fit(ll_norm, [yv.mean() + 0.3 * yv.std(), 1.2 * v_hat], args=(yv,), names=["mu", "v"], cov_type=cov)
+        t = r["table"]
+        out[(scale, cov)] = (t.loc["mu", "estimate"] / scale, t.loc["v", "estimate"] / scale ** 2,
+                             t.loc["mu", "se"] / scale, t.loc["v", "se"] / scale ** 2, r["converged"], tuple(w))
+dec = out[(1.0, "hessian")]
+m_ret = len(ret)
+check("mle, normal(mean, variance), daily returns in DECIMALS (variance 1.1e-4): mean, variance and the Hessian "
+      "standard errors sqrt(v/n) and v sqrt(2/n), converged, no warning (v2.11.2: SE of the variance 0.59 of this)",
+      abs(dec[0] / ret.mean() - 1) < 1e-6 and abs(dec[1] / ret.var() - 1) < TOL_EST
+      and abs(dec[2] / np.sqrt(ret.var() / m_ret) - 1) < TOL_SE
+      and abs(dec[3] / (ret.var() * np.sqrt(2 / m_ret)) - 1) < TOL_SE and dec[4] and dec[5] == (), dec)
+check("  ... decimals, percent and basis points give the same numbers for the three covariances (1e-5), all "
+      "converged, none with a warning",
+      all(rel(out[(s, c)][:4], out[(1.0, c)][:4]) < 1e-5 and out[(s, c)][4] and out[(s, c)][5] == ()
+          for s in (100.0, 1e4) for c in ("hessian", "opg", "sandwich")),
+      {k: v[3] for k, v in out.items()})
+# the sandwich of the variance: (v^2 2/n)^2 sum(s_i^2) with s_i = -1/(2v) + (y_i - mean)^2 / (2 v^2), written here
+vr = ret.var()
+s_v = -1 / (2 * vr) + (ret - ret.mean()) ** 2 / (2 * vr ** 2)
+check("  ... the sandwich SE of the variance equals (2 v^2 / n) sqrt(sum of squared scores), in decimals "
+      "(v2.11.2: 0.35 of it)",
+      abs(out[(1.0, "sandwich")][3] / ((2 * vr ** 2 / m_ret) * np.sqrt(np.sum(s_v ** 2))) - 1) < TOL_SE,
+      out[(1.0, "sandwich")][3])
+
+# ----------------------------------------------------------------------------------- 4. limit cases
+x5 = rng.exponential(1.0, 500) * 5e3                    # a rate of about 2e-4
+lam5 = 1 / x5.mean()
+se5 = lam5 / np.sqrt(len(x5))
+res = {}
+for start in (1.0, 1e-2, 1.3 * lam5, 1e-8):
+    for meth in ("newton", "bfgs"):
+        r, w = fit(ll_exp, [start], args=(x5,), method=meth)
+        res[(start, meth)] = (abs(r["params"].iloc[0] - lam5) / se5, abs(r["table"]["se"].iloc[0] / se5 - 1),
+                              r["converged"], w)
+check("start far from the estimate (a rate of 2e-4 from 1, 1e-2, 1.3 times it and 1e-8, both methods): the "
+      "estimate within 1e-6 SE and the SE within 1e-5 of lambda/sqrt(n), converged, no warning (with steps kept "
+      "from where the search started, the Hessian was 10% off: measurement M3)",
+      all(v[0] < 1e-6 and v[1] < TOL_SE and v[2] and v[3] == [] for v in res.values()), res)
+
+m3 = 300
+xx = rng.normal(size=m3)
+xx -= xx.mean()
+ee = rng.normal(size=m3)
+ee -= ee.mean()
+ee -= xx * (xx @ ee) / (xx @ xx)                        # exactly orthogonal to x: the ML slope is 0
+v3 = np.mean(ee ** 2)
+se3 = np.array([np.sqrt(v3 / m3), np.sqrt(v3 / (xx @ xx)), v3 * np.sqrt(2 / m3)])
+
+
+def ll_lin(th, x, y):
+    a, b, v = th
+    if v <= 0:
+        return np.full(len(y), -np.inf)
+    return -0.5 * np.log(2 * np.pi * v) - 0.5 * (y - a - b * x) ** 2 / v
+
+
+for off, lab in ((0.0, "no offset"), (1e4, "offset 1e4"), (1e6, "offset 1e6")):
+    r, w = fit(ll_lin, [off + 2.0, 0.0, 1.0], args=(xx, 2.0 + off + ee))
+    est_, se_ = r["params"].to_numpy(), r["table"]["se"].to_numpy()
+    check(f"an estimate that is 0 by construction (the slope), {lab}: |slope| < 1e-6 SE, intercept and variance "
+          "at their closed forms, the three SEs within 1e-5, converged",
+          abs(est_[1]) / se3[1] < 1e-6 and abs(est_[0] - (2.0 + off)) / se3[0] < 1e-6 and abs(est_[2] / v3 - 1) < 1e-6
+          and rel(se_, se3) < TOL_SE and r["converged"], (est_, se_ / se3 - 1, w))
+
+n4 = 400
+z1, z2 = rng.normal(size=n4), rng.normal(size=n4)
+Xp = np.column_stack([np.ones(n4), z1, z2])
+yp = rng.poisson(np.exp(0.3 + 0.5 * z1 - 0.4 * z2)).astype(float)
+b_ref = np.r_[np.log(yp.mean()), 0.0, 0.0]
+for _ in range(60):                                     # the reference: Newton with the analytic score and Hessian
+    mu_ = np.exp(Xp @ b_ref)
+    b_ref = b_ref + np.linalg.solve((Xp * mu_[:, None]).T @ Xp, Xp.T @ (yp - mu_))
+se_ref = np.sqrt(np.diag(np.linalg.inv((Xp * np.exp(Xp @ b_ref)[:, None]).T @ Xp)))
+
+
+def ll_pois(b, X, y):
+    eta = X @ b
+    return y * eta - np.exp(eta)
+
+
+def sc_pois(b, X, y):
+    return (y - np.exp(X @ b))[:, None] * X
+
+
+mixed = {}
+for lab, sc in (("order 1", np.ones(3)), ("mixed", np.array([1.0, 1e4, 1e-4])), ("all 1e-5", np.full(3, 1e5))):
+    for meth in ("newton", "bfgs"):
+        for score in (None, sc_pois):
+            r, w = fit(ll_pois, np.r_[np.log(yp.mean()) / sc[0], 0, 0], args=(Xp * sc, yp), method=meth, score=score)
+            mixed[(lab, meth, score is not None)] = (
+                float(np.max(np.abs(r["params"].to_numpy() * sc - b_ref) / se_ref)),
+                rel(r["table"]["se"].to_numpy() * sc, se_ref), r["converged"], w)
+check("Poisson regression with regressors in mixed units (coefficients of order 1, 1e-4 and 1e4; all of 1e-5), "
+      "both methods, with and without the analytic score (12 fits): estimates within 1e-6 SE of the reference "
+      "Newton and SEs within 1e-5, converged, no warning (v2.11.2, mixed units: SE 12% off; BFGS 14 SE away)",
+      all(v[0] < 1e-6 and v[1] < TOL_SE and v[2] and v[3] == [] for v in mixed.values()),
+      {k: v[:2] for k, v in mixed.items() if not (v[0] < 1e-6 and v[1] < TOL_SE and v[2] and v[3] == [])})
+sc_order1 = [v[1] for k, v in mixed.items() if k[2]]
+check("  ... with the analytic score the SEs are within 2e-10 of the reference in every unit (the Hessian then "
+      "differences an exact gradient with the chosen step; ten times that step, as without a score, gives 1e-9)",
+      max(sc_order1) < 2e-10, sc_order1)
+
+small = rng.normal(0, 1e-4, 400)                        # a variance of 1e-8, next to the edge of its domain
+vs = small.var()
+r, w = fit(lambda th, y: (-0.5 * np.log(2 * np.pi * th[0]) - 0.5 * (y - small.mean()) ** 2 / th[0])
+           if th[0] > 0 else np.full(len(y), -np.inf), [2 * vs], args=(small,))
+check("a variance of 1e-8 started at twice its value: estimate, SE v sqrt(2/n), converged (v2.11.2: NaN after "
+      "200 iterations)", abs(r["params"].iloc[0] / vs - 1) < 1e-6
+      and abs(r["table"]["se"].iloc[0] / (vs * np.sqrt(2 / len(small))) - 1) < TOL_SE and r["converged"],
+      (r["params"].iloc[0], vs, w))
+r, w = fit(lambda th, x: ll_exp(th[:1], x), [1.3 * lam5, 0.7], args=(x5,))
+check("a parameter the likelihood ignores: no exception, the identified one at 1/mean, and the warnings say the "
+      "Hessian is not negative definite at the solution and the information is singular",
+      abs(r["params"].iloc[0] / lam5 - 1) < 1e-6 and r["params"].iloc[1] == 0.7
+      and any("Hessian not negative definite at the solution" in m for m in w)
+      and any("singular information matrix" in m for m in w) and np.isnan(r["step_se"]), (r["params"].to_numpy(), w))
+check("  ... and, with no standard errors to measure a Newton step in, no gradient warning there: the gradient is 0 "
+      "in units of each parameter's own scale", not any("gradient at the solution" in m for m in w), w)
+r, w = fit(lambda th, x: (th[0] - 1.0) ** 2 + 0 * x, [0.5], args=(x5,), maxiter=0,
+           score=lambda th, x: np.full((len(x), 1), 2 * (th[0] - 1.0)))
+check("  ... the other side: a point that is not a maximum (a convex 'likelihood', no iteration) with a gradient "
+      "far from 0 gets the gradient warning and the not-negative-definite one, and is not converged",
+      any("gradient at the solution is not ~0 (max |g|" in m for m in w)
+      and any("Hessian not negative definite at the solution" in m for m in w) and not r["converged"], w)
+
+# ----------------------------------------------------------------------------------- 5. convergence
+seen = {"warn": [], "quiet": []}
+for iters in range(1, 8):
+    r, w = fit(ll_pois, np.r_[np.log(yp.mean()), 0, 0], args=(Xp, yp), maxiter=iters)
+    grad_warn = any("gradient at the solution is not ~0" in m for m in w)
+    seen["warn" if r["step_se"] > 1e-3 else "quiet"].append((iters, r["step_se"], grad_warn, r["converged"]))
+check("the gradient warning is there exactly when step_se is above 1e-3, with fits on both sides (maxiter 1 to 7), "
+      "one of them between 1e-3 and 0.1 and one between 1e-12 and 1e-3",
+      seen["warn"] and seen["quiet"] and all(v[2] for v in seen["warn"]) and not any(v[2] for v in seen["quiet"])
+      and any(1e-3 < v[1] < 0.1 for v in seen["warn"]) and any(1e-12 < v[1] < 1e-3 for v in seen["quiet"]), seen)
+check("  ... 'converged' is the same rule: False for every fit with step_se above 1e-4, True for every one below, "
+      "the one stopped by maxiter = 4 right at the solution included; the old 'grad_max' key is still there",
+      all(not v[3] for v in seen["warn"]) and all(v[3] for v in seen["quiet"]) and seen["quiet"][0][0] == 4
+      and "grad_max" in r and "step_se" in r, seen)
+r1, _ = fit(ll_pois, np.r_[np.log(yp.mean()), 0, 0], args=(Xp, yp), maxiter=1)
+check("  ... maxiter is respected: with maxiter = 1 the fit reports 1 iteration", r1["iterations"] == 1, r1["iterations"])
+check("  ... the warning says how far, in standard errors",
+      "one more Newton step would move a parameter by" in
+      next(m for m in fit(ll_pois, np.r_[np.log(yp.mean()), 0, 0], args=(Xp, yp), maxiter=1)[1] if "gradient" in m))
+xs_ = np.random.default_rng(1).normal(1.0, 1.0, 200)
+
+
+def ll_wall(th, x):                                     # concave, with a drop of 10 per observation right after 0.1
+    return -(th[0] - 1.0) ** 2 - np.where(th[0] > 0.1, 10.0, 0.0) + 0 * x
+
+
+r, w = fit(ll_wall, [0.1], args=(xs_,), score=lambda th, x: np.full((len(x), 1), 2 * (1.0 - th[0])))
+check("a search that cannot improve away from the maximum (a wall next to the start, the score pointing into "
+      "it): not converged, the estimate left at the start, and a warning that names step halving (v2.11.2 called "
+      "this converged)", (not r["converged"]) and r["params"].iloc[0] == 0.1
+      and any("step halving found no higher log-likelihood" in m for m in w)
+      and any("optimizer did not report convergence" in m for m in w), (r["converged"], r["params"].iloc[0], w))
+
+# ----------------------------------------------------------------------------------- 6. cost and _moved
+calls = {"n": 0}
+
+
+def counted(b, X, y):
+    calls["n"] += 1
+    return ll_pois(b, X, y)
+
+
+fit(counted, np.r_[np.log(yp.mean()), 0, 0], args=(Xp, yp))
+check("cost: the 3-parameter Poisson fit takes fewer than 700 evaluations of the log-likelihood (444 measured; "
+      "259 with the fixed step of v2.11.2; choosing the steps at every evaluation would take thousands)",
+      calls["n"] < 700, calls["n"])
+h1 = np.array([est._EPS3])                              # a step of scale 1
+check("_moved: a rate that went from 0.01 to 2e-4 has moved, although its step had scale 1 (the M3 case)",
+      est._moved(np.array([2e-4]), np.array([1e-2]), h1))
+check("_moved, the other side: from 0.01 to 0.006 it has not (less than half its size)",
+      not est._moved(np.array([6e-3]), np.array([1e-2]), h1))
+check("_moved: a parameter chosen at 0 with scale 1 has not moved while it grows inside that scale (0.3, 1.9) and "
+      "has past twice the scale (2.1) (review r1-A: BFGS chose its steps again at every 50% of growth)",
+      not est._moved(np.array([0.3]), np.array([0.0]), h1) and not est._moved(np.array([1.9]), np.array([0.0]), h1)
+      and est._moved(np.array([2.1]), np.array([0.0]), h1))
+check("_moved: growth past twice the size counts when the size is the larger scale (step of scale 1e-3: from 0.5, "
+      "0.9 has not moved and 1.1 has), and shrinking from about 0 does not (from 1e-6 to 1e-9 with a step of scale 1)",
+      not est._moved(np.array([0.9]), np.array([0.5]), 1e-3 * h1) and est._moved(np.array([1.1]), np.array([0.5]), 1e-3 * h1)
+      and not est._moved(np.array([1e-9]), np.array([1e-6]), h1))
+
+# ----------------------------------------------------------------------------------- 7. delta_method
+errs = []
+for th in (2.0, 1e-2, 1e-4, 2e-5, 6e-6, 1e-6, -3e-7):
+    se = 0.05 * abs(th)
+    errs.append(abs(est.delta_method(lambda t: 1 / t[0], [th], [[se ** 2]])["se"].iloc[0] / (se / th ** 2) - 1))
+check("delta_method, g = 1/theta, theta from 2 to 1e-6 and a negative one: SE = se/theta^2 to 1e-8 everywhere "
+      "(v2.11.2: 0.4% off at 1e-4, 10% at 2e-5, 54 times too large at 6e-6)", max(errs) < 1e-8, errs)
+d0 = est.delta_method(lambda t: 1e-6 * np.sin(t[0] / 1e-6), [0.0], [[1e-12]])
+check("delta_method at theta = 0 with a standard error of 1e-6, g = 1e-6 sin(theta / 1e-6) (derivative 1): the "
+      "standard error is one of the scales tried, so the SE of g is 1e-6 to 1e-6 (a step of scale 1 gives nonsense)",
+      abs(d0["se"].iloc[0] / 1e-6 - 1) < 1e-6, d0["se"].iloc[0])
+thr = np.array([3e-5, 7e3])
+Vr = np.array([[1e-12, 2e-6], [2e-6, 9e2]])
+dr = est.delta_method(lambda t: np.array([t[0] / t[1], t[0] * t[1]]), thr, Vr)
+Jr = np.array([[1 / thr[1], -thr[0] / thr[1] ** 2], [thr[1], thr[0]]])
+check("delta_method, two functions of two parameters of sizes 3e-5 and 7e3: the joint covariance equals J V J' "
+      "with the analytic J (1e-7)", np.allclose(dr.attrs["cov"], Jr @ Vr @ Jr.T, rtol=1e-7, atol=0), dr.attrs["cov"])
+
+# ----------------------------------------------------------------------------------- 8. nls
+tt = np.linspace(0, 8, 200)
+yd = 3.0 * np.exp(-0.5 * tt) + 0.05 * np.random.default_rng(11).standard_normal(len(tt))
+fits = {}
+for c in (1.0, 24.0, 86400.0, 1e-3):
+    for start in (0.3, 30.0):
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            r = est.nls(lambda th, t: th[0] * np.exp(-th[1] * t), [2.0, start / c], yd, args=(tt * c,), names=["a", "b"])
+        fits[(c, start)] = (r["params"]["a"], r["params"]["b"] * c, r["table"].loc["a", "se"],
+                            r["table"].loc["b", "se"] * c, r["jacobian_cond"], r["converged"], r["warnings"])
+ref_fit = fits[(1.0, 0.3)]
+a_hat, b_hat = ref_fit[0], ref_fit[1]
+Ja = np.column_stack([np.exp(-b_hat * tt), -a_hat * tt * np.exp(-b_hat * tt)])     # analytic Jacobian, days
+res_ = yd - a_hat * np.exp(-b_hat * tt)
+JJ = np.linalg.inv(Ja.T @ Ja)
+V_hc1 = JJ @ (Ja.T * res_ ** 2) @ Ja @ JJ * len(tt) / (len(tt) - 2)
+check("nls, y = a exp(-b t), t in days: the HC1 standard errors equal those from the analytic Jacobian (1e-6), "
+      "and the normal equations hold at the estimate", rel(ref_fit[2:4], np.sqrt(np.diag(V_hc1))) < 1e-6
+      and np.max(np.abs(Ja.T @ res_)) < 1e-6, (ref_fit, np.sqrt(np.diag(V_hc1))))
+check("  ... t in hours, in seconds and in thousands of days, from a start near and one 60 times too high: the "
+      "same a, b (rescaled) and standard errors to 1e-6, converged, no warning (v2.11.2, seconds: SE of b 59% "
+      "too small and b off in the 6th digit)",
+      all(rel(v[:4], ref_fit[:4]) < 1e-6 and v[5] and v[6] == [] for v in fits.values()),
+      {k: rel(v[:4], ref_fit[:4]) for k, v in fits.items()})
+check("  ... the reported condition number is that of the Jacobian with unit columns: the same in every unit "
+      "(1e-6) and small here (v2.11.2: 6 in days, 8e5 in seconds)",
+      all(abs(v[4] / ref_fit[4] - 1) < 1e-6 for v in fits.values()) and ref_fit[4] < 10, [v[4] for v in fits.values()])
+real_steps, n_calls = est._stable_steps, {"n": 0}
+
+
+def stale_first(G, th, th0):
+    # the first steps of the search are far too large (a step of scale 1 for a rate of 6e-6), as if they had been
+    # chosen where the search passed; the later ones are the real ones
+    n_calls["n"] += 1
+    return est._steps(np.asarray(th, float)) * 50 if n_calls["n"] == 1 else real_steps(G, th, th0)
+
+
+est._stable_steps = stale_first
+try:
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r_stale = est.nls(lambda th, t: th[0] * np.exp(-th[1] * t), [3.2, 0.52 / 86400], yd, args=(tt * 86400,))
+finally:
+    est._stable_steps = real_steps
+check("nls whose search used steps chosen for another scale (forced here on its first choice): the solution is "
+      "checked with steps chosen at the solution and the search starts again, so a, b and the SEs are the same (1e-6)",
+      rel([r_stale["params"].iloc[0], r_stale["params"].iloc[1] * 86400, r_stale["table"]["se"].iloc[0],
+           r_stale["table"]["se"].iloc[1] * 86400], ref_fit[:4]) < 1e-6 and n_calls["n"] >= 3, (n_calls, r_stale["params"]))
+
+# ----------------------------------------------------------------------------------- 9. trinity_test
+def trinity(*a, **kw):
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        return est.trinity_test(*a, **kw)
+
+
+stats_ = {}
+for c in (1.0, 1e4):
+    xc = x1 * c
+    lam_hat, lam0 = 1 / xc.mean(), 1.1 / c
+    t1 = trinity(ll_exp, [lam_hat], R=[[1.0]], r=[lam0], args=(xc,))
+    closed = [2 * n * (np.log(lam_hat / lam0) - 1 + lam0 * xc.mean()),          # LR
+              n * (lam_hat - lam0) ** 2 / lam_hat ** 2,                         # Wald, observed information
+              n * (1 - lam0 * xc.mean()) ** 2]                                  # LM
+    stats_[c] = (t1["statistic"].to_numpy(), closed, t1["df"].tolist(), t1.attrs["restricted_params"])
+check("trinity_test with a null that fixes the only parameter (H0: rate = 1.1 / c), k = q = 1: LR, Wald and LM "
+      "equal their closed forms (1e-5), df 1, and the restricted parameter is the null's (v2.11.2: ValueError "
+      "'need at least one array to concatenate')",
+      all(rel(v[0], v[1]) < 1e-5 and v[2] == [1, 1, 1] for v in stats_.values())
+      and abs(stats_[1e4][3][0] / 1.1e-4 - 1) < 1e-12, stats_)
+check("  ... the three statistics are the same for the sample in units of 1 and of 1e4 (1e-5)",
+      rel(stats_[1e4][0], stats_[1.0][0]) < 1e-5, (stats_[1.0][0], stats_[1e4][0]))
+yn = np.random.default_rng(3).normal(0.1, 1.2, 300)
+t2 = trinity(ll_norm, [0.0, 1.0], R=np.eye(2), r=[0.0, 1.0], args=(yn,))
+nn, sy, syy = len(yn), yn.sum(), np.sum(yn ** 2)
+ll_u = -nn / 2 * (np.log(2 * np.pi * yn.var()) + 1)
+ll_r = -nn / 2 * np.log(2 * np.pi) - syy / 2
+score_r = np.array([sy, -nn / 2 + syy / 2])
+info_r = np.array([[nn, sy], [sy, syy - nn / 2]])       # minus the Hessian at (0, 1)
+d2 = np.array([yn.mean(), yn.var() - 1.0])
+info_u = np.array([[nn / yn.var(), 0.0], [0.0, nn / (2 * yn.var() ** 2)]])
+closed2 = [2 * (ll_u - ll_r), d2 @ info_u @ d2, score_r @ np.linalg.solve(info_r, score_r)]
+check("trinity_test, normal, H0: mean = 0 and variance = 1 (k = q = 2): LR, Wald and LM equal their closed forms "
+      "(1e-5), df 2", rel(t2["statistic"].to_numpy(), closed2) < 1e-5 and t2["df"].tolist() == [2, 2, 2],
+      (t2["statistic"].to_numpy(), closed2))
+t3 = trinity(ll_norm, [0.0, 1.0], R=[[1.0, 0.0]], r=[0.0], args=(yn,))
+check("trinity_test with q < k (H0: mean = 0) is as before: LR = n log(v_r / v_u) (1e-6), df 1",
+      abs(t3.loc["LR", "statistic"] / (nn * np.log(np.mean(yn ** 2) / yn.var())) - 1) < 1e-6 and t3["df"].tolist() == [1, 1, 1],
+      t3)
+try:
+    trinity(ll_exp, [1 / x1.mean()], R=[[1.0]], r=[-1.0], args=(x1,))
+    msg = "no error"
+except ValueError as e:
+    msg = str(e)
+check("trinity_test with a null outside the model's domain (rate = -1): a ValueError that says so",
+      "not finite at the parameters H0 fixes" in msg, msg)
+
+# ----------------------------------------------------------------------------------- 9b. review r1-A
+# S1-1: starting values of 1e-10 on parameters of scale 1. Reference: OLS.
+rgA = np.random.default_rng(1)
+xA = rgA.normal(size=400)
+yA = 1.0 + 2.0 * xA + rgA.normal(size=400) * 1.5
+
+
+def ll_reg(th, x, y):
+    return -0.5 * np.log(2 * np.pi) - th[2] - 0.5 * ((y - th[0] - th[1] * x) / np.exp(th[2])) ** 2
+
+
+XA = np.column_stack([np.ones(400), xA])
+bA = np.linalg.lstsq(XA, yA, rcond=None)[0]
+refA = np.r_[bA, 0.5 * np.log(np.mean((yA - XA @ bA) ** 2))]
+tiny = {}
+for th0 in ([1e-10, 1e-10, 0.0], [1e-12, 1e-12, 1e-12], [0.0, 1e-10, 0.0]):
+    for meth in ("newton", "bfgs"):
+        r, _ = fit(ll_reg, th0, args=(xA, yA), method=meth)
+        tiny[(tuple(th0), meth)] = (float(np.max(np.abs(r["params"].to_numpy() - refA))), r["converged"])
+check("starting values of 1e-10 and 1e-12 on parameters that belong at 1 and 2 (normal regression; Newton, which "
+      "falls back to BFGS there, and BFGS): the OLS estimates to 1e-6, converged (review r1-A: BFGS in units of the "
+      "starting value stopped where it started, 2.1 away, with converged = True)",
+      all(e < 1e-6 and c for e, c in tiny.values()), tiny)
+
+# S1-2: a slope estimated at about 0, counts of 1e4, a regressor in units of 1000, the Poisson log-likelihood written
+# without its constant (as ll_pois above). Reference: Newton on the analytic score, and the analytic information.
+worstA = {}
+for const in (False, True):
+    for seed in range(5):
+        rg = np.random.default_rng(seed)
+        xs_ = rg.normal(size=400) * 1000
+        yq = rg.poisson(np.exp(9.2 + 0.0 * xs_)).astype(float)
+        Xq = np.column_stack([np.ones(400), xs_])
+        th = np.array([np.log(yq.mean()), 0.0])
+        for _ in range(50):
+            mu = np.exp(Xq @ th)
+            th = th + np.linalg.solve(Xq.T @ (Xq * mu[:, None]), Xq.T @ (yq - mu))
+        mu = np.exp(Xq @ th)
+        Vh = np.linalg.inv(Xq.T @ (Xq * mu[:, None]))
+        Vs = Vh @ (Xq.T @ (Xq * ((yq - mu) ** 2)[:, None])) @ Vh
+        cq = special.gammaln(yq + 1) if const else 0.0
+        for cov, V in (("hessian", Vh), ("sandwich", Vs)):
+            r, w = fit(lambda b, X, y: y * (X @ b) - np.exp(X @ b) - cq, [9.0, 0.0], args=(Xq, yq), cov_type=cov)
+            e = float(np.max(np.abs(r["table"]["se"].to_numpy() / np.sqrt(np.diag(V)) - 1))) if r["converged"] else np.inf
+            worstA[(const, cov)] = max(worstA.get((const, cov), 0.0), e)
+check("a slope estimated at about 0 with a regressor in units of 1000 and counts of 1e4, Poisson without and with "
+      "its constant, 5 samples: Hessian standard errors within 1e-5 of the analytic information and sandwich ones "
+      "within 1e-4 (review r1-A: 10 times the step of the scores gave a Hessian that was noise there, standard "
+      "errors up to 60% off or 0; v2.11.2 was 1e-3 off)",
+      all(v < (1e-5 if c == "hessian" else 1e-4) for (_, c), v in worstA.items()), worstA)
+
+# the same design on 16 more samples (seeds 60 to 75), without the constant. Two of them showed, after the first
+# correction, what one CI machine had shown on another sample: a step far too small whose two second differences were
+# exactly equal (standard error 42% off, converged), and a gradient that was noise of 2e-4 standard errors (not
+# converged, with the right estimate).
+more = {}
+for seed in range(60, 76):
+    rg = np.random.default_rng(seed)
+    xs_ = rg.normal(size=400) * 1000
+    yq = rg.poisson(np.exp(9.2 + 0.0 * xs_)).astype(float)
+    Xq = np.column_stack([np.ones(400), xs_])
+    th = np.array([np.log(yq.mean()), 0.0])
+    for _ in range(50):
+        mu = np.exp(Xq @ th)
+        th = th + np.linalg.solve(Xq.T @ (Xq * mu[:, None]), Xq.T @ (yq - mu))
+    seq = np.sqrt(np.diag(np.linalg.inv(Xq.T @ (Xq * np.exp(Xq @ th)[:, None]))))
+    r, w = fit(lambda b, X, y: y * (X @ b) - np.exp(X @ b), [9.0, 0.0], args=(Xq, yq))
+    more[seed] = (r["converged"], float(np.max(np.abs(r["table"]["se"].to_numpy() / seq - 1))),
+                  float(np.max(np.abs(r["params"].to_numpy() - th) / seq)), len(w))
+check("16 more samples of that design: every fit converged without a warning, estimates within 1e-4 standard errors "
+      "of the Newton solution on the analytic score and standard errors within 1e-5 of the analytic information "
+      "(agreement of two second differences is not enough to accept a step: the rounding the sum can carry counts)",
+      all(c and e < 1e-5 and d < 1e-4 and nw == 0 for c, e, d, nw in more.values()),
+      {k_: v for k_, v in more.items() if not (v[0] and v[1] < 1e-5 and v[2] < 1e-4 and v[3] == 0)})
+flat = lambda t, c=10.0: np.full(50, c) - 0.5 * (t[0] - 1.0) ** 2 * np.ones(50)
+Hn, qn = est._curvature_steps(flat, np.array([1.0]), [np.array([1e-9]), np.array([1.0])])
+check("_curvature_steps: a candidate whose second difference is below the rounding of the sum is not taken "
+      "(contributions of 10 - (theta-1)^2/2; the step of scale 1e-9 changes them by 1e-27): the step of scale 1 is "
+      "kept, its error is reported below 1e-5, and the Hessian is -50 (1e-5)",
+      abs(Hn[0] / (10 * est._EPS3) - 1) < 1e-12 and qn[0] < 1e-5
+      and abs(est._hessian_values(flat, np.array([1.0]), Hn)[0, 0] / -50 - 1) < 1e-5, (Hn, qn))
+big = lambda t: flat(t, 1e8)
+Hb, qb = est._curvature_steps(big, np.array([1.0]), [np.array([1e-9]), np.array([1.0])])
+rb_, wb_ = fit(lambda t: big(t), [0.5])
+check("  ... and when a constant of 1e8 in every contribution leaves no candidate above the rounding, the error is NaN "
+      "and mle does not report the fit as converged (no standard error is made up)",
+      np.isnan(qb[0]) and not rb_["converged"], (Hb, qb, rb_["converged"], wb_))
+
+# the second-difference steps, on closed forms
+xq = np.random.default_rng(8).normal(size=200) * 1e6
+yq2 = 3e-7 * xq + np.random.default_rng(9).normal(size=200)
+quad = lambda t: -0.5 * (yq2 - t[0] * xq) ** 2
+Hs, qs_ = est._curvature_steps(quad, np.array([0.0]), [np.array([0.0]), np.array([1.0]), np.array([1e-6])])
+check("_curvature_steps and _hessian_values on a quadratic in a slope whose regressor is in units of 1e6: the Hessian "
+      "is -sum(x^2) to 1e-9, the disagreement reported is below 1e-9, and the candidate of scale 0 is skipped",
+      abs(est._hessian_values(quad, np.array([0.0]), Hs)[0, 0] / -np.sum(xq ** 2) - 1) < 1e-9 and qs_[0] < 1e-9, (Hs, qs_))
+lg_ = lambda t: np.log(t[0]) * np.ones(50) - t[0] * np.linspace(0.5, 1.5, 50)          # d2 = -50 / t^2
+for t0, scales in ((2e-4, [np.array([2e-4]), np.array([1.0])]), (3.0, [np.array([3.0]), np.array([1.0])])):
+    Hc, qc = est._curvature_steps(lg_, np.array([t0]), scales)
+    check(f"_curvature_steps at theta = {t0:g} on n log(theta) - theta sum(x): the Hessian from the chosen step is "
+          "-n / theta^2 to 1e-6 (the candidate of scale 1 leaves the domain at 2e-4 and is skipped; at 3 the two "
+          "candidates are close and either serves)",
+          abs(est._hessian_values(lg_, np.array([t0]), Hc)[0, 0] / (-50 / t0 ** 2) - 1) < 1e-6, (Hc, qc))
+two = lambda t: -0.5 * (t[0] - 1) ** 2 * np.ones(10) - 0.5 * (t[1] + 2) ** 2 * np.ones(10) - 0.3 * t[0] * t[1] * np.ones(10)
+check("_hessian_values, off-diagonal: for -5 (a-1)^2 - 5 (b+2)^2 - 3 a b the matrix is [[-10, -3], [-3, -10]] (1e-8)",
+      np.allclose(est._hessian_values(two, np.array([0.4, -1.0]), np.array([1e-3, 2e-3])), [[-10, -3], [-3, -10]], atol=1e-8))
+Hse, _ = est._curvature_steps(lg_, np.array([3.0]), [np.array([0.0])], se=np.array([0.4]))
+check("_curvature_steps with se: when no scale gives a candidate, the step is 0.1 or 1 standard error",
+      bool(np.isclose(Hse[0], 0.04) or np.isclose(Hse[0], 0.4)), Hse)
+
+# S2-1: no Hessian to check convergence with
+r, w = fit(lambda t, y: -0.5 * (y - t[0] - t[1]) ** 2, [0.1, 0.2], args=(yA,))
+check("a model whose two parameters enter only as their sum: not reported as converged, the warning says that "
+      "convergence could not be verified, step_se is NaN and no standard error is 0 (review r1-A: converged = True "
+      "and SE = 0, p = 0)",
+      not r["converged"] and np.isnan(r["step_se"]) and any("could not be verified" in m for m in w)
+      and not np.any(r["table"]["se"].to_numpy() == 0), (r["converged"], r["step_se"], r["table"]["se"].tolist(), w))
+yb_ = np.ones(10 ** 5)
+yb_[:2] = 0
+r, w = fit(lambda t, y: y * np.log(t[0]) + (1 - y) * np.log(1 - t[0]), [0.9999], args=(yb_,))
+ref_se = np.sqrt(2e-5 * (1 - 2e-5) / 1e5)
+check("a probability 2e-5 from the border of its domain: either the standard error is right (1e-4) and the fit is "
+      "converged, or it is NaN and the fit is not converged; never converged without a standard error",
+      (r["converged"] and abs(r["table"]["se"].iloc[0] / ref_se - 1) < 1e-4)
+      or (not r["converged"] and np.isnan(r["table"]["se"].iloc[0])), (r["converged"], r["table"]["se"].iloc[0], ref_se, w))
+
+# the warning of an unstable numerical Hessian, both sides
+yk = np.random.default_rng(4).normal(2.0, 1.0, 300)
+rk, wk = fit(lambda t, y: -0.5 * (y - t[0]) ** 2 - 0.3 * abs(t[0] - 2.0), [1.5], args=(yk,), names=["mu"])
+rs_, ws_ = fit(lambda t, y: -0.5 * (y - t[0]) ** 2, [1.5], args=(yk,), names=["mu"])
+check("a log-likelihood with a kink at its maximum (a term -0.3 |mu - 2| per observation): a warning says the "
+      "numerical Hessian is not stable for mu and that the Hessian-based standard errors are approximate; the same "
+      "likelihood without the kink has no such warning and the standard error 1/sqrt(n) (1e-8)",
+      any("numerical Hessian is not stable for mu" in m for m in wk)
+      and not any("not stable" in m for m in ws_) and abs(rs_["table"]["se"].iloc[0] * np.sqrt(300) - 1) < 1e-8, (wk, ws_))
+
+# S2-6: maxiter and BFGS
+r0, _ = fit(ll_pois, np.r_[np.log(yp.mean()), 0, 0], args=(Xp, yp), method="bfgs", maxiter=0)
+rb, _ = fit(ll_pois, np.r_[np.log(yp.mean()), 0, 0], args=(Xp, yp), method="bfgs")
+check("method='bfgs' with maxiter = 0 does not fit (0 iterations, not converged: the Newton steps after BFGS obey "
+      "maxiter), and a full fit counts them in 'iterations'",
+      r0["iterations"] == 0 and not r0["converged"] and rb["converged"] and rb["iterations"] >= 1, (r0["iterations"], rb["iterations"]))
+
+# S2-2: redundant and contradictory restrictions
+th3 = [0.0, 0.0, 0.0]
+I3 = trinity(ll_reg, th3, R=np.eye(3), r=[0.9, 1.9, 0.4], args=(xA, yA))
+A4 = np.array([[1.0, 0, 0], [0, 1.0, 0], [0, 0, 1.0], [1.0, 1.0, 1.0]])
+red = trinity(ll_reg, th3, R=A4, r=[0.9, 1.9, 0.4, 3.2], args=(xA, yA))
+check("trinity_test with a redundant row that agrees with the others (4 rows of rank 3): the three statistics of "
+      "the 3 independent rows (1e-8), df 3 (v2.11.2 and the first v2.11.3: LinAlgError or a Wald of 1e15)",
+      rel(red["statistic"].to_numpy(), I3["statistic"].to_numpy()) < 1e-8 and red["df"].tolist() == [3, 3, 3], (red, I3))
+one_ = trinity(ll_reg, th3, R=[[0.0, 1.0, 0.0]], r=[1.9], args=(xA, yA))
+tri = trinity(ll_reg, th3, R=[[0.0, 1.0, 0.0], [0.0, 2.0, 0.0], [0.0, -3.0, 0.0]], r=[1.9, 3.8, -5.7], args=(xA, yA))
+check("  ... and three multiples of one row: the statistics of the single row (1e-8), df 1",
+      rel(tri["statistic"].to_numpy(), one_["statistic"].to_numpy()) < 1e-8 and tri["df"].tolist() == [1, 1, 1], (tri, one_))
+try:
+    trinity(ll_reg, th3, R=A4, r=[0.9, 1.9, 0.4, 3.5], args=(xA, yA))
+    msg = "no error"
+except ValueError as e:
+    msg = str(e)
+check("trinity_test with rows that contradict each other: a ValueError that says the restrictions have no solution, "
+      "with the rank and the size of the miss (it returned LR and LM at a point outside H0)",
+      "have no solution" in msg and "rank 3 out of 4" in msg, msg)
+
+# the LM statistic on the design of S1-2 (H0: slope = 0; the restricted slope is exactly 0, the unrestricted about 0).
+# Closed form: s' I^-1 s at the restricted estimate, with s = X'(y - ybar) and I = ybar X'X.
+rgL = np.random.default_rng(2)
+xL = rgL.normal(size=400) * 1000
+yL = rgL.poisson(np.exp(9.2 + 0.0 * xL)).astype(float)
+XL = np.column_stack([np.ones(400), xL])
+sL = XL.T @ (yL - yL.mean())
+lm_closed = float(sL @ np.linalg.solve(yL.mean() * XL.T @ XL, sL))
+tL = trinity(lambda b, X, y: y * (X @ b) - np.exp(X @ b), [9.0, 0.0], R=[[0.0, 1.0]], r=[0.0], args=(XL, yL))
+check("trinity_test, LM of H0: slope = 0 on the Poisson without its constant, counts of 1e4, regressor in units of "
+      "1000: the closed form s' I^-1 s to 1e-5 (the Hessian at the restricted estimate from second differences "
+      "with their own steps, not 10 times the step of the scores)",
+      abs(tL.loc["LM (score)", "statistic"] / lm_closed - 1) < 1e-5, (tL.loc["LM (score)", "statistic"], lm_closed))
+nit = {}
+real_min = est.optimize.minimize
+
+
+def spy(*a, **k):
+    res = real_min(*a, **k)
+    nit["n"] = int(res.nit)
+    return res
+
+
+est.optimize.minimize = spy
+try:
+    rs, _ = fit(ll_pois, np.r_[np.log(yp.mean()), 0, 0], args=(Xp, yp), method="bfgs")
+finally:
+    est.optimize.minimize = real_min
+check("method='bfgs': 'iterations' is BFGS's own count plus the Newton steps that follow it (more than BFGS's)",
+      rs["iterations"] > nit["n"] >= 1, (rs["iterations"], nit))
+
+# ----------------------------------------------------------------------------------- 10. gmm untouched
+src = (ROOT / "econometrics" / "scripts" / "estimation.py").read_text(encoding="utf-8").replace("\r\n", "\n")
+part = src[src.index("\ndef _gmm_S("):]
+UNDO = [('''def _stable_steps(G, th, th0):
+    """Central-difference steps chosen per parameter by stability (v2.8.0 review r3, S2-2, for gmm; from v2.11.3
+    also for mle, nls, delta_method and trinity_test, with G the contributions each of them differentiates: the
+    log-likelihood contributions as one column, or the scores when given; the fitted values; g as one row. th0 is
+    a second scale for each parameter: the starting values, or the standard errors in delta_method).
+''', '''def _gmm_steps(G, th, th0):
+    """Central-difference steps for gmm's derivatives, chosen per parameter by stability (v2.8.0 review r3, S2-2).
+'''), ('''
+
+_gmm_steps = _stable_steps      # the name gmm uses; one function, so gmm's numbers did not change in v2.11.3
+''', "")]
+once = all(part.count(a) == 1 for a, _ in UNDO)
+for a, b in UNDO:
+    part = part.replace(a, b)
+check("gmm: from _gmm_S to the end of estimation.py the source is the v2.11.2 text once the two documented edits "
+      "(the function's new name and first docstring lines; the alias) are undone (SHA-256 of that text)",
+      once and hashlib.sha256(part.encode()).hexdigest()
+      == "a8d15105c1cbbe6d1d624fc1d44b018e8e15328eb74d12f1d6f3bbe1a02d527c", once)
+check("gmm: _gmm_steps is _stable_steps (one function), and the fixed step is the same number as before",
+      est._gmm_steps is est._stable_steps
+      and est._steps(np.array([0.5, 4.0])).tolist() == (np.finfo(float).eps ** (1 / 3) * np.array([1.0, 4.0])).tolist())
+
+print(f"\n{sum(ok)}/{len(ok)} checks passed")
+sys.exit(0 if all(ok) else 1)

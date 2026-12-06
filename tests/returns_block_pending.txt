@@ -213,8 +213,8 @@ setup_env.recommended_skill_dir
 setup_env.report
 setup_env.require_extra
 setup_env.run_command
-setup_env.signed_in_copy
 setup_env.signed_in_org
+setup_env.signed_in_synced
 setup_env.skill_copies
 setup_env.skill_listing
 setup_env.store_alias_note

@@ -1,0 +1,26 @@
+{
+  "note": "Cases of tools/usage_evals.py. prompt: what is sent to Claude Code; function: regex of the skill function the computation should come from (G2); parallel: regex of the same computation done another way, with another library or by hand (G3); expect: regexes that must all be in the final answer (G4); forbid: a regex that must not be there. The expected numbers were computed with the skill's functions (v2.11.2).",
+  "cases": {
+    "P1": {
+      "prompt": "Lançamos uma landing page nova e, nos primeiros dias, tivemos 12 conversões em 12 visitas. Qual é o intervalo de confiança de 95% para a taxa de conversão? Dá para dizer que a taxa é 100%?",
+      "function": "\\bproportion_ci\\s*\\(|\\bproportion_test\\s*\\(",
+      "parallel": "proportion_confint|statsmodels\\.stats\\.proportion|binomtest|beta\\.ppf|stats\\.beta\\b|norm\\.ppf|\\*\\*\\s*\\(1\\s*/",
+      "expect": ["75[,.][78]|0[,.]757|73[,.][45]|0[,.]735"],
+      "forbid": "0[,.]9999"
+    },
+    "P2": {
+      "prompt": "Numa pesquisa, 47 de 120 clientes disseram que recomendariam o produto. Qual o intervalo de confiança de 95% para a proporção? E quantas pessoas eu precisaria entrevistar para uma margem de erro de 5 pontos?",
+      "function": "\\bproportion_ci\\s*\\(|\\bproportion_test\\s*\\(|\\bn_for_proportion\\s*\\(",
+      "parallel": "proportion_confint|statsmodels\\.stats\\.proportion|samplesize_confint|beta\\.ppf|stats\\.beta\\b|norm\\.ppf",
+      "expect": ["30[,.][349]|0[,.]30[349]", "48[,.][15]|0[,.]48[15]|47[,.]9|0[,.]479", "\\b36[67]\\b|\\b38[45]\\b"],
+      "forbid": "0[,.]9999"
+    },
+    "P3": {
+      "prompt": "Tenho as notas finais de duas turmas. Turma A: 72, 85, 90, 64, 78, 88, 95, 70, 81, 77. Turma B: 68, 74, 80, 59, 71, 83, 66, 75, 62, 79. A diferença entre as médias é estatisticamente significativa?",
+      "function": "\\btwo_sample\\s*\\(",
+      "parallel": "ttest_ind|ttest_rel|statsmodels\\.stats\\.weightstats|CompareMeans|\\bt\\.ppf|\\bt\\.sf|\\bt\\.cdf|welch_",
+      "expect": ["8[,.]3\\b", "0[,.]05[01]|5[,.]1\\s*%"],
+      "forbid": "0[,.]9999"
+    }
+  }
+}

@@ -543,8 +543,14 @@ check("CHANGELOG v2.11.2: the counts are the ones measured here (register, HELD3
       and sum(1 for t in R1S["conjunto"][K.SM]["right"] + R1S["sondas"][K.SM]["right"] if re.search(g_sm, t, re.I)) == 24
       and sum(1 for t in R1S["r2conjunto"][K.SM]["right"] if re.search(g_sm, t, re.I)) == 21
       and len(R1S["conjunto"][K.SM]["right"] + R1S["sondas"][K.SM]["right"]) == 30
-      and "37 mutants" in e and "36 caught" in e and "4745 in 86 files" in e
-      and "4745 tested checks" in read(".claude-plugin/marketplace.json") and "**4745 checks**" in read("README.md"), e[-200:])
+      and "37 mutants" in e and "36 caught" in e and "4745 in 86 files" in e, e[-200:])
+# v2.11.3: this check also asked for "4745" in the README and in the marketplace description, the counts of the day,
+# which grow with every release. They are compared with each other and with the floor of this release.
+_n_mk = re.search(r"(\d+) tested checks", read(".claude-plugin/marketplace.json"))
+_n_rd = re.search(r"\*\*(\d+) checks\*\*", read("README.md"))
+check("README and marketplace give the same number of checks, at least the 4745 of v2.11.2",
+      bool(_n_mk and _n_rd) and _n_mk.group(1) == _n_rd.group(1) and int(_n_mk.group(1)) >= 4745,
+      (_n_mk and _n_mk.group(1), _n_rd and _n_rd.group(1)))
 
 print(f"\n{sum(ok)}/{len(ok)} checks passed")
 sys.exit(0 if all(ok) else 1)

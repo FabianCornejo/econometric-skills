@@ -279,9 +279,13 @@ for acct, sub in ((f"{ME}_{ME_ID}", "other-skill"), (f"{OTHER}_{OTHER_ID}", "eco
     (d / "SKILL.md").write_text("x", encoding="utf-8")
 lst = se.skill_listing(lm, run=runner(), which=CLAUDE, cwd=folder, org_id=ME)
 cps = se.skill_copies(lm, org_id=ME)
+# v2.11.3: until v2.11.2 this check expected 'unknown' AND counted (2 skills), the case that had not been checked on a
+# notebook. It was checked on 2026-12-05 (Claude Code 2.1.336): the signed-in account's folder held 15 built-in skills
+# and no copy of this one, the other account's held 90 skills with this one, and a session listed none of the other
+# account's. The condition is now "a synced folder of the signed-in account is on disk" (setup_env.signed_in_synced).
 check("listing and copies agree: the signed-in folder has another skill but no copy of this one -> the other "
-      "account's econometrics is 'unknown' AND counted (2 skills; review 2: the count left it out)",
-      lst["skills"] == 2 and [c.get("account") for c in cps] == ["unknown"], (lst.get("skills"), cps))
+      "account's econometrics is 'other' AND not counted (1 skill; checked on a notebook for v2.11.3)",
+      lst["skills"] == 1 and [c.get("account") for c in cps] == ["other"], (lst.get("skills"), cps))
 lo = Path(tempfile.mkdtemp()) / ".claude"
 for k in range(4):
     d = lo / "skills" / "synced" / f"{OTHER}_{OTHER_ID}" / f"s{k}"

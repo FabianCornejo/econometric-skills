@@ -297,7 +297,7 @@ check("table columns", list(r_clf["table"].columns) == ["M", "lb", "ub", "exclud
                                                         "restriction", "open_ends"])
 check("used keys (relative magnitudes)", set(r_clf["used"]) == {"restriction", "method", "hybrid", "kappa", "sims",
       "seed", "grid_points", "grid", "grids", "alpha", "l_vec", "n_pre", "n_post", "n_clusters", "pre_support",
-      "skill_version"})
+      "eta_solver", "skill_version"})          # v2.11.3: "eta_solver" (vertices or linear programs)
 # v2.10.1: the curvature test also reports its reference, the chi2 p-value and n (it had wald, df, p)
 check("used keys (smoothness): the same plus pretrend_curvature", set(r_sd["used"]) == set(r_clf["used"]) | {
       "pretrend_curvature"} and set(r_sd["used"]["pretrend_curvature"]) == {"wald", "df", "p", "p_chi2", "reference",
