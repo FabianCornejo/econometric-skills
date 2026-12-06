@@ -321,6 +321,28 @@ check("emm, not identified: warnings say the score cannot be matched with m = k,
 check("emm, not identified: quasi_t is NaN and no start is reported as a mere local minimum",
       bool(f2n["quasi_t"].isna().all()) and not has(f2n, "local minimum"))
 
+
+
+# overidentified and still not identified (4 >= 3): a Gaussian AR(3) score. Every start ends at the SAME point and the
+# criterion is not required to be zero, so only the rank test of the Jacobian can see it
+def ll_ar3(th, y):
+    u = y[3:] - th[0] * y[2:-1] - th[1] * y[1:-2] - th[2] * y[:-3]
+    return -0.5 * LOG2PI - np.log(th[3]) - 0.5 * u ** 2 / th[3] ** 2
+
+
+sh2s = (sh2[0][:20000], sh2[1][:20000])
+f2o = quiet(est.emm, sim_sv, sh2s, y2, ll_ar3, [0.6, 0.3, 0.5], theta0=[0.0, 0.0, 0.0, 0.7],
+            bounds=[(0.0, 0.98), (1e-6, 1.0), (1e-6, 5.0)], starts=[[0.3, 0.15, 0.5], [0.9, 0.15, 0.5]])
+est_o = np.vstack(f2o["starts"]["estimate"].to_numpy())
+check("emm, Gaussian AR(3) score for the SV model (m = 4 > k = 3): the three starts agree (<= 1e-4) and converge, the "
+      "rank test does not reject (p > 0.5), and that alone gives NaN standard errors, a NaN p for J, NaN quasi-t and "
+      "the 'may not be identified' warning with the statistic",
+      np.ptp(est_o, axis=0).max() <= 1e-4 and bool(f2o["starts"]["converged"].all()) and f2o["rank_p"] > 0.5
+      and bool(f2o["table"]["se"].isna().all()) and f2o["j_df"] == 1 and np.isnan(f2o["j_p"])
+      and bool(f2o["quasi_t"].isna().all()) and has(f2o, "may not be identified by this auxiliary model: the rank test", "warning")
+      and not has(f2o, "ended at different parameters") and not has(f2o, "cannot be matched"),
+      (est_o, f2o["rank_p"], f2o["table"]["se"].to_numpy(), f2o["j_p"], [w["message"][:60] for w in f2o["warnings"]]))
+
 # =========================================================================================================
 # 3. emm: serially correlated scores (the lecture's exercise with a = 0.95): outer product and Parzen
 # =========================================================================================================

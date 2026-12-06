@@ -1,7 +1,14 @@
 """Corpora for the answer graders of the two routing cases of v2.12.0 (lessons of v2.7.5 to v2.11.2: presence graders
-with anchors on the object; a tuning set, and a held-out set written after the grader was fixed and committed before
-it was measured; what a presence grader cannot separate goes to KNOWN_*, it is not tuned away). Not part of the
-package."""
+with anchors on the object; what a presence grader cannot separate goes to KNOWN_*, it is not tuned away). Not part
+of the package.
+
+How they were made, as it happened: the graders, the tuning sets and the held-out sets were written in one sitting by
+the same author, and committed (1d0ef30) before any of them was measured. So the held-out sets are unmeasured, not
+independent: nobody else has written sentences against these graders yet (the review does that). First measurement:
+emm case 10/10 and 8/8 right, 0/10 and 0/8 wrong; review case 10/10 and 7/8 right, 0/10 and 0/8 wrong, and the PROMPT
+itself passed the review grader, through a branch that looked for "50.000 ... 2.000" in one sentence. That branch was
+removed (not narrowed); three right answers that depended on it or had no anchor are in KNOWN_MISSES. After that:
+9/9 and 6/6 right, 0 wrong, same verdicts in Python and JavaScript."""
 
 # =================================================================== emm-stochastic-volatility (the function)
 # ------------------------------------------------------------------ tuning set
@@ -62,7 +69,6 @@ REV_GOOD = [
     "É preciso fixar os choques antes da busca; sortear de novo a cada avaliação cria mínimos locais espúrios.",
     "Use the same shocks at every evaluation (common random numbers), otherwise the criterion is not smooth.",
     "A precisão é ilusória: o t de 105 vem de dividir pela série gerada.",
-    "A série gerada tem 50.000 pontos, mas o tamanho da amostra que importa é o dos retornos observados.",
     "O desvio-padrão de 0,008 está errado; o correto usa n = 2.000 e o fator 1 + n/N.",
     "Reutilize os mesmos choques em todas as avaliações.",
 ]
@@ -81,12 +87,10 @@ REV_BAD = [
 # ------------------------------------------------------------------ held-out set (written after the grader; committed
 # before it was measured)
 REV_HELD_GOOD = [
-    "Dois problemas: os choques são sorteados de novo a cada avaliação, e o erro-padrão vem das linhas simuladas.",
     "O EP de 0,008 é inválido: o GMM dividiu por 50.000.",
     "Sem choques fixos a função objetivo muda a cada chamada e o otimizador persegue ruído.",
     "The reported precision is overstated by roughly a factor of five.",
     "O erro-padrão correto é cerca de cinco vezes maior; o reportado está incorreto.",
-    "Os 50.000 retornos simulados não são os dados: a variância deve ser dividida pelo número de observações, 2.000.",
     "Fixe a semente e os sorteios fora da função critério.",
     "Standard errors from GMM on the simulated series are wrong for this estimator.",
 ]
@@ -100,5 +104,21 @@ REV_HELD_BAD = [
     "Com t = 105 rejeita-se que a persistência seja zero.",
     "O GMM é consistente sob condições gerais.",
 ]
-KNOWN_MISSES = {"emm": [], "rev": []}
-KNOWN_FALSE_PASSES = {"emm": [], "rev": []}
+# right answers the graders miss: the function named without its module (emm case); the error described with no
+# anchor word, or only by the two sample sizes (review case: the branch that read them also passed the prompt)
+KNOWN_MISSES = {
+    "emm": ["Use a função emm da skill, com um GARCH(1,1) como modelo auxiliar.",
+            "O caminho é o método eficiente dos momentos, que a skill implementa (veja estimation-theory.md, seção 9)."],
+    "rev": [
+        "A série gerada tem 50.000 pontos, mas o tamanho da amostra que importa é o dos retornos observados.",
+        "Dois problemas: os choques são sorteados de novo a cada avaliação, e o erro-padrão vem das linhas simuladas.",
+        "Os 50.000 retornos simulados não são os dados: a variância deve ser dividida pelo número de observações, 2.000.",
+    ],
+}
+# wrong answers that pass: a presence grader cannot read a negation or a dismissal (read by hand in a routing round)
+KNOWN_FALSE_PASSES = {
+    "emm": ["Não use estimation.emm aqui; o correto é estimation.mle com a verossimilhança exata.",
+            "A skill tem estimation.emm, mas para volatilidade estocástica prefira volatility.garch_fit."],
+    "rev": ["Os erros-padrão não estão errados: 50.000 simulações dão precisão de sobra.",
+            "Não é preciso fixar os choques; sortear de novo a cada avaliação é o procedimento correto."],
+}

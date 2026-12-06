@@ -1920,6 +1920,11 @@ def lr_test(unrestricted: dict, restricted: dict, df: int | None = None, boundar
 # =============================================================================
 # Estimation by simulation (v2.12.0): score matching (EMM) and indirect inference
 # =============================================================================
+EMM_SCORE_TOL = 0.05     # emm stops when the mean data score at theta is this many of its standard errors from zero
+EMM_HAC_RATIO = 1.25     # emm warns when a Parzen HAC variance of a score exceeds its outer product by this factor
+SIM_NOTICE = 0.1         # n/N above which emm and indirect_inference say that simulation error is not negligible
+
+
 def _as_starts(rho0, starts, lo, hi):
     """rho0, the user's other starts and, when there are none, 0.75 rho0 and 1.25 rho0, inside the bounds."""
     inside = lambda s: np.clip(np.asarray(s, float), np.nextafter(lo, np.inf), np.nextafter(hi, -np.inf))
@@ -2070,7 +2075,7 @@ def emm(simulate, shocks, y, aux_loglik, rho0, theta0=None, theta=None, aux_scor
       "cov"        DataFrame, covariance of the estimates, simulation factor included (NaN when not identified)
       "j"          float, n * criterion / (1 + n/N): test of the structural model through the auxiliary one
       "j_df"       int, m - k (auxiliary minus structural parameters; 0: no test)
-      "j_p"        float, RIGHT-tail p-value chi2.sf(j, j_df) (None when j_df is 0)
+      "j_p"        float, RIGHT-tail p-value chi2.sf(j, j_df) (None when j_df is 0; NaN when not identified)
       "quasi_t"    Series indexed by aux_names: sqrt(n) * mean simulated score / its SE; which feature of the
                    data the structural model fails to reproduce (NaN when j_df is 0)
       "theta"      Series, the auxiliary estimate the scores are evaluated at, indexed by aux_names
@@ -2181,10 +2186,10 @@ def emm(simulate, shocks, y, aux_loglik, rho0, theta0=None, theta=None, aux_scor
         raise ValueError(f"auxiliary score component(s) {np.flatnonzero(~(sd_s > 0)).tolist()} do not vary across "
                          "observations: that parameter does not enter the auxiliary likelihood")
     t_mean = np.sqrt(n) * Sd.mean(0) / sd_s
-    if np.max(np.abs(t_mean)) > 0.05:
+    if np.max(np.abs(t_mean)) > EMM_SCORE_TOL:
         j_ = int(np.argmax(np.abs(t_mean)))
         raise ValueError(f"the mean auxiliary score on the data is not zero at theta ({aux_names[j_]}: "
-                         f"{t_mean[j_]:.3g} standard errors; limit 0.05): theta is not the maximizer of the "
+                         f"{t_mean[j_]:.3g} standard errors; limit {EMM_SCORE_TOL:g}): theta is not the maximizer of the "
                          "auxiliary likelihood, or it is on a boundary of its parameter space. Score matching "
                          "needs the first-order condition to hold on the data: maximize more tightly, or "
                          "reparametrize the auxiliary model so that its estimate is interior")
@@ -2204,7 +2209,7 @@ def emm(simulate, shocks, y, aux_loglik, rho0, theta0=None, theta=None, aux_scor
                          f"matrix {s_min:.3g}): the auxiliary model has redundant parameters; drop or fix one")
     lags_auto = max(int(n ** 0.2) - 1, 1)
     ratio = float(np.max(np.diag(_gmm_S(Sd, lags_auto, "parzen", False)) / np.diag(I_op)))
-    if lags is None and ratio > 1.25:
+    if lags is None and ratio > EMM_HAC_RATIO:
         warns.append(_finding(
             "warning", f"the auxiliary scores are serially correlated on the data: a Parzen HAC variance with "
             f"{lags_auto} lags is up to {ratio:.2f} times the outer product used as the weight, so the standard "
@@ -2309,7 +2314,7 @@ def emm(simulate, shocks, y, aux_loglik, rho0, theta0=None, theta=None, aux_scor
         warns.append(_finding("notice", f"exactly identified ({m} auxiliary and {k} structural parameters): no "
                               "overidentifying restriction, so J tests nothing",
                               "to test the structural model, use an auxiliary model with more parameters"))
-    if n / N > 0.1:
+    if n / N > SIM_NOTICE:
         warns.append(_finding(
             "notice", f"simulation error is not negligible: N = {N} simulated rows for n = {n} data rows multiply "
             f"the variance by {fac:.3g} (standard errors {100 * (np.sqrt(fac) - 1):.1f}% larger than with a long "
@@ -2360,7 +2365,8 @@ def indirect_inference(simulate, shocks, y, statistic, rho0, cov=None, influence
                    covariance of the statistics, or when not identified)
       "j"          float, distance' V^-1 distance / (1 + n/N) with the efficient weight (None otherwise)
       "j_df"       int, m - k (statistics minus parameters; 0: no test)
-      "j_p"        float, RIGHT-tail p-value chi2.sf(j, j_df) (None when j is None or j_df is 0)
+      "j_p"        float, RIGHT-tail p-value chi2.sf(j, j_df) (None when j is None or j_df is 0; NaN when not
+                   identified)
       "statistic"  Series, the statistics of the data, indexed by stat_names
       "simulated"  Series, their average over the simulated data sets at the estimate
       "distance_t" Series, (data - simulated) / its SE per statistic: what the model fails to reproduce
@@ -2598,7 +2604,7 @@ def indirect_inference(simulate, shocks, y, statistic, rho0, cov=None, influence
     elif not efficient and V is not None:
         warns.append(_finding("notice", "a weight other than the inverse covariance of the statistics: sandwich "
                               "standard errors and no J statistic", "omit weight= to test the model with J"))
-    if n / N > 0.1 + 1e-12:
+    if n / N > SIM_NOTICE + 1e-12:
         warns.append(_finding(
             "notice", f"simulation error is not negligible: {H} simulated data set(s) with {N} rows in all for "
             f"n = {n} multiply the variance by {fac:.3g} (standard errors {100 * (np.sqrt(fac) - 1):.1f}% larger "
