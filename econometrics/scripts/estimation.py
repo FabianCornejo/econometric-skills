@@ -103,8 +103,12 @@ def _curvature_steps(lobs, theta, scales, se=None):
     lobs(theta) returns the n contributions. Candidates for parameter j: 10 eps^(1/3) s for each scale s in
     `scales` (a list of k-vectors; zeros and non-finite values are skipped), and 0.1 and 1 standard error when
     `se` is given. For each, the second difference of the total with H and with H/2 (differenced observation by
-    observation before summing); the step kept is the largest among those whose two values agree about as well
-    as the best (3x, or to 1e-9). Returns (H, q): the steps and the relative disagreement at each (NaN where no
+    observation before summing). The error of a candidate is the larger of two numbers: the relative disagreement
+    of those two values (truncation), and the rounding the sum can carry, 2 eps sqrt(sum l_i^2), relative to the
+    size of the sum being divided (noise). Agreement alone is not enough: a step far too small gave two second
+    differences that were exactly equal, by the structure of the rounding, and a standard error 42% off in 1 of
+    150 samples (found on one CI machine and then reproduced). The step kept is the largest among those whose
+    error is about that of the best (3x, or 1e-9). Returns (H, q): the steps and the error at each (NaN where no
     candidate gave finite values; the step there is 10 eps^(1/3) max(|theta_j|, 1))."""
     theta = np.asarray(theta, float)
     k = len(theta)
@@ -114,13 +118,17 @@ def _curvature_steps(lobs, theta, scales, se=None):
         l0 = np.asarray(lobs(theta), float)
         if not np.all(np.isfinite(l0)):
             return H, q
+        noise = 2 * np.finfo(float).eps * float(np.sqrt(np.sum(l0 ** 2)))
 
         def second(j, step):
+            """(second difference, the sum it divides) at this step; NaN outside the domain."""
             e = np.zeros(k)
             e[j] = step
             lp, lm = np.asarray(lobs(theta + e), float), np.asarray(lobs(theta - e), float)
-            v = float(np.sum(lp + lm - 2 * l0)) / step ** 2
-            return v if np.all(np.isfinite(lp)) and np.all(np.isfinite(lm)) else np.nan
+            if not (np.all(np.isfinite(lp)) and np.all(np.isfinite(lm))):
+                return np.nan, np.nan
+            tot = float(np.sum(lp + lm - 2 * l0))
+            return tot / step ** 2, abs(tot)
 
         for j in range(k):
             cands = [10 * _EPS3 * abs(float(s[j])) for s in scales]
@@ -128,11 +136,11 @@ def _curvature_steps(lobs, theta, scales, se=None):
                 cands += [0.1 * float(se[j]), float(se[j])]
             qs = []
             for step in sorted(set(c for c in cands if np.isfinite(c) and c > 0)):
-                d1, d2 = second(j, step), second(j, step / 2)
+                (d1, s1), (d2, s2) = second(j, step), second(j, step / 2)
                 den = max(abs(d1), abs(d2))
-                if not np.isfinite(den) or den == 0:
+                if not np.isfinite(den) or den == 0 or not min(s1, s2) > 0:
                     continue
-                qs.append((abs(d1 - d2) / den, step))
+                qs.append((max(abs(d1 - d2) / den, noise / min(s1, s2)), step))
             if qs:
                 qmin = min(v for v, _ in qs)
                 H[j] = max(step for v, step in qs if v <= max(3 * qmin, 1e-9))
@@ -369,15 +377,22 @@ def mle(loglik, theta0, args=(), names=None, method="newton", cov_type="hessian"
     chosen["at"] = None
     ll = total(theta)
     H = hessian(theta) if np.isfinite(ll) else np.full((k, k), np.nan)
+    if score is None and newton_move(np.zeros(k), H)[0] is not None:
+        # with standard errors in hand: (1) the steps of the scores are chosen once more with se sqrt(n) as the
+        # second scale in place of the starting value (the change that moves one observation's contribution by
+        # about 1). For a slope estimated at about 0 the only small candidate was its own size, a step of 5e-7
+        # standard errors: the gradient was noise of 2e-4 standard errors, and "converged" flipped from sample to
+        # sample. (2) 0.1 and 1 standard error join the candidates of the second-difference steps.
+        se0 = np.sqrt(np.diag(np.linalg.inv(-H)))
+        chosen["h"] = _stable_steps(contrib, theta, np.maximum(np.abs(theta0), se0 * np.sqrt(len(lobs(theta)))))
+        H = hessian(theta, se=se0)
     with np.errstate(all="ignore"):
         step, far = newton_move(total_grad(theta), H)
     if converged and step is not None and far >= STEP_SE_DONE:
+        # the search stopped on steps chosen along the way: it goes on from here with the ones chosen at the solution
         theta, ll, _, more = newton(theta, ll, maxiter)
         it += more
         H = hessian(theta)
-    if score is None and newton_move(np.zeros(k), H)[0] is not None:
-        # with standard errors in hand, 0.1 and 1 of them join the candidates of the second-difference steps
-        H = hessian(theta, se=np.sqrt(np.diag(np.linalg.inv(-H))))
     ll_obs = np.asarray(loglik(theta, *args), float)
     n = len(ll_obs)
     with np.errstate(all="ignore"):

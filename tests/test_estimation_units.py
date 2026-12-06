@@ -313,7 +313,7 @@ def counted(b, X, y):
 
 
 fit(counted, np.r_[np.log(yp.mean()), 0, 0], args=(Xp, yp))
-check("cost: the 3-parameter Poisson fit takes fewer than 700 evaluations of the log-likelihood (388 measured; "
+check("cost: the 3-parameter Poisson fit takes fewer than 700 evaluations of the log-likelihood (444 measured; "
       "259 with the fixed step of v2.11.2; choosing the steps at every evaluation would take thousands)",
       calls["n"] < 700, calls["n"])
 h1 = np.array([est._EPS3])                              # a step of scale 1
@@ -496,6 +496,43 @@ check("a slope estimated at about 0 with a regressor in units of 1000 and counts
       "within 1e-4 (review r1-A: 10 times the step of the scores gave a Hessian that was noise there, standard "
       "errors up to 60% off or 0; v2.11.2 was 1e-3 off)",
       all(v < (1e-5 if c == "hessian" else 1e-4) for (_, c), v in worstA.items()), worstA)
+
+# the same design on 16 more samples (seeds 60 to 75), without the constant. Two of them showed, after the first
+# correction, what one CI machine had shown on another sample: a step far too small whose two second differences were
+# exactly equal (standard error 42% off, converged), and a gradient that was noise of 2e-4 standard errors (not
+# converged, with the right estimate).
+more = {}
+for seed in range(60, 76):
+    rg = np.random.default_rng(seed)
+    xs_ = rg.normal(size=400) * 1000
+    yq = rg.poisson(np.exp(9.2 + 0.0 * xs_)).astype(float)
+    Xq = np.column_stack([np.ones(400), xs_])
+    th = np.array([np.log(yq.mean()), 0.0])
+    for _ in range(50):
+        mu = np.exp(Xq @ th)
+        th = th + np.linalg.solve(Xq.T @ (Xq * mu[:, None]), Xq.T @ (yq - mu))
+    seq = np.sqrt(np.diag(np.linalg.inv(Xq.T @ (Xq * np.exp(Xq @ th)[:, None]))))
+    r, w = fit(lambda b, X, y: y * (X @ b) - np.exp(X @ b), [9.0, 0.0], args=(Xq, yq))
+    more[seed] = (r["converged"], float(np.max(np.abs(r["table"]["se"].to_numpy() / seq - 1))),
+                  float(np.max(np.abs(r["params"].to_numpy() - th) / seq)), len(w))
+check("16 more samples of that design: every fit converged without a warning, estimates within 1e-4 standard errors "
+      "of the Newton solution on the analytic score and standard errors within 1e-5 of the analytic information "
+      "(agreement of two second differences is not enough to accept a step: the rounding the sum can carry counts)",
+      all(c and e < 1e-5 and d < 1e-4 and nw == 0 for c, e, d, nw in more.values()),
+      {k_: v for k_, v in more.items() if not (v[0] and v[1] < 1e-5 and v[2] < 1e-4 and v[3] == 0)})
+flat = lambda t, c=10.0: np.full(50, c) - 0.5 * (t[0] - 1.0) ** 2 * np.ones(50)
+Hn, qn = est._curvature_steps(flat, np.array([1.0]), [np.array([1e-9]), np.array([1.0])])
+check("_curvature_steps: a candidate whose second difference is below the rounding of the sum is not taken "
+      "(contributions of 10 - (theta-1)^2/2; the step of scale 1e-9 changes them by 1e-27): the step of scale 1 is "
+      "kept, its error is reported below 1e-5, and the Hessian is -50 (1e-5)",
+      abs(Hn[0] / (10 * est._EPS3) - 1) < 1e-12 and qn[0] < 1e-5
+      and abs(est._hessian_values(flat, np.array([1.0]), Hn)[0, 0] / -50 - 1) < 1e-5, (Hn, qn))
+big = lambda t: flat(t, 1e8)
+Hb, qb = est._curvature_steps(big, np.array([1.0]), [np.array([1e-9]), np.array([1.0])])
+rb_, wb_ = fit(lambda t: big(t), [0.5])
+check("  ... and when a constant of 1e8 in every contribution leaves no candidate above the rounding, the error is NaN "
+      "and mle does not report the fit as converged (no standard error is made up)",
+      np.isnan(qb[0]) and not rb_["converged"], (Hb, qb, rb_["converged"], wb_))
 
 # the second-difference steps, on closed forms
 xq = np.random.default_rng(8).normal(size=200) * 1e6
