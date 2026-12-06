@@ -401,7 +401,7 @@ SHADOWED_NOTE = "synced-plugin-shadowed"
 NOT_LOADED = {"shadowed": "the installed plugin of the same name takes precedence: claude plugin list marks the copy "
                           "as shadowed",
               "off": "it is turned off for this folder or in the user settings"}
-_GENERATION_RE = re.compile(r"(?P<base>.+?)(?:~g(?P<n>\d+))?")
+_GENERATION_RE = re.compile(r"(?P<base>.+?)(?:~g(?P<n>[0-9]+))?")
 
 
 def _is_shadowed(entry) -> bool:
@@ -417,14 +417,19 @@ def _synced_plugin_copies(cdir: Path, name: str = "econometrics") -> list[tuple[
     the one with <folder>.meta.json next to it counts (the newest of those); when none has it, the newest."""
     out = []
     syn = Path(cdir) / "plugins" / "synced"
-    if not syn.is_dir():
+    try:
+        accts = sorted(d for d in syn.iterdir() if d.is_dir()) if syn.is_dir() else []
+    except OSError:                                # no permission to read it: no copy is seen there, the others are
         return out
-    for acct in sorted(d for d in syn.iterdir() if d.is_dir()):
+    for acct in accts:
         gens = []
-        for d in acct.iterdir():
-            m = _GENERATION_RE.fullmatch(d.name)
-            if m and m.group("base") == name and (d / "skills" / name / "SKILL.md").is_file():
-                gens.append((int(m.group("n") or 1), d))
+        try:
+            for d in acct.iterdir():
+                m = _GENERATION_RE.fullmatch(d.name)
+                if m and m.group("base") == name and (d / "skills" / name / "SKILL.md").is_file():
+                    gens.append((int(m.group("n") or 1), d))
+        except OSError:                            # one account's folder cannot be read: skipped (review r1-B: the
+            continue                               # error emptied the whole list of copies, the plugin's included)
         if not gens:
             continue
         current = [g for g in gens if (acct / f"{g[1].name}.meta.json").is_file()]
@@ -488,9 +493,12 @@ def signed_in_synced(cdir: Path, org_id) -> bool:
         return False
     for kind in ("skills", "plugins"):
         syn = Path(cdir) / kind / "synced"
-        if syn.is_dir() and any(d.is_dir() and synced_account(("synced", d.name), org_id) == "signed in"
-                                for d in syn.iterdir()):
-            return True
+        try:
+            if syn.is_dir() and any(d.is_dir() and synced_account(("synced", d.name), org_id) == "signed in"
+                                    for d in syn.iterdir()):
+                return True
+        except OSError:                            # a folder that cannot be read: as if it were not there
+            continue
     return False
 
 
@@ -731,14 +739,16 @@ def _same_dir(a, b) -> bool:
 
 def folder_settings(folder) -> dict:
     """Plugins a folder's own .claude/settings.json (and settings.local.json) turns off, as workspace.py writes."""
-    off, on, marked = set(), set(), False
-    for name in ("settings.json", "settings.local.json"):
+    state, marked = {}, False
+    for name in ("settings.json", "settings.local.json"):       # the local file is read last: its value wins
         st = _load_json(Path(folder) / ".claude" / name)
         marked |= str(st.get("_preparedBy", "")).endswith("workspace.py")
         ep = st.get("enabledPlugins")
         if isinstance(ep, dict):
-            off |= {k for k, v in ep.items() if v is False}
-            on |= {k for k, v in ep.items() if v is True}
+            state.update({k: v for k, v in ep.items() if v is True or v is False})
+    # one value per plugin (review r1-B: the two files were united, and a plugin on in settings.json and off in
+    # settings.local.json counted as on)
+    off, on = {k for k, v in state.items() if v is False}, {k for k, v in state.items() if v is True}
     # Prepared = workspace.py's own marker, and this skill not turned off here. Asking instead for an
     # "econometrics@…: true" key failed both ways (v2.5.2 review, chat 3): that key is never written when the
     # skill is a copy from the Claude app, so a folder workspace.py had cleaned was offered a clean folder
@@ -787,8 +797,9 @@ def skill_listing(cdir: Path, run=None, which=shutil.which, cwd=None, org_id=Non
         return res
     enabled, seen, n_skills = [], set(), 0
     for p in plugins:
-        if isinstance(p, dict) and p.get("id") == SYNCED_ID and (not p.get("enabled") or _is_shadowed(p)):
-            res["app_copy_not_loaded"] = "off" if not p.get("enabled") else "shadowed"
+        # "off" only when the entry says so: an entry without the field is not called turned off
+        if isinstance(p, dict) and p.get("id") == SYNCED_ID and (p.get("enabled") is False or _is_shadowed(p)):
+            res["app_copy_not_loaded"] = "off" if p.get("enabled") is False else "shadowed"
         if not (isinstance(p, dict) and p.get("enabled")):
             continue
         if _is_shadowed(p):                            # listed as enabled, not loaded (v2.11.3)
@@ -815,6 +826,7 @@ def skill_listing(cdir: Path, run=None, which=shutil.which, cwd=None, org_id=Non
     ids = {p.get("id") for p in enabled}
     res.update(checked=True, enabled_plugins=len(ids), skills=n_skills,
                crowded=n_skills >= CROWDED_SKILLS,
+               skill_plugin_on=any(str(i).startswith("econometrics@") and i != SYNCED_ID for i in ids if i),
                others_enabled=sorted(str(i) for i in ids if i and not str(i).startswith("econometrics@")))
     return res
 
@@ -853,6 +865,7 @@ def doctor(offline: bool = False, *, cdir=None, env=None, opener=None, run=None,
                        False)                                                   # review 2: an OS error here crashed
     acct = _safe(lambda: signed_in_org(run=run, which=which), None) if has_synced else None
     org_id = acct["org_id"] if acct else None
+    copies_error = []
     rep = {
         "claude_dir": str(cdir),
         "account": acct or {"org_id": None, "org_name": None},
@@ -863,13 +876,16 @@ def doctor(offline: bool = False, *, cdir=None, env=None, opener=None, run=None,
                        "heavy_mb": HEAVY_MB.get(n), "minimum_tested": n not in UNTESTED_MINIMUM,
                        "caveats": extra_caveats(n, os_name=os_name)} for n in OPTIONAL},
         "skill": {"dir": str(SKILL_DIR), "version": read_skill_version(SKILL_DIR)},
-        "copies": _safe(lambda: _running_unknown(skill_copies(cdir, org_id=org_id)), list),
+        "copies": _safe(lambda: _running_unknown(skill_copies(cdir, org_id=org_id)),
+                        lambda: copies_error.append(1) or []),
         "autoupdate": _safe(lambda: marketplace_autoupdate(cdir, env),
                             lambda: {"registered": False, "on": False, "configured": False, "source": "unknown",
                                      "blocked_by": []}),
         "listing": _safe(lambda: skill_listing(cdir, run=run, which=which, cwd=cwd, org_id=org_id),
                          lambda: {"checked": False}),
     }
+    if copies_error:                               # a list default carries no note of its own
+        rep["copies_error"] = "not checked (the folders of copies could not be read)"
     why = rep["listing"].get("app_copy_not_loaded")
     if why in NOT_LOADED:
         # the entry `claude plugin list` gives for this skill is the signed-in account's copy synced as a plugin
@@ -984,12 +1000,18 @@ def doctor_actions(rep: dict, os_name=os.name) -> list[str]:
         ref = latest or max((c["version"] for c in counted if c["version"]), key=_vtuple, default=None)
         av = [c["version"] for c in ambiguous]
         if (ref and any(v and _vtuple(v) < _vtuple(ref) for v in av)) or (not ref and len({v for v in av if v}) > 1):
-            acts.append(f"{len(ambiguous)} Claude app copies are on this computer, in folders of skills/synced "
-                        "(Claude Code keeps one per Claude account that synced here), at versions "
+            unloaded = all(c.get("loaded") is False for c in ambiguous)
+            acts.append(f"{len(ambiguous)} Claude app copies are on this computer, in folders of skills/synced or "
+                        "plugins/synced (Claude Code keeps one per Claude account that synced here), at versions "
                         + ", ".join(v or "unreadable" for v in av) + ", and the account Claude Code is signed in to "
-                        "could not be read (claude auth status). Claude Code lists the copy of the account it is "
-                        f"signed in to: if that one is behind {ref or 'the others'}, update it in "
-                        f"the Claude app signed in to that account (Customize -> Skills, upload {RELEASE_ASSET})")
+                        "could not be read (claude auth status). "
+                        + ("Claude Code does not load these copies here; each is the copy the Claude app uses for "
+                           f"its account: if one is behind {ref or 'the others'}, update it in the Claude app "
+                           "signed in to that account" if unloaded else
+                           "Claude Code lists the copy of the account it is "
+                           f"signed in to: if that one is behind {ref or 'the others'}, update it in "
+                           "the Claude app signed in to that account")
+                        + f" (Customize -> Skills, upload {RELEASE_ASSET})")
     au = rep["autoupdate"]
     if au["registered"] and not au["on"]:
         if au["blocked_by"]:
@@ -1041,6 +1063,13 @@ def doctor_actions(rep: dict, os_name=os.name) -> list[str]:
                         f"skill, pinned at {pin['version']} (current {ref}), and sessions here keep loading the old "
                         f"version. With the user's permission, inside the folder: claude plugin update {PLUGIN_ID} "
                         f"--scope {pin.get('scope')}, then restart Claude Code (do not uninstall it: {why})")
+    if lst.get("checked") and lst.get("prepared") and lst.get("app_copy_not_loaded") == "off" \
+            and lst.get("skill_plugin_on") is False:
+        # prepared with the plugin kept and the app copy off, and the plugin was uninstalled later (review r1-B)
+        acts.append(f"the skill is not on in this folder ({lst.get('folder')}): it was prepared when the plugin was "
+                    "installed, so the Claude app copy is turned off here, and no econometrics plugin is enabled "
+                    "now. Run workspace.py on the folder again (it turns the copy back on), or install the plugin: "
+                    + f'{use} "{Path(__file__).resolve().parent / "workspace.py"}" "{lst.get("folder")}"')
     if lst.get("checked") and lst.get("crowded") and lst.get("prepared"):
         acts.append(f"skill listing still crowded in this folder although it is already prepared "
                     f"({lst.get('plugins_off')} plugins off in its .claude/settings.json): the {lst['skills']} skills "
@@ -1094,6 +1123,8 @@ def print_doctor(rep: dict) -> None:
         print("Claude Code account: not read (claude auth status)")
     owner = {"signed in": ", the signed-in account's copy",
              "other": ", another Claude account's copy: not in this account's skill list, nothing to do here"}
+    if rep.get("copies_error"):
+        print(f"  copies of the skill: {rep['copies_error']}")
     for c in rep["copies"]:
         unloaded = (f", not loaded by Claude Code here ({NOT_LOADED.get(c.get('not_loaded'), 'not loaded')}); used "
                     "by conversations in the Claude app") if c.get("loaded") is False else ""

@@ -378,6 +378,145 @@ check("folder_settings: the plugin off and no other entry -> the skill is off (a
 check("folder_settings: the plugin off and the synced copy on -> the skill is not off (the copy is the skill there)",
       fs({se.PLUGIN_ID: False, "econometrics@synced": True})["skill_off"] is False)
 
+
+# ------------------------------------------------------------------------------- 9. review r1-B
+# S2-2: a folder that cannot be read. Path.iterdir raises for the paths under `deny`, as with no permission.
+real_iterdir = Path.iterdir
+
+
+def deny_under(*roots):
+    roots = [str(r) for r in roots]
+
+    def iterdir(self):
+        if any(str(self) == r or str(self).startswith(r + "/") or str(self).startswith(r + "\\") for r in roots):
+            raise PermissionError(13, "Permission denied", str(self))
+        return real_iterdir(self)
+    return iterdir
+
+
+two = tmp / "two" / ".claude"
+shutil.copytree(cdir, two)
+generation(two / "plugins" / "synced" / f"{OTHER}_{OTHER_ID}", "econometrics~g4", "2.9.0", meta=True)
+full = se.skill_copies(two, org_id=ME)
+for what, root in (("the signed-in account's folder in plugins/synced", two / "plugins" / "synced" / f"{ME}_{ME_ID}"),
+                   ("plugins/synced itself", two / "plugins" / "synced")):
+    Path.iterdir = deny_under(root)
+    try:
+        got = se.skill_copies(two, org_id=ME)
+        err = None
+    except Exception as e:  # noqa: BLE001
+        got, err = [], e
+    finally:
+        Path.iterdir = real_iterdir
+    kinds = [(c["kind"], c["version"]) for c in got]
+    check(f"no permission to read {what}: no error, the plugin (2.11.2) and the old-layout copy (2.11.0) are still "
+          "listed, and only the copies under the unreadable folder are missing (the error emptied the whole list)",
+          err is None and ("plugin", "2.11.2") in kinds and any(v == "2.11.0" for _, v in kinds)
+          and not any(v == "2.8.2" for _, v in kinds) and len(got) < len(full), (err, kinds))
+Path.iterdir = deny_under(two / "plugins" / "synced", two / "skills" / "synced")
+try:
+    check("signed_in_synced with both synced folders unreadable: False, no error", se.signed_in_synced(two, ME) is False)
+finally:
+    Path.iterdir = real_iterdir
+real_copies = se.skill_copies
+se.skill_copies = lambda *a, **k: (_ for _ in ()).throw(OSError("disk"))
+try:
+    rep_e = se.doctor(offline=True, cdir=cdir, env={}, run=runner(plugins=listing(cdir)), which=CLAUDE,
+                      os_name="posix", cwd=str(folder))
+finally:
+    se.skill_copies = real_copies
+buf = io.StringIO()
+with contextlib.redirect_stdout(buf):
+    se.print_doctor(rep_e)
+check("doctor when the copies cannot be listed at all: an empty list WITH a 'copies_error' note, and the printed "
+      "report says the copies were not checked (the list default carried no note)",
+      rep_e["copies"] == [] and "not checked" in rep_e.get("copies_error", "")
+      and "copies of the skill: not checked" in buf.getvalue(), (rep_e.get("copies_error"), buf.getvalue()[-400:]))
+check("  ... and a doctor that could list them has no such note", "copies_error" not in rep)
+
+# S2-3: settings.local.json overrides settings.json for the same plugin
+def fs2(project, local):
+    d = Path(tempfile.mkdtemp(dir=tmp))
+    (d / ".claude").mkdir()
+    (d / ".claude" / "settings.json").write_text(json.dumps(
+        {"enabledPlugins": project, ws.PREPARED_KEY: "econometrics/workspace.py"}), encoding="utf-8")
+    (d / ".claude" / "settings.local.json").write_text(json.dumps({"enabledPlugins": local}), encoding="utf-8")
+    return se.folder_settings(d)
+
+
+check("folder_settings: the plugin on in settings.json and off in settings.local.json -> off (the local file wins): "
+      "the skill is off and the folder is not prepared; 1 plugin off, 0 on",
+      fs2({se.PLUGIN_ID: True}, {se.PLUGIN_ID: False}) ==
+      {"prepared": False, "plugins_off": 1, "plugins_on": 0, "skill_off": True})
+check("folder_settings: the other way, off in settings.json and on in settings.local.json -> on",
+      fs2({se.PLUGIN_ID: False, "a@m": False}, {se.PLUGIN_ID: True}) ==
+      {"prepared": True, "plugins_off": 1, "plugins_on": 1, "skill_off": False})
+
+# S2-4: prepared with the plugin, and the plugin uninstalled later
+gone = [{"id": "econometrics@synced", "version": "unknown", "scope": "synced", "enabled": False,
+         "installPath": str(cdir / "plugins" / "synced" / f"{ME}_{ME_ID}" / "econometrics~g2")}]
+rep_g = se.doctor(offline=True, cdir=cdir, env={}, run=runner(plugins=gone), which=CLAUDE, os_name="posix", cwd=str(prep))
+rep_g["latest"] = {"version": "2.11.2", "status": "ok"}
+acts_g = se.doctor_actions(rep_g)
+item = [a for a in acts_g if "the skill is not on in this folder" in a]
+check("a prepared folder whose plugin was uninstalled later (only the synced copy listed, off): one item says the "
+      "skill is not on in this folder and gives the workspace.py command with the folder",
+      rep_g["listing"]["prepared"] and rep_g["listing"]["skill_plugin_on"] is False and len(item) == 1
+      and "workspace.py" in item[0] and str(prep) in item[0], (rep_g["listing"], acts_g))
+check("  ... and the prepared folder with the plugin still installed has no such item (skill_plugin_on True)",
+      lp["skill_plugin_on"] is True and not any("the skill is not on in this folder" in a for a in rep_p["actions"]))
+
+# S3-3 and the type guards: entries of another shape
+noflag = [{"id": se.PLUGIN_ID, "version": "2.11.2", "scope": "user", "enabled": True, "installPath": ""},
+          {"id": "econometrics@synced", "scope": "synced", "installPath": ""}]
+ln = se.skill_listing(cdir, run=runner(plugins=noflag), which=CLAUDE, cwd=folder, org_id=ME)
+check("an econometrics@synced entry without the 'enabled' field is not called turned off (no app_copy_not_loaded)",
+      ln["checked"] and "app_copy_not_loaded" not in ln, ln)
+odd = ["econometrics@synced", None, 7,
+       {"id": "econometrics@synced", "enabled": True, "noteDetails": {"type": "synced-plugin-shadowed"}},
+       {"id": "x@synced", "enabled": True, "noteDetails": "synced-plugin-shadowed"},
+       {"id": "y@synced", "enabled": True, "noteDetails": [None, 3, {"type": "synced-plugin-shadowed"}]}]
+lo = se.skill_listing(cdir, run=runner(plugins=odd), which=CLAUDE, cwd=folder, org_id=ME)
+check("a plugin list with entries that are not objects and noteDetails that is not a list: no error; only the entry "
+      "whose noteDetails is a LIST with the shadowed note is left out (2 enabled plugins of the 3 objects)",
+      lo["checked"] and lo["enabled_plugins"] == 2 and "app_copy_not_loaded" not in lo, lo)
+check("_is_shadowed: noteDetails as a dict or a string -> False; a list with the note among other things -> True",
+      se._is_shadowed(odd[3]) is False and se._is_shadowed(odd[4]) is False and se._is_shadowed(odd[5]) is True)
+arabic = tmp / "arabic" / ".claude" / "plugins" / "synced" / f"{ME}_{ME_ID}"
+generation(arabic, "econometrics~g\u0663", "2.8.3", meta=True)
+generation(arabic, "econometrics~g2", "2.8.2", meta=False)
+check("generations: a folder whose number is not ASCII digits (econometrics~g + ARABIC-INDIC THREE) is not a "
+      "generation; the ~g2 one counts",
+      [p_.parent.parent.name for _, p_ in se._synced_plugin_copies(tmp / "arabic" / ".claude")] == ["econometrics~g2"])
+
+# workspace: the marketplace plugin installed and turned off at the user level, next to the synced copy
+off_user, _ = ws.workspace_settings([{"id": se.PLUGIN_ID, "enabled": False, "scope": "user"},
+                                     {"id": "econometrics@synced", "enabled": True, "scope": "synced"}])
+check("workspace: the marketplace plugin installed but off in the user settings still counts as installed: the "
+      "folder turns it on and turns the synced copy off (one copy of the skill, the plugin's)",
+      off_user["enabledPlugins"] == {se.PLUGIN_ID: True, "econometrics@synced": False}, off_user)
+
+# S3-4: the account not read and two copies synced as plugins
+rep_a = se.doctor(offline=True, cdir=two, env={}, run=runner(auth="not json", plugins=listing(two)), which=CLAUDE,
+                  os_name="posix", cwd=str(folder))
+rep_a["latest"] = {"version": "2.11.2", "status": "ok"}
+amb = [a for a in se.doctor_actions(rep_a) if "could not be read" in a]
+check("account not read, a copy in each layout: the item names both folders (skills/synced or plugins/synced) and "
+      "keeps 'Claude Code lists the copy of the account it is signed in to' (one of them may be loaded)",
+      len(amb) == 1 and "skills/synced or plugins/synced" in amb[0] and "Claude Code lists the copy" in amb[0]
+      and "does not load these copies" not in amb[0], amb)
+only = tmp / "only" / ".claude"
+shutil.copytree(two, only)
+shutil.rmtree(only / "skills" / "synced" / f"{OTHER}_{OTHER_ID}")
+rep_o = se.doctor(offline=True, cdir=only, env={}, run=runner(auth="not json", plugins=listing(only)), which=CLAUDE,
+                  os_name="posix", cwd=str(folder))
+rep_o["latest"] = {"version": "2.11.2", "status": "ok"}
+amb = [a for a in se.doctor_actions(rep_o) if "could not be read" in a]
+check("account not read, both copies synced as plugins (2.8.2 and 2.9.0) and not loaded here: the item says Claude "
+      "Code does not load these copies, not that it lists one of them",
+      len(amb) == 1 and "does not load these copies" in amb[0] and "Claude Code lists the copy" not in amb[0]
+      and "2.8.2" in amb[0] and "2.9.0" in amb[0], (amb, [(c["kind"], c.get("account"), c.get("loaded")) for c in rep_o["copies"]]))
+
 shutil.rmtree(tmp, ignore_errors=True)
 print(f"\n{sum(ok)}/{len(ok)} checks passed")
 sys.exit(0 if all(ok) else 1)
