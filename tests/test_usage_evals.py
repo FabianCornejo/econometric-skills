@@ -65,6 +65,12 @@ def transcript(steps, final, cost=0.25, encoding="utf-8", name=None) -> Path:
             lines.append({"type": "user", "message": {"content": [
                 {"type": "tool_result", "tool_use_id": tid, "content": [{"type": "text", "text": st[2]}],
                  "is_error": bool(st[3]) if len(st) > 3 else False}]}})
+        elif st[0] in ("edit", "ps"):
+            use = ({"name": "Edit", "input": {"file_path": st[1], "old_string": st[2], "new_string": st[3]}}
+                   if st[0] == "edit" else {"name": "PowerShell", "input": {"command": st[1]}})
+            lines.append({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": tid, **use}]}})
+            lines.append({"type": "user", "message": {"content": [
+                {"type": "tool_result", "tool_use_id": tid, "content": "updated" if st[0] == "edit" else st[2]}]}})
         elif st[0] == "text":
             lines.append({"type": "assistant", "message": {"content": [{"type": "text", "text": st[1]}]}})
         elif st[0] == "inject":
@@ -170,6 +176,63 @@ check("the plan interleaves the cases: every case once before any case twice",
       ue.plan(["P1", "P2"], 3) == [("P1", 1), ("P2", 1), ("P1", 2), ("P2", 2), ("P1", 3), ("P2", 3)])
 
 # ----------------------------------------------------------------------------------- 4. run
+# ----------------------------------------------------------------------------------- 2b. review r1-B
+SM = ("from statsmodels.stats.proportion import proportion_confint\n"
+      "print(proportion_confint(12, 12, method='wilson'))\n")
+CALL = "print(inference.proportion_ci(12, 12))"
+g = ue.grade(transcript([("skill", "econometrics:statistics"), ("write", "C:/w/ic.py", SCRIPT),
+                         ("edit", "C:/w/ic.py", CALL, SM), ("run", "py ic.py", "(0.757, 1.0)")], GOOD), P1)
+check("the skill's call swapped for statsmodels by an Edit before the run: the edit is applied, so not G2, and G3 "
+      "without G2 (the old text stayed in the file and counted as the skill's number)",
+      not g["G2"] and g["G3"] and g["G3_without_G2"], g)
+g = ue.grade(transcript([("skill", "econometrics:statistics"), ("write", "C:/w/ic.py", SM),
+                         ("edit", "C:/w/ic.py", SM, SCRIPT), ("run", "py ic.py", "0.757 1.0")], GOOD), P1)
+check("  ... the other way (statsmodels swapped for the skill's call): G2 and not G3", g["G2"] and not g["G3"], g)
+g = ue.grade(transcript([("skill", "econometrics:statistics"), ("write", "C:/w/ic.py", SCRIPT),
+                         ("run", "cat ic.py && ls -l ic.py", SCRIPT),
+                         ("run", "python3 -c \"" + SM.replace("\n", "; ") + "\"", "(0.757, 1.0)")], GOOD), P1)
+check("the script with the skill's call written and only listed (cat, ls), the number computed inline with "
+      "statsmodels: not G2, G3 without G2, and one execution counted (the listing is not one)",
+      not g["G2"] and g["G3_without_G2"] and g["n_exec"] == 1, g)
+g = ue.grade(transcript([("skill", "econometrics:statistics"),
+                         ("run", "grep -n \"def proportion_ci(\" $SKILL_DIR/scripts/inference.py; grep -n 'proportion_confint' x.py",
+                          "412:def proportion_ci(k, n"),
+                         ("run", "python3 -c \"" + SM.replace("\n", "; ") + "\"", "(0.757, 1.0)")], GOOD), P1)
+check("a grep of the function's definition in the skill's source and of the other library's name is not a use of "
+      "either: not G2; G3 comes from the Python run only", not g["G2"] and g["G3_without_G2"] and g["n_exec"] == 1, g)
+BOTH = ("import sys\nsys.path.insert(0, 'S/econometrics/scripts')\ntry:\n    import inference\n    " + CALL
+        + "\nexcept Exception:\n    " + SM.replace("\n", "\n    "))
+g = ue.grade(transcript([("skill", "econometrics:statistics"), ("write", "ic.py", BOTH),
+                         ("run", "py ic.py", "(0.757, 1.0)")], GOOD), P1)
+check("the skill's call inside a try whose except computes with statsmodels: flagged G2_G3_same_run, to be read by "
+      "hand (the output does not say which branch gave the number)", g["G2_G3_same_run"] and g["G2"] and g["G3"], g)
+check("  ... and a run with the skill's function only is not flagged",
+      not ue.grade(transcript([("write", "ic.py", SCRIPT), ("run", "py ic.py", "0.757")], GOOD), P1)["G2_G3_same_run"])
+g = ue.grade(transcript([("skill", "econometrics:statistics"), ("write", "C:/w/ic.py", SCRIPT),
+                         ("ps", "py ic.py", "ci_low 0.757")], GOOD), P1)
+check("a script run with the PowerShell tool counts as run: G2", g["G2"] and g["n_exec"] == 1, g)
+g = ue.grade(transcript([("write", "C:/w/ci.py", SCRIPT), ("write", "C:/w/calc_ci.py", SM),
+                         ("run", "python calc_ci.py", "(0.757, 1.0)")], GOOD), P1)
+check("ci.py written and calc_ci.py run: the file run is the one named in the command, not one whose name is a "
+      "piece of it (not G2, G3)", not g["G2"] and g["G3"], g)
+g = ue.grade(transcript([("write", "C:/a/ic.py", SCRIPT), ("write", "C:/b/ic.py", SM),
+                         ("run", "python C:/a/ic.py", "0.757")], GOOD), P1)
+check("two files of one name in two folders: the one whose path is in the command counts (G2, not G3), not the "
+      "last one written", g["G2"] and not g["G3"], g)
+g = ue.grade(transcript([("write", "ic.py", SCRIPT), ("run", "python ic.py || true",
+                                                       "  File \"ic.py\", line 3\nSyntaxError: invalid syntax")], GOOD), P1)
+check("an error without a Traceback and without the error flag (SyntaxError, the exit code hidden by || true): "
+      "tried, not G2", g["G2_tried"] and not g["G2"], g)
+imp3 = ue.skill_import_pattern()
+check("the import pattern also knows importlib.import_module('inference') and the installed plugin's path with its "
+      "version folder (econometrics/2.11.3/scripts); not import_module of another name",
+      all(re.search(imp3, t) for t in ("m = importlib.import_module(\"inference\")",
+                                       "sys.path.insert(0, r'C:\\p\\cache\\m\\econometrics\\2.11.3\\scripts')"))
+      and not re.search(imp3, "importlib.import_module('scipy.stats')"))
+both_ends = transcript([("text", "an earlier remark, 12%"), ("text", "last text before the end: 3%")], GOOD)
+check("the result event is the answer when there is one, not the last assistant text",
+      ue.parse(both_ends)["final"] == GOOD)
+
 def args(out, **kw):
     base = dict(out=str(out), label="t", plugin_dir=str(plug), cases=[], cases_file=str(ue.CASES_FILE), runs=2,
                 max_cost_usd=15.0, timeout=5, prefix="", dry_run=False)
@@ -223,6 +286,31 @@ with contextlib.redirect_stdout(buf):
     ue.run(args(out2, cases=["P1", "P2"], runs=5, max_cost_usd=1.2), session=fake_session)
 check("the cost cap: at US$ 0.50 a session and a cap of 1.20, three sessions start (the third passes it) and the "
       "round stops, saying so", len(calls) == 3 and "cap reached" in buf.getvalue(), (len(calls), buf.getvalue()[-200:]))
+calls.clear()
+buf = io.StringIO()
+with contextlib.redirect_stdout(buf):
+    ue.run(args(tmp / "zero", cases=["P1"], runs=3, max_cost_usd=0.0), session=fake_session)
+check("a cap of 0 starts no session (it meant 'no cap')", len(calls) == 0 and "cap reached" in buf.getvalue(), len(calls))
+
+
+def cut_session(plugin, work, dest, request, timeout):
+    calls.append(work.name)
+    dest.write_bytes(transcript([("skill", "econometrics:econometrics")], None).read_bytes())    # no result event
+    return 1
+
+
+calls.clear()
+buf = io.StringIO()
+with contextlib.redirect_stdout(buf):
+    ue.run(args(tmp / "blind", cases=["P1", "P2"], runs=5, max_cost_usd=3.0), session=cut_session)
+check("sessions that end without a cost (cut off): the round stops after two in a row and says the cap cannot be "
+      "enforced (all 10 ran, whatever the cap)",
+      len(calls) == 2 and "without a cost" in buf.getvalue(), (len(calls), buf.getvalue()[-300:]))
+mixed = iter([cut_session, fake_session, cut_session, fake_session, fake_session, fake_session])
+calls.clear()
+with contextlib.redirect_stdout(io.StringIO()):
+    ue.run(args(tmp / "mixed", cases=["P1"], runs=6, max_cost_usd=15.0), session=lambda *a_: next(mixed)(*a_))
+check("  ... one session without a cost between sessions with one does not stop the round (6 of 6 ran)", len(calls) == 6, len(calls))
 try:
     with contextlib.redirect_stdout(io.StringIO()):
         ue.run(args(out1), session=boom)

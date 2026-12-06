@@ -46,15 +46,30 @@ ROOT = Path(__file__).resolve().parents[1]
 CASES_FILE = ROOT / "tools" / "usage_cases.json"
 PLUGIN_ID = "econometrics@econometric-skills"
 ALLOWED = ["Skill", "Read", "Glob", "Grep", "Write", "Edit", "Bash", "PowerShell"]
-KEYS = ["G1", "gate_loaded", "main_loaded", "account_skill", "G2", "G2_tried", "G3", "G3_without_G2", "G4"]
+KEYS = ["G1", "gate_loaded", "main_loaded", "account_skill", "G2", "G2_tried", "G3", "G3_without_G2",
+        "G2_G3_same_run", "G4"]
+# a command that runs Python: a word of the command that is python, python3, python3.13 or py, with or without a
+# folder before it and .exe after it (the "py" of ic.py and of inference.py is not one)
+PYTHON = r"(?:^|[\s;&|(\"'])(?:[^\s\"']*[\\/])?py(?:thon[0-9.]*)?(?:\.exe)?(?=[\s\"']|$)"
+# a failed run: a traceback, or a line that starts with the name of an error (a tool result that is a list of
+# blocks is kept as JSON, where a line break is the two characters \n)
+FAILED = re.compile(r"Traceback \(most recent call last\)|(?:^|\\n|[\n\"])\s*\w*(?:Error|Exception): ")
 
 
 def skill_import_pattern(scripts: Path = ROOT / "econometrics" / "scripts") -> str:
     """Regex of code that reaches the skill's scripts: an import of one of its modules, or its folder or locator."""
     mods = sorted(p.stem for p in Path(scripts).glob("*.py") if not p.stem.startswith("_"))
     names = "|".join(re.escape(m) for m in mods)
-    return (rf"(?:\bimport\s+(?:{names})\b|\bfrom\s+(?:{names})\s+import\b|econometrics[\\/]+scripts|SKILL_DIR|"
-            r"_skill_dir)")
+    return (rf"(?:\bimport\s+(?:{names})\b|\bfrom\s+(?:{names})\s+import\b|import_module\(\s*[\"'](?:{names})[\"']|"
+            r"econometrics[\\/]+(?:[0-9][0-9.]*[\\/]+)?scripts|SKILL_DIR|_skill_dir)")
+
+
+def runs_file(cmd: str, name: str) -> bool:
+    """Does the command run the Python file `name` (python/py followed, in the same simple command, by a path that
+    ends in it, or ./name)? `cat a.py` and `ls a.py` do not, and neither does `python calc_ci.py` for ci.py."""
+    n = re.escape(name)
+    return bool(re.search(rf"{PYTHON}[^|;&\n]*?(?:^|[\s\"'=\\/]){n}(?![\w.])", cmd)
+                or re.search(rf"(?:^|[\s;&|(])\.[\\/]{n}(?![\w.])", cmd))
 
 
 def load_cases(path: Path = CASES_FILE) -> dict:
@@ -123,23 +138,45 @@ def grade(path: Path, case: dict, name: str = "", imports: str | None = None) ->
     """G1 to G4 of one transcript for one case (a dict of usage_cases.json)."""
     p = parse(path)
     skills = [inp.get("skill", "") for n, inp in (p["uses"][i] for i in p["order"]) if n == "Skill"]
-    written, executed = {}, []                     # file name -> content written; (code run, output, failed)
+    written, executed = {}, []                     # file path -> content now; (Python code run, output, failed)
     for i in p["order"]:
         tool, inp = p["uses"][i]
         if tool == "Write":
-            written[Path(str(inp.get("file_path", ""))).name] = inp.get("content", "")
+            written[str(inp.get("file_path", ""))] = str(inp.get("content", ""))
         elif tool == "Edit":
-            fn = Path(str(inp.get("file_path", ""))).name
-            written[fn] = written.get(fn, "") + "\n" + inp.get("new_string", "")
+            # the edit is applied: what it replaces leaves the file (a call of the skill swapped for another
+            # library before the run must not count). A file this transcript did not write gets the new text only.
+            fp, old, new = str(inp.get("file_path", "")), str(inp.get("old_string", "")), str(inp.get("new_string", ""))
+            cur = written.get(fp)
+            if cur is not None and old and old in cur:
+                written[fp] = cur.replace(old, new) if inp.get("replace_all") else cur.replace(old, new, 1)
+            else:
+                written[fp] = (cur + "\n" if cur else "") + new
         elif tool in ("Bash", "PowerShell"):
-            cmd = inp.get("command", "")
-            code = cmd + "".join("\n" + c for fn, c in written.items() if fn and fn in cmd)
+            cmd = str(inp.get("command", ""))
+            if not re.search(PYTHON, cmd) and not any(runs_file(cmd, Path(fp).name) for fp in written):
+                continue                           # cat, ls, grep, pip: nothing of the analysis ran
+            ran = [fp for fp in written if Path(fp).name and runs_file(cmd, Path(fp).name)]
+            by_name = {}
+            for fp in ran:                         # two files of one name: the one whose path is in the command,
+                by_name.setdefault(Path(fp).name, []).append(fp)        # otherwise the last one written
+            code = cmd
+            for fps in by_name.values():
+                named = [fp for fp in fps if fp in cmd or fp.replace("\\", "/") in cmd.replace("\\", "/")]
+                code += "\n" + written[(named or fps)[-1]]
             out, err = p["results"].get(i, ("", False))
-            executed.append((code, out, err or "Traceback (most recent call last)" in out))
+            executed.append((code, out, bool(err or FAILED.search(out))))
     f, par = re.compile(case["function"]), re.compile(case["parallel"])
     imp = re.compile(imports or skill_import_pattern())
-    g2 = any(f.search(c) and imp.search(c) and not bad for c, _, bad in executed)
+
+    def calls(c):                                  # the function used, not its definition (def name( in a grep or
+        return any(not re.search(r"\bdef\s+$", c[:m.start()]) for m in f.finditer(c))    # in a copy written by hand)
+
+    g2 = any(calls(c) and imp.search(c) and not bad for c, _, bad in executed)
     g3 = any(par.search(c) for c, _, _ in executed)
+    # the function and the other route in one run that did not fail: the number may have come from either (a
+    # try/except that falls back): read these by hand
+    both = any(calls(c) and imp.search(c) and par.search(c) and not bad for c, _, bad in executed)
     text = p["final"]
     seen = "\n".join(p["injected"]) + "\n".join(s for s, _ in p["results"].values())
     forbid = case.get("forbid")
@@ -150,6 +187,7 @@ def grade(path: Path, case: dict, name: str = "", imports: str | None = None) ->
             "main_loaded": "econometrics:econometrics" in skills or "# Applied econometrics" in seen,
             "gate_loaded": "econometrics:statistics" in skills or "# Statistics (entry point)" in seen,
             "G2": g2, "G2_tried": any(f.search(c) for c, _, _ in executed), "G3": g3, "G3_without_G2": g3 and not g2,
+            "G2_G3_same_run": both,
             "G4": all(re.search(e, text) for e in case["expect"]) and not forbidden,
             "n_exec": len(executed), "cost": p["cost"], "forbidden_in_answer": forbidden}
 
@@ -221,17 +259,24 @@ def run(a, session=one_session) -> int:
         manifest = write_plugin_copy(plugin)
     print(f"plugin {manifest['version']} at {plugin}")
     imports = skill_import_pattern(plugin / "scripts")
-    spent = 0.0
+    spent, blind = 0.0, 0
     with (out / "runs.jsonl").open("a", encoding="utf-8") as log:
         for case, i in todo:
-            if a.max_cost_usd and spent >= a.max_cost_usd:
+            if a.max_cost_usd is not None and spent >= a.max_cost_usd:      # a cap of 0 starts no session
                 print(f"cap reached (US$ {spent:.2f}): stopping before {case} run {i}")
+                break
+            if blind >= 2:
+                # a session cut off (a timeout) has no result event and no cost: with two in a row the cap cannot
+                # be enforced, and every session would run whatever the cap
+                print(f"two sessions in a row ended without a cost: stopping before {case} run {i} (the cap of US$ "
+                      f"{a.max_cost_usd} cannot be enforced; raise --timeout or check the sessions)")
                 break
             dest = out / "runs" / f"{case}__run{i}.jsonl"
             t0 = time.time()
             rc = session(plugin, out / "work" / f"{case}_{i}", dest, prefix + cases[case]["prompt"], a.timeout)
             g = grade(dest, cases[case], case, imports)
             spent += g["cost"] or 0.0
+            blind = blind + 1 if g["cost"] is None else 0
             rec = {"label": a.label, "prefix": prefix.strip(), "version": manifest["version"], "run": i, "rc": rc,
                    "seconds": round(time.time() - t0), **g}
             log.write(json.dumps(rec, ensure_ascii=False) + "\n")
