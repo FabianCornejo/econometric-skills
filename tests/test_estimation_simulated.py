@@ -330,7 +330,9 @@ def ll_ar3(th, y):
     return -0.5 * LOG2PI - np.log(th[3]) - 0.5 * u ** 2 / th[3] ** 2
 
 
-sh2s = (sh2[0][:20000], sh2[1][:20000])
+_ro = np.random.default_rng(5)
+_ro.standard_normal(2 * T2)                       # the draws of the data
+sh2s = (_ro.standard_normal(20000), _ro.standard_normal(20000))
 f2o = quiet(est.emm, sim_sv, sh2s, y2, ll_ar3, [0.6, 0.3, 0.5], theta0=[0.0, 0.0, 0.0, 0.7],
             bounds=[(0.0, 0.98), (1e-6, 1.0), (1e-6, 5.0)], starts=[[0.3, 0.15, 0.5], [0.9, 0.15, 0.5]])
 est_o = np.vstack(f2o["starts"]["estimate"].to_numpy())
