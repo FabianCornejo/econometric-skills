@@ -2132,7 +2132,9 @@ def emm(simulate, shocks, y, aux_loglik, rho0, theta0=None, theta=None, aux_scor
                       score=None if aux_score is None else (lambda th: np.asarray(aux_score(th, y, *aux_args), float)),
                       alpha=alpha)
         if not aux["converged"]:
-            raise ValueError("the auxiliary model did not converge by mle (" + "; ".join(str(c.message) for c in caught)
+            raise ValueError("the auxiliary model did not converge by mle ("
+                             + "; ".join(str(c.message) for c in caught if issubclass(c.category, UserWarning)
+                                         and not issubclass(c.category, RuntimeWarning))
                              + "): fit it yourself (other starting values, a reparametrization that keeps it "
                              "inside its domain) and pass theta=, or simplify the auxiliary model")
         th_aux = aux["params"].to_numpy()
@@ -2328,5 +2330,290 @@ def emm(simulate, shocks, y, aux_loglik, rho0, theta0=None, theta=None, aux_scor
                   + ", ".join(f"{a} {v:.2f}" for a, v in zip(aux_names, qt)))
         print(f"Searches: {len(rows)} starting values, {sum(r[3] for r in rows)} converged; rank test of the "
               f"Jacobian (simulated draws): {rank_stat:.4g}, p = {rank_p:.4g}")
+        _print_findings(warns)
+    return out
+
+
+def indirect_inference(simulate, shocks, y, statistic, rho0, cov=None, influence=None, cov_shocks=None,
+                       hac_lags=None, kernel: str = "parzen", weight=None, sim_args=(), stat_args=(), names=None,
+                       stat_names=None, starts=None, bounds=None, alpha: float = ALPHA, show: bool = True) -> dict:
+    """Indirect inference (Gourieroux, Monfort and Renault 1993; Smith 1993): estimate a model that can be
+    simulated by making statistics of its simulated data equal those of the observed data.
+
+    Returns a dict (v2.12.0: keys exact):
+      "estimand"   "rho"
+      "method"     str, e.g. "Indirect inference (3 statistics, 10 simulated data sets, efficient weight)"
+      "params"     Series of structural estimates, indexed by names
+      "table"      DataFrame indexed by names, columns ["estimate", "se", "z", "p", "ci_low", "ci_high"]
+      "cov"        DataFrame, covariance of the estimates, simulation factor included (NaN without a
+                   covariance of the statistics, or when not identified)
+      "j"          float, distance' V^-1 distance / (1 + n/N) with the efficient weight (None otherwise)
+      "j_df"       int, m - k (statistics minus parameters; 0: no test)
+      "j_p"        float, RIGHT-tail p-value chi2.sf(j, j_df) (None when j is None or j_df is 0)
+      "statistic"  Series, the statistics of the data, indexed by stat_names
+      "simulated"  Series, their average over the simulated data sets at the estimate
+      "distance_t" Series, (data - simulated) / its SE per statistic: what the model fails to reproduce
+                   (NaN when j_p is None)
+      "n", "N", "H", "m", "k"  data rows, simulated rows in all, simulated data sets, statistics, parameters
+      "sim_factor" float, 1 + n/N (1 + 1/H with H data sets of the size of the data)
+      "stat_cov"   ndarray m x m, covariance of the data statistics used (None when none was available)
+      "jacobian"   ndarray m x k, d simulated statistics / d rho' at the estimate (the binding function's)
+      "objective"  float, distance' W distance at the estimate
+      "converged"  bool
+      "starts"     DataFrame, one row per starting value: ["start", "estimate", "criterion", "converged"]
+      "used"       dict, keys ["n", "N", "H", "sim_factor", "weight", "cov_source", "hac_lags", "kernel",
+                   "starts", "bounds", "skill_version"]
+      "warnings"   list of dicts with keys ["level", "message", "action"]
+
+    statistic(y, *stat_args) returns a vector: the estimates of an auxiliary model (an AR fitted by least
+    squares, a regression), or chosen moments (variance, autocorrelations, kurtosis), which is the simulated
+    method of moments (Duffie and Singleton 1993). simulate(rho, shock, *sim_args) returns one simulated data set
+    from FIXED shocks; `shocks` is a list with one entry per simulated data set (H entries, each an array or a
+    tuple of arrays drawn once). Simulated sets of the size of the data also remove the small-sample bias of the
+    statistic; one long set is allowed (the factor is 1 + n/N either way).
+    Covariance of the data statistics, needed for standard errors and for the efficient weight; one of:
+    cov= (m x m, already divided by n, e.g. mle(...)["cov"] of the auxiliary fit with cov_type="sandwich");
+    influence= (n x m contributions whose mean is the statistic up to a constant; their variance, HAC with
+    hac_lags and `kernel`, divided by n); cov_shocks= (a list of at least 20 shock entries for data sets of the
+    size of the data: the covariance of the statistic across them, simulated at the estimate, in two steps).
+    With none, only the estimates are returned (standard errors NaN, a warning).
+    weight: the inverse of that covariance by default (efficient; J available); another positive definite matrix
+    gives sandwich standard errors and no J.
+    Inference: cov = (B'WB)^-1 B'W V W B (B'WB)^-1 (1 + n/N), B the Jacobian. m >= k is necessary, not sufficient:
+    the search runs from rho0 and from `starts` (default 0.75 rho0 and 1.25 rho0); standard errors are NaN, with a
+    warning, when B has deficient rank, a zero column, or m = k and the distance is not zero. There is no rank
+    test here: weak identification shows as wide intervals and starting values that disagree."""
+    from reporting import SKILL_VERSION, _finding, _print_findings
+    if kernel not in ("parzen", "bartlett"):
+        raise ValueError("kernel must be 'parzen' or 'bartlett'")
+    rho0 = np.atleast_1d(np.asarray(rho0, float)).copy()
+    k = len(rho0)
+    names = list(names) if names is not None else [f"rho{j}" for j in range(k)]
+    if len(names) != k:
+        raise ValueError("names must have one entry per structural parameter")
+    if sum(v is not None for v in (cov, influence, cov_shocks)) > 1:
+        raise ValueError("pass at most one of cov, influence and cov_shocks")
+    if not isinstance(shocks, list) or len(shocks) < 1:
+        raise ValueError("shocks must be a list with one entry per simulated data set, e.g. "
+                         "[rng.standard_normal(n) for _ in range(10)]; for one long simulation, a list with one entry")
+    if bounds is not None and len(bounds) != k:
+        raise ValueError("bounds must have one (low, high) pair per structural parameter")
+    lo = np.array([-np.inf if bounds is None or b is None or b[0] is None else b[0]
+                   for b in (bounds or [None] * k)], float)
+    hi = np.array([np.inf if bounds is None or b is None or b[1] is None else b[1]
+                   for b in (bounds or [None] * k)], float)
+    y = np.asarray(y, float)
+    warns = []
+
+    def stat(data):
+        return np.atleast_1d(np.asarray(statistic(data, *stat_args), float))
+
+    def sim(r, sh):
+        return np.asarray(simulate(np.asarray(r, float), sh, *sim_args), float)
+
+    b_data = stat(y)
+    m = len(b_data)
+    if b_data.ndim != 1 or not np.all(np.isfinite(b_data)):
+        raise ValueError("statistic(y) must return a finite vector")
+    stat_names = list(stat_names) if stat_names is not None else [f"stat{j}" for j in range(m)]
+    if len(stat_names) != m:
+        raise ValueError("stat_names must have one entry per statistic")
+    if m < k:
+        raise ValueError(f"{m} statistics for {k} parameters: the order condition m >= k fails; add statistics")
+    n = y.shape[0]
+    H = len(shocks)
+    r_in = np.clip(rho0, np.nextafter(lo, np.inf), np.nextafter(hi, -np.inf))
+    sizes = [_check_fixed_shocks(lambda r, sh=sh: sim(r, sh), r_in).shape[0] for sh in shocks]
+    N = int(sum(sizes))
+    fac = 1.0 + n / N
+
+    def b_sim(r, sets=None):
+        return np.array([stat(sim(r, sh)) for sh in (shocks if sets is None else sets)])
+
+    def dist(r):
+        B = b_sim(r)
+        if B.shape != (H, m):
+            raise ValueError("statistic returned vectors of different lengths on the data and on simulated data")
+        return b_data - B.mean(0)
+
+    # covariance of the data statistics
+    def V_boot(r):
+        B = b_sim(r, cov_shocks)
+        if not np.all(np.isfinite(B)):
+            raise ValueError("the statistic is NaN or inf on a data set simulated from cov_shocks")
+        return np.atleast_2d(np.cov(B.T))
+
+    lags = None
+    if cov is not None:
+        V, src = np.atleast_2d(np.asarray(cov, float)), "cov"
+        if V.shape != (m, m):
+            raise ValueError(f"cov must be {m} x {m}, the covariance of the statistic (already divided by n)")
+    elif influence is not None:
+        Fi = np.asarray(influence, float)
+        Fi = Fi[:, None] if Fi.ndim == 1 else Fi
+        if Fi.ndim != 2 or Fi.shape[1] != m or not np.all(np.isfinite(Fi)):
+            raise ValueError(f"influence must be a finite matrix with {m} columns, one row per observation")
+        if hac_lags == "auto":
+            lags = max(int(Fi.shape[0] ** 0.2) - 1, 0)
+        elif hac_lags is not None:
+            if int(hac_lags) != hac_lags or hac_lags < 0 or hac_lags >= Fi.shape[0]:
+                raise ValueError("hac_lags must be None, 'auto' or a non-negative integer smaller than n")
+            lags = int(hac_lags)
+        V, src = _gmm_S(Fi, lags or None, kernel, True) / Fi.shape[0], "influence"
+    elif cov_shocks is not None:
+        if not isinstance(cov_shocks, list) or len(cov_shocks) < 20:
+            raise ValueError("cov_shocks must be a list of at least 20 shock entries (100 or more is better)")
+        n_b = sim(r_in, cov_shocks[0]).shape[0]
+        if n_b != n:
+            raise ValueError(f"the data sets simulated from cov_shocks have {n_b} rows and the data {n}: the "
+                             "covariance of the statistic depends on the sample size; draw shocks for n rows")
+        V, src = V_boot(r_in), "cov_shocks"
+    else:
+        V, src = None, None
+    if hac_lags is not None and influence is None:
+        raise ValueError("hac_lags applies to influence=; with cov= or cov_shocks= the covariance is already given")
+
+    def pd_inv(S, what):
+        Wi, smin, ok = _gmm_inv(S)
+        if not ok or not np.all(np.isfinite(Wi)):
+            raise ValueError(f"{what} is not positive definite (smallest eigenvalue of its correlation matrix "
+                             f"{smin:.3g}): statistics that are functions of each other, or too few data sets in "
+                             "cov_shocks; drop a statistic")
+        return Wi
+
+    if weight is not None:
+        W = np.atleast_2d(np.asarray(weight, float))
+        if W.shape != (m, m):
+            raise ValueError(f"weight must be {m} x {m}")
+        try:
+            np.linalg.cholesky((W + W.T) / 2)
+        except np.linalg.LinAlgError:
+            raise ValueError("weight must be positive definite") from None
+        wsrc = "user"
+    elif V is not None:
+        W, wsrc = pd_inv(V, "the covariance of the statistics"), "efficient"
+    else:
+        W, wsrc = np.eye(m), "identity"
+
+    def search(Wm):
+        fits_, errs_ = [], []
+        for s in _as_starts(rho0, starts, lo, hi):
+            try:
+                x_, c_, D_, h_, q_ = _md_fit(dist, s, Wm, lo, hi, rho0, 1.0)
+                fits_.append((s, x_, q_, c_, D_))
+            except ValueError as e:
+                errs_.append(str(e))
+        if not fits_:
+            raise ValueError("the search failed from every starting value: " + errs_[0])
+        any_c = any(f[3] for f in fits_)
+        b_ = min((i for i, f in enumerate(fits_) if f[3] or not any_c), key=lambda i: fits_[i][2])
+        return fits_, b_
+
+    fits, best = search(W)
+    if src == "cov_shocks":
+        # the covariance at the first estimate gives the weight; the one at the second, the variance reported
+        if weight is None:
+            W = pd_inv(V_boot(fits[best][1]), "the covariance of the statistics across cov_shocks")
+            fits, best = search(W)
+        V = V_boot(fits[best][1])
+    _, rho, q, conv, D = fits[best]
+    Bj = -D                                                       # d simulated statistics / d rho'
+    df_j = m - k
+    efficient = wsrc == "efficient"
+    crit = (lambda qv: qv / fac) if efficient else (lambda qv: qv)
+    J = float(crit(q)) if efficient else None
+
+    zero_cols = [names[j] for j in range(k) if not np.any(D[:, j])]
+    scale_q = float(b_data @ W @ b_data)
+    no_root = df_j == 0 and (q / fac > 1e-6 if efficient else q > 1e-10 * max(scale_q, np.finfo(float).tiny))
+    if V is not None:
+        Vr, inv_ok = _md_cov(D, W, fac * V)
+    else:
+        _, inv_ok = _md_cov(D, W, np.eye(m))
+        Vr = np.full((k, k), np.nan)
+    identified = inv_ok and not zero_cols and not no_root
+    if not conv:
+        warns.append(_finding("warning", "the search did not converge from any starting value",
+                              "do not report these numbers: try other starting values (starts=), set bounds, or "
+                              "check that the simulated statistics are smooth in the parameters"))
+    if zero_cols:
+        warns.append(_finding(
+            "warning", f"the simulated statistics do not change with {zero_cols} at the estimate (numerical "
+            "derivative exactly 0): the simulator or the statistic has discrete steps, or those parameters do not "
+            "affect the statistics",
+            "choose statistics that respond to every parameter, or smooth the simulator; do not report these "
+            "estimates"))
+    elif no_root:
+        warns.append(_finding(
+            "warning", f"with as many statistics as parameters ({m}) the simulated statistics should equal the "
+            "data's exactly, but a distance remains at the estimate: these statistics do not identify every "
+            "parameter (the order condition is necessary, not sufficient), the model cannot reproduce one of them, "
+            "or the search stopped at a bound",
+            "do not report the estimates or standard errors: compare 'statistic' and 'simulated', and use "
+            "statistics that the parameters govern"))
+    elif not inv_ok:
+        warns.append(_finding(
+            "warning", "the Jacobian of the simulated statistics has deficient rank at the estimate: some "
+            "combination of the parameters does not move the statistics",
+            "do not report the estimates or standard errors: add statistics or fix a parameter"))
+    if not identified:
+        Vr = np.full((k, k), np.nan)
+    if V is None:
+        warns.append(_finding(
+            "warning", "no covariance of the data statistics was given: the estimates have no standard errors and "
+            "the weight is the identity (the estimate then depends on the units of the statistics)",
+            "pass cov= (the covariance of the auxiliary estimates), influence= or cov_shocks="))
+    tab = _table(rho, Vr, names, alpha)
+    se = tab["se"].to_numpy()
+    rows = [(f[0], f[1], float(crit(f[2])), bool(f[3])) for f in fits]
+    gap = float(stats.chi2.ppf(1 - alpha, 1)) if efficient else 0.0
+    sf, _ = _starts_findings(rows, best, se, gap, _finding, "these statistics")
+    warns += sf
+    warns += _bound_findings(names, rho, se, lo, hi, _finding)
+    b_hat = b_data - dist(rho)
+    dt = np.full(m, np.nan)
+    j_p = None
+    if efficient and df_j > 0:
+        j_p = float(stats.chi2.sf(J, df_j)) if identified else float("nan")
+        if identified:
+            A = np.linalg.inv(D.T @ W @ D)
+            dv = np.diag(fac * (V - D @ A @ D.T))
+            with np.errstate(divide="ignore", invalid="ignore"):
+                dt = np.where(dv > 1e-10 * np.diag(V), (b_data - b_hat) / np.sqrt(np.abs(dv)), np.nan)
+    if df_j == 0:
+        warns.append(_finding("notice", f"exactly identified ({m} statistics, {k} parameters): no overidentifying "
+                              "restriction, so there is no test of the model",
+                              "to test the structural model, match more statistics than parameters"))
+    elif not efficient and V is not None:
+        warns.append(_finding("notice", "a weight other than the inverse covariance of the statistics: sandwich "
+                              "standard errors and no J statistic", "omit weight= to test the model with J"))
+    if n / N > 0.1 + 1e-12:
+        warns.append(_finding(
+            "notice", f"simulation error is not negligible: {H} simulated data set(s) with {N} rows in all for "
+            f"n = {n} multiply the variance by {fac:.3g} (standard errors {100 * (np.sqrt(fac) - 1):.1f}% larger "
+            "than with many simulated sets)", "use more simulated data sets: 10 or more keep that under 5%"))
+    method = (f"Indirect inference ({m} statistics, {H} simulated data set{'s' if H > 1 else ''}, "
+              f"{wsrc} weight)")
+    st = pd.DataFrame({"start": [r[0] for r in rows], "estimate": [r[1] for r in rows],
+                       "criterion": [r[2] for r in rows], "converged": [r[3] for r in rows]})
+    used = {"n": n, "N": N, "H": H, "sim_factor": fac, "weight": wsrc, "cov_source": src, "hac_lags": lags,
+            "kernel": kernel if lags else None, "starts": len(rows),
+            "bounds": None if bounds is None else [tuple(b) if b is not None else None for b in bounds],
+            "skill_version": SKILL_VERSION}
+    out = {"estimand": "rho", "method": method, "params": pd.Series(rho, index=names), "table": tab,
+           "cov": pd.DataFrame(Vr, index=names, columns=names), "j": J, "j_df": df_j, "j_p": j_p,
+           "statistic": pd.Series(b_data, index=stat_names), "simulated": pd.Series(b_hat, index=stat_names),
+           "distance_t": pd.Series(dt, index=stat_names), "n": n, "N": N, "H": H, "m": m, "k": k,
+           "sim_factor": fac, "stat_cov": V, "jacobian": Bj, "objective": float(q), "converged": bool(conv),
+           "starts": st, "used": used, "warnings": warns}
+    if show:
+        print(f"\n{method}: n = {n}, N = {N} simulated rows (variance x {fac:.4g})")
+        print(pd.DataFrame({"data": b_data, "simulated": b_hat, "t": dt}, index=stat_names)
+              .to_string(float_format=lambda v: f"{v:.5g}"))
+        print(tab.to_string(float_format=lambda v: f"{v:.6g}"))
+        if j_p is not None:
+            print(f"J = {J:.4f}, df = {df_j}, p (right tail) = {j_p:.4f}   [tests the structural model through the "
+                  "statistics]")
+        print(f"Searches: {len(rows)} starting values, {sum(r[3] for r in rows)} converged")
         _print_findings(warns)
     return out
