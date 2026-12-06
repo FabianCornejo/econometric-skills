@@ -16,8 +16,10 @@ def ll_poisson(b, X, y):                       # one value per observation
     return y * xb - np.exp(xb) - gammaln(y + 1)
 
 fit = est.mle(ll_poisson, np.zeros(X.shape[1]), args=(X, y), names=names, cov_type="sandwich")
-fit["table"]; fit["converged"]; fit["grad_max"]; fit["aic"]
+fit["table"]; fit["converged"]; fit["step_se"]; fit["aic"]
 ```
+
+- **Units and convergence**: the derivative steps are chosen for each parameter by stability, so, with starting values in the unit of each parameter, the estimates, the standard errors, `converged` and the warnings are the same whether a rate is per second or per day and whether returns are in decimals or in percent (a starting value of exactly 0 carries no unit: with a regressor in units of 1e6 or more, start from a value of the right order). `fit["step_se"]` is how far one more Newton step would move a parameter, in its own standard errors: `converged` is True below 1e-4, and above 1e-3 a warning says the gradient is not zero there. It is NaN when the Hessian at the solution is not negative definite or not finite (not a maximum, a parameter that is not identified, or an estimate at the border of the domain; a warning says so): the fit is then reported as not converged and every standard error is NaN. A warning that the numerical Hessian is not stable means the Hessian-based standard errors are approximate: pass `score=` (the warning measures the diagonal; the cross terms are not checked). Contributions of about 1e7 or more in absolute value, such as a constant added to each one, leave the numerical derivatives little to work with: drop the constants that do not depend on the parameters. `trinity_test` reports NaN, with a warning, for a statistic that rests on a fit that did not converge, for LR and Wald when the restricted fit has the higher log-likelihood (the unrestricted search stopped at a local maximum), and for the LM when the observed information at the restricted estimates is not positive definite (a likelihood that is not concave, with H0 far from the estimates).
 
 - **Optimizer**: `method="newton"` (Newton-Raphson with step halving: fast and exact near the optimum; falls back to BFGS if the Hessian is not negative definite) or `"bfgs"`. Try several starting values when the likelihood may have local maxima (mixtures, switching models).
 - **Covariance** (`cov_type`):
