@@ -109,7 +109,9 @@ def _curvature_steps(lobs, theta, scales, se=None):
     differences that were exactly equal, by the structure of the rounding, and a standard error 42% off in 1 of
     150 samples (found on one CI machine and then reproduced). The step kept is the largest among those whose
     error is about that of the best (3x, or 1e-9). Returns (H, q): the steps and the error at each (NaN where no
-    candidate gave finite values; the step there is 10 eps^(1/3) max(|theta_j|, 1))."""
+    candidate gave finite values; the step there is 10 eps^(1/3) max(|theta_j|, 1)). The cross terms of the
+    Hessian use these steps and their own error is not measured (review r2: up to 6e-4 in a mixture of normals with
+    a constant of 1e4 added to each contribution, where the diagonal was 2e-5 off)."""
     theta = np.asarray(theta, float)
     k = len(theta)
     H = 10 * _EPS3 * np.maximum(np.abs(theta), 1.0)
@@ -236,12 +238,14 @@ def mle(loglik, theta0, args=(), names=None, method="newton", cov_type="hessian"
     contributions unless score= is given), and convergence is judged by "step_se", the largest move of
     a parameter, in its own standard errors, that one more Newton step would make at the solution
     (converged below 1e-4, a warning above 1e-3). When the Hessian there is not negative definite, or
-    not finite, step_se is NaN, the fit is reported as not converged and the rows without a positive
-    variance have NaN standard errors. With starting values in the unit of each parameter, the
+    not finite, step_se is NaN, the fit is reported as not converged and every standard error is NaN,
+    whatever cov_type. With starting values in the unit of each parameter, the
     estimates, the standard errors, "converged" and the warnings are the same whether a rate is per
     second or per day and whether returns are in decimals or in percent. A starting value of exactly 0
     carries no unit (its scale is taken as 1 until the data say otherwise): with a regressor in units
-    of 1e6 or more, start from a value of the right order instead. A search that cannot improve the
+    of 1e6 or more, start from a value of the right order instead. Contributions of about 1e7 or more
+    in absolute value (a constant added to each one) leave the numerical derivatives little to work
+    with: drop the constants that do not depend on the parameters, or pass score=. A search that cannot improve the
     log-likelihood away from the maximum ends as not converged."""
     theta0 = np.asarray(theta0, float).copy()
     theta = theta0.copy()
@@ -262,7 +266,10 @@ def mle(loglik, theta0, args=(), names=None, method="newton", cov_type="hessian"
         # chosen again only when a parameter has left the scale they were chosen for: choosing them at every
         # evaluation multiplied the calls of the moments by 6 in gmm (v2.8.0 review r4)
         if chosen["at"] is None or _moved(th, chosen["at"], chosen["h"]):
-            chosen["at"], chosen["h"] = np.array(th, float), _stable_steps(contrib, th, theta0)
+            # after the refinement at the solution, its second scale stays for any later choice (review r2, S2-1:
+            # the continuation chose the steps again with theta0, went back to a biased point and judged itself
+            # with those steps: converged, 0.16 standard errors off)
+            chosen["at"], chosen["h"] = np.array(th, float), _stable_steps(contrib, th, chosen.get("scale2", theta0))
         return chosen["h"]
 
     def scores(th, h=None):
@@ -289,7 +296,7 @@ def mle(loglik, theta0, args=(), names=None, method="newton", cov_type="hessian"
         # and again at the solution with the standard errors as two more candidates)
         if chosen.get("H_for") is not chosen["at"] or se is not None:
             chosen["H"], chosen["q"] = _curvature_steps(
-                lobs, th, [np.abs(th), np.abs(theta0), np.ones(k), h / _EPS3], se)
+                lobs, th, [np.abs(th), np.abs(theta0), np.ones(k), h / _EPS3], chosen.get("se") if se is None else se)
             chosen["H_for"] = chosen["at"]
         return _hessian_values(lobs, th, chosen["H"])
 
@@ -384,7 +391,8 @@ def mle(loglik, theta0, args=(), names=None, method="newton", cov_type="hessian"
         # standard errors: the gradient was noise of 2e-4 standard errors, and "converged" flipped from sample to
         # sample. (2) 0.1 and 1 standard error join the candidates of the second-difference steps.
         se0 = np.sqrt(np.diag(np.linalg.inv(-H)))
-        chosen["h"] = _stable_steps(contrib, theta, np.maximum(np.abs(theta0), se0 * np.sqrt(len(lobs(theta)))))
+        chosen["scale2"], chosen["se"] = np.maximum(np.abs(theta0), se0 * np.sqrt(len(lobs(theta)))), se0
+        chosen["h"] = _stable_steps(contrib, theta, chosen["scale2"])
         H = hessian(theta, se=se0)
     with np.errstate(all="ignore"):
         step, far = newton_move(total_grad(theta), H)
@@ -452,8 +460,10 @@ def mle(loglik, theta0, args=(), names=None, method="newton", cov_type="hessian"
                     "convergence could not be verified: there is no negative definite Hessian at the solution to "
                     "measure the next step in standard errors, so the fit is reported as not converged")
     # a variance that is not positive has no standard error (it was shown as 0, with p = 0)
+    # ... and without a negative definite Hessian none of them has one, whatever cov_type: the sandwich of a
+    # Hessian that is not negative definite is positive and means nothing (review r2, S3-1)
     Vt = np.array(V, float)
-    for j in np.nonzero(~(np.diag(Vt) > 0))[0]:
+    for j in (range(k) if not np.isfinite(step_se) else np.nonzero(~(np.diag(Vt) > 0))[0]):
         Vt[j, j] = np.nan
     llf = float(ll_obs.sum())
     for w in warn:
@@ -487,6 +497,7 @@ def _restricted_mle(loglik, theta0, R, r, args, method, score):
         if not np.all(np.isfinite(ll)):
             raise ValueError("the log-likelihood is not finite at the parameters H0 fixes (R theta = r): the "
                              "hypothesis puts them outside the model's domain")
+        _restricted_mle.last = None
         return theta_p, float(ll.sum()), rank
     phi0 = np.linalg.lstsq(N, np.asarray(theta0, float) - theta_p, rcond=None)[0]
 
@@ -497,6 +508,7 @@ def _restricted_mle(loglik, theta0, R, r, args, method, score):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         fit = mle(ll_phi, phi0, args=args, method=method, score=sc)
+    _restricted_mle.last = fit                     # trinity_test reads "converged" and the warnings from it
     return theta_p + N @ fit["params"].to_numpy(), fit["loglik"], rank
 
 
@@ -507,7 +519,14 @@ def trinity_test(loglik, theta0, R, r=None, args=(), names=None, method="newton"
     All three are asymptotically chi2(q), q = rank(R). Large disagreements between them signal a
     small sample or a badly behaved likelihood (Wald is not invariant to reparametrization; LR is
     usually the most reliable). LM needs only the restricted model: useful when the unrestricted
-    one is hard to estimate. Pass `unrestricted=` an mle() result to avoid refitting it."""
+    one is hard to estimate. Pass `unrestricted=` an mle() result to avoid refitting it.
+
+    A statistic is NaN, with a warning that says why, when a fit it rests on did not converge (all
+    three on the unrestricted fit, whose estimates and standard errors scale the derivative steps of
+    the LM too; LR and LM on the restricted one), and LR is NaN when the restricted
+    fit has the higher log-likelihood. Until v2.11.3 the numbers came out with no warning (an LR of
+    -6e4, a Wald of -7e161, p = 1). The returned table carries attrs "restricted_params",
+    "unrestricted_converged", "restricted_converged" and "warnings"."""
     R = np.atleast_2d(np.asarray(R, float))
     r_vec = np.zeros(R.shape[0]) if r is None else np.atleast_1d(np.asarray(r, float))
     if unrestricted is None:
@@ -553,11 +572,40 @@ def trinity_test(loglik, theta0, R, r=None, args=(), names=None, method="newton"
             se_u = np.sqrt(np.diag(V_u))
         H_r = _hessian_values(lobs, th_r, _curvature_steps(
             lobs, th_r, [np.abs(th_r), np.abs(th_u), np.ones(len(th_r)), h_r / _EPS3], se_u)[0])
-    lm = float(s_r @ np.linalg.solve(-H_r, s_r))
+    with np.errstate(all="ignore"):
+        try:
+            lm = float(s_r @ np.linalg.solve(-H_r, s_r))
+        except np.linalg.LinAlgError:
+            lm = np.nan
+    # a statistic from a fit that did not converge is not reported (review r2, S1-1)
+    fit_r = getattr(_restricted_mle, "last", None)
+    conv_u = unrestricted.get("converged") is not False
+    conv_r = fit_r is None or fit_r.get("converged") is not False
+    notes = []
+    # (the LM statistic takes the scales of its derivative steps from the unrestricted estimates and standard
+    # errors: with those wrong it was 1e-93 for a closed form of 0.1)
+    for name, ok, fit, lost in (("unrestricted", conv_u, unrestricted, "LR, Wald and LM"),
+                                ("restricted", conv_r, fit_r, "LR and LM")):
+        if not ok:
+            why = "; ".join(str(m) for m in (fit.get("warnings") or [])[:3]) or "no reason recorded"
+            notes.append(f"the {name} fit did not converge ({why}): {lost} are not reported (NaN). Start it from "
+                         "values in the unit of each parameter, or rescale the regressors")
+    if not conv_u:
+        lr = wald = lm = np.nan
+    if not conv_r:
+        lr = lm = np.nan
+    if np.isfinite(lr) and lr < -1e-6 * max(1.0, abs(float(unrestricted["loglik"]))):
+        notes.append(f"the restricted fit has the higher log-likelihood (LR = {lr:.4g} < 0): the unrestricted "
+                     "maximum was not found; LR is not reported (NaN). Refit the unrestricted model from other "
+                     "starting values")
+        lr = np.nan
+    for m in notes:
+        warnings.warn(f"trinity_test: {m}", stacklevel=2)
     out = pd.DataFrame({"statistic": [lr, wald, lm], "df": q,
-                        "p": [stats.chi2.sf(v, q) for v in (lr, wald, lm)]},
+                        "p": [stats.chi2.sf(v, q) if np.isfinite(v) else np.nan for v in (lr, wald, lm)]},
                        index=["LR", "Wald", "LM (score)"])
-    out.attrs["restricted_params"] = th_r
+    out.attrs.update(restricted_params=th_r, unrestricted_converged=conv_u, restricted_converged=conv_r,
+                     warnings=notes)
     return out
 
 

@@ -502,7 +502,8 @@ check("a slope estimated at about 0 with a regressor in units of 1000 and counts
 # exactly equal (standard error 42% off, converged), and a gradient that was noise of 2e-4 standard errors (not
 # converged, with the right estimate).
 more = {}
-for seed in range(60, 76):
+for seed in list(range(60, 76)) + [13, 35, 36]:      # 13, 35, 36: converged only because the search continues
+                                                       # at the solution with the steps chosen there
     rg = np.random.default_rng(seed)
     xs_ = rg.normal(size=400) * 1000
     yq = rg.poisson(np.exp(9.2 + 0.0 * xs_)).astype(float)
@@ -515,7 +516,7 @@ for seed in range(60, 76):
     r, w = fit(lambda b, X, y: y * (X @ b) - np.exp(X @ b), [9.0, 0.0], args=(Xq, yq))
     more[seed] = (r["converged"], float(np.max(np.abs(r["table"]["se"].to_numpy() / seq - 1))),
                   float(np.max(np.abs(r["params"].to_numpy() - th) / seq)), len(w))
-check("16 more samples of that design: every fit converged without a warning, estimates within 1e-4 standard errors "
+check("19 more samples of that design: every fit converged without a warning, estimates within 1e-4 standard errors "
       "of the Newton solution on the analytic score and standard errors within 1e-5 of the analytic information "
       "(agreement of two second differences is not enough to accept a step: the rounding the sum can carry counts)",
       all(c and e < 1e-5 and d < 1e-4 and nw == 0 for c, e, d, nw in more.values()),
@@ -640,6 +641,101 @@ finally:
     est.optimize.minimize = real_min
 check("method='bfgs': 'iterations' is BFGS's own count plus the Newton steps that follow it (more than BFGS's)",
       rs["iterations"] > nit["n"] >= 1, (rs["iterations"], nit))
+
+# ----------------------------------------------------------------------------------- 9c. review r2
+# S2-1: after the refinement at the solution the search goes on; if a parameter then "moved", the steps were chosen
+# again WITHOUT the refinement's scales, the search went back to a biased point and judged itself there (converged,
+# 0.16 standard errors off). Counts of e^11.5, the slope started at exactly 0, the reviewer's three samples.
+offs = {}
+for seed, xu in ((24, 1e3), (65, 1e3), (22, 1e-6)):
+    rg = np.random.default_rng(seed)
+    xs_ = rg.normal(size=400) * xu
+    yq = rg.poisson(np.exp(11.5 + 0.0 * xs_)).astype(float)
+    Xq = np.column_stack([np.ones(400), xs_])
+    r, w = fit(lambda b, X, y: y * (X @ b) - np.exp(X @ b), [11.500954834238954, 0.0], args=(Xq, yq), cov_type="sandwich")
+    th = r["params"].to_numpy().copy()
+    for _ in range(40):
+        mu = np.exp(Xq @ th)
+        th = th + np.linalg.solve(Xq.T @ (Xq * mu[:, None]), Xq.T @ (yq - mu))
+    seq = np.sqrt(np.diag(np.linalg.inv(Xq.T @ (Xq * np.exp(Xq @ th)[:, None]))))
+    offs[(seed, xu)] = (r["converged"], float(np.max(np.abs(r["params"].to_numpy() - th) / seq)))
+check("three samples in which the search continued at the solution and a parameter left its scale: a fit reported as "
+      "converged is within 1e-3 standard errors of the Newton solution on the analytic score (review r2: 0.16, "
+      "0.017 and 0.10 standard errors off, converged)",
+      all((not c) or d < 1e-3 for c, d in offs.values()) and offs[(24, 1e3)][0] and offs[(65, 1e3)][0], offs)
+
+# S3-1: without a negative definite Hessian no cov_type has standard errors
+rn, _ = fit(lambda t, y: -0.5 * (y - t[0] - t[1]) ** 2, [0.1, 0.2], args=(yA,), cov_type="sandwich")
+check("the model whose parameters enter only as their sum, cov_type='sandwich': every standard error is NaN (the "
+      "sandwich of a Hessian that is not negative definite is positive and was shown)",
+      not rn["converged"] and bool(np.all(np.isnan(rn["table"]["se"].to_numpy()))), rn["table"]["se"].tolist())
+
+dev = yA - yA.mean()
+for cov in ("sandwich", "opg", "hessian"):
+    rsd, wsd = fit(lambda t, y: -0.5 * (y - t[0]) ** 2 + 0.5 * t[1] ** 2 + t[1] * dev, [yA.mean(), 0.0], args=(yA,), cov_type=cov)
+    check(f"a saddle (a maximum in one parameter, a minimum in the other, scores that are not 0 by observation), "
+          f"cov_type='{cov}': not converged and BOTH standard errors NaN (the sandwich there is a positive number)",
+          not rsd["converged"] and bool(np.all(np.isnan(rsd["table"]["se"].to_numpy()))), (rsd["table"]["se"].tolist(), wsd))
+
+# S1-1: trinity_test and a fit that did not converge
+def trinity_w(*a, **kw):
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        t = est.trinity_test(*a, **kw)
+    return t, [str(i.message) for i in w]
+
+
+good_u, _ = fit(ll_reg, [0.0, 0.0, 0.0], args=(xA, yA))
+tg_, wg_ = trinity_w(ll_reg, [0.0, 0.0, 0.0], R=[[0.0, 1.0, 0.0]], r=[1.9], args=(xA, yA), unrestricted=good_u)
+check("trinity_test with fits that converged: no warning, three finite statistics equal to those of a call that "
+      "fits the unrestricted model itself (1e-9), attrs say both converged",
+      wg_ == [] and bool(np.all(np.isfinite(tg_["statistic"]))) and rel(tg_["statistic"].to_numpy(), one_["statistic"].to_numpy()) < 1e-9
+      and tg_.attrs["unrestricted_converged"] and tg_.attrs["restricted_converged"] and tg_.attrs["warnings"] == [], (tg_, wg_))
+bad_u = dict(good_u, converged=False, warnings=["the reason the fit gave"])
+tb_, wb2 = trinity_w(ll_reg, [0.0, 0.0, 0.0], R=[[0.0, 1.0, 0.0]], r=[1.9], args=(xA, yA), unrestricted=bad_u)
+check("trinity_test given an unrestricted fit that did not converge: the three statistics and p-values are NaN, one "
+      "warning names the unrestricted fit and repeats its reason, and attrs record it (review r2: the numbers came "
+      "out with no warning)",
+      bool(np.all(np.isnan(tb_["statistic"])) and np.all(np.isnan(tb_["p"]))) and len(wb2) == 1
+      and "unrestricted fit did not converge" in wb2[0] and "the reason the fit gave" in wb2[0]
+      and tb_.attrs["unrestricted_converged"] is False and tb_.attrs["restricted_converged"] is True, (tb_, wb2))
+low_u = dict(good_u, loglik=good_u["loglik"] - 50.0)
+tl_, wl_ = trinity_w(ll_reg, [0.0, 0.0, 0.0], R=[[0.0, 1.0, 0.0]], r=[1.9], args=(xA, yA), unrestricted=low_u)
+check("trinity_test when the restricted fit has the higher log-likelihood: LR is NaN with a warning that says so; "
+      "Wald and LM are the ones of the good call (1e-9)",
+      np.isnan(tl_.loc["LR", "statistic"]) and len(wl_) == 1 and "higher log-likelihood" in wl_[0]
+      and rel(tl_["statistic"].to_numpy()[1:], one_["statistic"].to_numpy()[1:]) < 1e-9, (tl_, wl_))
+real_mle = est.mle
+
+
+def stubborn(*a, **k):                                   # the restricted fit (the one with fewer parameters) fails
+    out = real_mle(*a, **k)
+    return dict(out, converged=False, warnings=["restricted reason"]) if out["k"] < 3 else out
+
+
+est.mle = stubborn
+try:
+    tr_, wr_ = trinity_w(ll_reg, [0.0, 0.0, 0.0], R=[[0.0, 1.0, 0.0]], r=[1.9], args=(xA, yA))
+finally:
+    est.mle = real_mle
+check("trinity_test when the restricted fit did not converge: LR and LM are NaN, the Wald (which does not use it) "
+      "is reported, and the warning names the restricted fit",
+      bool(np.isnan(tr_.loc["LR", "statistic"]) and np.isnan(tr_.loc["LM (score)", "statistic"]))
+      and rel([tr_.loc["Wald", "statistic"]], [one_.loc["Wald", "statistic"]]) < 1e-9 and len(wr_) == 1
+      and "restricted fit did not converge" in wr_[0] and "restricted reason" in wr_[0]
+      and tr_.attrs["restricted_converged"] is False, (tr_, wr_))
+rgS = np.random.default_rng(0)
+xS = rgS.normal(size=400) * 1e6
+yS = rgS.poisson(np.exp(9.2 + 0.0 * xS)).astype(float)
+XS = np.column_stack([np.ones(400), xS])
+sS = XS.T @ (yS - yS.mean())
+lmS = float(sS @ np.linalg.solve(yS.mean() * XS.T @ XS, sS))
+tS, wS = trinity_w(lambda b, X, y: y * (X @ b) - np.exp(X @ b), [9.0, 0.0], R=[[0.0, 1.0]], r=[0.0], args=(XS, yS))
+shown = tS["statistic"].to_numpy()
+check("the reviewer's design (Poisson, a regressor in units of 1e6, the slope started at 0): no statistic is reported "
+      "wrong in silence: either the unrestricted fit converged and the LM is the closed form (1%), or there is a "
+      "warning and what could not be computed is NaN (it returned LR = -6e4, Wald = -7e161, p = 1, no warning)",
+      (len(wS) >= 1 and bool(np.all(np.isnan(shown)))) or (wS == [] and abs(shown[2] / lmS - 1) < 0.01), (tS, wS))
 
 # ----------------------------------------------------------------------------------- 10. gmm untouched
 src = (ROOT / "econometrics" / "scripts" / "estimation.py").read_text(encoding="utf-8").replace("\r\n", "\n")
