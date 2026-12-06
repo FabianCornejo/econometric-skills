@@ -502,8 +502,8 @@ check("a slope estimated at about 0 with a regressor in units of 1000 and counts
 # exactly equal (standard error 42% off, converged), and a gradient that was noise of 2e-4 standard errors (not
 # converged, with the right estimate).
 more = {}
-for seed in list(range(60, 76)) + [13, 35, 36]:      # 13, 35, 36: converged only because the search continues
-                                                       # at the solution with the steps chosen there
+for seed in list(range(60, 76)) + [13, 35, 36]:      # 13, 35, 36: three of the 12 that an intermediate state of
+                                                       # the correction left as not converged (r1fix/rep_ci_2.log)
     rg = np.random.default_rng(seed)
     xs_ = rg.normal(size=400) * 1000
     yq = rg.poisson(np.exp(9.2 + 0.0 * xs_)).astype(float)
@@ -699,12 +699,75 @@ check("trinity_test given an unrestricted fit that did not converge: the three s
       bool(np.all(np.isnan(tb_["statistic"])) and np.all(np.isnan(tb_["p"]))) and len(wb2) == 1
       and "unrestricted fit did not converge" in wb2[0] and "the reason the fit gave" in wb2[0]
       and tb_.attrs["unrestricted_converged"] is False and tb_.attrs["restricted_converged"] is True, (tb_, wb2))
-low_u = dict(good_u, loglik=good_u["loglik"] - 50.0)
-tl_, wl_ = trinity_w(ll_reg, [0.0, 0.0, 0.0], R=[[0.0, 1.0, 0.0]], r=[1.9], args=(xA, yA), unrestricted=low_u)
-check("trinity_test when the restricted fit has the higher log-likelihood: LR is NaN with a warning that says so; "
-      "Wald and LM are the ones of the good call (1e-9)",
-      np.isnan(tl_.loc["LR", "statistic"]) and len(wl_) == 1 and "higher log-likelihood" in wl_[0]
-      and rel(tl_["statistic"].to_numpy()[1:], one_["statistic"].to_numpy()[1:]) < 1e-9, (tl_, wl_))
+# a negative LR as it happens: a local maximum. Cauchy location, 30 observations around 0 and 12 around 10, started
+# at 10. Closed forms at the global maximum (Newton on the analytic score from 0) and at mu = 0.
+rgC = np.random.default_rng(1)
+yC = np.r_[rgC.normal(0, 1, 30), rgC.normal(10, 1, 12)]
+ll_c = lambda m, y: -np.log(np.pi) - np.log1p((y - m[0]) ** 2)
+sc_c = lambda m: float(np.sum(2 * (yC - m) / (1 + (yC - m) ** 2)))
+in_c = lambda m: float(np.sum(2 * (1 - (yC - m) ** 2) / (1 + (yC - m) ** 2) ** 2))
+mC = 0.0
+for _ in range(50):
+    mC += sc_c(mC) / in_c(mC)
+closedC = np.array([2 * (ll_c([mC], yC).sum() - ll_c([0.0], yC).sum()), mC ** 2 * in_c(mC), sc_c(0.0) ** 2 / in_c(0.0)])
+tl_, wl_ = trinity_w(ll_c, [10.0], R=[[1.0]], r=[0.0], args=(yC,))
+tg0, wg0 = trinity_w(ll_c, [0.0], R=[[1.0]], r=[0.0], args=(yC,))
+check("trinity_test when the unrestricted search stops at a local maximum (the restricted fit has the higher "
+      "log-likelihood): LR AND Wald are NaN, with one warning that says so; the LM, which does not use that fit's "
+      "estimate, is the closed form (1e-5). Review r3: the Wald was 763, p = 7e-168, next to the warning",
+      bool(np.isnan(tl_.loc["LR", "statistic"]) and np.isnan(tl_.loc["Wald", "statistic"])) and len(wl_) == 1
+      and "higher log-likelihood" in wl_[0] and "LR and Wald" in wl_[0]
+      and abs(tl_.loc["LM (score)", "statistic"] / closedC[2] - 1) < 1e-5, (tl_, wl_, closedC))
+check("  ... and started at 0 the three statistics are the closed forms at the global maximum (1e-5), no warning",
+      wg0 == [] and rel(tg0["statistic"].to_numpy(), closedC) < 1e-5, (tg0, closedC))
+
+# review r3, S1-1: a likelihood that is not concave and a null far from the estimates. Weibull in (log shape,
+# log scale), H0 on the log scale.
+rgW = np.random.default_rng(3)
+tW = rgW.weibull(1.5, 200) * 2.0
+
+
+def ll_wb(th, t):
+    return th[0] - np.exp(th[0]) * th[1] + (np.exp(th[0]) - 1) * np.log(t) - (t / np.exp(th[1])) ** np.exp(th[0])
+
+
+def info_wb(th):
+    """Minus the analytic Hessian of the Weibull log-likelihood in (a = log shape, b = log scale)."""
+    k_, z = np.exp(th[0]), np.log(tW) - th[1]
+    u = np.exp(k_ * z)                                     # (t / scale)^shape
+    daa = np.sum(k_ * z - k_ * z * u - (k_ * z) ** 2 * u)
+    dab = np.sum(-k_ + k_ * u + k_ ** 2 * z * u)
+    dbb = np.sum(-k_ ** 2 * u)
+    return -np.array([[daa, dab], [dab, dbb]])
+
+
+near_, wn_ = trinity_w(ll_wb, [0.3, 0.6], R=[[0.0, 1.0]], r=[np.log(2.0) + 0.05], args=(tW,))
+far_, wf_ = trinity_w(ll_wb, [0.3, 0.6], R=[[0.0, 1.0]], r=[np.log(2.0) + 1.0], args=(tW,))
+eig_far = np.linalg.eigvalsh(info_wb(far_.attrs["restricted_params"]))
+eig_near = np.linalg.eigvalsh(info_wb(near_.attrs["restricted_params"]))
+check("Weibull, H0 one unit of log scale away: the analytic information at the restricted estimates has a negative "
+      "eigenvalue, and the LM is NaN with a warning that says the observed information is not positive definite; LR "
+      "and Wald are reported, finite and large (it returned a negative LM with p = 1 and no warning, next to an LR "
+      "that rejects)",
+      eig_far.min() < 0 and np.isnan(far_.loc["LM (score)", "statistic"]) and len(wf_) == 1
+      and "not positive definite" in wf_[0] and far_.loc["LR", "statistic"] > 50 and far_.loc["Wald", "statistic"] > 50,
+      (far_, wf_, eig_far))
+check("  ... and with H0 0.05 away the information is positive definite, the three statistics are finite and within "
+      "5% of each other, and there is no warning",
+      eig_near.min() > 0 and wn_ == [] and bool(np.all(np.isfinite(near_["statistic"])))
+      and near_["statistic"].max() / near_["statistic"].min() < 1.05, (near_, wn_, eig_near))
+for flag in (np.False_, 0):
+    tf_, wf2 = trinity_w(ll_reg, [0.0, 0.0, 0.0], R=[[0.0, 1.0, 0.0]], r=[1.9], args=(xA, yA),
+                         unrestricted=dict(good_u, converged=flag, warnings=["why"]))
+    check(f"an unrestricted fit whose 'converged' is {flag!r} (not Python's False: read from JSON or from numpy) is "
+          "treated as not converged: three NaN and a warning",
+          bool(np.all(np.isnan(tf_["statistic"]))) and len(wf2) == 1 and tf_.attrs["unrestricted_converged"] is False, (tf_, wf2))
+check("the covariance returned follows the table: all NaN at the saddle (delta_method on it gave a standard error "
+      "of 2.5e-9), and finite in a fit that did not converge but has a negative definite Hessian (maxiter = 0), "
+      "whose standard errors are kept",
+      bool(np.all(np.isnan(rsd["cov"].to_numpy()))) and not r0["converged"] and np.isfinite(r0["step_se"])
+      and bool(np.all(np.isfinite(r0["cov"].to_numpy())) and np.all(np.isfinite(r0["table"]["se"].to_numpy()))),
+      (rsd["cov"], r0["step_se"], r0["table"]["se"].tolist()))
 real_mle = est.mle
 
 

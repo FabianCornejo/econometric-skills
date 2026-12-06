@@ -238,8 +238,8 @@ def mle(loglik, theta0, args=(), names=None, method="newton", cov_type="hessian"
     contributions unless score= is given), and convergence is judged by "step_se", the largest move of
     a parameter, in its own standard errors, that one more Newton step would make at the solution
     (converged below 1e-4, a warning above 1e-3). When the Hessian there is not negative definite, or
-    not finite, step_se is NaN, the fit is reported as not converged and every standard error is NaN,
-    whatever cov_type. With starting values in the unit of each parameter, the
+    not finite, step_se is NaN, the fit is reported as not converged and every standard error and
+    "cov" are NaN, whatever cov_type. With starting values in the unit of each parameter, the
     estimates, the standard errors, "converged" and the warnings are the same whether a rate is per
     second or per day and whether returns are in decimals or in percent. A starting value of exactly 0
     carries no unit (its scale is taken as 1 until the data say otherwise): with a regressor in units
@@ -469,7 +469,10 @@ def mle(loglik, theta0, args=(), names=None, method="newton", cov_type="hessian"
     for w in warn:
         warnings.warn(w)
     return {"method": f"MLE ({method})", "cov_type": cov_type, "params": pd.Series(theta, index=names),
-            "table": _table(theta, Vt, names, alpha), "cov": pd.DataFrame(V, index=names, columns=names),
+            "table": _table(theta, Vt, names, alpha),
+            # without a valid Hessian the covariance is not reported either: delta_method on it gave a standard
+            # error of 2.5e-9 and p = 0 at a saddle (review r3)
+            "cov": pd.DataFrame(V if np.isfinite(step_se) else np.full((k, k), np.nan), index=names, columns=names),
             "loglik": llf, "n": n, "k": k, "aic": -2 * llf + 2 * k, "bic": -2 * llf + k * np.log(n),
             "converged": converged, "iterations": it, "grad_max": grad_max, "step_se": step_se,
             "n_clusters": n_clusters, "hessian": H, "warnings": warn}
@@ -497,8 +500,7 @@ def _restricted_mle(loglik, theta0, R, r, args, method, score):
         if not np.all(np.isfinite(ll)):
             raise ValueError("the log-likelihood is not finite at the parameters H0 fixes (R theta = r): the "
                              "hypothesis puts them outside the model's domain")
-        _restricted_mle.last = None
-        return theta_p, float(ll.sum()), rank
+        return theta_p, float(ll.sum()), rank, None
     phi0 = np.linalg.lstsq(N, np.asarray(theta0, float) - theta_p, rcond=None)[0]
 
     def ll_phi(phi, *a):
@@ -508,8 +510,9 @@ def _restricted_mle(loglik, theta0, R, r, args, method, score):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         fit = mle(ll_phi, phi0, args=args, method=method, score=sc)
-    _restricted_mle.last = fit                     # trinity_test reads "converged" and the warnings from it
-    return theta_p + N @ fit["params"].to_numpy(), fit["loglik"], rank
+    # the fit goes back to the caller, which reads "converged" and the warnings from it (None when H0 fixes every
+    # parameter). It was kept in an attribute of this function, and with two threads one call read the other's.
+    return theta_p + N @ fit["params"].to_numpy(), fit["loglik"], rank, fit
 
 
 def trinity_test(loglik, theta0, R, r=None, args=(), names=None, method="newton", score=None,
@@ -518,13 +521,17 @@ def trinity_test(loglik, theta0, R, r=None, args=(), names=None, method="newton"
 
     All three are asymptotically chi2(q), q = rank(R). Large disagreements between them signal a
     small sample or a badly behaved likelihood (Wald is not invariant to reparametrization; LR is
-    usually the most reliable). LM needs only the restricted model: useful when the unrestricted
-    one is hard to estimate. Pass `unrestricted=` an mle() result to avoid refitting it.
+    usually the most reliable). Pass `unrestricted=` an mle() result to avoid refitting it. In
+    theory the LM needs only the restricted model; here its derivative steps take their scales from
+    the unrestricted estimates and standard errors, so this function fits both.
 
     A statistic is NaN, with a warning that says why, when a fit it rests on did not converge (all
     three on the unrestricted fit, whose estimates and standard errors scale the derivative steps of
-    the LM too; LR and LM on the restricted one), and LR is NaN when the restricted
-    fit has the higher log-likelihood. Until v2.11.3 the numbers came out with no warning (an LR of
+    the LM too; LR and LM on the restricted one); LR and Wald are NaN when the restricted
+    fit has the higher log-likelihood (the unrestricted maximum was not found); and LM is NaN when the
+    observed information at the restricted estimates is not positive definite, which happens with
+    likelihoods that are not concave when H0 is far from the estimates (the quadratic form can then be
+    negative). Until v2.11.3 the numbers came out with no warning (an LR of
     -6e4, a Wald of -7e161, p = 1). The returned table carries attrs "restricted_params",
     "unrestricted_converged", "restricted_converged" and "warnings"."""
     R = np.atleast_2d(np.asarray(R, float))
@@ -535,7 +542,7 @@ def trinity_test(loglik, theta0, R, r=None, args=(), names=None, method="newton"
             unrestricted = mle(loglik, theta0, args=args, names=names, method=method, score=score)
     th_u = unrestricted["params"].to_numpy()
     V_u = np.linalg.inv(-unrestricted["hessian"])
-    th_r, ll_r, q = _restricted_mle(loglik, th_u, R, r_vec, args, method, score)
+    th_r, ll_r, q, fit_r = _restricted_mle(loglik, th_u, R, r_vec, args, method, score)
 
     lr = 2 * (unrestricted["loglik"] - ll_r)
     # the Wald on a basis of the row space of R (q independent combinations of its rows): with redundant rows
@@ -573,14 +580,21 @@ def trinity_test(loglik, theta0, R, r=None, args=(), names=None, method="newton"
         H_r = _hessian_values(lobs, th_r, _curvature_steps(
             lobs, th_r, [np.abs(th_r), np.abs(th_u), np.ones(len(th_r)), h_r / _EPS3], se_u)[0])
     with np.errstate(all="ignore"):
+        lm_pd = bool(np.all(np.isfinite(H_r)))
         try:
+            if lm_pd:
+                np.linalg.cholesky(-H_r)            # the observed information must be positive definite
             lm = float(s_r @ np.linalg.solve(-H_r, s_r))
         except np.linalg.LinAlgError:
-            lm = np.nan
+            lm, lm_pd = np.nan, False
+
+    def said_converged(fit):
+        """False only when the fit says so: False, numpy's False or 0; a missing or None value is not a report."""
+        c = None if fit is None else fit.get("converged")
+        return c is None or (not isinstance(c, str) and bool(c)) or (isinstance(c, str) and c.lower() != "false")
+
     # a statistic from a fit that did not converge is not reported (review r2, S1-1)
-    fit_r = getattr(_restricted_mle, "last", None)
-    conv_u = unrestricted.get("converged") is not False
-    conv_r = fit_r is None or fit_r.get("converged") is not False
+    conv_u, conv_r = said_converged(unrestricted), said_converged(fit_r)
     notes = []
     # (the LM statistic takes the scales of its derivative steps from the unrestricted estimates and standard
     # errors: with those wrong it was 1e-93 for a closed form of 0.1)
@@ -594,11 +608,21 @@ def trinity_test(loglik, theta0, R, r=None, args=(), names=None, method="newton"
         lr = wald = lm = np.nan
     if not conv_r:
         lr = lm = np.nan
+    if conv_u and conv_r and not lm_pd:
+        # the restricted fit has negative curvature in the directions it is free to move; in the one H0 fixes the
+        # observed information can have a negative eigenvalue, and the quadratic form is then not a chi2 (review
+        # r3, S1-1: LM = -17 with p = 1 next to LR = 4.9 and Wald = 14.4, no warning; as in v2.11.2)
+        notes.append("the observed information at the restricted estimates is not positive definite, so the score "
+                     "statistic computed with it is not a chi2 (it can be negative): LM is not reported (NaN). LR "
+                     "and Wald do not use it")
+        lm = np.nan
     if np.isfinite(lr) and lr < -1e-6 * max(1.0, abs(float(unrestricted["loglik"]))):
+        # the Wald comes from the same unrestricted fit the warning calls invalid (review r3, S2-1: a Wald of 763
+        # at a local maximum, where the global one gives 0.46)
         notes.append(f"the restricted fit has the higher log-likelihood (LR = {lr:.4g} < 0): the unrestricted "
-                     "maximum was not found; LR is not reported (NaN). Refit the unrestricted model from other "
-                     "starting values")
-        lr = np.nan
+                     "maximum was not found (a local maximum, or a search that stopped early); LR and Wald are not "
+                     "reported (NaN). Refit the unrestricted model from other starting values")
+        lr = wald = np.nan
     for m in notes:
         warnings.warn(f"trinity_test: {m}", stacklevel=2)
     out = pd.DataFrame({"statistic": [lr, wald, lm], "df": q,
