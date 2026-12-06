@@ -1178,7 +1178,9 @@ def event_study(df: pd.DataFrame, unit: str, time: str, y: str, event_time: str,
     A window wider than the data (v2.11.3): an event time k inside [-leads, lags] at which no treated row with an
     observed outcome exists has no coefficient. It is left out of the regression, its row of "coefs" is NaN, it is
     listed in "empty_k", and a WARNING names it and the event times the data cover ("event_time_range"); the joint
-    pre-test uses the leads that were estimated. Until v2.11.2 such a window stopped in linearmodels with "exog
+    pre-test uses the leads that were estimated; "window" has the window asked for and the first and last event
+    time with a coefficient. The reference k must have treated rows: without them the function stops (it used to
+    return coefficients normalized on another period, with a pre-trend p of 0). Until v2.11.2 such a window stopped in linearmodels with "exog
     does not have full column rank"."""
     from linearmodels.panel import PanelOLS
     d = df.copy()
@@ -1189,6 +1191,14 @@ def event_study(df: pd.DataFrame, unit: str, time: str, y: str, event_time: str,
     rel_range = (int(rel_obs.min()), int(rel_obs.max())) if len(rel_obs) else (None, None)
     if bin_endpoints:
         rel = rel.clip(-leads, lags)
+    if rel_range[0] is not None and not ((rel == ref) & used_rows).any():
+        # review r1-B, S1-1: with no treated row at the reference, every event-time dummy with data went in, the
+        # fixed effects absorbed one of them in silence, and the table was normalized on that one (pre-trend p = 0)
+        raise ValueError(f"event_study: no treated row with an observed outcome at the reference k = {ref} (the data "
+                         f"have event times from {rel_range[0]} to {rel_range[1]}"
+                         + (f", pooled at the ends of the window [-{leads}, {lags}]" if bin_endpoints else "")
+                         + "): the coefficients would not be relative to that period. Choose ref= at an event time "
+                         "the data have, usually -1")
     names, empty_k = [], []
     for k in range(-leads, lags + 1):
         if k == ref:
@@ -1248,7 +1258,9 @@ def event_study(df: pd.DataFrame, unit: str, time: str, y: str, event_time: str,
                      f"{rel_range[1]}, the window asked for is [-{leads}, {lags}]. Those coefficients are not "
                      "estimated (NaN) and were left out of the regression"
                      + (f"; the window stops where the data stop with leads={max(0, -rel_range[0])}, "
-                        f"lags={max(0, rel_range[1])}" if outside else "")
+                        f"lags={max(0, rel_range[1])}" if outside and rel_range[0] <= 0 <= rel_range[1] else
+                        "; the data do not have the event date (k = 0), so no choice of leads and lags removes all "
+                        "of these" if outside else "")
                      + (f"; k = {inside} is a gap inside the data (no treated row with an observed outcome there)"
                         if inside else ""))
         if not show:
@@ -1275,7 +1287,9 @@ def event_study(df: pd.DataFrame, unit: str, time: str, y: str, event_time: str,
                   " adoption was gradual within units (a single date understates early exposure). If the"
                   " rollout was phased, record the phase-in window and use did_uncertain_dates.")
     return {"coefs": tab, "pretrend_p": pval, "flags": flags, "result": res, "bin_endpoints": bin_endpoints,
-            "ref": ref, "leads": leads, "lags": lags, "event_time_range": rel_range, "empty_k": empty_k}
+            "ref": ref, "leads": leads, "lags": lags, "event_time_range": rel_range, "empty_k": empty_k,
+            "window": {"asked": (-leads, lags), "estimated": (int(tab.index[tab["coef"].notna()].min()),
+                                                              int(tab.index[tab["coef"].notna()].max()))}}
 
 
 PS_TRIM = 0.995   # comparison units with a propensity above this get zero weight (as DRDID's trim.level)

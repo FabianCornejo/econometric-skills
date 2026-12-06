@@ -136,5 +136,68 @@ check("honest_did_from on an event study with empty event times: refused by name
 h = ds.honest_did_from(exact, M=[0.5], show=False)
 check("honest_did_from on the window that fits still runs", "table" in h and len(h["table"]) == 1, list(h)[:5])
 
+# ---- review r1-B -------------------------------------------------------------------------------------------------
+# S1-1: a reference with no treated row. Truth of the panel: effect 1 + 0.2k from k = 0, no pre-trend.
+good, _, _ = run(df, leads=6, lags=5, show=False)
+for kw, what in ((dict(leads=8, lags=8, ref=-8), "outside the data, wide window"),
+                 (dict(leads=7, lags=5, ref=-7), "outside the data, window one lead too long")):
+    r, _, _ = run(df, show=False, **kw)
+    check(f"ref with no treated row ({what}): a ValueError that names the reference and the event times the data "
+          "have, instead of coefficients normalized on another period",
+          isinstance(r, ValueError) and f"at the reference k = {kw['ref']}" in str(r) and "from -6 to 5" in str(r)
+          and "ref=" in str(r), repr(r)[:300])
+one = panel(cohorts=(5,), seed=3)
+one.loc[(one["t"] == 4) & one["g"].notna(), "y"] = np.nan          # the outcome is missing at k = -1 on every treated unit
+r, _, _ = run(one, leads=4, lags=5, show=False)
+check("the default ref = -1 when the treated have no outcome at k = -1: the same ValueError",
+      isinstance(r, ValueError) and "at the reference k = -1" in str(r) and "from -4 to 5" in str(r), repr(r)[:300])
+check("  ... and a ref that has rows still runs with the truth in reach: coefficient at k = 0 within 0.25 of 1, the "
+      "pre-trend test does not reject at 1%", not isinstance(good, Exception)
+      and abs(good["coefs"].loc[0, "coef"] - 1.0) < 0.25 and good["pretrend_p"] > 0.01,
+      None if isinstance(good, Exception) else (good["coefs"].loc[0, "coef"], good["pretrend_p"]))
+r2, _, _ = run(df, leads=6, lags=5, ref=-3, show=False)
+check("  ... and another ref inside the data is accepted (k = -3 is the zero row)",
+      not isinstance(r2, Exception) and r2["coefs"].loc[-3, "coef"] == 0.0, repr(r2)[:200])
+
+# S3-9: the window asked for and the one estimated
+w8, _, _ = run(df, leads=8, lags=8, bin_endpoints=False, show=False)
+check("'window' has the window asked for and the first and last event time with a coefficient",
+      w8["window"] == {"asked": (-8, 8), "estimated": (-6, 5)} and good["window"] == {"asked": (-6, 5), "estimated": (-6, 5)},
+      (w8["window"], good["window"]))
+
+# S2-1: a gap inside the data is not "a window wider than the data"
+gap = panel(cohorts=(5,), seed=4)
+gap.loc[(gap["t"] == 8) & gap["g"].notna(), "y"] = np.nan          # k = 3
+rg, _, wg = run(gap, leads=4, lags=5, bin_endpoints=False, show=False)
+try:
+    ds.honest_did_from(rg, show=False)
+    msg = "no error"
+except ValueError as e:
+    msg = str(e)
+check("honest_did_from on an event study with a gap inside the data: says the gap and where the data are, and does "
+      "not call the window wider than the data nor suggest the same leads and lags again",
+      rg["empty_k"] == [3] and "k = [3], inside the event times the data have (-4 to 5)" in msg
+      and "wider than the data" not in msg and "leads=" not in msg, msg)
+
+# S3-1: data that do not have the event date
+post = df[df["g"].isna() | (df["t"] - df["g"] >= 2)]
+rp, _, wp = run(post, leads=0, lags=9, ref=2, show=False)
+text = " ".join(wp)
+check("data with post periods only (event times 2 to 5): the warning does not offer leads and lags that leave the "
+      "same k empty; it says the data do not have the event date",
+      not isinstance(rp, Exception) and rp["empty_k"][:2] == [0, 1] and "do not have the event date" in text
+      and "the window stops where the data stop" not in text, text[:400])
+check("  ... while with data on both sides of the event date the suggestion is still made",
+      any("the window stops where the data stop with leads=6, lags=5" in m for m in run(df, leads=8, lags=8, show=False)[2]))
+
+# mutant es_used_rows_no_controls: a control missing on every treated row of one event time
+ctl = df.copy()
+ctl["x"] = np.random.default_rng(9).normal(size=len(ctl))
+ctl.loc[(ctl["t"] - ctl["g"]) == 2, "x"] = np.nan
+rc, _, _ = run(ctl, leads=6, lags=5, controls=["x"], bin_endpoints=False, show=False)
+check("a control missing on every treated row at k = 2: that event time has no row in the regression and is listed "
+      "in empty_k (the rows are counted after the controls)",
+      not isinstance(rc, Exception) and rc["empty_k"] == [2] and np.isnan(rc["coefs"].loc[2, "coef"]), repr(rc)[:300])
+
 print(f"\n{sum(ok)}/{len(ok)} checks passed")
 sys.exit(0 if all(ok) else 1)

@@ -167,5 +167,29 @@ check("  ... and only the linear-program run carries the notice, with level 'not
       and "do not depend on the solver" in notice[0]["action"]
       and not any("linear program" in w["message"] for w in v_["warnings"]), l_["warnings"])
 
+# ---- review r1-B, S2-7: "eta_solver" says what ran, not what the count of subsets predicts ------------------------
+b3 = np.r_[rng2.normal(scale=0.05, size=3), 0.5, 0.6]
+real = ds._dual_vertices
+ds._dual_vertices = lambda X, sd: None                   # an enumeration that finds no vertex (as with sd 1e8 apart)
+try:
+    f_ = ds.honest_did(b3, np.diag(np.full(5, 0.01)), 3, 2, M=[0.5], sims=200, grid_points=40, show=False)
+finally:
+    ds._dual_vertices = real
+n_ = ds.honest_did(b3, np.diag(np.full(5, 0.01)), 3, 2, M=[0.5], sims=200, grid_points=40, show=False)
+note = [w["message"] for w in f_["warnings"] if "linear program" in w["message"]]
+check("an enumeration that returns no vertices with few subsets (3 pre, 2 post): used['eta_solver'] is 'lp', not "
+      "the 'vertices' the count predicts, the notice says 2 post periods and that the enumeration found none, and "
+      "the CI equals the one from the vertices (1e-9)",
+      ds._eta_solver(3, 2, "relative_magnitude") == "vertices" and f_["used"]["eta_solver"] == "lp"
+      and len(note) == 1 and "with 2 post periods" in note[0] and "found none" in note[0]
+      and "too many to enumerate" not in note[0]
+      and np.allclose(f_["table"][["lb", "ub"]].to_numpy(), n_["table"][["lb", "ub"]].to_numpy(), rtol=0, atol=1e-9),
+      (f_["used"]["eta_solver"], note))
+check("  ... and the next call, with the enumeration back, says 'vertices' again (the record is per call)",
+      n_["used"]["eta_solver"] == "vertices" and not any("linear program" in w["message"] for w in n_["warnings"]))
+notice_many = [w["message"] for w in l_["warnings"] if "linear program" in w["message"]]
+check("the notice of the forced-cap run gives the number of post periods (2) and the reason 'too many to enumerate'",
+      "with 2 post periods" in notice_many[0] and "too many to enumerate" in notice_many[0], notice_many)
+
 print(f"\n{sum(ok)}/{len(ok)} checks passed")
 sys.exit(0 if all(ok) else 1)
