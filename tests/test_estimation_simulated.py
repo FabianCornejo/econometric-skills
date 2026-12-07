@@ -264,6 +264,20 @@ check("emm: the same data started with sigma four orders of magnitude away (1.5 
       and np.allclose(f1w["table"]["se"].to_numpy(), f1v["table"]["se"].to_numpy(), rtol=1e-4),
       (f1w["params"].to_numpy(), f1w["table"]["se"].to_numpy(), f1v["table"]["se"].to_numpy()))
 
+# a parameter of order 1e-5 that enters through an exponential: rho1 = exp(-lam * DT). A step with an absolute
+# floor (eps^(1/3) max(|lam|, 1) = 6e-6) is 60% of lam and its central difference is 0.3% off; the reference is the
+# delta method on the fit in rho1, written here
+DT = 22314.0
+f1l = quiet(est.emm, lambda r, e: sim_ar1([np.exp(-r[0] * DT), r[1]], e), eps1, y1, ll_ar2, [3e-5, 1.5], theta=th1,
+            bounds=[(1e-9, None), (1e-6, None)], starts=[])
+lam_ref = -np.log(f1["params"].iloc[0]) / DT
+se_ref = f1["table"]["se"].iloc[0] / (DT * f1["params"].iloc[0])
+check("emm with a rate of 1e-5 inside an exponential (rho1 = exp(-lam DT)): lam = -log(rho1)/DT and its SE is the "
+      "delta-method SE(rho1)/(DT rho1) of the fit in rho1 (rel <= 1e-4); sigma and J unchanged",
+      abs(f1l["params"].iloc[0] / lam_ref - 1) < 1e-5 and abs(f1l["table"]["se"].iloc[0] / se_ref - 1) < 1e-4
+      and abs(f1l["table"]["se"].iloc[1] / f1["table"]["se"].iloc[1] - 1) < 1e-4 and abs(f1l["j"] - f1["j"]) < 1e-5,
+      (f1l["params"].to_numpy(), lam_ref, f1l["table"]["se"].to_numpy(), se_ref))
+
 # show: the text the user reads
 buf = io.StringIO()
 with contextlib.redirect_stdout(buf):
@@ -712,6 +726,20 @@ check("indirect_inference, a simulator in which only the product of two paramete
       bool(f9["table"]["se"].isna().all()) and (has(f9, "deficient rank", "warning") or has(f9, "a distance remains", "warning"))
       and f9["j_p"] is None and np.linalg.matrix_rank(f9["jacobian"], tol=1e-8) == 1,
       (f9["table"], [w["message"][:80] for w in f9["warnings"]]))
+f9r = quiet(est.indirect_inference, sim_prod, sh9, y9, lambda y: np.array([np.std(y), np.mean(np.abs(y)), np.mean(y ** 4) ** 0.25]),
+            [1.0, 1.5], cov_shocks=cs9, starts=[])
+check("indirect_inference, the same simulator with three statistics (m > k, so a remaining distance is allowed): only "
+      "the rank of the Jacobian shows it: SEs NaN, the 'deficient rank' warning, J's p-value NaN",
+      bool(f9r["table"]["se"].isna().all()) and has(f9r, "deficient rank", "warning") and f9r["j_df"] == 1
+      and np.isnan(f9r["j_p"]) and not has(f9r, "a distance remains"), (f9r["table"], [w["message"][:80] for w in f9r["warnings"]]))
+f7b = quiet(est.indirect_inference, sim_ar1, sh7, y1, ar1_stat, [0.5, 1.5], cov=V7, names=["rho1", "sigma"],
+            bounds=[(-0.999, 0.7), (1e-6, None)], starts=[])
+check("indirect_inference, exactly identified with a full-rank Jacobian but a bound in the way (rho1 <= 0.7 for an "
+      "estimate of 0.80): the distance cannot be closed: SEs NaN, the 'a distance remains' warning and the bound "
+      "warning, no 'deficient rank'",
+      bool(f7b["table"]["se"].isna().all()) and has(f7b, "a distance remains", "warning") and has(f7b, "upper bound 0.7", "warning")
+      and not has(f7b, "deficient rank") and abs(f7b["params"].iloc[0] - 0.7) < 1e-9
+      and np.linalg.matrix_rank(f7b["jacobian"], tol=1e-6) == 2, (f7b["table"], [w["message"][:80] for w in f7b["warnings"]]))
 y9b = np.concatenate([y9[:250], 5 * y9[250:]])                 # no normal scale reproduces sd and mean |y| at once
 f9b = quiet(est.indirect_inference, lambda r, e: r[0] * e + 0 * r[1], sh9, y9b, lambda y: mom3(y)[:2], [1.0, 1.5],
             cov_shocks=cs9, starts=[])
