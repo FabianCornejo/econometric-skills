@@ -411,7 +411,7 @@ check("emm: the autocorrelated scores get a warning with the outer product (Parz
 # 0.1379; against it the outer product gave 0.67, 0.91, 0.68 and 'auto' 0.82, 0.98, 0.83
 f3q = quiet(est.emm, sim_sv, sh3, y3, ll_garch, [0.6, 0.3, 0.5], theta=f3["theta"].to_numpy(), bounds=B_SV, hac_lags=15,
             starts=[])
-check("emm, lecture a = 0.95 with the 15 lags the warning names: SEs within 15% of the reference by simulated "
+check("emm with the 15 lags the warning names (the lecture's design with a = 0.95): SEs within 15% of the reference by simulated "
       "series (0.0336, 0.0290, 0.1379); with 'auto' the SEs of a and r_y are under 0.85 of it",
       np.all(np.abs(f3q["table"]["se"].to_numpy() / [0.0336, 0.0290, 0.1379] - 1) < 0.15)
       and np.all(f3p["table"]["se"].to_numpy()[[0, 2]] / np.array([0.0336, 0.1379]) < 0.85),
