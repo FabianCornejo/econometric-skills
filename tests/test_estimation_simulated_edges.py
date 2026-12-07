@@ -193,6 +193,13 @@ check("_hac_band, the noise cut on both sides and by the number of columns: one 
       "3.2 standard deviations is flagged; among ten columns, one with an excess of 63% at 3.4 is not",
       z1[0] and abs(z1[2] - 1.5774) < 1e-3 and not z10[0] and z10[1] == 5 and abs(z10[2] - 1.6292) < 1e-3
       and abs(stats.norm.isf(stats.norm.sf(est.HAC_BAND_Z) / 10) - 3.6425) < 1e-3, (z1, z10))
+x36 = np.random.default_rng(6).standard_normal((36, 2))
+x11 = np.random.default_rng(7).standard_normal((11, 2))
+check("_hac_band, the edge of n/4: with n = 36 and 4 lags used the band is 9 lags = 36 // 4 and it compares; with "
+      "n = 11 and no lags the band of 3 is over 11 // 4 = 2: no comparison (and with n = 12 there is one)",
+      est._hac_band(x36, 4, "parzen", True)[3] == 9 and np.isfinite(est._hac_band(x36, 4, "parzen", True)[2])
+      and np.isnan(est._hac_band(x11, None, "parzen", True)[2])
+      and np.isfinite(est._hac_band(np.random.default_rng(7).standard_normal((12, 2)), None, "parzen", True)[2]))
 x40 = np.random.default_rng(5).standard_normal((40, 2))
 _r28 = np.random.default_rng(28)                       # seed copied from claude/scripts/v2120/r2fix/busca_z2.log
 X28 = _r28.standard_normal((300, 10))
@@ -232,9 +239,26 @@ check("emm with kernel='bartlett' and 3 lags on the autocorrelated design: the w
       has(faB, f"11 lags is {r_aB:.2f} times the Bartlett variance with 3 lags", "warning") and abs(r_aB - r_aP) > 0.02,
       (r_aB, r_aP, [w["message"][:150] for w in faB["warnings"]]))
 faH = quiet(est.emm, sim_loc, u_s, y_a, ll_norm, [0.5, 1.5], hac_lags=130, **kw_a)
+rng = np.random.default_rng(8)
+y_8 = 1.0 + 2.0 * rng.standard_normal(10)
+f_8 = quiet(est.emm, sim_loc, rng.standard_normal(2000), y_8, ll_norm, [0.5, 1.5], **dict(kw_a, theta=[y_8.mean(), y_8.var()]))
+check("emm with n = 10 and no lags: the wide band cannot be compared and nothing says so (the notice is only for "
+      "lags that were passed)", not has(f_8, "no room to check"), [w["message"][:80] for w in f_8["warnings"]])
+act_e = lambda f: " ".join(w["action"] for w in f["warnings"] if "serially correlated" in w["message"])     # noqa: E731
+y_2 = 1.0 + 2.0 * ar1_noise(0.9, np.random.default_rng(10).standard_normal(400))   # seeds 10 and 71: r3fix/busca_acao.log
+u_2 = ar1_noise(0.9, np.random.default_rng(11).standard_normal(2200))
+kw_2 = dict(kw_a, theta=[y_2.mean(), y_2.var()])
+fe0 = quiet(est.emm, sim_loc, u_2, y_2, ll_norm, [0.5, 1.5], **kw_2)
+fe15 = quiet(est.emm, sim_loc, u_2, y_2, ll_norm, [0.5, 1.5], hac_lags=15, **kw_2)
+check("emm, the action of the warning with n = 200 and strong persistence: without lags it names 7 and says to "
+      "raise them; with 15 used it names 31 as the last step n allows and warns that no warning afterwards does "
+      "not mean the correlation is dealt with",
+      "hac_lags=7 and raise the lags" in act_e(fe0) and "hac_lags=31, the last step that n = 200 allows" in act_e(fe15)
+      and "raise the lags" not in act_e(fe15) and "does not mean the correlation is dealt with" in act_e(fe15),
+      (act_e(fe0)[:150], act_e(fe15)[:260]))
 check("emm: hac_lags over n/8 (130 of 1000) cannot be checked against a wider band: a notice says so and advises a "
       "richer auxiliary model; no 'serially correlated' warning",
-      has(faH, "hac_lags=130 is too many for n = 1000", "notice") and not has(faH, "serially correlated"),
+      has(faH, "with hac_lags=130 and n = 1000 there is no room to check", "notice") and not has(faH, "serially correlated"),
       [w["message"][:90] for w in faH["warnings"]])
 
 # =========================================================================================================
@@ -534,6 +558,31 @@ check("indirect_inference with weight= accepts a covariance of rank 3 for 4 stat
       "is refused, since the efficient weight is its inverse",
       np.linalg.matrix_rank(V_sing, tol=1e-12) == 3 and np.allclose(f_sg["table"]["se"].to_numpy(), se_sg, rtol=1e-8)
       and bad_cov(V_sing, "not positive definite"), (f_sg["table"]["se"].to_numpy(), se_sg))
+psd = lambda e3: quiet(est.indirect_inference, sim_mean3, sh_3, y_3, lambda v: v.mean(0), [0.0],        # noqa: E731
+                       cov=np.diag([1.0, 1.0, e3]) / 300, weight=np.eye(3), starts=[[0.1]])
+sim_mean3 = lambda r, z: r[0] + z                                                  # noqa: E731
+rng = np.random.default_rng(65)
+y_3 = 0.5 + rng.standard_normal((300, 3))
+sh_3 = [rng.standard_normal((300, 3)) for _ in range(4)]
+check("indirect_inference with weight=, both sides of the tolerance of the covariance check (1e-10 of the largest "
+      "eigenvalue): an eigenvalue of -0.9e-10 of it is accepted, -1.1e-10 is refused, and so is a matrix of zeros "
+      "(with a message that gives the smallest and largest eigenvalues)",
+      bool(np.isfinite(psd(-0.9e-10)["table"]["se"]).all()) and raises(psd, -1.1e-10, text="not positive semidefinite")
+      and raises(est.indirect_inference, sim_mean3, sh_3, y_3, lambda v: v.mean(0), [0.0], cov=np.zeros((3, 3)),
+                 weight=np.eye(3), starts=[[0.1]], text="smallest eigenvalue 0, largest 0"))
+# cov_shocks with as many sets as statistics allow: the factor (B - 1) / (B - m - 2) needs B > m + 2
+big_stat = lambda v: np.concatenate([v.mean(0), (v ** 2).mean(0)])                 # noqa: E731
+y_18 = 0.5 + np.random.default_rng(66).standard_normal((300, 9))
+sh_18 = [np.random.default_rng(6600 + i).standard_normal((300, 9)) for i in range(3)]
+cs_18 = [np.random.default_rng(6700 + i).standard_normal((300, 9)) for i in range(21)]
+sim_ls = lambda r, z: r[0] + r[1] * z                                              # noqa: E731
+f_b20 = quiet(est.indirect_inference, sim_ls, sh_18, y_18, big_stat, [0.3, 1.2], cov_shocks=cs_18[:20], starts=[])
+f_b21 = quiet(est.indirect_inference, sim_ls, sh_18, y_18, big_stat, [0.3, 1.2], cov_shocks=cs_18, starts=[])
+check("indirect_inference, cov_shocks with 18 statistics: with 20 sets (B = m + 2) the warning says the standard "
+      "errors and J cannot be trusted at all; with 21 it gives the floor from the factor, 78% and 1900%",
+      has(f_b20, "and J cannot be trusted at all", "warning") and not has(f_b20, "at least about")
+      and has(f_b21, f"at least about {100 * (1 - np.sqrt(1 / 20)):.0f}% too small and J about {100 * (20 / 1 - 1):.0f}% too large"),
+      [w["message"][:200] for w in f_b20["warnings"] + f_b21["warnings"] if "cov_shocks" in w["message"]])
 long_y = sim_ma1([0.5, 1.0], np.random.default_rng(61).standard_normal(4 * n6 + 1))
 f6s = ii(influence=F6[:800])
 f6e, f6f = ii(influence=F6[:900]), ii(influence=F6[:899])
@@ -550,7 +599,7 @@ check("indirect_inference: hac_lags must be None, 'auto' or a whole number of la
       "integer and rows - 1 are accepted",
       all(raises(est.indirect_inference, sim_ma1, sh6, y6, ar3, [0.3, 0.8], influence=F6, hac_lags=v, bounds=B_MA,
                  starts=[], text="hac_lags must be None, 'auto' or a non-negative integer")
-          for v in (True, "abc", 2.5, -1, float("inf"), float("nan"), np.True_, "AUTO", len(F6)))
+          for v in (True, "abc", 2.5, -1, float("inf"), float("nan"), np.True_, "AUTO", len(F6), 1j))
       and est._lags_arg(2.0, 100) == 2 and est._lags_arg(np.int64(3), 100) == 3 and est._lags_arg(99, 100) == 99
       and est._lags_arg("auto", 31) == 0 and est._lags_arg("auto", 32) == 1 and est._lags_arg(None, 100) is None
       and raises(est.emm, sim_ar1, eps1, y1, ll_ar2, [0.5, 1.5], theta=th1, hac_lags="abc", text="hac_lags must be None"))
@@ -585,8 +634,8 @@ frH = iir(influence=F_r, hac_lags=200)
 check("indirect_inference: hac_lags over an eighth of the rows (200 of 1000) cannot be checked against a wider band "
       "(it would pass a quarter of the rows): a notice that says so and points to cov_shocks, no 'serially "
       "correlated' warning",
-      has(frH, "hac_lags=200 is too many", "notice") and not has(frH, "serially correlated")
-      and any("cov_shocks=" in w["action"] for w in frH["warnings"] if "too many" in w["message"]), [w["message"][:90] for w in frH["warnings"]])
+      has(frH, "with hac_lags=200 and 1000 rows there is no room to check", "notice") and not has(frH, "serially correlated")
+      and any("cov_shocks=" in w["action"] for w in frH["warnings"] if "no room to check" in w["message"]), [w["message"][:90] for w in frH["warnings"]])
 check("indirect_inference, the same data: the SE of rho from the plain variance of the contributions is under 0.8 of "
       "the one from cov_shocks (60 sets)",
       fr0["table"]["se"].iloc[0] / frC["table"]["se"].iloc[0] < 0.8, (fr0["table"]["se"].to_numpy(), frC["table"]["se"].to_numpy()))
@@ -605,18 +654,39 @@ check("indirect_inference, contributions with a non-zero mean and no autocorrela
 
 sh7_ = [np.random.default_rng(700 + i).standard_normal(1000) for i in range(10)]
 cs7_ = [np.random.default_rng(7700 + i).standard_normal(1000) for i in range(60)]
+# the warning's action when the lags it names are the last the sample lets it check (n = 200, 15 lags used: it
+# names 31, and with 31 the comparison would need 63 lags, over n/4 = 50)
+rng = np.random.default_rng(71)
+y_s = sim_ar1([0.9, 1.0], rng.standard_normal(200))
+sh_s = [rng.standard_normal(200) for _ in range(5)]
+F_s = np.column_stack([y_s * y_s, np.r_[y_s[1:] * y_s[:-1], 0.0], np.r_[y_s[2:] * y_s[:-2], 0.0, 0.0]])
+iis = lambda L: quiet(est.indirect_inference, sim_ar1, sh_s, y_s, acv, [0.5, 1.5], bounds=B_AR, starts=[],   # noqa: E731
+                      influence=F_s, hac_lags=L)
+act = lambda f: " ".join(w["action"] for w in f["warnings"] if "serially correlated" in w["message"])       # noqa: E731
+fs0, fs15, fs31 = iis(None), iis(15), iis(31)
+check("indirect_inference, the action of the autocorrelation warning with n = 200: without lags it names 7 and says "
+      "to raise them; with 15 lags used it names 31 as the last step the rows allow and does not say 'raise'; with "
+      "31 there is the notice that no check is possible, not a warning",
+      "hac_lags=7 and raise the lags" in act(fs0) and "hac_lags=31, the last step these rows allow" in act(fs15)
+      and "raise the lags" not in act(fs15) and act(fs31) == "" and has(fs31, "no room to check", "notice"),
+      (act(fs0)[:120], act(fs15)[:200], [w["message"][:80] for w in fs31["warnings"]]))
+
 # cov_shocks: every set has the size of the data; under 60 sets a warning
 cs6 = [np.random.default_rng(100 + i).standard_normal(n6 + 1) for i in range(80)]
 f_c79, f_c80, f_c79w = ii(cov_shocks=cs6[:79]), ii(cov_shocks=cs6), ii(cov_shocks=cs6[:79], weight=np.eye(4))
+f_c80w = ii(cov_shocks=cs6, weight=np.eye(4))
 f_c20 = ii(cov_shocks=cs6[:20])
 check("indirect_inference: cov_shocks needs the larger of 60 sets and 20 per statistic: with 4 statistics, 79 sets "
-      "warn (with weight= too) and 80 do not; the warning gives the size from the factor (B - 1) / (B - m - 2) of "
-      "an inverse estimated covariance, written here: 4% and 8% with 79 sets, 14% and 36% with 20",
+      "warn and 80 do not; the warning gives a floor for the size from the factor (B - 1) / (B - m - 2) of an "
+      "inverse estimated covariance, written here: 3% and 7% with 79 sets, 14% and 36% with 20. With weight= the "
+      "covariance is not inverted: only a notice that the sandwich standard errors are noisier, none with 80",
       has(f_c79, "cov_shocks has 79 data sets for 4 statistics", "warning") and not has(f_c80, "cov_shocks has")
-      and has(f_c79w, "cov_shocks has 79 data sets", "warning")
-      and has(f_c79, f"about {100 * (1 - np.sqrt(73 / 78)):.0f}% too small and J about {100 * (78 / 73 - 1):.0f}% too large")
-      and has(f_c79, "about 3% too small and J about 7% too large")
-      and has(f_c20, f"about {100 * (1 - np.sqrt(14 / 19)):.0f}% too small and J about {100 * (19 / 14 - 1):.0f}% too large")
+      and has(f_c79w, "cov_shocks has 79 data sets", "notice") and has(f_c79w, "does not invert it")
+      and not has(f_c79w, "too small") and not any(w["level"] == "warning" and "cov_shocks" in w["message"] for w in f_c79w["warnings"])
+      and not has(f_c80w, "cov_shocks has")
+      and has(f_c79, f"at least about {100 * (1 - np.sqrt(73 / 78)):.0f}% too small and J about {100 * (78 / 73 - 1):.0f}% too large")
+      and has(f_c79, "at least about 3% too small and J about 7% too large")
+      and has(f_c20, f"at least about {100 * (1 - np.sqrt(14 / 19)):.0f}% too small and J about {100 * (19 / 14 - 1):.0f}% too large")
       and any("at least 80 entries" in w["action"] for w in f_c79["warnings"]),
       [w["message"][:230] for w in f_c79["warnings"] + f_c20["warnings"]])
 f_c2 = quiet(est.indirect_inference, sim_ar1, sh7_, y1, ols_ar1, [0.5, 1.5], bounds=B_AR, starts=[], cov_shocks=cs7_[:59])
