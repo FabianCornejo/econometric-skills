@@ -259,7 +259,8 @@ check("emm: data in small units (y x 1e-4, sigma about 1e-4, where a step with a
       and abs(f1v["j"] - f1["j"]) < 1e-4, (f1v["params"].to_numpy(), f1v["table"]["se"].to_numpy(), f1v["j"]))
 f1w = quiet(est.emm, sim_ar1, eps1, 1e-4 * y1, ll_ar2, [0.5, 1.5], theta=th1 * [1, 1, 1e-4], bounds=B_AR, starts=[])
 check("emm: the same data started with sigma four orders of magnitude away (1.5 for 1e-4): the same estimates and "
-      "SEs (rel <= 1e-4): the derivative steps are chosen again at the solution, not kept from the start",
+      "SEs (rel <= 1e-4): the derivative steps do not stay those of the start (they are chosen again when a parameter "
+      "moves by a factor of 2 and at the solution; either of the two is enough for this check)",
       f1w["converged"] and np.allclose(f1w["params"].to_numpy(), f1v["params"].to_numpy(), rtol=1e-5)
       and np.allclose(f1w["table"]["se"].to_numpy(), f1v["table"]["se"].to_numpy(), rtol=1e-4),
       (f1w["params"].to_numpy(), f1w["table"]["se"].to_numpy(), f1v["table"]["se"].to_numpy()))
@@ -397,11 +398,24 @@ check("emm, lecture a = 0.95, Parzen: estimates 0.9452, 0.1947, 0.5785 and SEs 0
       near(f3p["params"].to_numpy(), [0.9452, 0.1947, 0.5785], 5e-5)
       and near(f3p["table"]["se"].to_numpy(), [0.0276, 0.0282, 0.1136], 5e-5),
       (f3p["params"].to_numpy(), f3p["table"]["se"].to_numpy()))
-check("emm: with the outer product the autocorrelated scores get a warning with the ratio (1.57) and the action; "
-      "with hac_lags they do not",
-      has(f3, "serially correlated", "warning") and has(f3, "1.57 times") and not has(f3p, "serially correlated")
-      and any("hac_lags='auto'" in w["action"] for w in f3["warnings"]) and "Parzen HAC weight with 3 lags" in f3p["method"],
-      [w["message"] for w in f3["warnings"]])
+check("emm: the autocorrelated scores get a warning with the outer product (Parzen with [n^(1/5)] - 1 lags over it: "
+      "1.57 in 'used'; the wide band of 15 lags: 1.71 times) and ALSO with hac_lags='auto', which corrects little "
+      "(15 lags are 1.49 times its variance); the action names the lags to pass",
+      has(f3, "serially correlated", "warning") and has(f3, "15 lags is 1.71 times the outer product")
+      and abs(f3["used"]["score_var_ratio"] - 1.57) < 0.005 and has(f3p, "serially correlated", "warning")
+      and has(f3p, "15 lags is 1.49 times the Parzen variance with 3 lags")
+      and all("hac_lags=15" in w["action"] for w in f3["warnings"] + f3p["warnings"] if "serially" in w["message"])
+      and "Parzen HAC weight with 3 lags" in f3p["method"], [w["message"] for w in f3["warnings"] + f3p["warnings"]])
+# with the lags the warning names: the reference is the reviewer's, the long-run variance of the score from 400
+# independent simulated series at the estimate (claude/revisao-v2.12.0-r1-A.md, S1-1): sandwich SEs 0.0336, 0.0290,
+# 0.1379; against it the outer product gave 0.67, 0.91, 0.68 and 'auto' 0.82, 0.98, 0.83
+f3q = quiet(est.emm, sim_sv, sh3, y3, ll_garch, [0.6, 0.3, 0.5], theta=f3["theta"].to_numpy(), bounds=B_SV, hac_lags=15,
+            starts=[])
+check("emm, lecture a = 0.95 with the 15 lags the warning names: SEs within 15% of the reference by simulated "
+      "series (0.0336, 0.0290, 0.1379); with 'auto' the SEs of a and r_y are under 0.85 of it",
+      np.all(np.abs(f3q["table"]["se"].to_numpy() / [0.0336, 0.0290, 0.1379] - 1) < 0.15)
+      and np.all(f3p["table"]["se"].to_numpy()[[0, 2]] / np.array([0.0336, 0.1379]) < 0.85),
+      (f3q["table"]["se"].to_numpy(), f3p["table"]["se"].to_numpy()))
 
 # the Parzen kernel in the HAC covariance, against the double sum written here; Bartlett unchanged
 U = np.random.default_rng(4).standard_normal((60, 3)).cumsum(0) * 0.1 + np.random.default_rng(5).standard_normal((60, 3))
@@ -515,9 +529,9 @@ f40 = quiet(est.emm, sim_ar1, e0, y0, ll_ar2, [0.0, 1.0], theta=ols_ar2(y0), aux
 x0 = y0[:-1]
 b0 = x0 @ y0[1:] / (x0 @ x0)
 r0_ex, se0_ex = exact_emm(ols_ar2(y0), np.linalg.inv(f40["score_cov"]), f40["n"])
-check("emm with a true rho1 of 0, started at exactly 0: converged, no warning, estimate within 0.5 SE of OLS and of "
+check("emm with a true rho1 of 0, started at exactly 0: converged, no warning (a notice on the default starts), estimate within 0.5 SE of OLS and of "
       "the exact-moment estimate, SEs within 2% of the exact-moment ones times sqrt(1 + n/N)",
-      f40["converged"] and not f40["warnings"] and abs(f40["params"].iloc[0] - b0) < 0.5 * f40["table"]["se"].iloc[0]
+      f40["converged"] and not any(w["level"] == "warning" for w in f40["warnings"]) and abs(f40["params"].iloc[0] - b0) < 0.5 * f40["table"]["se"].iloc[0]
       and np.all(np.abs(f40["params"].to_numpy() - r0_ex) < 0.5 * f40["table"]["se"].to_numpy())
       and np.all(np.abs(f40["table"]["se"].to_numpy() / (se0_ex * np.sqrt(f40["sim_factor"])) - 1) < 0.02),
       (f40["params"].to_numpy(), b0, r0_ex, f40["table"]["se"].to_numpy(), se0_ex, f40["warnings"]))
