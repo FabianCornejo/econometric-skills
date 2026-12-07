@@ -113,7 +113,7 @@ STAT_V2112 = (
 
 # v2.12.0 (CHANGELOG v2.12.0): a routing row for estimation by simulation (after the Bayes row) and the text of
 # estimation.py in section 6; the description is unchanged (1017 of 1024 characters); section 4 is unchanged.
-ROW_SIM = '| A model that can be simulated but has no likelihood to write (stochastic volatility, latent states, a structural model solved numerically): match the score of an auxiliary model (efficient method of moments) or chosen statistics or moments (indirect inference, simulated method of moments); never simulated moments through `estimation.gmm` | `estimation-theory.md` §9 | `estimation.emm`, `indirect_inference` |\n'
+ROW_SIM = '| A model that can be simulated but has no likelihood to write (stochastic volatility, latent states, a structural model solved numerically; a linear Gaussian state space and a GARCH have a likelihood and go to their own rows): match the score of an auxiliary model (efficient method of moments) or chosen statistics or moments (indirect inference, simulated method of moments); never simulated moments through `estimation.gmm` | `estimation-theory.md` §9 | `estimation.emm`, `indirect_inference` |\n'
 EST_SIM = '; estimation by simulation for models without a likelihood: `emm` (score of an auxiliary model, Gallant-Tauchen) and `indirect_inference` (statistics or moments), with the simulation factor, J and identification checks'
 V2120 = (
     (ROW_SIM + "| Groups/experiments, outliers", "| Groups/experiments, outliers"),

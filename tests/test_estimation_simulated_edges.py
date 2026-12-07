@@ -184,6 +184,20 @@ check("_hac_band, the noise cut with n = 200: an independent series whose wide-b
       "1.25, under 3 standard deviations of the difference) is not flagged",
       not noisy[0] and abs(noisy[2] - 1.4939) < 1e-3, noisy)
 
+# seeds copied from claude/scripts/v2120/r1fix/busca_banda2.log and busca_banda3.log
+x17 = ar1_noise(0.5, np.random.default_rng(17).standard_normal(400))[:, None]
+b17 = est._hac_band(x17, 5, "bartlett", True)
+check("_hac_band with lags in the variance used (Bartlett, 5): the noise cut uses the difference of the two sets of "
+      "weights, so an excess of 27% is flagged here (with the wide band's weights alone it would not be)",
+      b17[0] and abs(b17[2] - 1.2732) < 1e-3 and b17[3] == 11, b17)
+y_o = 1.0 + 2.0 * ar1_noise(0.3, np.random.default_rng(7027).standard_normal(700))
+f_o = quiet(est.emm, sim_loc, u_s[:5000], y_o, ll_norm, [0.5, 1.5], **dict(kw_a, theta=[y_o.mean(), y_o.var()]))
+check("emm, mild autocorrelation (phi = 0.3, n = 500) that the wide band does not flag (its ratio is under the noise "
+      "cut) and the short one does: the warning quotes Parzen with [n^(1/5)] - 1 = 2 lags at 1.29 times the outer "
+      "product",
+      has(f_o, "Parzen HAC variance with 2 lags is 1.29 times the outer product", "warning")
+      and abs(f_o["used"]["score_var_ratio"] - 1.2895) < 1e-3, [w["message"][:120] for w in f_o["warnings"]])
+
 # =========================================================================================================
 # 2. emm: quasi-t with a HAC weight, alpha, the simulation notice and warning, bounds, m = k
 # =========================================================================================================
@@ -502,6 +516,18 @@ check("indirect_inference, the same data: the SE of rho from the plain variance 
       "the one from cov_shocks (60 sets)",
       fr0["table"]["se"].iloc[0] / frC["table"]["se"].iloc[0] < 0.8, (fr0["table"]["se"].to_numpy(), frC["table"]["se"].to_numpy()))
 
+# contributions with a mean that is not zero and no autocorrelation (y independent; mean of y^2 and of |y|): the
+# comparison is on centred contributions, so there is no warning
+rng = np.random.default_rng(63)
+y_i = 2.0 * rng.standard_normal(600)
+sh_i = [rng.standard_normal(600) for _ in range(5)]
+f_i0 = quiet(est.indirect_inference, lambda r, z: r[0] * z, sh_i, y_i, lambda v: np.array([np.mean(v * v), np.mean(np.abs(v))]),
+             [1.0], influence=np.column_stack([y_i * y_i, np.abs(y_i)]), starts=[[1.5]])
+check("indirect_inference, contributions with a non-zero mean and no autocorrelation (y^2 and |y| of independent "
+      "data): no 'serially correlated' warning, and the truth (2) inside the 95% interval",
+      not has(f_i0, "serially correlated") and f_i0["table"]["ci_low"].iloc[0] < 2.0 < f_i0["table"]["ci_high"].iloc[0],
+      (f_i0["table"], [w["message"][:80] for w in f_i0["warnings"]]))
+
 # cov_shocks: every set has the size of the data; under 60 sets a warning
 cs6 = [np.random.default_rng(100 + i).standard_normal(n6 + 1) for i in range(60)]
 f_c59, f_c60 = ii(cov_shocks=cs6[:59]), ii(cov_shocks=cs6)
@@ -572,10 +598,45 @@ check("indirect_inference with the identity weight and a simulator in which only
       np.ptp(cr) <= 1e-6 * cr.min() and has(f_p, "ended at different parameters", "warning")
       and not has(f_p, "local minimum with a higher criterion") and bool(f_p["table"]["se"].isna().all()),
       (cr, [w["message"][:60] for w in f_p["warnings"]]))
+# two answers with a Jacobian of full rank: the MA(1) and its non-invertible twin through the variance and two
+# autocovariances (bounds that admit both; one start near each)
+y_t = sim_ma1([0.5, 1.0], np.random.default_rng(73).standard_normal(1001))
+sh_t = [np.random.default_rng(7300 + i).standard_normal(1001) for i in range(10)]
+cs_t = [np.random.default_rng(7400 + i).standard_normal(1001) for i in range(100)]
+f_t = quiet(est.indirect_inference, sim_ma1, sh_t, y_t, acv, [0.4, 1.0], cov_shocks=cs_t, names=["psi", "sigma"],
+            bounds=[(-5, 5), (1e-6, None)], starts=[[2.2, 0.45]])
+est_t = np.array(f_t["starts"]["estimate"].tolist())
+check("indirect_inference, starts that end at different parameters with criteria within 3.84 (psi near 0.5 and "
+      "near 2) and a Jacobian of full rank: the warning, and no standard error or p-value of J",
+      est_t[:, 0].min() < 0.7 and est_t[:, 0].max() > 1.5 and np.ptp(f_t["starts"]["criterion"].to_numpy()) < 3.84
+      and has(f_t, "ended at different parameters", "warning") and not has(f_t, "deficient rank")
+      and np.linalg.matrix_rank(f_t["jacobian"], tol=1e-6) == 2 and bool(f_t["table"]["se"].isna().all())
+      and np.isnan(f_t["j_p"]) and bool(f_t["distance_t"].isna().all()),
+      (f_t["starts"], f_t["table"], [w["message"][:60] for w in f_t["warnings"]]))
 f_pz = quiet(est.indirect_inference, sim_mean, sh_u, y_u, mean_stat, [0.0], cov=[[1.0 / n_u]])
 check("indirect_inference with rho0 = 0: three default starts (0, -0.25, 0.25) and the notice",
       np.allclose(np.array(f_pz["starts"]["start"].tolist()).ravel(), [0.0, -0.25, 0.25]) and has(f_pz, "equal to 0", "notice"),
       f_pz["starts"]["start"].tolist())
+
+# the gap that separates "as low" from "a local minimum" is chi2(1) at 5% whatever alpha: read where it is used
+_sf = est._starts_findings
+gaps = []
+
+
+def spy(rows, best, se, crit_gap, *a, **kw):
+    gaps.append(crit_gap)
+    return _sf(rows, best, se, crit_gap, *a, **kw)
+
+
+est._starts_findings = spy
+try:
+    quiet(est.emm, sim_ar1, eps1, y1, ll_ar2, [0.5, 1.5], theta=th1, bounds=B_AR, starts=[], alpha=0.01)
+    quiet(est.indirect_inference, sim_ar1, sh7, y1, ar1_stat, [0.5, 1.5], cov=V7, bounds=B_AR, starts=[], alpha=0.01)
+finally:
+    est._starts_findings = _sf
+check("emm and indirect_inference (efficient weight) with alpha = 0.01: the criterion gap passed to the comparison "
+      "of the starts is 3.8415, chi2(1) at 5%",
+      len(gaps) == 2 and all(abs(g_ - 3.841458820694124) < 1e-12 for g_ in gaps), gaps)
 
 # the search that does not converge (the rule "no number from an estimator that did not converge" rests on this)
 i_nc = with_fit([False], est.indirect_inference, sim_ma1, sh6, y6, ar3, [0.3, 0.8], cov=V6, bounds=B_MA)
