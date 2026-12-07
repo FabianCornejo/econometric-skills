@@ -251,6 +251,18 @@ check("emm: data in other units (y x 100): rho1 and its SE unchanged, sigma and 
       np.allclose(f1u["params"].to_numpy(), f1["params"].to_numpy() * [1, 100], rtol=1e-5)
       and np.allclose(f1u["table"]["se"].to_numpy(), f1["table"]["se"].to_numpy() * [1, 100], rtol=1e-4)
       and abs(f1u["j"] - f1["j"]) < 1e-4, (f1u["params"].to_numpy(), f1u["table"]["se"].to_numpy(), f1u["j"]))
+f1v = quiet(est.emm, sim_ar1, eps1, 1e-4 * y1, ll_ar2, [0.5, 1.5e-4], theta=th1 * [1, 1, 1e-4], bounds=B_AR, starts=[])
+check("emm: data in small units (y x 1e-4, sigma about 1e-4, where a step with an absolute floor is 6% of the "
+      "parameter): rho1 and its SE unchanged, sigma and its SE x 1e-4 (rel <= 1e-4), J unchanged",
+      np.allclose(f1v["params"].to_numpy(), f1["params"].to_numpy() * [1, 1e-4], rtol=1e-5)
+      and np.allclose(f1v["table"]["se"].to_numpy(), f1["table"]["se"].to_numpy() * [1, 1e-4], rtol=1e-4)
+      and abs(f1v["j"] - f1["j"]) < 1e-4, (f1v["params"].to_numpy(), f1v["table"]["se"].to_numpy(), f1v["j"]))
+f1w = quiet(est.emm, sim_ar1, eps1, 1e-4 * y1, ll_ar2, [0.5, 1.5], theta=th1 * [1, 1, 1e-4], bounds=B_AR, starts=[])
+check("emm: the same data started with sigma four orders of magnitude away (1.5 for 1e-4): the same estimates and "
+      "SEs (rel <= 1e-4): the derivative steps are chosen again at the solution, not kept from the start",
+      f1w["converged"] and np.allclose(f1w["params"].to_numpy(), f1v["params"].to_numpy(), rtol=1e-5)
+      and np.allclose(f1w["table"]["se"].to_numpy(), f1v["table"]["se"].to_numpy(), rtol=1e-4),
+      (f1w["params"].to_numpy(), f1w["table"]["se"].to_numpy(), f1v["table"]["se"].to_numpy()))
 
 # show: the text the user reads
 buf = io.StringIO()
@@ -318,6 +330,10 @@ check("emm, not identified: warnings say the score cannot be matched with m = k,
       has(f2n, "the auxiliary score cannot be matched", "warning") and has(f2n, "ended at different parameters", "warning")
       and not f2n["rank_p"] < 0.05 and f2n["j_p"] is None and has(f2n, "exactly identified", "notice"),
       [w["message"][:60] for w in f2n["warnings"]])
+check("emm, not identified: the estimate reported is the start with the lowest criterion, not the first or the highest",
+      np.array_equal(f2n["params"].to_numpy(), est_n[int(np.argmin(f2n["starts"]["j"].to_numpy()))])
+      and np.ptp(f2n["starts"]["j"].to_numpy()) > 1 and abs(f2n["j"] - f2n["starts"]["j"].min()) < 1e-12,
+      (f2n["params"].to_numpy(), f2n["starts"]))
 check("emm, not identified: quasi_t is NaN and no start is reported as a mere local minimum",
       bool(f2n["quasi_t"].isna().all()) and not has(f2n, "local minimum"))
 
@@ -589,6 +605,12 @@ check("indirect_inference: 'simulated' is the mean statistic over the simulated 
       and abs(f6["j"] - d6 @ np.linalg.inv(V6) @ d6 / 1.1) < 1e-10
       and np.allclose(f6["cov"].to_numpy(), 1.1 * np.linalg.inv(f6["jacobian"].T @ np.linalg.inv(V6) @ f6["jacobian"]), rtol=1e-8),
       f6["j"])
+_B6 = f6["jacobian"]
+_Vd6 = 1.1 * (V6 - _B6 @ np.linalg.inv(_B6.T @ np.linalg.inv(V6) @ _B6) @ _B6.T)
+check("indirect_inference: distance_t is (data - simulated) over the square root of the diagonal of "
+      "(1 + n/N)(V - B (B'V^-1 B)^-1 B'), written here (rel <= 1e-6); its sum of squares is not J (m - k = 2 df)",
+      np.allclose(f6["distance_t"].to_numpy(), d6 / np.sqrt(np.diag(_Vd6)), rtol=1e-6)
+      and bool(np.all(np.abs(f6["distance_t"].to_numpy()) < 1)), (f6["distance_t"].to_numpy(), d6 / np.sqrt(np.diag(_Vd6))))
 check("indirect_inference: cov= with the same matrix gives the same result as influence=",
       np.allclose(quiet(est.indirect_inference, sim_ma1, sh6, y6, ar3, [0.3, 0.8], cov=V6, bounds=B_MA)["table"].to_numpy(),
                   f6["table"].to_numpy(), rtol=1e-10))
@@ -608,6 +630,18 @@ check("indirect_inference with cov_shocks (300 simulated sets): estimates within
       and np.all(np.abs(f6c["table"]["se"].to_numpy() / f6["table"]["se"].to_numpy() - 1) < 0.20)
       and f6c["used"]["cov_source"] == "cov_shocks" and f6["used"]["cov_source"] == "influence" and f6c["j_p"] is not None,
       (f6c["params"].to_numpy(), f6c["table"]["se"].to_numpy(), f6["table"]["se"].to_numpy()))
+# the two steps of cov_shocks by another route: the covariance across the simulated sets computed here, at the
+# starting value, at the first estimate and at the second, each passed through cov=
+_cov_at = lambda r: np.cov(np.array([ar3(sim_ma1(r, s)) for s in cs6]).T)          # noqa: E731
+_s1 = quiet(est.indirect_inference, sim_ma1, sh6, y6, ar3, [0.3, 0.8], cov=_cov_at(np.array([0.3, 0.8])), bounds=B_MA)
+_s2 = quiet(est.indirect_inference, sim_ma1, sh6, y6, ar3, [0.3, 0.8], cov=_cov_at(_s1["params"].to_numpy()), bounds=B_MA)
+check("indirect_inference with cov_shocks: the estimate is that of the weight from the covariance at the first-step "
+      "estimate (rel <= 1e-6), which differs from the first step in the 4th digit or earlier; the covariance "
+      "reported is the one simulated at the final estimate (rel <= 1e-8)",
+      np.allclose(f6c["params"].to_numpy(), _s2["params"].to_numpy(), rtol=1e-6)
+      and np.max(np.abs(_s2["params"].to_numpy() - _s1["params"].to_numpy())) > 1e-5
+      and np.allclose(f6c["stat_cov"], _cov_at(f6c["params"].to_numpy()), rtol=1e-8),
+      (f6c["params"].to_numpy(), _s2["params"].to_numpy(), _s1["params"].to_numpy()))
 # no covariance: estimates only
 f6n = quiet(est.indirect_inference, sim_ma1, sh6, y6, ar3, [0.3, 0.8], bounds=B_MA)
 check("indirect_inference without a covariance: estimates, NaN standard errors, no J, and a warning that says what "
@@ -666,6 +700,25 @@ check("indirect_inference, not identified (variance and fourth moment of a Gauss
       any(w["level"] == "warning" for w in f8n["warnings"])
       and (bool(f8n["table"]["se"].isna().all()) or has(f8n, "ended at different parameters")),
       (f8n["table"], [w["message"][:70] for w in f8n["warnings"]]))
+sim_prod = lambda r, e: r[0] * r[1] * e                                            # noqa: E731  only the product enters
+mom3 = lambda y: np.array([np.std(y), np.mean(np.abs(y)), np.mean(y ** 2) ** 0.5 * 1.5])   # noqa: E731
+y9 = 2.0 * np.random.default_rng(90).standard_normal(500)
+sh9 = [np.random.default_rng(900 + i).standard_normal(500) for i in range(5)]
+cs9 = [np.random.default_rng(950 + i).standard_normal(500) for i in range(60)]
+f9 = quiet(est.indirect_inference, sim_prod, sh9, y9, lambda y: mom3(y)[:2], [1.0, 1.5], cov_shocks=cs9, starts=[])
+check("indirect_inference, a simulator in which only the product of two parameters enters (2 statistics, 2 "
+      "parameters): the Jacobian has rank 1, every SE is NaN and the warning says 'deficient rank'; the distance "
+      "is not zero and J has no p-value",
+      bool(f9["table"]["se"].isna().all()) and (has(f9, "deficient rank", "warning") or has(f9, "a distance remains", "warning"))
+      and f9["j_p"] is None and np.linalg.matrix_rank(f9["jacobian"], tol=1e-8) == 1,
+      (f9["table"], [w["message"][:80] for w in f9["warnings"]]))
+y9b = np.concatenate([y9[:250], 5 * y9[250:]])                 # no normal scale reproduces sd and mean |y| at once
+f9b = quiet(est.indirect_inference, lambda r, e: r[0] * e + 0 * r[1], sh9, y9b, lambda y: mom3(y)[:2], [1.0, 1.5],
+            cov_shocks=cs9, starts=[])
+check("indirect_inference, as many statistics as parameters and a model that cannot reproduce them (a normal scale "
+      "for a mixture's sd and mean |y|; the second parameter enters nothing): SEs NaN and a warning",
+      bool(f9b["table"]["se"].isna().all()) and any(w["level"] == "warning" for w in f9b["warnings"]),
+      (f9b["table"], [w["message"][:80] for w in f9b["warnings"]]))
 f8s = quiet(est.indirect_inference, sim_ma1, sh6, y6, lambda y: np.round(ar3(y), 1), [0.3, 0.8], bounds=B_MA, starts=[])
 check("indirect_inference with a statistic in steps (rounded): warning that the statistics do not change",
       has(f8s, "do not change with", "warning"), [w["message"][:70] for w in f8s["warnings"]])
