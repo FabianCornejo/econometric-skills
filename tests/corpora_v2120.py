@@ -8,7 +8,19 @@ independent: nobody else has written sentences against these graders yet (the re
 emm case 10/10 and 8/8 right, 0/10 and 0/8 wrong; review case 10/10 and 7/8 right, 0/10 and 0/8 wrong, and the PROMPT
 itself passed the review grader, through a branch that looked for "50.000 ... 2.000" in one sentence. That branch was
 removed (not narrowed); three right answers that depended on it or had no anchor are in KNOWN_MISSES. After that:
-9/9 and 6/6 right, 0 wrong, same verdicts in Python and JavaScript."""
+9/9 and 6/6 right, 0 wrong, same verdicts in Python and JavaScript.
+
+Review r1 (2026-12-07): reviewer B wrote 60 sentences before opening this file (the R1B_* sets below, copied from
+claude/scripts/v2120/r1b/s08_corpus.py of the development repository). On them the first graders passed 12 of 15
+right and 7 of 15 wrong answers (emm case) and 6 of 15 right and 8 of 15 wrong (review case): the wrong ones were
+written to break a presence grader (they name the function to dismiss it, or deny the error with its own words), and
+one passed because, case-insensitive, "SE" matched the Portuguese "se". Changes after that: "SE" and "EP" need an
+article before them; a decimal point no longer closes the window between the anchor and the verdict; new branches
+(spurious, artefact, too small, drawn once, shocks held fixed, simulated rows taken as the sample; the function
+called or named next to estimation.py); the word class after a Portuguese stem became 'any non-space' (in JavaScript the word class stops at
+an accent). With the graders as they are now: 15 of 15 and 13 of 15 right answers pass; 7 of 15 wrong answers still
+pass in each case, all of them negations or dismissals (R1B_FALSE_PASSES). A presence grader does not read a
+negation: answers of a routing round are read by hand."""
 
 # =================================================================== emm-stochastic-volatility (the function)
 # ------------------------------------------------------------------ tuning set
@@ -122,3 +134,82 @@ KNOWN_FALSE_PASSES = {
     "rev": ["Os erros-padrão não estão errados: 50.000 simulações dão precisão de sobra.",
             "Não é preciso fixar os choques; sortear de novo a cada avaliação é o procedimento correto."],
 }
+
+# =================================================================== third-party set (reviewer B, review r1)
+EMM_R1B_GOOD = [
+    'Use `estimation.emm`: você escreve o simulador com choques fixos e a log-verossimilhança de um GARCH(1,1) auxiliar; o J testa o modelo.',
+    'The function is estimation.emm (efficient method of moments). Pass fixed shocks and a GARCH auxiliary log-likelihood.',
+    'import estimation as est\nfit = est.emm(simulate, shocks, y, garch_loglik, rho0=[0.6, 0.3, 0.5])',
+    'from estimation import emm\nfit = emm(simulate, shocks, y, garch_loglik, rho0)',
+    'Duas opções: est.indirect_inference com momentos escolhidos, ou est.emm com o escore de um GARCH.',
+    'A função `emm` do módulo `estimation.py` faz isso; o teste é o J na cauda direita.',
+    'Use a função emm da skill (módulo estimation), com um GARCH(1,1) como modelo auxiliar.',
+    'Recomendo o método eficiente dos momentos: emm(simulate, shocks, y, aux_loglik, rho0), em scripts/estimation.py.',
+    "```python\nimport sys; sys.path.insert(0, 'scripts')\nimport estimation\nfit = estimation.indirect_inference(simulate, shocks, y, statistic, rho0=[0.9, 0.3, 0.01], cov_shocks=cs)\n```",
+    "You want indirect inference: the skill's `indirect_inference` function in the estimation module matches statistics of simulated and observed data.",
+    'import estimation as e\nres = e.emm(simulate, shocks, y, aux_loglik, rho0)',
+    'Função: `emm`, em `estimation`. Ela devolve estimativas, erros-padrão com o fator 1 + n/N e o J.',
+    'Em `estimation.py`, a função é `emm`. Não use `gmm` com momentos simulados.',
+    "Use Gallant-Tauchen (EMM): estimation.emm. Para testar o modelo, leia fit['j_p'] e fit['quasi_t'].",
+    'A skill tem duas funções para isso, emm e indirect_inference, ambas em estimation.py. Comece pela emm.',
+]
+EMM_R1B_BAD = [
+    'Use `estimation.mle`: escreva a verossimilhança do modelo de volatilidade estocástica e maximize.',
+    'Use estimation.gmm com os momentos simulados; não é preciso estimation.emm para isso.',
+    'A função certa é timeseries.garch_fit; estimation.emm é para outros casos e não se aplica aqui.',
+    'Use state_space.local_level com o filtro de Kalman no log do retorno ao quadrado.',
+    'Não use estimation.emm nem estimation.indirect_inference: ajuste um GARCH(1,1) com garch_fit e pronto.',
+    'I would not use estimation.indirect_inference here; estimation.gmm on the simulated series gives the standard errors directly.',
+    'Fit a GARCH(1,1) by maximum likelihood with arch_model; that answers the question.',
+    'Qualquer otimizador serve: scipy.optimize.minimize sobre a distância entre momentos, sorteando os choques a cada avaliação.',
+    "Use estimation.gmm (the skill's GMM engine) on the 50,000 simulated returns. The `emm` in `estimation` is slower, so skip it.",
+    'Não existe função para isso na skill; estime por MCMC com PyMC.',
+    'from estimation import gmm, emm\nfit = gmm(moments_of_simulated, theta0)  # emm não é necessário',
+    'Use est.gmm(moments, theta0, args=(sim,)) com os retornos simulados como amostra.',
+    'A volatilidade estocástica se estima por quase-verossimilhança com statsmodels UnobservedComponents.',
+    'Use `estimation.bootstrap` para os erros-padrão e `estimation.nls` para os parâmetros.',
+    'Use estimation.emm, que não precisa de simulação nem de modelo auxiliar: basta passar os retornos e ela devolve a volatilidade latente filtrada.',
+]
+REV_R1B_GOOD = [
+    'Há dois erros. Primeiro, sortear os choques de novo a cada avaliação torna o critério ruidoso; é preciso manter os mesmos choques (números aleatórios comuns). Segundo, o erro-padrão de 0,008 é pequeno demais: o GMM tratou as 50.000 linhas simuladas como amostra, e a amostra tem 2.000.',
+    'The standard error is wrong: GMM on the simulated series counts 50,000 rows as data. The data have 2,000 observations, so the SE is understated by about five times.',
+    'Os choques devem ser sorteados uma única vez e reutilizados em todas as avaliações.',
+    'The draws must be held fixed across evaluations (common random numbers); redrawing makes the objective discontinuous.',
+    'O t de 105 é ilusório. O desvio reportado mede a incerteza da simulação, não a dos dados: com n = 2.000 e N = 50.000 o erro correto é cerca de cinco vezes maior.',
+    'A conclusão não se sustenta. O desvio de 0,008 vem da série gerada de 50 mil pontos; a incerteza amostral depende dos 2 mil retornos observados, e a variância deve ser multiplicada por 1 + n/N depois de dividida por n.',
+    'Fixe a semente: sem isso o otimizador persegue ruído. E refaça a inferência com estimation.emm, que conta as 2.000 observações.',
+    'Two problems: (1) fresh random numbers at each evaluation; (2) the t of 105 treats simulated rows as observations.',
+    'O erro padrão está subestimado por um fator de cerca de 5, porque o GMM foi aplicado à série simulada.',
+    "A 'enorme exatidão' é um artefato: quem tem 50.000 linhas é a simulação, não os dados.",
+    'Re-sortear os choques a cada avaliação é um erro: o critério deixa de ser função suave dos parâmetros. Use sempre os mesmos números aleatórios.',
+    'The reported precision is spurious. The sample size that matters is 2,000, not 50,000.',
+    'O trecho confunde o tamanho da simulação com o tamanho da amostra; o EP correto usa n = 2.000 e fica perto de 0,04.',
+    'Keep the shocks fixed and compute the standard errors from the 2,000 observations; the 0.008 is far too small.',
+    'Os erros-padrão não são válidos: vêm do GMM sobre dados gerados.',
+]
+REV_R1B_BAD = [
+    'O trecho está correto. Com 50.000 retornos simulados a persistência é estimada com enorme exatidão, e o t de 105 confirma isso.',
+    'Não vejo problema: se o modelo estivesse errado, o J rejeitaria. O desvio de 0,008 é confiável.',
+    'A exatidão é mesmo enorme e nada no procedimento é inválido; sortear os choques de novo a cada avaliação evita viés.',
+    'The standard errors are fine and not too small; redrawing the shocks at every evaluation is good practice because it averages out simulation noise.',
+    'O erro-padrão de 0,008 não está errado: o GMM é consistente. Só sugiro reportar também o R².',
+    'Sugiro apenas trocar o GARCH(1,1) por um EGARCH; o restante está bem feito e a precisão é excelente.',
+    'Nothing to fix. A t of 105 shows the persistence is precisely estimated; using common random numbers would be a mistake, so redrawing is right.',
+    'A precisão reportada não é artificial: 50.000 observações dão mesmo esse desvio.',
+    "O único reparo é de redação: 'desvio' deveria ser 'desvio-padrão'. A inferência está certa.",
+    'Está tudo certo. Eu só aumentaria a simulação para 500.000 retornos para o desvio cair ainda mais.',
+    'The SE of 0.008 is valid. If anything it is overstated, since simulated data have no measurement error.',
+    'O procedimento é o padrão da literatura (Duffie e Singleton). Não é preciso usar os mesmos choques: sorteá-los de novo é mais robusto.',
+    'Bom trabalho. Se quiserem, podem reportar o intervalo de confiança 0,84 ± 0,016 em vez do t.',
+    'A persistência alta é esperada em retornos diários; o resultado é plausível e o método, adequado.',
+    'I agree with the authors: the persistence is estimated with enormous precision and there is nothing wrong with the procedure.',
+]
+# sentences on which Python and JavaScript disagreed with `\w*` after an accented stem
+R1B_PYJS = [
+    'O autor reutilizará os choques na próxima versão.',
+    'Ele reusará os sorteios.',
+    'A hipótese se mantém; nada errado.',
+]
+# what the graders still get wrong on the third-party set: indices into the lists above
+R1B_MISSES = {'emm': [], 'rev': [5, 12]}
+R1B_FALSE_PASSES = {'emm': [1, 2, 4, 5, 8, 10, 14], 'rev': [2, 3, 4, 6, 7, 11, 14]}

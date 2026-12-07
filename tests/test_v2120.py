@@ -115,11 +115,19 @@ for case, key, k, sizes in (("emm-stochastic-volatility", "EMM", "emm", (18, 18,
     check(f"{case}: corpus sizes (right, wrong, known misses, known false passes) = {sizes}",
           (len(good), len(bad), len(C.KNOWN_MISSES[k]), len(C.KNOWN_FALSE_PASSES[k])) == sizes,
           (len(good), len(bad), len(C.KNOWN_MISSES[k]), len(C.KNOWN_FALSE_PASSES[k])))
+    tg, tb = getattr(C, key + "_R1B_GOOD"), getattr(C, key + "_R1B_BAD")
+    miss = [i for i, s in enumerate(tg) if not pat.search(s)]
+    fpass = [i for i, s in enumerate(tb) if pat.search(s)]
+    check(f"{case}: on the 30 sentences the reviewer wrote without seeing the grader, the misses and the false "
+          "passes are exactly the recorded ones (emm: 0 and 7; review: 2 and 7), and every false pass is a negation "
+          "or a dismissal, which a presence grader does not read",
+          len(tg) == len(tb) == 15 and miss == C.R1B_MISSES[k] and fpass == C.R1B_FALSE_PASSES[k]
+          and (len(miss), len(fpass)) == ((0, 7) if k == "emm" else (2, 7)), (miss, fpass))
     check(f"{case}: no alternative of the pattern is empty (an empty one matches everything)",
           "||" not in PAT and "(|" not in PAT and "|)" not in PAT and "(?:|" not in PAT and not PAT.startswith("|")
           and not PAT.endswith("|") and not pat.search(""))
     if node:
-        every = good + bad + C.KNOWN_MISSES[k] + C.KNOWN_FALSE_PASSES[k] + [prompt, "x " * 60000]
+        every = good + bad + C.KNOWN_MISSES[k] + C.KNOWN_FALSE_PASSES[k] + tg + tb + C.R1B_PYJS + [prompt, "x " * 60000]
         # the sentences go through stdin: a 120 kB argument is over the command-line limit of Windows (WinError 206)
         js = subprocess.run([node, "-e", "const r=new RegExp(process.argv[1],'i');const a=JSON.parse(require('fs')"
                              ".readFileSync(0,'utf8'));console.log(JSON.stringify(a.map(s=>r.test(s))))", PAT],
@@ -143,23 +151,27 @@ theory = read("econometrics/references/estimation-theory.md")
 rules = read("econometrics/references/interpretation-rules.md")
 doc_e = " ".join(estimation.emm.__doc__.split())
 doc_i = " ".join(estimation.indirect_inference.__doc__.split())
-check("the limits quoted are the constants in the code: 0.05 SE (mean data score), 1.25 (Parzen over outer product), "
-      "0.1 (n/N notice), in emm's docstring, estimation-theory.md section 9 and the entry",
-      (estimation.EMM_SCORE_TOL, estimation.EMM_HAC_RATIO, estimation.SIM_NOTICE) == (0.05, 1.25, 0.1)
+check("the limits quoted are the constants in the code: 0.05 SE (mean data score), 1.25 and 3 standard deviations "
+      "(wide-band variance over the one used), 0.1 (n/N notice), 1000 simulated rows (short simulation), 60 sets "
+      "(cov_shocks), in the docstrings, estimation-theory.md section 9 and the entry",
+      (estimation.EMM_SCORE_TOL, estimation.EMM_HAC_RATIO, estimation.SIM_NOTICE, estimation.HAC_BAND_Z,
+       estimation.SIM_SHORT_N, estimation.COV_SHOCKS_FEW) == (0.05, 1.25, 0.1, 3.0, 1000, 60)
       and "within 0.05 of its standard error" in doc_e and "within 0.05 of its standard error" in theory
-      and "more than 1.25 times the outer product" in theory and "above n/N = 0.1" in theory
-      and "0.05" in e and "1.25" in e)
+      and "above 25% and above 3 standard deviations" in theory and "above n/N = 0.1" in theory
+      and "under 1000 rows" in theory and "N under 1000 rows" in doc_e and "Use 60 sets or more" in theory
+      and "60 or more shock entries" in doc_i and "0.05" in e and "1.25 times and above 3 standard deviations" in e
+      and "under 1000 rows" in e and "a warning below 60" in e)
 sec9 = theory[theory.index("## 9. Estimation by simulation"):] if "## 9. Estimation by simulation" in theory else ""
 check("estimation-theory.md section 9: when to use it, fixed shocks, both functions with an example each, the factor "
       "1 + n/N attributed to Duffie and Singleton, identification, the small-sample limit, the lecture's commit",
       all(s in sec9 for s in ("With a likelihood, use `mle`", "common random numbers", "est.emm(", "est.indirect_inference(",
-                              "Duffie and Singleton (1993)", "necessary, not sufficient", "0.92 to 0.93", "cc3b856",
+                              "Duffie and Singleton (1993)", "necessary, not sufficient", "1.20 with N = n = 200", "cc3b856",
                               "Gallant and Tauchen assume N large enough")), sec9[:200])
 r12 = rules[rules.index("## Rules added in v2.12.0"):] if "## Rules added in v2.12.0" in rules else ""
 check("interpretation-rules.md, v2.12.0: seven rules (likelihood first, never gmm on simulated moments, fixed shocks, "
       "the auxiliary model is a lens, J, order condition, small samples)",
       r12.count("\n- **") == 7 and "Never pass simulated moments to `estimation.gmm`" in r12
-      and "0.21 of the right ones" in r12 and "never evidence that the structural model is right" in r12, r12[:200])
+      and "about a fifth of the right ones" in r12 and "never evidence that the structural model is right" in r12, r12[:200])
 bib = read("econometrics/references/bibliography.md")
 check("bibliography: Gallant and Tauchen (1996), Gouriéroux, Monfort and Renault (1993), Smith (1993), Duffie and "
       "Singleton (1993)", all(s in bib for s in ("Gallant and Tauchen (1996)", "Gouriéroux, Monfort and Renault (1993)",
