@@ -184,6 +184,20 @@ check("_hac_band, the noise cut with n = 200: an independent series whose wide-b
       "1.25, under 3 standard deviations of the difference) is not flagged",
       not noisy[0] and abs(noisy[2] - 1.4939) < 1e-3, noisy)
 
+# the noise cut with one column and with ten (seeds copied from claude/scripts/v2120/r2fix/busca_z.log): one column
+# 3.2 standard deviations above the variance used is flagged; a column at 3.4 among ten independent ones is not,
+# because with m columns the cut is the normal quantile of the same tail probability divided by m (3.64 for ten)
+z1 = est._hac_band(ar1_noise(0.15, np.random.default_rng(3).standard_normal(500))[:, None], None, "parzen", True)
+z10 = est._hac_band(np.random.default_rng(67).standard_normal((300, 10)), None, "parzen", True)
+check("_hac_band, the noise cut on both sides and by the number of columns: one column with an excess of 58% at "
+      "3.2 standard deviations is flagged; among ten columns, one with an excess of 63% at 3.4 is not",
+      z1[0] and abs(z1[2] - 1.5774) < 1e-3 and not z10[0] and z10[1] == 5 and abs(z10[2] - 1.6292) < 1e-3
+      and abs(stats.norm.isf(stats.norm.sf(est.HAC_BAND_Z) / 10) - 3.6425) < 1e-3, (z1, z10))
+x40 = np.random.default_rng(5).standard_normal((40, 2))
+qtr, qtr4 = est._hac_band(x40, 5, "parzen", True), est._hac_band(x40, 4, "parzen", True)
+check("_hac_band does not compare beyond n/4 lags: with n = 40 and 5 lags used the band would be 11 lags (over 10): "
+      "no flag and a NaN ratio; with 4 lags used (band 9) it compares",
+      not qtr[0] and np.isnan(qtr[2]) and qtr[3] == 11 and qtr4[3] == 9 and np.isfinite(qtr4[2]), (qtr, qtr4))
 # seeds copied from claude/scripts/v2120/r1fix/busca_banda2.log and busca_banda3.log
 x17 = ar1_noise(0.5, np.random.default_rng(17).standard_normal(400))[:, None]
 b17 = est._hac_band(x17, 5, "bartlett", True)
@@ -192,11 +206,29 @@ check("_hac_band with lags in the variance used (Bartlett, 5): the noise cut use
       b17[0] and abs(b17[2] - 1.2732) < 1e-3 and b17[3] == 11, b17)
 y_o = 1.0 + 2.0 * ar1_noise(0.3, np.random.default_rng(7027).standard_normal(700))
 f_o = quiet(est.emm, sim_loc, u_s[:5000], y_o, ll_norm, [0.5, 1.5], **dict(kw_a, theta=[y_o.mean(), y_o.var()]))
+f_o0 = quiet(est.emm, sim_loc, u_s[:5000], y_o, ll_norm, [0.5, 1.5], hac_lags=0, **dict(kw_a, theta=[y_o.mean(), y_o.var()]))
+act_o = [w["action"] for w in f_o["warnings"] if "serially" in w["message"]]
 check("emm, mild autocorrelation (phi = 0.3, n = 500) that the wide band does not flag (its ratio is under the noise "
       "cut) and the short one does: the warning quotes Parzen with [n^(1/5)] - 1 = 2 lags at 1.29 times the outer "
-      "product",
+      "product, also with hac_lags=0, and the action names the wide band (11 lags), not the 2 lags of 'auto'",
       has(f_o, "Parzen HAC variance with 2 lags is 1.29 times the outer product", "warning")
-      and abs(f_o["used"]["score_var_ratio"] - 1.2895) < 1e-3, [w["message"][:120] for w in f_o["warnings"]])
+      and has(f_o0, "Parzen HAC variance with 2 lags is 1.29 times the outer product", "warning")
+      and abs(f_o["used"]["score_var_ratio"] - 1.2895) < 1e-3 and len(act_o) == 1 and "pass hac_lags=11 " in act_o[0],
+      [w["message"][:120] for w in f_o["warnings"]] + act_o)
+faB = quiet(est.emm, sim_loc, u_s, y_a, ll_norm, [0.5, 1.5], hac_lags=3, kernel="bartlett", **kw_a)
+S_a = np.column_stack([(y_a - th_a[0]) / th_a[1], -0.5 / th_a[1] + 0.5 * (y_a - th_a[0]) ** 2 / th_a[1] ** 2])
+r_aB = float((est._gmm_S(S_a, 11, "parzen", False)[0, 0]) / est._gmm_S(S_a, 3, "bartlett", False)[0, 0])
+r_aP = float((est._gmm_S(S_a, 11, "parzen", False)[0, 0]) / est._gmm_S(S_a, 3, "parzen", False)[0, 0])
+check("emm with kernel='bartlett' and 3 lags on the autocorrelated design: the warning compares the wide band with "
+      "the Bartlett variance used (ratio from the analytic scores, written here), which differs from the ratio "
+      "against a Parzen variance with the same lags",
+      has(faB, f"11 lags is {r_aB:.2f} times the Bartlett variance with 3 lags", "warning") and abs(r_aB - r_aP) > 0.02,
+      (r_aB, r_aP, [w["message"][:150] for w in faB["warnings"]]))
+faH = quiet(est.emm, sim_loc, u_s, y_a, ll_norm, [0.5, 1.5], hac_lags=130, **kw_a)
+check("emm: hac_lags over n/8 (130 of 1000) cannot be checked against a wider band: a notice says so and advises a "
+      "richer auxiliary model; no 'serially correlated' warning",
+      has(faH, "hac_lags=130 is too many for n = 1000", "notice") and not has(faH, "serially correlated"),
+      [w["message"][:90] for w in faH["warnings"]])
 
 # =========================================================================================================
 # 2. emm: quasi-t with a HAC weight, alpha, the simulation notice and warning, bounds, m = k
@@ -434,10 +466,12 @@ f_e = quiet(est.indirect_inference, sim_mean, [sh_u[1][:200], sh_u[1][200:400]],
             cov=[[1.0 / n_u]], starts=[[0.1]])
 check("indirect_inference with simulated sets of 200 and 20000 rows for n = 200: the estimate is ybar minus the "
       "plain mean of the two simulated means, the factor is 1 + n mean(1/n_h) / H = 1.2525 (not 1 + n/N = 1.0099) "
-      "and the SE is sqrt(1.2525 / n); with two sets of 200 the factor is exactly 1.5",
+      "and the SE is sqrt(1.2525 / n), with the simulation notice (the factor is over 1.1 although n/N is 0.0099); "
+      "with two sets of 200 the factor is exactly 1.5",
       abs(f_u["params"].iloc[0] - (y_u.mean() - (sh_u[0].mean() + sh_u[1].mean()) / 2)) < 1e-8
       and abs(f_u["sim_factor"] - 1.2525) < 1e-12 and abs(f_u["table"]["se"].iloc[0] - np.sqrt(1.2525 / n_u)) < 1e-9
-      and f_u["N"] == 20200 and f_e["sim_factor"] == 1.5 and abs(f_e["table"]["se"].iloc[0] - np.sqrt(1.5 / n_u)) < 1e-9,
+      and f_u["N"] == 20200 and f_e["sim_factor"] == 1.5 and abs(f_e["table"]["se"].iloc[0] - np.sqrt(1.5 / n_u)) < 1e-9
+      and has(f_u, "multiply the variance by 1.25 (sets of 200 to 20000 rows", "notice"),
       (f_u["params"].iloc[0], f_u["sim_factor"], f_u["table"]["se"].iloc[0], f_e["sim_factor"]))
 
 # =========================================================================================================
@@ -476,22 +510,42 @@ Vasym[0, 1] *= 1.5
 bad_cov = lambda V, text, **kw: raises(est.indirect_inference, sim_ma1, sh6, y6, ar3, [0.3, 0.8], cov=V,   # noqa: E731
                                        bounds=B_MA, starts=[], text=text, **kw)
 check("indirect_inference refuses a cov that is not a covariance, with weight= as without it: a negative variance "
-      "(not positive definite), a NaN and an asymmetric matrix (finite symmetric)",
-      bad_cov(Vneg, "not positive definite") and bad_cov(Vneg, "not positive definite", weight=np.eye(4))
+      "(not positive definite; with weight=, not positive semidefinite), a NaN and an asymmetric matrix (finite "
+      "symmetric)",
+      bad_cov(Vneg, "not positive definite") and bad_cov(Vneg, "not positive semidefinite", weight=np.eye(4))
       and bad_cov(Vnan, "finite symmetric") and bad_cov(Vnan, "finite symmetric", weight=np.eye(4))
       and bad_cov(Vasym, "finite symmetric", weight=np.eye(4)))
+# a covariance of short rank is a covariance: the sandwich with weight= does not invert it (the efficient weight does)
+_ev, _Q = np.linalg.eigh(V6)
+V_sing = (_Q[:, 1:] * _ev[1:]) @ _Q[:, 1:].T
+f_sg = ii(cov=V_sing, weight=np.eye(4))
+D_s = -f_sg["jacobian"]
+A_s = np.linalg.inv(D_s.T @ D_s)
+se_sg = np.sqrt(np.diag(A_s @ D_s.T @ (f_sg["sim_factor"] * V_sing) @ D_s @ A_s))
+check("indirect_inference with weight= accepts a covariance of rank 3 for 4 statistics and gives the sandwich "
+      "standard errors (the formula written here with its Jacobian, rel <= 1e-8); without weight= the same matrix "
+      "is refused, since the efficient weight is its inverse",
+      np.linalg.matrix_rank(V_sing, tol=1e-12) == 3 and np.allclose(f_sg["table"]["se"].to_numpy(), se_sg, rtol=1e-8)
+      and bad_cov(V_sing, "not positive definite"), (f_sg["table"]["se"].to_numpy(), se_sg))
 long_y = sim_ma1([0.5, 1.0], np.random.default_rng(61).standard_normal(4 * n6 + 1))
 f6s = ii(influence=F6[:800])
+f6e, f6f = ii(influence=F6[:900]), ii(influence=F6[:899])
 check("indirect_inference: influence with more rows than the data is refused (the contributions of a simulated "
-      "series would divide by its length); with under 0.9 n rows it warns; with the n - 3 rows of an AR(3) it does not",
+      "series would divide by its length); with under 0.9 n rows it warns (899 of 1000), with exactly 0.9 n it does "
+      "not, nor with the n - 3 rows of an AR(3)",
       raises(est.indirect_inference, sim_ma1, sh6, y6, ar3, [0.3, 0.8], influence=ar3_influence(long_y), bounds=B_MA,
              starts=[], text="one row per observation")
-      and has(f6s, "influence has 800 rows for n = 1000", "warning") and not has(f6, "rows for n"),
+      and has(f6s, "influence has 800 rows for n = 1000", "warning") and not has(f6, "rows for n")
+      and not has(f6e, "rows for n") and has(f6f, "influence has 899 rows", "warning"),
       [w["message"][:70] for w in f6s["warnings"]])
 check("indirect_inference: hac_lags must be None, 'auto' or a whole number of lags: True, 'abc', 2.5 and -1 are "
-      "refused with that message",
+      "refused with that message, like inf, NaN, a numpy bool, 'AUTO' and the number of rows itself; 2.0, a numpy "
+      "integer and rows - 1 are accepted",
       all(raises(est.indirect_inference, sim_ma1, sh6, y6, ar3, [0.3, 0.8], influence=F6, hac_lags=v, bounds=B_MA,
-                 starts=[], text="hac_lags must be None, 'auto' or a non-negative integer") for v in (True, "abc", 2.5, -1))
+                 starts=[], text="hac_lags must be None, 'auto' or a non-negative integer")
+          for v in (True, "abc", 2.5, -1, float("inf"), float("nan"), np.True_, "AUTO", len(F6)))
+      and est._lags_arg(2.0, 100) == 2 and est._lags_arg(np.int64(3), 100) == 3 and est._lags_arg(99, 100) == 99
+      and est._lags_arg("auto", 31) == 0 and est._lags_arg("auto", 32) == 1 and est._lags_arg(None, 100) is None
       and raises(est.emm, sim_ar1, eps1, y1, ll_ar2, [0.5, 1.5], theta=th1, hac_lags="abc", text="hac_lags must be None"))
 
 # contributions that are serially correlated: the variance and two autocovariances of an AR(1) with rho = 0.9
@@ -512,6 +566,20 @@ check("indirect_inference with moments of a persistent series through influence=
       and frA["used"]["hac_lags"] == 2 and all("cov_shocks=" in w["action"] for w in fr0["warnings"] if "serially" in w["message"])
       and not has(frC, "serially correlated") and not has(f6, "serially correlated"),
       [w["message"][:80] for w in fr0["warnings"] + frC["warnings"]])
+frB = iir(influence=F_r, hac_lags=4, kernel="bartlett")
+V_B4 = est._gmm_S(F_r, 4, "bartlett", True)
+V_P11 = est._gmm_S(F_r, 11, "parzen", True)
+r_B = float(np.max(np.diag(V_P11) / np.diag(V_B4)))
+check("indirect_inference with influence= and a Bartlett variance with 4 lags: the warning compares the wide band "
+      "(11 lags) with THAT variance and quotes its ratio (the largest over the statistics here, computed from the "
+      "two variances) and the kernel and lags used",
+      has(frB, f"11 lags is {r_B:.2f} times the Bartlett variance with 4 lags", "warning") and r_B > 1.25, (r_B, [w["message"][:150] for w in frB["warnings"]]))
+frH = iir(influence=F_r, hac_lags=200)
+check("indirect_inference: hac_lags over an eighth of the rows (200 of 1000) cannot be checked against a wider band "
+      "(it would pass a quarter of the rows): a notice that says so and points to cov_shocks, no 'serially "
+      "correlated' warning",
+      has(frH, "hac_lags=200 is too many", "notice") and not has(frH, "serially correlated")
+      and any("cov_shocks=" in w["action"] for w in frH["warnings"] if "too many" in w["message"]), [w["message"][:90] for w in frH["warnings"]])
 check("indirect_inference, the same data: the SE of rho from the plain variance of the contributions is under 0.8 of "
       "the one from cov_shocks (60 sets)",
       fr0["table"]["se"].iloc[0] / frC["table"]["se"].iloc[0] < 0.8, (fr0["table"]["se"].to_numpy(), frC["table"]["se"].to_numpy()))
@@ -528,13 +596,28 @@ check("indirect_inference, contributions with a non-zero mean and no autocorrela
       not has(f_i0, "serially correlated") and f_i0["table"]["ci_low"].iloc[0] < 2.0 < f_i0["table"]["ci_high"].iloc[0],
       (f_i0["table"], [w["message"][:80] for w in f_i0["warnings"]]))
 
+sh7_ = [np.random.default_rng(700 + i).standard_normal(1000) for i in range(10)]
+cs7_ = [np.random.default_rng(7700 + i).standard_normal(1000) for i in range(60)]
 # cov_shocks: every set has the size of the data; under 60 sets a warning
-cs6 = [np.random.default_rng(100 + i).standard_normal(n6 + 1) for i in range(60)]
-f_c59, f_c60 = ii(cov_shocks=cs6[:59]), ii(cov_shocks=cs6)
-check("indirect_inference: cov_shocks with 59 data sets warns that the covariance is noisy and the standard errors "
-      "too small, with the measured sizes; with 60 it does not",
-      has(f_c59, "cov_shocks has 59 data sets", "warning") and has(f_c59, "13% to 17%") and not has(f_c60, "cov_shocks has"),
-      [w["message"][:70] for w in f_c59["warnings"] + f_c60["warnings"]])
+cs6 = [np.random.default_rng(100 + i).standard_normal(n6 + 1) for i in range(80)]
+f_c79, f_c80, f_c79w = ii(cov_shocks=cs6[:79]), ii(cov_shocks=cs6), ii(cov_shocks=cs6[:79], weight=np.eye(4))
+f_c20 = ii(cov_shocks=cs6[:20])
+check("indirect_inference: cov_shocks needs the larger of 60 sets and 20 per statistic: with 4 statistics, 79 sets "
+      "warn (with weight= too) and 80 do not; the warning gives the size from the factor (B - 1) / (B - m - 2) of "
+      "an inverse estimated covariance, written here: 4% and 8% with 79 sets, 14% and 36% with 20",
+      has(f_c79, "cov_shocks has 79 data sets for 4 statistics", "warning") and not has(f_c80, "cov_shocks has")
+      and has(f_c79w, "cov_shocks has 79 data sets", "warning")
+      and has(f_c79, f"about {100 * (1 - np.sqrt(73 / 78)):.0f}% too small and J about {100 * (78 / 73 - 1):.0f}% too large")
+      and has(f_c79, "about 3% too small and J about 7% too large")
+      and has(f_c20, f"about {100 * (1 - np.sqrt(14 / 19)):.0f}% too small and J about {100 * (19 / 14 - 1):.0f}% too large")
+      and any("at least 80 entries" in w["action"] for w in f_c79["warnings"]),
+      [w["message"][:230] for w in f_c79["warnings"] + f_c20["warnings"]])
+f_c2 = quiet(est.indirect_inference, sim_ar1, sh7_, y1, ols_ar1, [0.5, 1.5], bounds=B_AR, starts=[], cov_shocks=cs7_[:59])
+f_c2b = quiet(est.indirect_inference, sim_ar1, sh7_, y1, ols_ar1, [0.5, 1.5], bounds=B_AR, starts=[], cov_shocks=cs7_)
+check("indirect_inference: with 2 statistics the cut is 60 sets: 59 warn and name 60, 60 do not",
+      has(f_c2, "cov_shocks has 59 data sets for 2 statistics", "warning")
+      and any("at least 60 entries" in w["action"] for w in f_c2["warnings"]) and not has(f_c2b, "cov_shocks has"),
+      [w["message"][:80] for w in f_c2["warnings"] + f_c2b["warnings"]])
 check("indirect_inference refuses cov_shocks in which any set has another size than the data (the first right, the "
       "rest ten times longer)",
       raises(est.indirect_inference, sim_ma1, sh6, y6, ar3, [0.3, 0.8], bounds=B_MA, starts=[], text="depends on the sample size",
@@ -614,8 +697,13 @@ check("indirect_inference, starts that end at different parameters with criteria
       and np.isnan(f_t["j_p"]) and bool(f_t["distance_t"].isna().all()),
       (f_t["starts"], f_t["table"], [w["message"][:60] for w in f_t["warnings"]]))
 f_pz = quiet(est.indirect_inference, sim_mean, sh_u, y_u, mean_stat, [0.0], cov=[[1.0 / n_u]])
-check("indirect_inference with rho0 = 0: three default starts (0, -0.25, 0.25) and the notice",
-      np.allclose(np.array(f_pz["starts"]["start"].tolist()).ravel(), [0.0, -0.25, 0.25]) and has(f_pz, "equal to 0", "notice"),
+f_pzs = quiet(est.indirect_inference, sim_mean, sh_u, y_u, mean_stat, [0.0], cov=[[1.0 / n_u]], starts=[[0.3]])
+f_pzb = quiet(est.indirect_inference, sim_mean, sh_u, y_u, mean_stat, [0.0], cov=[[1.0 / n_u]], bounds=[(-0.1, None)])
+check("indirect_inference with rho0 = 0: three default starts (0, -0.25, 0.25) and the notice, which says a nearer "
+      "bound takes its place (with a lower bound of -0.1 the starts are 0, -0.1 and 0.25); no notice with starts=",
+      np.allclose(np.array(f_pz["starts"]["start"].tolist()).ravel(), [0.0, -0.25, 0.25]) and has(f_pz, "equal to 0", "notice")
+      and has(f_pz, "or to a bound that is nearer") and not has(f_pzs, "equal to 0")
+      and np.allclose(np.array(f_pzb["starts"]["start"].tolist()).ravel(), [0.0, -0.1, 0.25], atol=1e-12),
       f_pz["starts"]["start"].tolist())
 
 # the gap that separates "as low" from "a local minimum" is chi2(1) at 5% whatever alpha: read where it is used
@@ -632,11 +720,22 @@ est._starts_findings = spy
 try:
     quiet(est.emm, sim_ar1, eps1, y1, ll_ar2, [0.5, 1.5], theta=th1, bounds=B_AR, starts=[], alpha=0.01)
     quiet(est.indirect_inference, sim_ar1, sh7, y1, ar1_stat, [0.5, 1.5], cov=V7, bounds=B_AR, starts=[], alpha=0.01)
+    # identity weight: a scale model that cannot match sd and mean |y| of a mixture at once (criterion not zero)
+    y_mix = np.concatenate([y_p[:250], 5 * y_p[250:]])
+    g_fit1 = quiet(est.indirect_inference, lambda r, s: r[0] * s, sh_p, y_mix,
+                   lambda v: np.array([v.std(), np.abs(v).mean()]), [1.0], starts=[])
+    g_fit2 = quiet(est.indirect_inference, sim_ar1, sh7, y1, ar1_stat, [0.5, 1.5], bounds=B_AR, starts=[])
 finally:
     est._starts_findings = _sf
 check("emm and indirect_inference (efficient weight) with alpha = 0.01: the criterion gap passed to the comparison "
       "of the starts is 3.8415, chi2(1) at 5%",
-      len(gaps) == 2 and all(abs(g_ - 3.841458820694124) < 1e-12 for g_ in gaps), gaps)
+      len(gaps) == 4 and all(abs(g_ - 3.841458820694124) < 1e-12 for g_ in gaps[:2]), gaps)
+check("indirect_inference without the efficient weight: the gap is 1e-6 of the best criterion when that is not "
+      "zero (a model that cannot match: criterion 0.0277 and gap 2.77e-8), and 1e-10 of statistic'statistic when "
+      "the criterion is zero (m = k: 1.6e-10 for statistics 0.80 and 0.98)",
+      abs(gaps[2] / (1e-6 * g_fit1["objective"]) - 1) < 1e-9 and g_fit1["objective"] > 1e-3
+      and abs(gaps[3] / (1e-10 * float(g_fit2["statistic"] @ g_fit2["statistic"])) - 1) < 1e-9
+      and g_fit2["objective"] < 1e-12, (gaps[2:], g_fit1["objective"], g_fit2["objective"]))
 
 # the search that does not converge (the rule "no number from an estimator that did not converge" rests on this)
 i_nc = with_fit([False], est.indirect_inference, sim_ma1, sh6, y6, ar3, [0.3, 0.8], cov=V6, bounds=B_MA)

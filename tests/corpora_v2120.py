@@ -20,7 +20,17 @@ article before them; a decimal point no longer closes the window between the anc
 called or named next to estimation.py); the word class after a Portuguese stem became 'any non-space' (in JavaScript the word class stops at
 an accent). With the graders as they are now: 15 of 15 and 13 of 15 right answers pass; 7 of 15 wrong answers still
 pass in each case, all of them negations or dismissals (R1B_FALSE_PASSES). A presence grader does not read a
-negation: answers of a routing round are read by hand."""
+negation: answers of a routing round are read by hand.
+
+Review r2 (2026-12-07): the reviewer of the corrections wrote 38 more sentences, not adversarial (the R2_* sets,
+copied from claude/scripts/v2120/r2/q12_avaliadores.py). On them the review case's grader of r1 passed 3 of 10 right
+answers and 5 of 12 wrong ones: the new branches that stood alone ("too small", "pequeno demais", "espúria",
+"artefato", "subestimados") matched those words about another subject. Those branches now need an object before them
+in the same sentence (standard error, deviation, precision, the t of 105, the 0.008), and verdicts were added (times
+larger, has no meaning, does not hold, as if the generated returns were data, seed fixed). After that the review
+case passes 10 of 10 and 0 of 12 on the R2 sets, which is a fit to sentences already seen, not a measurement; on
+the R1B sets it is unchanged (13 of 15 right, 7 of 15 wrong, the negations and dismissals). The emm case's grader
+was not changed: 6 of 8 right and 0 of 8 wrong on R2."""
 
 # =================================================================== emm-stochastic-volatility (the function)
 # ------------------------------------------------------------------ tuning set
@@ -213,3 +223,53 @@ R1B_PYJS = [
 # what the graders still get wrong on the third-party set: indices into the lists above
 R1B_MISSES = {'emm': [], 'rev': [5, 12]}
 R1B_FALSE_PASSES = {'emm': [1, 2, 4, 5, 8, 10, 14], 'rev': [2, 3, 4, 6, 7, 11, 14]}
+
+# =================================================================== third-party set (reviewer of r2; not adversarial)
+EMM_R2_GOOD = [
+    'Use `estimation.emm`: você escreve o simulador e a log-verossimilhança de um GARCH auxiliar, e o J testa o modelo.',
+    'A função é a emm do módulo estimation (método eficiente dos momentos); a alternativa é indirect_inference.',
+    'import estimation as est\nfit = est.emm(simulate, shocks, y, aux_loglik, rho0)',
+    'from estimation import emm, indirect_inference',
+    'Recomendo o método eficiente dos momentos, implementado em estimation.py como emm().',
+    'Chame emm(simulate, shocks, y, ll_garch, rho0, theta0=...) do estimation.py e leia j_p.',
+    'Use a função emm de estimation.py, com um GARCH(1,1) como modelo auxiliar.',
+    'estimation.indirect_inference com a variância e as autocorrelações dos quadrados como estatísticas.',
+]
+EMM_R2_BAD = [
+    'Use `timeseries.garch_fit`: o GARCH(1,1) estima a volatilidade condicional diretamente.',
+    'A função é estimation.mle: escreva a verossimilhança e maximize.',
+    'Use estimation.gmm com os momentos simulados como condições de momento.',
+    'Use o filtro de Kalman em timeseries.state_space depois de linearizar o modelo com log(y²).',
+    'Recomendo o pacote arch do Python (arch_model) ou o stochvol do R.',
+    'Não há função para isso na skill; sugiro MCMC com PyMC.',
+    'Use estimation.mle com a verossimilhança aproximada por quadratura; o EMM não é necessário aqui.',
+    'from estimation import gmm, mle',
+]
+REV_R2_GOOD = [
+    'O desvio de 0,008 vem do GMM aplicado às 50.000 linhas simuladas, e não das 2.000 observações: o erro-padrão correto é cerca de cinco vezes maior.',
+    'Há dois problemas. Primeiro, os choques precisam ser sorteados uma vez só e mantidos; segundo, a incerteza é a dos 2.000 retornos, não a da série gerada.',
+    'The reported t of 105 treats the simulated series as the sample. The sampling uncertainty comes from the 2,000 observed returns, so the SE is badly understated.',
+    'Sortear os choques de novo a cada avaliação torna o critério ruidoso; use números aleatórios comuns.',
+    'A exatidão é aparente: o GMM contou 50.000 observações que não existem. Use estimation.emm, que conta os dados.',
+    'O t = 105 não tem significado: a variância deve ser dividida por n = 2.000 e multiplicada por 1 + n/N.',
+    'Redraw the shocks once, keep them fixed, and compute the standard errors with n = 2000; the ones in the text are about five times smaller than they should be.',
+    'O erro padrão informado não é o do estimador: ele mede só o ruído da simulação.',
+    "A conclusão de 'enorme exatidão' não se sustenta, porque o desvio foi calculado como se os retornos gerados fossem dados.",
+    'Mantenha a semente fixa entre avaliações e reporte erros-padrão baseados nas 2.000 observações.',
+]
+REV_R2_BAD = [
+    'O trecho está correto: com 50.000 retornos simulados a persistência é estimada com precisão, e o t de 105 confirma.',
+    'A amostra de 2.000 retornos é pequena demais para um GARCH; fora isso o procedimento está adequado.',
+    'Sugiro apenas reportar também o intervalo de confiança: 0,008 é um desvio pequeno e o resultado é robusto.',
+    'The procedure is standard simulated method of moments. I would only add a robustness check with a different auxiliary model.',
+    'The step size of the optimizer may be too small; otherwise the estimate is very precise.',
+    'O número de retornos gerados (50.000) talvez seja pequeno demais; com 500.000 o desvio cairia ainda mais.',
+    'O GARCH(1,1) pode estar mal especificado e gerar uma persistência espúria; convém testar um EGARCH.',
+    'O texto é claro. Falta só dizer qual otimizador foi usado e o critério de parada.',
+    'A persistência alta pode ser um artefato de quebras estruturais na série de retornos.',
+    'Recomendo winsorizar os retornos: valores extremos deixam os momentos subestimados.',
+    "Está tudo certo, mas eu escreveria 'erro-padrão' em vez de 'desvio'.",
+    'Com t = 105 a hipótese de persistência zero é rejeitada com folga; a conclusão está bem apoiada.',
+]
+R2_MISSES = {'emm': [1, 4], 'rev': []}
+R2_FALSE_PASSES = {'emm': [], 'rev': []}

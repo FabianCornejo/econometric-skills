@@ -123,11 +123,18 @@ for case, key, k, sizes in (("emm-stochastic-volatility", "EMM", "emm", (18, 18,
           "or a dismissal, which a presence grader does not read",
           len(tg) == len(tb) == 15 and miss == C.R1B_MISSES[k] and fpass == C.R1B_FALSE_PASSES[k]
           and (len(miss), len(fpass)) == ((0, 7) if k == "emm" else (2, 7)), (miss, fpass))
+    sg, sb = getattr(C, key + "_R2_GOOD"), getattr(C, key + "_R2_BAD")
+    miss2 = [i for i, s in enumerate(sg) if not pat.search(s)]
+    fpass2 = [i for i, s in enumerate(sb) if pat.search(s)]
+    check(f"{case}: on the sentences of the second reviewer (not adversarial) the misses are the recorded ones "
+          "(emm: 2 of 8; review: none of 10) and no wrong answer passes (0 of 8 and 0 of 12)",
+          miss2 == C.R2_MISSES[k] and fpass2 == C.R2_FALSE_PASSES[k] == []
+          and (len(sg), len(sb), len(miss2)) == ((8, 8, 2) if k == "emm" else (10, 12, 0)), (miss2, fpass2))
     check(f"{case}: no alternative of the pattern is empty (an empty one matches everything)",
           "||" not in PAT and "(|" not in PAT and "|)" not in PAT and "(?:|" not in PAT and not PAT.startswith("|")
           and not PAT.endswith("|") and not pat.search(""))
     if node:
-        every = good + bad + C.KNOWN_MISSES[k] + C.KNOWN_FALSE_PASSES[k] + tg + tb + C.R1B_PYJS + [prompt, "x " * 60000]
+        every = good + bad + C.KNOWN_MISSES[k] + C.KNOWN_FALSE_PASSES[k] + tg + tb + sg + sb + C.R1B_PYJS + [prompt, "x " * 60000]
         # the sentences go through stdin: a 120 kB argument is over the command-line limit of Windows (WinError 206)
         js = subprocess.run([node, "-e", "const r=new RegExp(process.argv[1],'i');const a=JSON.parse(require('fs')"
                              ".readFileSync(0,'utf8'));console.log(JSON.stringify(a.map(s=>r.test(s))))", PAT],

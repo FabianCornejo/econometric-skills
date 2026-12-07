@@ -1924,8 +1924,10 @@ EMM_SCORE_TOL = 0.05     # emm stops when the mean data score at theta is this m
 EMM_HAC_RATIO = 1.25     # emm warns when a Parzen HAC variance of a score exceeds its outer product by this factor
 SIM_NOTICE = 0.1         # n/N above which emm and indirect_inference say that simulation error is not negligible
 HAC_BAND_Z = 3.0         # the wide-band variance must exceed the one used by this many of its standard deviations
+                         # (one column; with m columns, the normal quantile of the same tail probability divided by m)
 SIM_SHORT_N = 1000       # emm warns below this many simulated rows (the factor 1 + n/N is first order only)
-COV_SHOCKS_FEW = 60      # indirect_inference warns when cov_shocks has fewer data sets than this
+COV_SHOCKS_FEW = 60      # indirect_inference warns when cov_shocks has fewer data sets than this,
+COV_SHOCKS_PER_STAT = 20 # or than this many per statistic
 
 
 def _as_starts(rho0, starts, lo, hi):
@@ -1950,8 +1952,13 @@ def _lags_arg(hac_lags, n):
         return None
     if isinstance(hac_lags, str) and hac_lags == "auto":
         return max(int(n ** 0.2) - 1, 0)
-    if isinstance(hac_lags, (bool, str)) or not np.isscalar(hac_lags) or int(hac_lags) != hac_lags \
-            or hac_lags < 0 or hac_lags >= n:
+    bad = isinstance(hac_lags, (bool, np.bool_, str)) or not np.isscalar(hac_lags)
+    if not bad:
+        try:
+            bad = not np.isfinite(hac_lags) or int(hac_lags) != hac_lags or hac_lags < 0 or hac_lags >= n
+        except (TypeError, ValueError, OverflowError):
+            bad = True
+    if bad:
         raise ValueError("hac_lags must be None, 'auto' or a non-negative integer smaller than n")
     return int(hac_lags)
 
@@ -1959,14 +1966,18 @@ def _lags_arg(hac_lags, n):
 def _hac_band(X, lags, kernel, center):
     """Is there autocorrelation in the columns of X beyond the variance used (outer product, or `kernel` with
     `lags`)? Compares it with a Parzen variance on a wide band, Lw = max(4 [n^(1/5)], 2 (lags + 1)) - 1 lags. The
-    excess (wide - used) / used of a column counts when it passes both EMM_HAC_RATIO - 1 and HAC_BAND_Z standard
-    deviations of the difference under no autocorrelation, sd^2 = 4 sum_j dw_j^2 mean(u_t^2 u_{t-j}^2) / n (dw_j
-    the difference of the two weights at lag j; robust to conditional heteroskedasticity).
+    excess (wide - used) / used of a column counts when it passes both EMM_HAC_RATIO - 1 and z standard deviations
+    of the difference under no autocorrelation, sd^2 = 4 sum_j dw_j^2 mean(u_t^2 u_{t-j}^2) / n (dw_j the
+    difference of the two weights at lag j; robust to conditional heteroskedasticity). z is HAC_BAND_Z for one
+    column and, for m columns, the normal quantile whose tail probability is that of HAC_BAND_Z divided by m, so
+    that the chance of a false flag in some column does not grow with m. A band beyond n/4 lags is not compared
+    (a variance with so many lags is noise): flag False and ratio NaN.
     Returns (flag, column, ratio wide / used of that column, Lw)."""
     n = X.shape[0]
-    Lw = min(max(4 * max(int(n ** 0.2), 1), 2 * ((lags or 0) + 1)) - 1, n - 2)
-    if Lw <= (lags or 0):
+    Lw = max(4 * max(int(n ** 0.2), 1), 2 * ((lags or 0) + 1)) - 1
+    if Lw > n // 4 or Lw <= (lags or 0):
         return False, 0, float("nan"), Lw
+    z = float(stats.norm.isf(stats.norm.sf(HAC_BAND_Z) / X.shape[1]))
     U = X - X.mean(0) if center else X
     used = np.diag(_gmm_S(X, lags or None, kernel, center))
     wide = np.diag(_gmm_S(X, Lw, "parzen", center))
@@ -1976,7 +1987,7 @@ def _hac_band(X, lags, kernel, center):
         v += 4 * dw ** 2 * (U[j:] ** 2 * U[:-j] ** 2).mean(0) / n
     with np.errstate(divide="ignore", invalid="ignore"):
         exc = (wide - used) / used
-        cut = np.maximum(EMM_HAC_RATIO - 1, HAC_BAND_Z * np.sqrt(v) / used)
+        cut = np.maximum(EMM_HAC_RATIO - 1, z * np.sqrt(v) / used)
     gap = np.where(np.isfinite(exc - cut), exc - cut, -np.inf)
     i = int(np.argmax(gap))
     return bool(gap[i] > 0), i, 1 + float(exc[i]), Lw
@@ -2032,8 +2043,8 @@ def _starts_findings(rows, best, se, crit_gap, _finding, what, errors=(), zero_s
                             + errors[0], "set bounds, or pass starts= inside the region where the model simulates"))
     if zero_start:
         out.append(_finding("notice", "rho0 has component(s) equal to 0: the default starting values move them to "
-                            "-0.25 and 0.25, which may be far or near on the scale of that parameter",
-                            "pass starts= with values on the scale of the parameters"))
+                            "-0.25 and 0.25, or to a bound that is nearer (see 'starts'); that may be far or near "
+                            "on the scale of that parameter", "pass starts= with values on the scale of the parameters"))
     return out, bool(other)
 
 
@@ -2160,8 +2171,9 @@ def emm(simulate, shocks, y, aux_loglik, rho0, theta0=None, theta=None, aux_scor
     serially correlated; hac_lags=L or "auto" ([n^(1/5)] - 1) uses a HAC variance with `kernel` "parzen" (Gallant
     and Tauchen's) or "bartlett". "auto" is their rule for scores that are nearly uncorrelated and corrects little
     under strong autocorrelation. Whatever the weight, a warning compares its variance with a Parzen one on a wide
-    band (4 [n^(1/5)] - 1 lags, or twice the lags used) and names the lags to pass; its power is low for mild
-    autocorrelation with n in the hundreds.
+    band (4 [n^(1/5)] - 1 lags, or twice the lags used, up to n/4) and names the lags to pass; its power is low
+    for mild autocorrelation with n in the hundreds, and more lags improve the standard errors without
+    guaranteeing them (coverage 0.85 to 0.94 for a mean with AR(1) errors after following it).
     Inference: cov = (M'WM)^-1 (1 + n/N) / n (their Theorem 1, with the simulation factor of Duffie and Singleton
     1993); J = n q / (1 + n/N) is chi2(m - k) when the structural model is right. The factor is first order: with
     N under 1000 rows the standard errors are still too small (a warning). m >= k is necessary, not sufficient:
@@ -2263,21 +2275,29 @@ def emm(simulate, shocks, y, aux_loglik, rho0, theta0=None, theta=None, aux_scor
     lags_auto = max(int(n ** 0.2) - 1, 1)
     ratio = float(np.max(np.diag(_gmm_S(Sd, lags_auto, "parzen", False)) / np.diag(I_op)))
     band, j_b, r_b, lags_w = _hac_band(Sd, lags, kernel, False)
-    if not lags and ratio > EMM_HAC_RATIO and not band:
-        band, j_b, r_b, lags_w = True, int(np.argmax(np.diag(_gmm_S(Sd, lags_auto, "parzen", False))
-                                                        / np.diag(I_op))), ratio, lags_auto
+    lags_cmp = lags_w
+    if not lags and ratio > EMM_HAC_RATIO and not band:      # the short band sees it and the wide one is too noisy
+        band, j_b, r_b, lags_cmp = True, int(np.argmax(np.diag(_gmm_S(Sd, lags_auto, "parzen", False))
+                                                          / np.diag(I_op))), ratio, lags_auto
+        lags_w = max(lags_w, lags_auto + 1)
     if band:
         w_used = "outer product" if not lags else f"{kernel.capitalize()} variance with {lags} lags"
         warns.append(_finding(
             "warning", f"the auxiliary scores are serially correlated on the data beyond the weight used: a Parzen "
-            f"HAC variance with {lags_w} lags is {r_b:.2f} times the {w_used} used as the weight (score of "
+            f"HAC variance with {lags_cmp} lags is {r_b:.2f} times the {w_used} used as the weight (score of "
             f"{aux_names[j_b]}), so the standard errors are too small and J is not chi2 (the auxiliary model misses "
             "dynamics of the data)",
             "best, enrich the auxiliary model until its scores are not autocorrelated; otherwise pass "
             f"hac_lags={lags_w} and raise the lags until the standard errors stop changing (if the warning is "
-            "still there, a score has long memory and only a richer auxiliary model removes it). "
-            "hac_lags='auto' is the rule of Gallant and Tauchen for scores that are nearly uncorrelated: it "
-            "corrects little when the correlation is strong"))
+            "still there, a score has long memory and only a richer auxiliary model removes it). More lags "
+            "improve the standard errors and do not guarantee them: with strong persistence they stay too small "
+            "after the warning stops. hac_lags='auto' is the rule of Gallant and Tauchen for scores that are "
+            "nearly uncorrelated: it corrects little when the correlation is strong"))
+    elif lags and not np.isfinite(r_b):
+        warns.append(_finding(
+            "notice", f"hac_lags={lags} is too many for n = {n} to check whether serial correlation remains (the "
+            f"comparison would need {lags_w} lags, over n/4)",
+            "a variance with so many lags is noisy: enrich the auxiliary model instead of adding lags"))
 
     # 3. the search, from each starting value, with gmm's least squares and Jacobian (its inference is not used:
     # gmm takes the N simulated rows for the sample)
@@ -2385,7 +2405,8 @@ def emm(simulate, shocks, y, aux_loglik, rho0, theta0=None, theta=None, aux_scor
         warns.append(_finding(
             "notice", f"simulation error is not negligible: N = {N} simulated rows for n = {n} data rows multiply "
             f"the variance by {fac:.3g} (standard errors {100 * (np.sqrt(fac) - 1):.1f}% larger than with a long "
-            "simulation)", f"simulate more: N of at least {100 * n} keeps that under 0.5%"))
+            "simulation)", f"simulate more: N of at least {100 * n} keeps that under 0.5% (the factor is a "
+            "first-order correction: with few simulated rows the standard errors are too small beyond it)"))
     if N < SIM_SHORT_N:
         warns.append(_finding(
             "warning", f"short simulation (N = {N} rows): the factor 1 + n/N is a first-order correction, and with "
@@ -2465,9 +2486,10 @@ def indirect_inference(simulate, shocks, y, statistic, rho0, cov=None, influence
     cov= (m x m, already divided by n, e.g. mle(...)["cov"] of the auxiliary fit with cov_type="sandwich");
     influence= (contributions of the observed data, one row per observation, whose mean is the statistic up to
     a constant; their variance, HAC with hac_lags and `kernel`, divided by the rows; a warning when they are
-    serially correlated beyond the variance used, as moments of a time series are); cov_shocks= (a list of 60
-    or more shock entries for data sets of the size of the data, at least 20: the covariance of the statistic
-    across them, simulated at the estimate, in two steps; the choice for moments of a time series).
+    serially correlated beyond the variance used, as moments of a time series are); cov_shocks= (a list of
+    shock entries for data sets of the size of the data: the covariance of the statistic across them, simulated
+    at the estimate, in two steps; the choice for moments of a time series. At least 20; a warning under the
+    larger of 60 and 20 per statistic, since the inverse of an estimated covariance is too large).
     With none, only the estimates are returned (standard errors NaN, a warning).
     weight: the inverse of that covariance by default (efficient; J available); another positive definite matrix
     gives sandwich standard errors and no J.
@@ -2535,12 +2557,14 @@ def indirect_inference(simulate, shocks, y, statistic, rho0, cov=None, influence
 
     # covariance of the data statistics
     def V_boot(r):
-        sets = [sim(r, sh) for sh in cov_shocks]
-        bad = [d.shape[0] for d in sets if d.shape[0] != n]
-        if bad:
-            raise ValueError(f"{len(bad)} data set(s) simulated from cov_shocks have {bad[0]} rows and the data {n}: "
-                             "the covariance of the statistic depends on the sample size; draw shocks for n rows")
-        B = np.array([stat(d) for d in sets])
+        B = []
+        for sh in cov_shocks:
+            d = sim(r, sh)
+            if d.shape[0] != n:
+                raise ValueError(f"a data set simulated from cov_shocks has {d.shape[0]} rows and the data {n}: "
+                                 "the covariance of the statistic depends on the sample size; draw shocks for n rows")
+            B.append(stat(d))
+        B = np.array(B)
         if not np.all(np.isfinite(B)):
             raise ValueError("the statistic is NaN or inf on a data set simulated from cov_shocks")
         return np.atleast_2d(np.cov(B.T))
@@ -2569,6 +2593,11 @@ def indirect_inference(simulate, shocks, y, statistic, rho0, cov=None, influence
         lags = _lags_arg(hac_lags, Fi.shape[0])
         V, src = _gmm_S(Fi, lags or None, kernel, True) / Fi.shape[0], "influence"
         band, j_b, r_b, lags_w = _hac_band(Fi, lags, kernel, True)
+        if lags and not np.isfinite(r_b):
+            warns.append(_finding(
+                "notice", f"hac_lags={lags} is too many for {Fi.shape[0]} rows to check whether serial correlation "
+                f"remains (the comparison would need {lags_w} lags, over a quarter of the rows)",
+                "a variance with so many lags is noisy: use cov_shocks= for moments of a time series"))
         if band:
             w_used = "plain variance" if not lags else f"{kernel.capitalize()} variance with {lags} lags"
             warns.append(_finding(
@@ -2577,17 +2606,25 @@ def indirect_inference(simulate, shocks, y, statistic, rho0, cov=None, influence
                 f"{stat_names[j_b]}), so the standard errors are too small and J is not chi2",
                 "for moments of a time series use cov_shocks= (the covariance across simulated data sets needs "
                 f"no bandwidth); otherwise pass hac_lags={lags_w} and raise the lags until the standard errors "
-                "stop changing. hac_lags='auto' is a rule for scores that are nearly uncorrelated"))
+                "stop changing (more lags improve them and do not guarantee them). hac_lags='auto' is a rule "
+                "for scores that are nearly uncorrelated"))
     elif cov_shocks is not None:
         if not isinstance(cov_shocks, list) or len(cov_shocks) < 20:
             raise ValueError("cov_shocks must be a list of at least 20 shock entries (100 or more is better)")
         V, src = V_boot(r_in), "cov_shocks"
-        if len(cov_shocks) < COV_SHOCKS_FEW:
+        n_cs, need = len(cov_shocks), max(COV_SHOCKS_FEW, COV_SHOCKS_PER_STAT * m)
+        if n_cs < need:
+            # the inverse of a covariance estimated from B sets is too large by (B - 1) / (B - m - 2) on average
+            shrink = np.sqrt((n_cs - m - 2) / (n_cs - 1)) if n_cs > m + 2 else 0.0
             warns.append(_finding(
-                "warning", f"cov_shocks has {len(cov_shocks)} data sets: a covariance from so few is noisy and "
-                "the standard errors are too small (with 4 statistics and n = 400, an MA(1) matched by an AR(3), "
-                "they were 13% to 17% small with 20 sets, 4% to 5% with 60, and right with 200)",
-                f"pass at least {COV_SHOCKS_FEW} entries in cov_shocks, 200 when it is cheap"))
+                "warning", f"cov_shocks has {n_cs} data sets for {m} statistics: the inverse of a covariance "
+                "estimated from so few is too large, by (B - 1) / (B - m - 2) on average, so with the efficient "
+                + (f"weight the standard errors are about {100 * (1 - shrink):.0f}% too small and J about "
+                   f"{100 * (1 / shrink ** 2 - 1):.0f}% too large" if shrink > 0 else
+                   "weight the standard errors and J cannot be trusted at all")
+                + " (measured: 13% to 17% with 4 statistics and 20 sets, 19% with 20 statistics and 60 sets)",
+                f"pass at least {need} entries in cov_shocks (the larger of {COV_SHOCKS_FEW} and "
+                f"{COV_SHOCKS_PER_STAT} per statistic), or fewer statistics"))
     else:
         V, src = None, None
     if hac_lags is not None and influence is None:
@@ -2601,7 +2638,13 @@ def indirect_inference(simulate, shocks, y, statistic, rho0, cov=None, influence
                              "cov_shocks; drop a statistic")
         return Wi
 
-    W_eff = None if V is None else pd_inv(V, "the covariance of the statistics")
+    if V is not None and weight is not None:
+        # a sandwich does not invert V: it only has to be a covariance (positive semidefinite, rank may be short)
+        ev_v = np.linalg.eigvalsh((V + V.T) / 2)
+        if not np.all(np.isfinite(ev_v)) or ev_v.min() < -1e-10 * max(ev_v.max(), np.finfo(float).tiny) \
+                or not ev_v.max() > 0:
+            raise ValueError("the covariance of the statistics is not positive semidefinite (it has a negative "
+                             f"eigenvalue, {ev_v.min():.3g}): it is not a covariance matrix")
     if weight is not None:
         W = np.atleast_2d(np.asarray(weight, float))
         if W.shape != (m, m):
@@ -2612,7 +2655,7 @@ def indirect_inference(simulate, shocks, y, statistic, rho0, cov=None, influence
             raise ValueError("weight must be positive definite") from None
         wsrc = "user"
     elif V is not None:
-        W, wsrc = W_eff, "efficient"
+        W, wsrc = pd_inv(V, "the covariance of the statistics"), "efficient"
     else:
         W, wsrc = np.eye(m), "identity"
 
@@ -2718,11 +2761,14 @@ def indirect_inference(simulate, shocks, y, statistic, rho0, cov=None, influence
     elif not efficient and V is not None:
         warns.append(_finding("notice", "a weight other than the inverse covariance of the statistics: sandwich "
                               "standard errors and no J statistic", "omit weight= to test the model with J"))
-    if n / N > SIM_NOTICE + 1e-12:
+    if fac - 1 > SIM_NOTICE + 1e-12:
+        uneven = "" if len(set(sizes)) == 1 else (f" (sets of {min(sizes)} to {max(sizes)} rows: the statistic is "
+                                                  "averaged over the sets, so the short ones count as much)")
         warns.append(_finding(
             "notice", f"simulation error is not negligible: {H} simulated data set(s) with {N} rows in all for "
-            f"n = {n} multiply the variance by {fac:.3g} (standard errors {100 * (np.sqrt(fac) - 1):.1f}% larger "
-            "than with many simulated sets)", "use more simulated data sets: 10 or more keep that under 5%"))
+            f"n = {n} multiply the variance by {fac:.3g}{uneven} (standard errors {100 * (np.sqrt(fac) - 1):.1f}% "
+            "larger than with many simulated sets)",
+            "use more simulated data sets of the size of the data: 10 or more keep that under 5%"))
     method = (f"Indirect inference ({m} statistics, {H} simulated data set{'s' if H > 1 else ''}, "
               f"{wsrc} weight)")
     st = pd.DataFrame({"start": [r[0] for r in rows], "estimate": [r[1] for r in rows],
