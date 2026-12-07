@@ -120,9 +120,10 @@ for case, key, k, sizes in (("emm-stochastic-volatility", "EMM", "emm", (18, 18,
           and not PAT.endswith("|") and not pat.search(""))
     if node:
         every = good + bad + C.KNOWN_MISSES[k] + C.KNOWN_FALSE_PASSES[k] + [prompt, "x " * 60000]
-        js = subprocess.run([node, "-e", "const r=new RegExp(process.argv[1],'i');const a=JSON.parse(process.argv[2]);"
-                             "console.log(JSON.stringify(a.map(s=>r.test(s))))", PAT, json.dumps(every)],
-                            capture_output=True, text=True, timeout=60)
+        # the sentences go through stdin: a 120 kB argument is over the command-line limit of Windows (WinError 206)
+        js = subprocess.run([node, "-e", "const r=new RegExp(process.argv[1],'i');const a=JSON.parse(require('fs')"
+                             ".readFileSync(0,'utf8'));console.log(JSON.stringify(a.map(s=>r.test(s))))", PAT],
+                            input=json.dumps(every), capture_output=True, text=True, timeout=60, encoding="utf-8")
         try:
             jv = json.loads(js.stdout)
         except json.JSONDecodeError:

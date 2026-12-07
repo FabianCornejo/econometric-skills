@@ -949,7 +949,7 @@ check("v2.8.0 gmm: 'used' records the choices actually applied", g80["used"]["st
       and g80o["used"]["first_weight"] == "user" and g80["used"]["skill_version"])
 
 # refusals
-for bad, kw in (("steps", dict(steps="three")), ("kernel", dict(kernel="parzen", hac_lags=2)),
+for bad, kw in (("steps", dict(steps="three")), ("kernel", dict(kernel="tukey", hac_lags=2)),   # "parzen" until v2.11.3; v2.12.0 added that kernel
                 ("hac_lags", dict(hac_lags=-1))):
     try:
         est.gmm(_lin_moments, [0.0, 0.0], args=(y80, X80, Z80), show=False, **kw)
