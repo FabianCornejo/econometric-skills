@@ -570,6 +570,12 @@ check("indirect_inference with weight=, both sides of the tolerance of the covar
       bool(np.isfinite(psd(-0.9e-10)["table"]["se"]).all()) and raises(psd, -1.1e-10, text="not positive semidefinite")
       and raises(est.indirect_inference, sim_mean3, sh_3, y_3, lambda v: v.mean(0), [0.0], cov=np.zeros((3, 3)),
                  weight=np.eye(3), starts=[[0.1]], text="smallest eigenvalue 0, largest 0"))
+y_10 = 0.5 + np.random.default_rng(67).standard_normal(10)
+f_10 = quiet(est.indirect_inference, sim_mean, [np.random.default_rng(68).standard_normal(10) for _ in range(5)], y_10,
+             mean_stat, [0.0], influence=y_10, starts=[[0.1]])
+check("indirect_inference with 10 rows in influence and no lags: the wide band cannot be compared and nothing says "
+      "so (the notice is only for lags that were passed)",
+      not has(f_10, "no room to check") and not has(f_10, "serially correlated"), [w["message"][:80] for w in f_10["warnings"]])
 # cov_shocks with as many sets as statistics allow: the factor (B - 1) / (B - m - 2) needs B > m + 2
 big_stat = lambda v: np.concatenate([v.mean(0), (v ** 2).mean(0)])                 # noqa: E731
 y_18 = 0.5 + np.random.default_rng(66).standard_normal((300, 9))
