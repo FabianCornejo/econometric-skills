@@ -160,14 +160,15 @@ doc_e = " ".join(estimation.emm.__doc__.split())
 doc_i = " ".join(estimation.indirect_inference.__doc__.split())
 check("the limits quoted are the constants in the code: 0.05 SE (mean data score), 1.25 and 3 standard deviations "
       "(wide-band variance over the one used), 0.1 (n/N notice), 1000 simulated rows (short simulation), 60 sets "
-      "(cov_shocks), in the docstrings, estimation-theory.md section 9 and the entry",
+      "and 20 per statistic (cov_shocks), in the docstrings, estimation-theory.md section 9 and the entry",
       (estimation.EMM_SCORE_TOL, estimation.EMM_HAC_RATIO, estimation.SIM_NOTICE, estimation.HAC_BAND_Z,
-       estimation.SIM_SHORT_N, estimation.COV_SHOCKS_FEW) == (0.05, 1.25, 0.1, 3.0, 1000, 60)
+       estimation.SIM_SHORT_N, estimation.COV_SHOCKS_FEW, estimation.COV_SHOCKS_PER_STAT) == (0.05, 1.25, 0.1, 3.0, 1000, 60, 20)
       and "within 0.05 of its standard error" in doc_e and "within 0.05 of its standard error" in theory
       and "above 25% and above 3 standard deviations" in theory and "above n/N = 0.1" in theory
-      and "under 1000 rows" in theory and "N under 1000 rows" in doc_e and "Use 60 sets or more" in theory
-      and "60 or more shock entries" in doc_i and "0.05" in e and "1.25 times and above 3 standard deviations" in e
-      and "under 1000 rows" in e and "a warning below 60" in e)
+      and "under 1000 rows" in theory and "N under 1000 rows" in doc_e
+      and "the larger of 60 and 20 per statistic" in theory and "the larger of 60 and 20 per statistic" in doc_i
+      and "0.05" in e and "1.25 times and above 3 standard deviations" in e and "under 1000 rows" in e
+      and "the larger of 60 sets and 20 per statistic" in e and "the larger of 60 sets and 20 per statistic" in rules)
 sec9 = theory[theory.index("## 9. Estimation by simulation"):] if "## 9. Estimation by simulation" in theory else ""
 check("estimation-theory.md section 9: when to use it, fixed shocks, both functions with an example each, the factor "
       "1 + n/N attributed to Duffie and Singleton, identification, the small-sample limit, the lecture's commit",
