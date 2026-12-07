@@ -194,6 +194,13 @@ check("_hac_band, the noise cut on both sides and by the number of columns: one 
       z1[0] and abs(z1[2] - 1.5774) < 1e-3 and not z10[0] and z10[1] == 5 and abs(z10[2] - 1.6292) < 1e-3
       and abs(stats.norm.isf(stats.norm.sf(est.HAC_BAND_Z) / 10) - 3.6425) < 1e-3, (z1, z10))
 x40 = np.random.default_rng(5).standard_normal((40, 2))
+_r28 = np.random.default_rng(28)                       # seed copied from claude/scripts/v2120/r2fix/busca_z2.log
+X28 = _r28.standard_normal((300, 10))
+X28[:, 0] = ar1_noise(0.2, _r28.standard_normal(500))
+z28 = est._hac_band(X28, None, "parzen", True)
+check("_hac_band with ten columns, above the cut: a column at 3.87 standard deviations (over 3.64; a cut that "
+      "grew with the square of the number of columns would be 4.1) is flagged, with its ratio (1.74)",
+      z28[0] and z28[1] == 0 and abs(z28[2] - 1.7380) < 1e-3, z28)
 qtr, qtr4 = est._hac_band(x40, 5, "parzen", True), est._hac_band(x40, 4, "parzen", True)
 check("_hac_band does not compare beyond n/4 lags: with n = 40 and 5 lags used the band would be 11 lags (over 10): "
       "no flag and a NaN ratio; with 4 lags used (band 9) it compares",
