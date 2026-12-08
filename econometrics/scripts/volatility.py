@@ -49,19 +49,26 @@ def stylized_facts(r, lags: int = 10, leverage_lags: int = 5, alpha: float = ALP
     """The facts to check before modelling the variance of returns.
 
     Fat tails (excess kurtosis > 0, Jarque-Bera); little autocorrelation in returns (Ljung-Box on r) but a
-    lot in squared returns (Ljung-Box on r², ARCH-LM): volatility clustering; leverage: negative corr(r_t,
-    r²_{t+j}) means falls are followed by higher volatility. If r² shows no autocorrelation and ARCH-LM does
+    lot in squared returns (Ljung-Box on r², ARCH-LM): volatility clustering; negative corr(r_t, r²_{t+j}): falls
+    come before higher volatility (leverage, or skewed returns: see below). If r² shows no autocorrelation and ARCH-LM does
     not reject, a constant variance is enough.
 
-    Leverage (v2.12.1): each correlation has a heteroskedasticity-robust SE (the HC0 t of the slope of r²_{t+j}
-    on r_t, which is the correlation's t), because with volatility clustering its variance is far above 1/n.
-    "leverage_effect" is a one-sided test (left tail, level alpha) of the sum of the leverage_lags correlations:
-    the HC0 t of r²_{t+1} + ... + r²_{t+L} on r_t ("leverage_test": statistic, p, lags, method). The v2.12.0 rule
-    (some lag below -1.96/sqrt(n)) read leverage in 10% to 12% of iid samples and in 26% to 66% of stochastic
-    volatility samples without it, more as n grew; the new one rejected 3.5% to 7.2% in the same designs (iid,
-    t(5), GARCH-t, SV; n 200 to 5000), at most 7.2% with n = 200, and found a leverage of corr -0.6 in 62% of
-    samples with n = 500 and 98% with n = 5000 (v2.12.1 simulations). "leverage_reading" is the sentence printed.
-    leverage_lags: 1 to n/4."""
+    Leverage reading (v2.12.1): "leverage" has corr(r_t, r²_{t+j}), r² being the square of r minus
+    its mean, each with a heteroskedasticity-robust SE (the HC3 t of the slope of r²_{t+j} on r_t, which is the
+    correlation's t), because with volatility clustering its variance is far above 1/n. "leverage_effect" is a
+    one-sided test (left tail, level alpha) that the sum of the leverage_lags correlations is negative: the HC3 t
+    of the slope of r²_{t+1} + ... + r²_{t+L} on r_t ("leverage_test": statistic, p, lags, method);
+    "leverage_reading" is the sentence printed. Measured (v2.12.1, 1000 samples per cell, n from 100 to 5000):
+    with no such correlation it rejected 3.2% to 6.6% at 5% (iid normal and t(5), GARCH(1,1)-t, stochastic
+    volatility; 1, 5 and 20 lags), where the v2.12.0 rule (some lag below -1.96/sqrt(n)) said "leverage" in 10% to
+    13% of iid samples and 19% to 62% of the others, more as n grew; a stochastic volatility with leverage
+    (corr -0.6) was found in 26% of samples with n = 100, 57% with 500 and 98% with 5000.
+    What it does not tell apart: a negative correlation is what a leverage effect produces, and so do skewed
+    returns with GARCH dynamics whose response to falls and rises is symmetric (a GARCH(1,1) with innovations of
+    skewness -1: "yes" in 9% of samples with n = 100, 26% with 500, 92% with 5000), so confirm an asymmetric
+    response with sign_bias_test and garch_fit's asymmetry_lr. Autocorrelated returns break its level (8% to 11%
+    with an AR(1) of 0.2; the reading says so when Ljung-Box on r rejects, which it also does too often under
+    volatility clustering): model the mean first. leverage_lags: 1 to n/4."""
     from statsmodels.stats.diagnostic import acorr_ljungbox, het_arch
     s = _returns(r)
     x = s.to_numpy()
@@ -77,18 +84,20 @@ def stylized_facts(r, lags: int = 10, leverage_lags: int = 5, alpha: float = ALP
         raise ValueError(f"leverage_lags must be an integer from 1 to n/4 = {n // 4}")
     leverage_lags = int(leverage_lags)
     # v2.12.1: corr(r_t, r²_{t+j}) is the slope of r²_{t+j} on r_t times sd(r_t)/sd(r²_{t+j}), so its t is the
-    # slope's. The SE is heteroskedasticity-robust (HC0): with volatility clustering the variance of these
-    # correlations is far above 1/n, and the old ±1.96/sqrt(n) band read "leverage" in 26% to 66% of stochastic
-    # volatility samples without it (v2.12.1, 400 samples per cell). The verdict is a one-sided test of the sum of
-    # the leverage_lags correlations (r²_{t+1} + ... + r²_{t+L} on r_t), not "some lag outside its band".
+    # slope's. The SE is heteroskedasticity-robust (HC3): with volatility clustering the variance of these
+    # correlations is far above 1/n, and the old ±1.96/sqrt(n) band read "leverage" in 19% to 62% of GARCH and
+    # stochastic volatility samples without it. The squares are of r minus its mean (review r1: with a mean and autocorrelated
+    # returns, cov(r_t, r²_{t+j}) has the term 2 mean gamma_j, which is not leverage). The verdict is a one-sided
+    # test of the sum of the leverage_lags correlations, not "some lag outside its band".
+    s2 = (x - x.mean()) ** 2
     lev, se_l, t_l = {}, {}, {}
     for j in range(1, leverage_lags + 1):
-        lev[j] = float(np.corrcoef(x[:-j], x[j:] ** 2)[0, 1])
-        t_l[j] = _hc0_slope_t(x[:-j], x[j:] ** 2)
+        lev[j] = float(np.corrcoef(x[:-j], s2[j:])[0, 1])
+        t_l[j] = _hc3_slope_t(x[:-j], s2[j:])
         se_l[j] = abs(lev[j] / t_l[j]) if t_l[j] != 0 else float("nan")
     L = leverage_lags
-    future = sum(x[j:n - L + j] ** 2 for j in range(1, L + 1))
-    t_sum = _hc0_slope_t(x[:n - L], future)
+    future = sum(s2[j:n - L + j] for j in range(1, L + 1))
+    t_sum = _hc3_slope_t(x[:n - L], future)
     p_sum = float(stats.norm.cdf(t_sum))
     facts = pd.DataFrame([
         {"fact": "mean (per period)", "value": float(x.mean()), "p": float(2 * stats.t.sf(abs(x.mean() / (x.std(ddof=1) / np.sqrt(n))), n - 1)),
@@ -110,35 +119,46 @@ def stylized_facts(r, lags: int = 10, leverage_lags: int = 5, alpha: float = ALP
     lev_tab.index.name = "j"
     leverage = bool(p_sum < alpha)
     lone = [j for j in lev if t_l[j] < -z95]
+    confirm = ("this is what a leverage effect produces, and so do skewed returns with GARCH dynamics, without any "
+               "asymmetric response: confirm with sign_bias_test and the GJR's asymmetry_lr (garch_fit)")
     if leverage:
-        reading = (f"leverage effect: the {L} correlations are negative together (one-sided robust test of their sum, "
-                   f"t = {t_sum:.2f}, p = {p_sum:.3g}); falls are followed by higher volatility")
+        reading = (f"returns are negatively correlated with later squared returns (one-sided robust test of the sum of "
+                   f"the {L} lags, t = {t_sum:.2f}, p = {p_sum:.3g}): falls tend to come before higher volatility; "
+                   + confirm)
     elif lone:
-        reading = (f"no clear leverage effect: lag(s) {lone} fall below their band, but the joint test of the {L} "
-                   f"lags does not reject (t = {t_sum:.2f}, p = {p_sum:.3g}); with {L} lags one outside its band "
-                   "is expected by chance")
+        reading = (f"no clear negative correlation between returns and later squared returns: lag(s) {lone} fall "
+                   f"below their band, but the joint test of the {L} lags does not reject (t = {t_sum:.2f}, p = "
+                   f"{p_sum:.3g}); with no correlation at all, some lag falls below its band in about "
+                   f"{100 * (1 - 0.975 ** L):.0f}% of samples")
     else:
-        reading = f"no clear leverage effect (one-sided robust test of the sum of the {L} lags: p = {p_sum:.3g})"
+        reading = (f"no clear negative correlation between returns and later squared returns (one-sided robust test "
+                   f"of the sum of the {L} lags: p = {p_sum:.3g})")
+    if lb_r["lb_pvalue"] < alpha:
+        reading += ("; Ljung-Box on r rejects (it rejects too often under volatility clustering): if the returns "
+                    "are autocorrelated, the level of this test does not hold; model the mean and run it on the "
+                    "residuals")
     out = {"facts": facts, "leverage": lev_tab, "leverage_effect": leverage,
            "leverage_test": {"statistic": float(t_sum), "p": p_sum, "lags": L,
-                             "method": f"one-sided HC0 t of r²_(t+1) + ... + r²_(t+{L}) on r_t"},
+                             "method": f"one-sided HC3 t of the slope of r²_(t+1) + ... + r²_(t+{L}) on r_t, r² of r minus its mean"},
            "leverage_reading": reading, "n": n,
            "clustering": bool(lb_r2["lb_pvalue"] < alpha or lm_p < alpha)}
     if show:
         print(f"\nStylized facts (n = {n})")
         print(facts.to_string(index=False, float_format=_fmt))
-        print("\nLeverage (negative = falls raise later volatility; SE robust to volatility clustering):")
+        print("\nReturns and later squared returns (negative = falls come before higher volatility; SE robust to "
+              "volatility clustering):")
         print(lev_tab.to_string(float_format=_fmt))
         print("→ " + reading)
     return out
 
 
-def _hc0_slope_t(x, y):
-    """t of the slope of y on [1, x] with the HC0 (White) standard error: the statsmodels OLS cov_type="HC0" one."""
+def _hc3_slope_t(x, y):
+    """t of the slope of y on [1, x] with the HC3 standard error (residuals divided by 1 - leverage): the
+    statsmodels OLS cov_type="HC3" one."""
     xc = x - x.mean()
     sxx = float(xc @ xc)
     b = float(xc @ (y - y.mean())) / sxx
-    e = (y - y.mean()) - b * xc
+    e = ((y - y.mean()) - b * xc) / (1.0 - (1.0 / len(x) + xc ** 2 / sxx))
     se = np.sqrt(float((xc ** 2) @ (e ** 2))) / sxx
     return b / se if se > 0 else float("nan")
 
