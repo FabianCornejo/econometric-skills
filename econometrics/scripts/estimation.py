@@ -2215,9 +2215,7 @@ def emm(simulate, shocks, y, aux_loglik, rho0, theta0=None, theta=None, aux_scor
       "rank_stat", "rank_p"  Cragg-Donald test of rank(jacobian) < k from the simulated draws (see below)
       "used"       dict, keys ["n", "N", "sim_factor", "weight", "hac_lags", "kernel", "starts", "bounds",
                    "score_var_ratio", "theta_source", "hac_rule", "andrews_bandwidth", "andrews_lags",
-                   "band_check_lags", "rank_test_alpha", "skill_version"] (v2.12.1: hac_rule None, "auto",
-                   "andrews" or "user"; Andrews' bandwidth and lags on the data scores with `kernel`, NaN and None
-                   when a score is not stationary; the lags of the wide-band check, None when it is not made)
+                   "band_check_lags", "rank_test_alpha", "skill_version"]
       "warnings"   list of dicts with keys ["level", "message", "action"]
 
     Use it only when the likelihood of the structural model cannot be written (stochastic volatility, latent
@@ -2238,7 +2236,10 @@ def emm(simulate, shocks, y, aux_loglik, rho0, theta0=None, theta=None, aux_scor
     "parzen" (Gallant and Tauchen's) or "bartlett". "auto" is their rule for scores that are nearly uncorrelated
     and corrects little under strong autocorrelation; "andrews" (v2.12.1) is Andrews' (1991) AR(1) plug-in on the
     data scores, each standardized (sandwich::bwAndrews on that matrix, prewhite = 0), lags = round(S_T) - 1, which
-    grows with the persistence of the scores; it improves the standard errors and does not guarantee them. Whatever the weight, a warning compares its variance with a Parzen one on a wide
+    grows with the persistence of the scores; it improves the standard errors and does not guarantee them.
+    In "used" (v2.12.1): hac_rule is None, "auto", "andrews" or "user"; andrews_bandwidth and andrews_lags are
+    Andrews' on the data scores with `kernel` whatever the weight used (NaN and None when a score is not
+    stationary); band_check_lags are the lags of the wide-band check (None when it is not made). Whatever the weight, a warning compares its variance with a Parzen one on a wide
     band (4 [n^(1/5)] - 1 lags, or twice the lags used, up to n/4) and names the lags to pass; its power is low
     for mild autocorrelation with n in the hundreds, and more lags improve the standard errors without
     guaranteeing them (coverage 0.85 to 0.95 for a mean with AR(1) errors after following it).
@@ -2564,9 +2565,7 @@ def indirect_inference(simulate, shocks, y, statistic, rho0, cov=None, influence
       "starts"     DataFrame, one row per starting value: ["start", "estimate", "criterion", "converged"]
       "used"       dict, keys ["n", "N", "H", "sim_factor", "weight", "cov_source", "hac_lags", "kernel",
                    "starts", "bounds", "hac_rule", "andrews_bandwidth", "andrews_lags", "band_check_lags",
-                   "cov_shocks_factor", "skill_version"] (v2.12.1; Andrews' and the band check from influence=,
-                   None or NaN otherwise; cov_shocks_factor (B - 1) / (B - m - 2) with cov_shocks= and the
-                   efficient weight, 1 otherwise)
+                   "cov_shocks_factor", "skill_version"]
       "warnings"   list of dicts with keys ["level", "message", "action"]
 
     statistic(y, *stat_args) returns a vector: the estimates of an auxiliary model (an AR fitted by least
@@ -2598,7 +2597,9 @@ def indirect_inference(simulate, shocks, y, statistic, rho0, cov=None, influence
     starts may agree; starts near each other do not find a second answer far away (the non-invertible twin of
     a moving average). A statistic computed by an optimizer needs a tight tolerance, or its noise becomes a
     distance. With m - k = 1 every distance_t has the same size, sqrt(J): it does not say which statistic fails.
-    As in emm, a notice (v2.12.1) names a parameter whose normal interval passes one of its bounds."""
+    As in emm, a notice (v2.12.1) names a parameter whose normal interval passes one of its bounds. In "used"
+    (v2.12.1): hac_rule, andrews_bandwidth, andrews_lags and band_check_lags as in emm, from influence= (None or
+    NaN otherwise); cov_shocks_factor is (B - 1) / (B - m - 2) with cov_shocks= and the efficient weight, else 1."""
     from reporting import SKILL_VERSION, _finding, _print_findings
     if kernel not in ("parzen", "bartlett"):
         raise ValueError("kernel must be 'parzen' or 'bartlett'")
