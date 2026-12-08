@@ -224,10 +224,12 @@ f_o0 = quiet(est.emm, sim_loc, u_s[:5000], y_o, ll_norm, [0.5, 1.5], hac_lags=0,
 act_o = [w["action"] for w in f_o["warnings"] if "serially" in w["message"]]
 check("emm, mild autocorrelation (phi = 0.3, n = 500) that the wide band does not flag (its ratio is under the noise "
       "cut) and the short one does: the warning quotes Parzen with [n^(1/5)] - 1 = 2 lags at 1.29 times the outer "
-      "product, also with hac_lags=0, and the action names the wide band (11 lags), not the 2 lags of 'auto'",
+      "product, also with hac_lags=0, and the action names the wide band (11 lags), not the 2 lags of 'auto' "
+      "(v2.12.1: after hac_lags='andrews' and the lags it picks)",
       has(f_o, "Parzen HAC variance with 2 lags is 1.29 times the outer product", "warning")
       and has(f_o0, "Parzen HAC variance with 2 lags is 1.29 times the outer product", "warning")
-      and abs(f_o["used"]["score_var_ratio"] - 1.2895) < 1e-3 and len(act_o) == 1 and "pass hac_lags=11 " in act_o[0],
+      and abs(f_o["used"]["score_var_ratio"] - 1.2895) < 1e-3 and len(act_o) == 1 and "or hac_lags=11 " in act_o[0]
+      and "pass hac_lags='andrews'" in act_o[0] and "hac_lags=2 " not in act_o[0],
       [w["message"][:120] for w in f_o["warnings"]] + act_o)
 faB = quiet(est.emm, sim_loc, u_s, y_a, ll_norm, [0.5, 1.5], hac_lags=3, kernel="bartlett", **kw_a)
 S_a = np.column_stack([(y_a - th_a[0]) / th_a[1], -0.5 / th_a[1] + 0.5 * (y_a - th_a[0]) ** 2 / th_a[1] ** 2])
@@ -314,8 +316,10 @@ f_b05 = quiet(est.emm, sim_ar1, eps1, y1, ll_ar2, [0.5, 1.5], theta=th1, starts=
 f_b15 = quiet(est.emm, sim_ar1, eps1, y1, ll_ar2, [0.5, 1.5], theta=th1, starts=[],
               bounds=[(-0.999, r_hat[0] + 1.5 * s_hat[0]), (1e-6, None)])
 check("emm, the bound warning on both sides of one SE: an upper bound 0.5 SE above the estimate is flagged, one 1.5 "
-      "SE above is not; the estimate does not move",
-      has(f_b05, "within one SE of its upper bound", "warning") and not has(f_b15, "bound")
+      "SE above is not (v2.12.1: it has the notice that the interval passes the bound instead, and 0.5 SE has only "
+      "the warning); the estimate does not move",
+      has(f_b05, "within one SE of its upper bound", "warning") and not has(f_b15, "within one SE")
+      and has(f_b15, "passes its upper bound", "notice") and not has(f_b05, "passes its")
       and np.allclose(f_b05["params"], r_hat, rtol=1e-6) and np.allclose(f_b15["params"], r_hat, rtol=1e-6),
       [w["message"][:60] for w in f_b05["warnings"] + f_b15["warnings"]])
 # m = k: the AR(1) through its own score. A bound a fraction of an SE below the estimate leaves a criterion of about
@@ -585,9 +589,11 @@ sim_ls = lambda r, z: r[0] + r[1] * z                                           
 f_b20 = quiet(est.indirect_inference, sim_ls, sh_18, y_18, big_stat, [0.3, 1.2], cov_shocks=cs_18[:20], starts=[])
 f_b21 = quiet(est.indirect_inference, sim_ls, sh_18, y_18, big_stat, [0.3, 1.2], cov_shocks=cs_18, starts=[])
 check("indirect_inference, cov_shocks with 18 statistics: with 20 sets (B = m + 2) the warning says the standard "
-      "errors and J cannot be trusted at all; with 21 it gives the floor from the factor, 78% and 1900%",
-      has(f_b20, "and J cannot be trusted at all", "warning") and not has(f_b20, "at least about")
-      and has(f_b21, f"at least about {100 * (1 - np.sqrt(1 / 20)):.0f}% too small and J about {100 * (20 / 1 - 1):.0f}% too large"),
+      "errors and J cannot be trusted at all and nothing is corrected; with 21 it names the factor (B - 1) / "
+      "(B - m - 2) = 20 that J is divided by and the variance multiplied by (v2.12.1)",
+      has(f_b20, "and J cannot be trusted at all", "warning") and not has(f_b20, "J is divided")
+      and f_b20["used"]["cov_shocks_factor"] == 1.0
+      and has(f_b21, "(20 here). J is divided by that factor") and f_b21["used"]["cov_shocks_factor"] == 20.0,
       [w["message"][:200] for w in f_b20["warnings"] + f_b21["warnings"] if "cov_shocks" in w["message"]])
 long_y = sim_ma1([0.5, 1.0], np.random.default_rng(61).standard_normal(4 * n6 + 1))
 f6s = ii(influence=F6[:800])
@@ -600,11 +606,11 @@ check("indirect_inference: influence with more rows than the data is refused (th
       and has(f6s, "influence has 800 rows for n = 1000", "warning") and not has(f6, "rows for n")
       and not has(f6e, "rows for n") and has(f6f, "influence has 899 rows", "warning"),
       [w["message"][:70] for w in f6s["warnings"]])
-check("indirect_inference: hac_lags must be None, 'auto' or a whole number of lags: True, 'abc', 2.5 and -1 are "
+check("indirect_inference: hac_lags must be None, 'auto', 'andrews' or a whole number of lags: True, 'abc', 2.5 and -1 are "
       "refused with that message, like inf, NaN, a numpy bool, 'AUTO' and the number of rows itself; 2.0, a numpy "
       "integer and rows - 1 are accepted",
       all(raises(est.indirect_inference, sim_ma1, sh6, y6, ar3, [0.3, 0.8], influence=F6, hac_lags=v, bounds=B_MA,
-                 starts=[], text="hac_lags must be None, 'auto' or a non-negative integer")
+                 starts=[], text="hac_lags must be None, 'auto', 'andrews' or a non-negative integer")
           for v in (True, "abc", 2.5, -1, float("inf"), float("nan"), np.True_, "AUTO", len(F6), 1j))
       and est._lags_arg(2.0, 100) == 2 and est._lags_arg(np.int64(3), 100) == 3 and est._lags_arg(99, 100) == 99
       and est._lags_arg("auto", 31) == 0 and est._lags_arg("auto", 32) == 1 and est._lags_arg(None, 100) is None
@@ -683,16 +689,17 @@ f_c79, f_c80, f_c79w = ii(cov_shocks=cs6[:79]), ii(cov_shocks=cs6), ii(cov_shock
 f_c80w = ii(cov_shocks=cs6, weight=np.eye(4))
 f_c20 = ii(cov_shocks=cs6[:20])
 check("indirect_inference: cov_shocks needs the larger of 60 sets and 20 per statistic: with 4 statistics, 79 sets "
-      "warn and 80 do not; the warning gives a floor for the size from the factor (B - 1) / (B - m - 2) of an "
-      "inverse estimated covariance, written here: 3% and 7% with 79 sets, 14% and 36% with 20. With weight= the "
+      "warn and 80 do not; the warning names the factor (B - 1) / (B - m - 2) of an inverse estimated covariance, "
+      "written here (78/73 with 79 sets, 19/14 with 20), which J and the variance are corrected by (v2.12.1). With weight= the "
       "covariance is not inverted: only a notice that the sandwich standard errors are noisier, none with 80",
       has(f_c79, "cov_shocks has 79 data sets for 4 statistics", "warning") and not has(f_c80, "cov_shocks has")
       and has(f_c79w, "cov_shocks has 79 data sets", "notice") and has(f_c79w, "does not invert it")
       and not has(f_c79w, "too small") and not any(w["level"] == "warning" and "cov_shocks" in w["message"] for w in f_c79w["warnings"])
       and not has(f_c80w, "cov_shocks has")
-      and has(f_c79, f"at least about {100 * (1 - np.sqrt(73 / 78)):.0f}% too small and J about {100 * (78 / 73 - 1):.0f}% too large")
-      and has(f_c79, "at least about 3% too small and J about 7% too large")
-      and has(f_c20, f"at least about {100 * (1 - np.sqrt(14 / 19)):.0f}% too small and J about {100 * (19 / 14 - 1):.0f}% too large")
+      and has(f_c79, f"({78 / 73:.3g} here). J is divided by that factor") and has(f_c79, "(1.07 here)")
+      and has(f_c20, f"({19 / 14:.3g} here). J is divided by that factor")
+      and np.isclose(f_c79["used"]["cov_shocks_factor"], 78 / 73) and np.isclose(f_c20["used"]["cov_shocks_factor"], 19 / 14)
+      and np.isclose(f_c80["used"]["cov_shocks_factor"], 79 / 74) and f_c79w["used"]["cov_shocks_factor"] == 1.0
       and any("at least 80 entries" in w["action"] for w in f_c79["warnings"]),
       [w["message"][:230] for w in f_c79["warnings"] + f_c20["warnings"]])
 f_c2 = quiet(est.indirect_inference, sim_ar1, sh7_, y1, ols_ar1, [0.5, 1.5], bounds=B_AR, starts=[], cov_shocks=cs7_[:59])
