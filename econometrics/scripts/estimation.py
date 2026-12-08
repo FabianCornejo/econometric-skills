@@ -1946,12 +1946,50 @@ def _as_starts(rho0, starts, lo, hi):
     return out
 
 
-def _lags_arg(hac_lags, n):
-    """hac_lags as a number of lags: None stays None, "auto" is [n^(1/5)] - 1 (Gallant and Tauchen 1996)."""
+_ANDREWS_C = {"parzen": (2.6614, 0.2), "bartlett": (1.1447, 1 / 3)}   # Andrews (1991), Table I / eq. (6.2)
+
+
+def _andrews_bandwidth(X, kernel, center):
+    """Andrews (1991) AR(1) plug-in bandwidth S_T for the columns of X (n x m), each standardized to unit
+    variance first so that the choice does not depend on their units (sandwich::bwAndrews on the same
+    standardized matrix gives the same S_T). Per column a, an AR(1) by least squares with intercept gives rho_a
+    and the innovation SD s_a; with D = sum s^4 / (1 - rho)^4,
+      Parzen:   alpha2 = sum 4 rho^2 s^4 / (1 - rho)^8 / D,               S_T = 2.6614 (n alpha2)^(1/5)
+      Bartlett: alpha1 = sum 4 rho^2 s^4 / ((1 - rho)^6 (1 + rho)^2) / D,  S_T = 1.1447 (n alpha1)^(1/3).
+    The kernel weight is k(j / S_T), so the lags used here are round(S_T) - 1 (the weight of lag j is
+    k(j / (lags + 1))). Returns (S_T, lags, rho per column); lags is capped at n - 1."""
+    n = X.shape[0]
+    U = X - X.mean(0) if center else X
+    Z = (U - U.mean(0)) / U.std(0)
+    rho, s = np.empty(X.shape[1]), np.empty(X.shape[1])
+    for a in range(X.shape[1]):
+        z1, z0 = Z[1:, a], Z[:-1, a]
+        z0c = z0 - z0.mean()
+        rho[a] = float(z0c @ (z1 - z1.mean())) / float(z0c @ z0c)
+        e = (z1 - z1.mean()) - rho[a] * z0c
+        s[a] = np.sqrt(float(e @ e) / (n - 1))
+    if not np.all(np.abs(rho) < 1):
+        raise ValueError("an AR(1) coefficient of the columns is at or beyond 1 in absolute value: Andrews' rule "
+                         "needs stationary columns; pass hac_lags as a number")
+    D = float(np.sum(s ** 4 / (1 - rho) ** 4))
+    if kernel == "parzen":
+        alpha = float(np.sum(4 * rho ** 2 * s ** 4 / (1 - rho) ** 8)) / D
+    else:
+        alpha = float(np.sum(4 * rho ** 2 * s ** 4 / ((1 - rho) ** 6 * (1 + rho) ** 2))) / D
+    c, p = _ANDREWS_C[kernel]
+    S_T = c * (n * alpha) ** p
+    return S_T, int(min(max(int(np.floor(S_T + 0.5)) - 1, 0), n - 1)), rho
+
+
+def _lags_arg(hac_lags, n, X=None, kernel="parzen", center=False):
+    """hac_lags as a number of lags: None stays None, "auto" is [n^(1/5)] - 1 (Gallant and Tauchen 1996),
+    "andrews" is Andrews' (1991) AR(1) plug-in on the columns of X (_andrews_bandwidth)."""
     if hac_lags is None:
         return None
     if isinstance(hac_lags, str) and hac_lags == "auto":
         return max(int(n ** 0.2) - 1, 0)
+    if isinstance(hac_lags, str) and hac_lags == "andrews":
+        return _andrews_bandwidth(X, kernel, center)[1]
     bad = isinstance(hac_lags, (bool, np.bool_, str)) or not np.isscalar(hac_lags)
     if not bad:
         try:
@@ -1959,7 +1997,7 @@ def _lags_arg(hac_lags, n):
         except (TypeError, ValueError, OverflowError):
             bad = True
     if bad:
-        raise ValueError("hac_lags must be None, 'auto' or a non-negative integer smaller than n")
+        raise ValueError("hac_lags must be None, 'auto', 'andrews' or a non-negative integer smaller than n")
     return int(hac_lags)
 
 
@@ -2048,16 +2086,41 @@ def _starts_findings(rows, best, se, crit_gap, _finding, what, errors=(), zero_s
     return out, bool(other)
 
 
+def _near_bound(e, s, b):
+    """Is the estimate e at or within one SE s of the finite bound b?"""
+    return bool(np.isfinite(b) and abs(e - b) <= (max(s, 1e-8 * (1 + abs(b))) if np.isfinite(s) else 1e-8 * (1 + abs(b))))
+
+
 def _bound_findings(names, est, se, lo, hi, _finding):
     out = []
     for j in range(len(est)):
         for side, b in (("lower", lo[j]), ("upper", hi[j])):
-            near = abs(est[j] - b) <= (max(se[j], 1e-8 * (1 + abs(b))) if np.isfinite(se[j]) else 1e-8 * (1 + abs(b)))
-            if np.isfinite(b) and near:
+            if _near_bound(est[j], se[j], b):
                 out.append(_finding(
                     "warning", f"{names[j]} = {est[j]:.6g} is at or within one SE of its {side} bound {b:g}",
                     "near a bound the t-ratio, the CI and the chi2 reference of J are not valid (Andrews 1999); "
                     "report the bound as binding and use a bootstrap from the simulator"))
+    return out
+
+
+def _ci_bound_findings(names, tab, lo, hi, _finding):
+    """v2.12.1: a notice for each parameter whose normal interval crosses a bound it is not already near (those
+    have the warning of _bound_findings): the interval covers values the model excludes."""
+    out = []
+    for j, nm in enumerate(names):
+        cl, ch, b_lo, b_hi = tab["ci_low"].iloc[j], tab["ci_high"].iloc[j], lo[j], hi[j]
+        e, s = tab["estimate"].iloc[j], tab["se"].iloc[j]
+        if _near_bound(e, s, b_lo) or _near_bound(e, s, b_hi):
+            continue
+        sides = [s for s, crossed in (("lower", np.isfinite(b_lo) and np.isfinite(cl) and cl < b_lo),
+                                      ("upper", np.isfinite(b_hi) and np.isfinite(ch) and ch > b_hi)) if crossed]
+        if sides:
+            bnd = " and ".join(f"{s} bound {b:g}" for s, b in zip(("lower", "upper"), (b_lo, b_hi)) if s in sides)
+            out.append(_finding(
+                "notice", f"the interval of {nm} [{cl:.6g}, {ch:.6g}] passes its {bnd}: the normal interval does not "
+                "know the bound, so part of it is outside the values the model allows",
+                "report the interval cut at the bound with this caveat, or use a profile of the criterion or a "
+                "bootstrap from the simulator for an interval that respects it"))
     return out
 
 
@@ -2151,7 +2214,10 @@ def emm(simulate, shocks, y, aux_loglik, rho0, theta0=None, theta=None, aux_scor
       "starts"     DataFrame, one row per starting value: ["start", "estimate", "j", "converged"]
       "rank_stat", "rank_p"  Cragg-Donald test of rank(jacobian) < k from the simulated draws (see below)
       "used"       dict, keys ["n", "N", "sim_factor", "weight", "hac_lags", "kernel", "starts", "bounds",
-                   "score_var_ratio", "theta_source", "skill_version"]
+                   "score_var_ratio", "theta_source", "hac_rule", "andrews_bandwidth", "andrews_lags",
+                   "band_check_lags", "rank_test_alpha", "skill_version"] (v2.12.1: hac_rule None, "auto",
+                   "andrews" or "user"; Andrews' bandwidth and lags on the data scores with `kernel`, NaN and None
+                   when a score is not stationary; the lags of the wide-band check, None when it is not made)
       "warnings"   list of dicts with keys ["level", "message", "action"]
 
     Use it only when the likelihood of the structural model cannot be written (stochastic volatility, latent
@@ -2168,9 +2234,11 @@ def emm(simulate, shocks, y, aux_loglik, rho0, theta0=None, theta=None, aux_scor
     way the mean score on the data must be zero at theta (within 0.05 of its standard error): if not, theta is not
     the maximizer (or it is on a boundary) and the moment conditions are biased, so the function stops.
     Weight: the inverse of the outer product of the data scores (hac_lags=None), valid when the scores are not
-    serially correlated; hac_lags=L or "auto" ([n^(1/5)] - 1) uses a HAC variance with `kernel` "parzen" (Gallant
-    and Tauchen's) or "bartlett". "auto" is their rule for scores that are nearly uncorrelated and corrects little
-    under strong autocorrelation. Whatever the weight, a warning compares its variance with a Parzen one on a wide
+    serially correlated; hac_lags=L, "auto" ([n^(1/5)] - 1) or "andrews" uses a HAC variance with `kernel`
+    "parzen" (Gallant and Tauchen's) or "bartlett". "auto" is their rule for scores that are nearly uncorrelated
+    and corrects little under strong autocorrelation; "andrews" (v2.12.1) is Andrews' (1991) AR(1) plug-in on the
+    data scores, each standardized (sandwich::bwAndrews on that matrix, prewhite = 0), lags = round(S_T) - 1, which
+    grows with the persistence of the scores; it improves the standard errors and does not guarantee them. Whatever the weight, a warning compares its variance with a Parzen one on a wide
     band (4 [n^(1/5)] - 1 lags, or twice the lags used, up to n/4) and names the lags to pass; its power is low
     for mild autocorrelation with n in the hundreds, and more lags improve the standard errors without
     guaranteeing them (coverage 0.85 to 0.95 for a mean with AR(1) errors after following it).
@@ -2185,7 +2253,9 @@ def emm(simulate, shocks, y, aux_loglik, rho0, theta0=None, theta=None, aux_scor
     very wide intervals (often with the bound warning) while the starts may agree. A simulator in steps is caught
     only when the derivative is exactly zero: with a very long simulation the steps blur into a noisy derivative
     and a wrong standard error, with no warning. Starting values near each other do not find a second answer far
-    away (the non-invertible twin of a moving average): bound the parameters to the region you mean."""
+    away (the non-invertible twin of a moving average): bound the parameters to the region you mean. A notice
+    (v2.12.1) names a parameter whose normal interval passes one of its bounds without the estimate being within
+    one SE of it (that case has the warning): the interval does not know the bound."""
     from reporting import SKILL_VERSION, _finding, _print_findings
     if kernel not in ("parzen", "bartlett"):
         raise ValueError("kernel must be 'parzen' or 'bartlett'")
@@ -2265,7 +2335,11 @@ def emm(simulate, shocks, y, aux_loglik, rho0, theta0=None, theta=None, aux_scor
                          "auxiliary likelihood, or it is on a boundary of its parameter space. Score matching "
                          "needs the first-order condition to hold on the data: maximize more tightly, or "
                          "reparametrize the auxiliary model so that its estimate is interior")
-    lags = _lags_arg(hac_lags, n)
+    lags = _lags_arg(hac_lags, n, Sd, kernel, False)
+    try:
+        and_S, and_L, and_rho = _andrews_bandwidth(Sd, kernel, False)
+    except ValueError:
+        and_S, and_L, and_rho = float("nan"), None, np.full(m, np.nan)
     I_op = _gmm_S(Sd, None, kernel, False)
     I_n = I_op if not lags else _gmm_S(Sd, lags, kernel, False)
     W, s_min, pd_ok = _gmm_inv(I_n)
@@ -2287,7 +2361,9 @@ def emm(simulate, shocks, y, aux_loglik, rho0, theta0=None, theta=None, aux_scor
             f"{aux_names[j_b]}), so the standard errors are too small and J is not chi2 (the auxiliary model misses "
             "dynamics of the data)",
             "best, enrich the auxiliary model until its scores are not autocorrelated; otherwise pass "
-            f"hac_lags={lags_w}"
+            + (f"hac_lags='andrews' (Andrews' 1991 rule picks {and_L} lags from the AR(1) of each score here) or "
+               if and_L is not None and and_L > (lags or 0) else "")
+            + f"hac_lags={lags_w}"
             + (" and raise the lags until the standard errors stop changing (if the warning is still there, a "
                "score has long memory and only a richer auxiliary model removes it)"
                if 2 * (lags_w + 1) - 1 <= n // 4 else
@@ -2392,6 +2468,7 @@ def emm(simulate, shocks, y, aux_loglik, rho0, theta0=None, theta=None, aux_scor
         identified = False
         V = np.full((k, k), np.nan)
         tab = _table(rho, V, names, alpha)
+    warns += _ci_bound_findings(names, tab, lo, hi, _finding)
     if df_j > 0 and identified:
         A = np.linalg.inv(M.T @ W @ M)
         dv = np.diag(fac * (I_n - M @ A @ M.T))
@@ -2425,7 +2502,10 @@ def emm(simulate, shocks, y, aux_loglik, rho0, theta0=None, theta=None, aux_scor
             "hac_lags": lags, "kernel": kernel if lags else None, "starts": len(rows),
             "bounds": None if bounds is None else [tuple(b) if b is not None else None for b in bounds],
             "score_var_ratio": ratio, "theta_source": "mle" if aux is not None else "user",
-            "skill_version": SKILL_VERSION}
+            "hac_rule": None if hac_lags is None else (hac_lags if isinstance(hac_lags, str) else "user"),
+            "andrews_bandwidth": and_S, "andrews_lags": and_L,
+            "band_check_lags": lags_cmp if band or np.isfinite(r_b) else None,
+            "rank_test_alpha": ALPHA, "skill_version": SKILL_VERSION}
     out = {"estimand": "rho", "method": method, "params": pd.Series(rho, index=names), "table": tab,
            "cov": pd.DataFrame(V, index=names, columns=names), "j": J, "j_df": df_j, "j_p": j_p,
            "quasi_t": pd.Series(qt, index=aux_names), "theta": pd.Series(th_aux, index=aux_names), "aux": aux,
@@ -2477,7 +2557,8 @@ def indirect_inference(simulate, shocks, y, statistic, rho0, cov=None, influence
       "converged"  bool
       "starts"     DataFrame, one row per starting value: ["start", "estimate", "criterion", "converged"]
       "used"       dict, keys ["n", "N", "H", "sim_factor", "weight", "cov_source", "hac_lags", "kernel",
-                   "starts", "bounds", "skill_version"]
+                   "starts", "bounds", "hac_rule", "andrews_bandwidth", "andrews_lags", "band_check_lags",
+                   "skill_version"] (v2.12.1; the last three from influence=, None or NaN otherwise)
       "warnings"   list of dicts with keys ["level", "message", "action"]
 
     statistic(y, *stat_args) returns a vector: the estimates of an auxiliary model (an AR fitted by least
@@ -2489,7 +2570,8 @@ def indirect_inference(simulate, shocks, y, statistic, rho0, cov=None, influence
     Covariance of the data statistics, needed for standard errors and for the efficient weight; one of:
     cov= (m x m, already divided by n, e.g. mle(...)["cov"] of the auxiliary fit with cov_type="sandwich");
     influence= (contributions of the observed data, one row per observation, whose mean is the statistic up to
-    a constant; their variance, HAC with hac_lags and `kernel`, divided by the rows; a warning when they are
+    a constant; their variance, HAC with hac_lags (a number, "auto" or "andrews") and `kernel`, divided by the
+    rows; a warning when they are
     serially correlated beyond the variance used, as moments of a time series are); cov_shocks= (a list of
     shock entries for data sets of the size of the data: the covariance of the statistic across them, simulated
     at the estimate, in two steps; the choice for moments of a time series. At least 20; a warning under the
@@ -2504,7 +2586,8 @@ def indirect_inference(simulate, shocks, y, statistic, rho0, cov=None, influence
     the efficient weight). There is no rank test here: weak identification shows as very wide intervals, and the
     starts may agree; starts near each other do not find a second answer far away (the non-invertible twin of
     a moving average). A statistic computed by an optimizer needs a tight tolerance, or its noise becomes a
-    distance. With m - k = 1 every distance_t has the same size, sqrt(J): it does not say which statistic fails."""
+    distance. With m - k = 1 every distance_t has the same size, sqrt(J): it does not say which statistic fails.
+    As in emm, a notice (v2.12.1) names a parameter whose normal interval passes one of its bounds."""
     from reporting import SKILL_VERSION, _finding, _print_findings
     if kernel not in ("parzen", "bartlett"):
         raise ValueError("kernel must be 'parzen' or 'bartlett'")
@@ -2573,7 +2656,7 @@ def indirect_inference(simulate, shocks, y, statistic, rho0, cov=None, influence
             raise ValueError("the statistic is NaN or inf on a data set simulated from cov_shocks")
         return np.atleast_2d(np.cov(B.T))
 
-    lags = None
+    lags, and_S, and_L, band_lags = None, float("nan"), None, None
     if cov is not None:
         V, src = np.atleast_2d(np.asarray(cov, float)), "cov"
         if V.shape != (m, m):
@@ -2594,9 +2677,14 @@ def indirect_inference(simulate, shocks, y, statistic, rho0, cov=None, influence
                 "warning", f"influence has {Fi.shape[0]} rows for n = {n} data rows: the variance of the statistic "
                 "is divided by the rows of influence, so it is too large if the statistic uses every observation",
                 "pass one row per observation (a few fewer when lags are lost), or pass cov="))
-        lags = _lags_arg(hac_lags, Fi.shape[0])
+        lags = _lags_arg(hac_lags, Fi.shape[0], Fi, kernel, True)
+        try:
+            and_S, and_L, _ = _andrews_bandwidth(Fi, kernel, True)
+        except ValueError:
+            and_S, and_L = float("nan"), None
         V, src = _gmm_S(Fi, lags or None, kernel, True) / Fi.shape[0], "influence"
         band, j_b, r_b, lags_w = _hac_band(Fi, lags, kernel, True)
+        band_lags = lags_w if band or np.isfinite(r_b) else None
         if lags and not np.isfinite(r_b):
             warns.append(_finding(
                 "notice", f"with hac_lags={lags} and {Fi.shape[0]} rows there is no room to check whether serial "
@@ -2610,7 +2698,10 @@ def indirect_inference(simulate, shocks, y, statistic, rho0, cov=None, influence
                 f"Parzen HAC variance with {lags_w} lags is {r_b:.2f} times the {w_used} (statistic "
                 f"{stat_names[j_b]}), so the standard errors are too small and J is not chi2",
                 "for moments of a time series use cov_shocks= (the covariance across simulated data sets needs "
-                f"no bandwidth); otherwise pass hac_lags={lags_w}"
+                "no bandwidth); otherwise pass "
+                + (f"hac_lags='andrews' (Andrews' 1991 rule picks {and_L} lags here) or "
+                   if and_L is not None and and_L > (lags or 0) else "")
+                + f"hac_lags={lags_w}"
                 + (" and raise the lags until the standard errors stop changing"
                    if 2 * (lags_w + 1) - 1 <= Fi.shape[0] // 4 else
                    ", the last step these rows allow: with those lags the comparison is no longer made, so no "
@@ -2760,6 +2851,7 @@ def indirect_inference(simulate, shocks, y, statistic, rho0, cov=None, influence
         identified = False
         Vr = np.full((k, k), np.nan)
         tab = _table(rho, Vr, names, alpha)
+    warns += _ci_bound_findings(names, tab, lo, hi, _finding)
     b_hat = b_data - dist(rho)
     dt = np.full(m, np.nan)
     j_p = None
@@ -2791,6 +2883,8 @@ def indirect_inference(simulate, shocks, y, statistic, rho0, cov=None, influence
                        "criterion": [r[2] for r in rows], "converged": [r[3] for r in rows]})
     used = {"n": n, "N": N, "H": H, "sim_factor": fac, "weight": wsrc, "cov_source": src, "hac_lags": lags,
             "kernel": kernel if lags else None, "starts": len(rows),
+            "hac_rule": None if hac_lags is None else (hac_lags if isinstance(hac_lags, str) else "user"),
+            "andrews_bandwidth": and_S, "andrews_lags": and_L, "band_check_lags": band_lags,
             "bounds": None if bounds is None else [tuple(b) if b is not None else None for b in bounds],
             "skill_version": SKILL_VERSION}
     out = {"estimand": "rho", "method": method, "params": pd.Series(rho, index=names), "table": tab,
