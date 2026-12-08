@@ -111,10 +111,20 @@ STAT_V2112 = (
      "It holds no instructions of its own, so that every number still comes from the same tested scripts and rules.\n"),
 )
 
+# v2.12.0 (CHANGELOG v2.12.0): a routing row for estimation by simulation (after the Bayes row) and the text of
+# estimation.py in section 6; the description is unchanged (1017 of 1024 characters); section 4 is unchanged.
+ROW_SIM = '| A model that can be simulated but has no likelihood to write (stochastic volatility, latent states, a structural model solved numerically; a linear Gaussian state space and a GARCH have a likelihood and go to their own rows): match the score of an auxiliary model (efficient method of moments) or chosen statistics or moments (indirect inference, simulated method of moments); never simulated moments through `estimation.gmm` | `estimation-theory.md` §9 | `estimation.emm`, `indirect_inference` |\n'
+EST_SIM = '; estimation by simulation for models without a likelihood: `emm` (score of an auxiliary model, Gallant-Tauchen) and `indirect_inference` (statistics or moments), with the simulation factor, J and identification checks'
+V2120 = (
+    (ROW_SIM + "| Groups/experiments, outliers", "| Groups/experiments, outliers"),
+    ("(with the 50:50 boundary mixture for one restriction)" + EST_SIM + " |",
+     "(with the 50:50 boundary mixture for one restriction) |"),
+)
+
 # Every documented change, per file (path under econometrics/) and version. A new release appends its pairs here and
 # the tests that pin an older hash keep working through undo_since (v2.8.2, S3-8 of review r1 of v2.8.1).
 CHANGES = {
-    "SKILL.md": (("2.8.1", V281), ("2.9.0", V290), ("2.10.0", V2100), ("2.11.0", V2110)),
+    "SKILL.md": (("2.8.1", V281), ("2.9.0", V290), ("2.10.0", V2100), ("2.11.0", V2110), ("2.12.0", V2120)),
     "statistics/SKILL.md": (("2.8.2", STAT_V282), ("2.11.0", STAT_V2110), ("2.11.2", STAT_V2112)),
 }
 

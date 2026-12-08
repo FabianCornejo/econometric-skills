@@ -123,6 +123,8 @@ GENERIC = {
         "sequential.divergence_rate": ["divergence_rate: Markov rates equal the book's"],
         "sequential.sprt_design": ["sprt_design: book's Beta(2,5)"],
         "sequential.peeking_size": ["peeking_size: Armitage-McPherson-Rowe", "peeking_size: Pocock's"]}),
+    "test_estimation_simulated.py": ("near", {               # v2.12.0
+        "estimation.emm": ["emm, lecture"]}),
     "test_state_space.py": ("near", {                        # v2.9.0
         "state_space.kalman_steady_state": ["R1: Sigma and K match the lecture's printed"],
         "state_space.unobserved_components": ["R3: Nile local level: s2e and s2n within 0.01%"]}),

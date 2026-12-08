@@ -1,5 +1,5 @@
 {
- "date": "2026-12-03",
+ "date": "2026-12-06",
  "python": "3.13.18",
  "packages": {
   "numpy": "2.5.5",
@@ -172,9 +172,17 @@
    "what": "test_v242.py: Heckit reproduces Wooldridge Example 17.5 and Stata heckman twostep (educ .1091 (.0155); λ .0323 (.1336); ρ .0486; σ .6636)",
    "all_within_tolerance": true
   },
+  "estimation.emm": {
+   "comparisons": 16,
+   "worst_diff": 0.00047752908584963727,
+   "tolerance": 0.0005,
+   "kind": "abs",
+   "what": "test_estimation_simulated.py: emm, lecture a = 0.95, outer product: diagonal of the score variance 3.059, 0.045, 1.182, 1.701 (<= 5e-4)",
+   "all_within_tolerance": true
+  },
   "estimation.mle": {
    "comparisons": 10,
-   "worst_diff": 0.0004903634614660292,
+   "worst_diff": 0.0004903645470938738,
    "tolerance": 0.0011,
    "kind": "abs",
    "what": "test_estimation.py: W17.3 tottime",
