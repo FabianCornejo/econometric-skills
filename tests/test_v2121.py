@@ -45,6 +45,8 @@ def raises(f, *a, text=None, **kw):
         quiet(f, *a, **kw)
     except ValueError as e:
         return text is None or text in str(e)
+    except Exception:                                  # any other exception is not the refusal being checked
+        return False
     return False
 
 
@@ -157,9 +159,21 @@ check("leverage: a lag ABOVE its band (positive) is not named as a lag below it"
 g = np.random.default_rng(8)
 x_ar = signal.lfilter([1.0], [1.0, -0.3], g.standard_normal(2000))
 check("leverage: when Ljung-Box on r rejects (AR(1) returns, phi = 0.3) the reading says the level of the test does "
-      "not hold and to model the mean first; with iid returns it does not say so",
+      "not hold and to model the mean first; with iid returns it does not say so; the note follows alpha (none with "
+      "alpha = 1e-60, below that sample's Ljung-Box p)",
       "Ljung-Box on r rejects" in vol.stylized_facts(x_ar, show=False)["leverage_reading"]
-      and "Ljung-Box" not in vol.stylized_facts(x_a, show=False)["leverage_reading"])
+      and "Ljung-Box" not in vol.stylized_facts(x_a, show=False)["leverage_reading"]
+      and "Ljung-Box" not in vol.stylized_facts(x_ar, alpha=1e-60, show=False)["leverage_reading"])
+x_cl = None
+for seed_ in range(300):                # volatility clustering, Ljung-Box on r not rejecting, on r² rejecting
+    xx = sv(500, 0.95, 0.4, 0.0, np.random.default_rng(9000 + seed_))
+    f_ = vol.stylized_facts(xx, show=False)
+    pf = f_["facts"].set_index("fact")["p"]
+    if pf.filter(like="Ljung-Box on r (").iloc[0] > 0.3 and pf.filter(like="Ljung-Box on r² (").iloc[0] < 0.001:
+        x_cl = f_
+        break
+check("leverage: the note is about Ljung-Box on r, not on r²: a sample with clustering (r² rejects) whose returns "
+      "pass Ljung-Box has no note", x_cl is not None and "Ljung-Box" not in x_cl["leverage_reading"])
 
 # =========================================================================================================
 # 2. Andrews (1991) bandwidth
@@ -324,11 +338,14 @@ f99 = quiet(est.emm, sim_loc, eps99, 5 + x99, ll_n, [4.0, 2.0], **kw99)
 f99a = quiet(est.emm, sim_loc, eps99, 5 + x99, ll_n, [4.0, 2.0], hac_lags="andrews", **kw99)
 check("emm, a score with AR(1) near 0.99, n = 500: hac_lags='andrews' uses n/4 = 125 lags and warns that the rule "
       "asked for more (naming the score, its coefficient and that no bandwidth settles it); 'used' keeps the "
-      "bandwidth before the cap; without lags, the serial-correlation warning does not recommend 'andrews'",
+      "bandwidth before the cap; without lags, the serial-correlation warning does not recommend 'andrews' and a "
+      "notice says why; a fit within the cap has neither",
       f99a["used"]["hac_lags"] == 125 and f99a["used"]["andrews_lags"] == 125 and f99a["used"]["andrews_bandwidth"] > 400
       and has(f99a, "Andrews' rule asks for", "warning") and has(f99a, "more than n/4 = 125")
       and has(f99a, "125 lags were used") and any("no bandwidth settles" in w["action"] for w in f99a["warnings"])
-      and len(acts(f99)) == 1 and "andrews" not in acts(f99)[0] and not has(f99, "Andrews' rule asks for"),
+      and len(acts(f99)) == 1 and "andrews" not in acts(f99)[0] and not has(f99, "Andrews' rule asks for", "warning")
+      and has(f99, "Andrews' rule asks for", "notice") and has(f99, "would stop at 125 lags")
+      and has(f99, "it is not suggested here") and not has(fa, "Andrews' rule asks for"),
       [w["message"][:90] for w in f99a["warnings"]] + acts(f99))
 # a score that is not stationary (AR(1) coefficient above 1): nothing from Andrews in 'used', and 'andrews' refused
 trend = lambda m_: (lambda v: v - v.mean())(np.exp(np.arange(m_) / (m_ / 13)))      # noqa: E731
@@ -369,16 +386,83 @@ check("indirect_inference, influence= with hac_lags='andrews': Andrews' lags on 
 fc = quiet(est.indirect_inference, sim_ar1, sh7, y1, ar1_stat, [0.5, 1.5], cov=fi["stat_cov"], bounds=B_AR)
 check("indirect_inference, cov=: hac_rule, Andrews' and the band check are None",
       fc["used"]["hac_rule"] is None and fc["used"]["andrews_lags"] is None and fc["used"]["band_check_lags"] is None
-      and fc["used"]["andrews_rho"] is None and len(fi["used"]["andrews_rho"]) == 2)
+      and fc["used"]["andrews_rho"] is None and isinstance(fi["used"]["andrews_rho"], list)
+      and len(fi["used"]["andrews_rho"]) == 2)
 y99 = sim_ar1([0.99, 1.0], np.random.default_rng(77).standard_normal(600))
 m_stat = lambda y: np.array([y.mean()])                                            # noqa: E731
 sh99 = [np.random.default_rng(770 + i).standard_normal(600) for i in range(5)]
 fi99 = quiet(est.indirect_inference, lambda r, e: r[0] + sim_ar1([0.99, 1.0], e), sh99, y99, m_stat, [0.0],
              influence=y99, hac_lags="andrews", starts=[])
-check("indirect_inference, influence= with a contribution of AR(1) near 0.99 and hac_lags='andrews': n/4 = 150 lags "
-      "and the warning that the rule asked for more",
+fi99n = quiet(est.indirect_inference, lambda r, e: r[0] + sim_ar1([0.99, 1.0], e), sh99, y99, m_stat, [0.0],
+              influence=y99, starts=[])
+check("indirect_inference, influence= with a contribution of AR(1) near 0.99: hac_lags='andrews' uses n/4 = 150 lags "
+      "and warns that the rule asked for more and that 150 were used; without lags the serial-correlation warning "
+      "does not recommend 'andrews' and a notice says why; an ordinary fit with 'andrews' has neither",
       fi99["used"]["hac_lags"] == 150 and has(fi99, "Andrews' rule asks for", "warning")
-      and has(fi99, "the contribution of stat0"), [w["message"][:90] for w in fi99["warnings"]])
+      and has(fi99, "the contribution of stat0") and has(fi99, "150 lags were used")
+      and len(acts(fi99n)) == 1 and "andrews" not in acts(fi99n)[0] and has(fi99n, "Andrews' rule asks for", "notice")
+      and not has(fi99n, "Andrews' rule asks for", "warning") and has(fi99n, "it is not suggested here")
+      and not has(fi, "Andrews' rule asks for"), [w["message"][:90] for w in fi99["warnings"] + fi99n["warnings"]])
+# the rules of the suggestion, of hac_rule and of 'used', in indirect_inference (review r2: tested only in emm)
+ar_ = lambda phi, n_, seed: signal.lfilter([1.0], [1.0, -phi], np.random.default_rng(seed).standard_normal(n_ + 200))[200:]  # noqa: E731,E501
+sh_m = [np.random.default_rng(500 + i).standard_normal(1200) for i in range(5)]
+ii_m = lambda y_, **kw: quiet(est.indirect_inference, lambda r, e: r[0] + e[200:], sh_m, y_, m_stat, [0.0],  # noqa: E731
+                              influence=y_, starts=[], **kw)
+y_p, y_n = ar_(0.6, 1000, 50), ar_(-0.5, 1000, 51)
+y_s = signal.lfilter([1.0], [1.0, 0, 0, 0, -0.8], np.random.default_rng(52).standard_normal(1200))[200:]   # seasonal
+f_p, f_pa, f_n, f_s = ii_m(y_p), ii_m(y_p, hac_lags="auto"), ii_m(y_n), ii_m(y_s)
+A_s = f_s["used"]["andrews_lags"]
+f_s_eq = ii_m(y_s, hac_lags=A_s) if A_s else f_s
+check("indirect_inference: the serial-correlation warning names 'andrews' when Andrews' rule picks more lags than "
+      "those used (AR(1) contributions, without lags and with 'auto'), and not when it picks the same (a seasonal "
+      "series whose lag-1 autocorrelation is small: Andrews asks for few lags, the wide band still warns)",
+      len(acts(f_p)) == 1 and "hac_lags='andrews'" in acts(f_p)[0] and f"picks {f_p['used']['andrews_lags']} lags" in acts(f_p)[0]
+      and len(acts(f_pa)) == 1 and "hac_lags='andrews'" in acts(f_pa)[0]
+      and 1 <= A_s <= 6 and len(acts(f_s_eq)) == 1 and "andrews" not in acts(f_s_eq)[0],
+      (A_s, acts(f_p), acts(f_s_eq)))
+check("indirect_inference: hac_rule is 'auto' with hac_lags='auto', 'user' with a number, None without; andrews_rho "
+      "is the AR(1) coefficient of each contribution with its sign (negative for an AR(1) of -0.5)",
+      f_pa["used"]["hac_rule"] == "auto" and f_p["used"]["hac_rule"] is None
+      and ii_m(y_p, hac_lags=3)["used"]["hac_rule"] == "user"
+      and np.allclose(f_n["used"]["andrews_rho"], est._andrews_bandwidth(y_n[:, None], "parzen")[2], rtol=1e-12)
+      and -0.6 < f_n["used"]["andrews_rho"][0] < -0.4, (f_pa["used"], f_n["used"]["andrews_rho"]))
+tr_i = (lambda v: v - v.mean())(np.exp(np.arange(1000) / (1000 / 13)))
+kw_ns = dict(influence=np.column_stack([y_p, tr_i]), starts=[])
+f_ns = quiet(est.indirect_inference, lambda r, e: r[0] + e[200:], sh_m, y_p, lambda v: np.array([v.mean(), v.var()]),
+             [0.0], **kw_ns)
+check("indirect_inference, a contribution with AR(1) coefficient above 1: andrews_lags None, bandwidth and rho NaN, "
+      "and hac_lags='andrews' is refused naming stationarity",
+      f_ns["used"]["andrews_lags"] is None and np.isnan(f_ns["used"]["andrews_bandwidth"])
+      and isinstance(f_ns["used"]["andrews_rho"], list) and len(f_ns["used"]["andrews_rho"]) == 2
+      and all(np.isnan(v) for v in f_ns["used"]["andrews_rho"])
+      and raises(est.indirect_inference, lambda r, e: r[0] + e[200:], sh_m, y_p, lambda v: np.array([v.mean(), v.var()]),
+                 [0.0], hac_lags="andrews", text="stationary", **kw_ns), f_ns["used"])
+# the capped finding names the column that asks for the lags, not the largest |rho| (review r2)
+X2 = np.column_stack([ar_(0.97, 400, 3), ar_(-0.985, 400, 4)])
+S2_, L2_, rho2_, raw2_ = est._andrews_bandwidth(X2, "parzen")
+only_pos, only_neg = est._andrews_bandwidth(X2[:, :1], "parzen")[3], est._andrews_bandwidth(X2[:, 1:], "parzen")[3]
+fnd = lambda lv, msg, act: {"level": lv, "message": msg, "action": act}              # noqa: E731
+msg_p = est._andrews_capped(["POS", "NEG"], rho2_, raw2_, L2_, True, "parzen", fnd)
+msg_b = est._andrews_capped(["POS", "NEG"], rho2_, raw2_, L2_, False, "bartlett", fnd)
+check("Andrews, two columns with AR(1) coefficients near 0.96 and -0.99 (n = 400): alone the positive one asks for "
+      "over 100 lags and the negative one for under 15; the finding names the positive one with either kernel, as "
+      "a warning when the lags were used and a notice otherwise",
+      abs(rho2_[1]) > abs(rho2_[0]) and only_pos > 100 and only_neg < 15 and raw2_ > L2_ == 100
+      and "(POS has an AR(1) coefficient of 0.9" in msg_p["message"] and msg_p["level"] == "warning"
+      and "(POS has" in msg_b["message"] and msg_b["level"] == "notice", (rho2_, only_pos, only_neg, msg_p["message"]))
+# which column weighs most depends on the kernel: the term of alpha is rho²/(1 - rho)⁴ for Bartlett and that times
+# ((1 + rho)/(1 - rho))² for Parzen (innovation variance 1 - rho²); with rho = 0.1 and -0.5 they disagree
+t_b = lambda r: r ** 2 / (1 - r) ** 4                                              # noqa: E731
+t_p = lambda r: t_b(r) * ((1 + r) / (1 - r)) ** 2                                  # noqa: E731
+check("Andrews, the column named follows the kernel's term of alpha: with rho = (0.1, -0.5) Parzen names the first "
+      "column and Bartlett the second (terms written here)",
+      t_p(0.1) > t_p(-0.5) and t_b(-0.5) > t_b(0.1)
+      and "(A has" in est._andrews_capped(["A", "B"], [0.1, -0.5], 9, 5, True, "parzen", fnd)["message"]
+      and "(B has" in est._andrews_capped(["A", "B"], [0.1, -0.5], 9, 5, True, "bartlett", fnd)["message"])
+check("Andrews: fewer than 8 rows, a NaN, or a column constant up to rounding are refused with a message",
+      raises(est._andrews_bandwidth, np.arange(7.0)[:, None] ** 2, "parzen", text="at least 8 rows")
+      and raises(est._andrews_bandwidth, np.r_[np.nan, xa[:50]][:, None], "parzen", text="finite")
+      and raises(est._andrews_bandwidth, (1 + 1e-17 * np.arange(200.0))[:, None], "parzen", text="does not vary"))
 
 # =========================================================================================================
 # 3. the interval passes a bound

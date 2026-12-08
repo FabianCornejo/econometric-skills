@@ -60,15 +60,18 @@ def stylized_facts(r, lags: int = 10, leverage_lags: int = 5, alpha: float = ALP
     of the slope of r²_{t+1} + ... + r²_{t+L} on r_t ("leverage_test": statistic, p, lags, method);
     "leverage_reading" is the sentence printed. Measured (v2.12.1, 1000 samples per cell, n from 100 to 5000):
     with no such correlation it rejected 3.2% to 6.6% at 5% (iid normal and t(5), GARCH(1,1)-t, stochastic
-    volatility; 1, 5 and 20 lags), where the v2.12.0 rule (some lag below -1.96/sqrt(n)) said "leverage" in 10% to
-    13% of iid samples and 19% to 62% of the others, more as n grew; a stochastic volatility with leverage
-    (corr -0.6) was found in 26% of samples with n = 100, 57% with 500 and 98% with 5000.
+    volatility; 1, 5 and 20 lags; 2.0% to 4.3%, conservative, in a stochastic volatility with skewed shocks),
+    where the v2.12.0 rule (some lag below -1.96/sqrt(n)) said "leverage", with 5 lags, in 10% to 13% of iid
+    samples and 19% to 62% of the others, more as n grew (79% with 20 lags); a stochastic volatility with
+    leverage (corr -0.6) was found in 26% of samples with n = 100, 57% with 500 and 98% with 5000.
     What it does not tell apart: a negative correlation is what a leverage effect produces, and so do skewed
     returns with GARCH dynamics whose response to falls and rises is symmetric (a GARCH(1,1) with innovations of
     skewness -1: "yes" in 9% of samples with n = 100, 26% with 500, 92% with 5000), so confirm an asymmetric
-    response with sign_bias_test and garch_fit's asymmetry_lr. Autocorrelated returns break its level (8% to 11%
-    with an AR(1) of 0.2; the reading says so when Ljung-Box on r rejects, which it also does too often under
-    volatility clustering): model the mean first. leverage_lags: 1 to n/4."""
+    response with sign_bias_test and garch_fit's asymmetry_lr. Autocorrelated returns break its level (6% to 11%
+    with an AR(1) of 0.2, 5% again on the residuals of an AR(1)); when Ljung-Box on r rejects, the reading says
+    that the level may not hold. That test rejects too often under volatility clustering (in 11% to 78% of such
+    samples without autocorrelation, where the level does hold): run it on the residuals of a model of the mean
+    and compare. leverage_lags: 1 to n/4."""
     from statsmodels.stats.diagnostic import acorr_ljungbox, het_arch
     s = _returns(r)
     x = s.to_numpy()
@@ -85,8 +88,8 @@ def stylized_facts(r, lags: int = 10, leverage_lags: int = 5, alpha: float = ALP
     leverage_lags = int(leverage_lags)
     # v2.12.1: corr(r_t, r²_{t+j}) is the slope of r²_{t+j} on r_t times sd(r_t)/sd(r²_{t+j}), so its t is the
     # slope's. The SE is heteroskedasticity-robust (HC3): with volatility clustering the variance of these
-    # correlations is far above 1/n, and the old ±1.96/sqrt(n) band read "leverage" in 19% to 62% of GARCH and
-    # stochastic volatility samples without it. The squares are of r minus its mean (review r1: with a mean and autocorrelated
+    # correlations is far above 1/n, and the old ±1.96/sqrt(n) band read "leverage", with 5 lags, in 19% to 62% of
+    # GARCH and stochastic volatility samples without it. The squares are of r minus its mean (review r1: with a mean and autocorrelated
     # returns, cov(r_t, r²_{t+j}) has the term 2 mean gamma_j, which is not leverage). The verdict is a one-sided
     # test of the sum of the leverage_lags correlations, not "some lag outside its band".
     s2 = (x - x.mean()) ** 2
