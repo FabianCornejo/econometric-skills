@@ -290,5 +290,69 @@ f_e = quiet(est.emm, sim_ar1, eps1, y1, ll_ar2, [0.5, 1.5], theta=th1, aux_score
             bounds=[(-0.999, f0["params"]["rho0"] + 1.5 * f0["table"].loc["rho0", "se"]), (1e-6, None)])
 check("bounds: the same notice in emm", has(f_e, "the interval of rho0", "notice"), f_e["warnings"])
 
+# =========================================================================================================
+# 4. v2.12.0 mutants that stayed alive (item 8)
+# =========================================================================================================
+# _md_fit: the steps of the numerical Jacobian are chosen again when a parameter moves by a factor of 2 during the
+# search, and at the solution. Each half is checked on its own (v2.12.0 r1: one check held only the pair).
+calls = []
+_orig = est._stable_steps
+
+
+def _spy(G, th, th0):
+    calls.append(np.array(th, float).copy())
+    return _orig(G, th, th0)
+
+
+est._stable_steps = _spy
+try:
+    tgt = np.array([4.0, -3.0])
+    rows = lambda th: np.array([th[0] - tgt[0], th[1] - tgt[1], 0.1 * th[0] * th[1] - 0.1 * tgt[0] * tgt[1]])
+    xs, conv, _, _, _ = est._md_fit(rows, np.array([0.5, -0.4]), np.eye(3), np.full(2, -np.inf), np.full(2, np.inf),
+                                    np.array([0.5, -0.4]), 1.0)
+finally:
+    est._stable_steps = _orig
+mid = [c for c in calls[1:-1]]
+check("_md_fit: the steps are chosen again in the middle of the search when a parameter moves by more than a "
+      "factor of 2 (start 0.5, -0.4; solution 4, -3)",
+      conv and len(mid) >= 1 and np.allclose(xs, tgt, atol=1e-6), [c.round(3).tolist() for c in calls])
+check("_md_fit: and once more at the solution (the last call is at the estimate)",
+      len(calls) >= 2 and np.allclose(calls[-1], xs, rtol=0, atol=1e-12), [c.round(3).tolist() for c in calls])
+
+# _hac_band: with m columns the cut uses z with tail probability sf(HAC_BAND_Z) / m (the docstring's rule,
+# written out here); a matrix whose excess lies between the cut with that z and with a z 1.5% larger tells them
+# apart (m^1.1 in place of m moves z by 1.7%)
+def band_cut(X, lags, kernel, z):
+    n_ = X.shape[0]
+    Lw = max(4 * max(int(n_ ** 0.2), 1), 2 * ((lags or 0) + 1)) - 1
+    U = X
+    used = np.diag(est._gmm_S(X, lags or None, kernel, False))
+    wide = np.diag(est._gmm_S(X, Lw, "parzen", False))
+    v = np.zeros(X.shape[1])
+    for j in range(1, Lw + 1):
+        x_ = j / (Lw + 1.0)
+        wp = 1 - 6 * x_ ** 2 + 6 * x_ ** 3 if x_ <= 0.5 else 2 * (1 - x_) ** 3
+        v += 4 * wp ** 2 * (U[j:] ** 2 * U[:-j] ** 2).mean(0) / n_
+    exc = (wide - used) / used
+    cut = np.maximum(est.EMM_HAC_RATIO - 1, z * np.sqrt(v) / used)
+    return bool(np.any(exc > cut))
+
+
+m10 = 10
+z_true = float(stats.norm.isf(stats.norm.sf(est.HAC_BAND_Z) / m10))
+found = None
+for seed in range(3000):
+    gg = np.random.default_rng(seed)
+    e = gg.standard_normal((400, m10))
+    Xb = signal.lfilter([1.0], [1.0, -0.12], e, axis=0)
+    a_, b_ = band_cut(Xb, None, "parzen", z_true), band_cut(Xb, None, "parzen", 1.015 * z_true)
+    if a_ != b_:
+        found = (seed, Xb, a_)
+        break
+check("_hac_band: with 10 columns the cut uses z = isf(sf(3) / 10) (about 3.64): on a matrix where a z 1.5% larger "
+      "would not flag, the function flags as the rule says",
+      found is not None and est._hac_band(found[1], None, "parzen", False)[0] == found[2] and 3.6 < z_true < 3.7,
+      None if found is None else found[0])
+
 print(f"\n{sum(ok)}/{len(ok)} checks passed")
 sys.exit(0 if all(ok) else 1)
