@@ -11,6 +11,9 @@ on:
       reps:
         description: "replicates per shard (20 shards per cell)"
         default: "10"
+      n_list:
+        description: "sample sizes, a JSON list"
+        default: "[1000, 2000]"
 
 jobs:
   mc:
@@ -20,7 +23,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        n: [1000, 2000]
+        n: ${{ fromJSON(inputs.n_list || '[1000, 2000]') }}
         weight: [outer, andrews]
         shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
     env:
