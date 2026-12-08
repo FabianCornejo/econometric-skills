@@ -2244,7 +2244,13 @@ def emm(simulate, shocks, y, aux_loglik, rho0, theta0=None, theta=None, aux_scor
     guaranteeing them (coverage 0.85 to 0.95 for a mean with AR(1) errors after following it).
     Inference: cov = (M'WM)^-1 (1 + n/N) / n (their Theorem 1, with the simulation factor of Duffie and Singleton
     1993); J = n q / (1 + n/N) is chi2(m - k) when the structural model is right. The factor is first order: with
-    N under 1000 rows the standard errors are still too small (a warning). m >= k is necessary, not sufficient:
+    N under 1000 rows the standard errors are still too small (a warning). Measured (v2.12.1, tools/mc_emm.py:
+    stochastic volatility with a = 0.9, s_w = 0.3, s_y = 1, a GARCH(1,1)-t auxiliary, N = 25n, 200 samples per
+    cell): J rejected 3% to 5% at 5%; the estimates lean toward less persistence and a smaller s_y (bias of s_y
+    about -0.10 with n = 1000 and 2000, -0.04 with n = 20000 in 10 samples), so the 95% interval of s_y covered
+    77% to 87%, while those of a and s_w covered 94% to 100% (their standard errors 1.3 to 1.6 times the spread
+    of the estimates); hac_lags="andrews" changed the coverage little and cut the warning about the scores from
+    56%-93% of the samples to 23%-37%. m >= k is necessary, not sufficient:
     the search runs from rho0 and from `starts` (default 0.75 rho0 and 1.25 rho0; a zero component moves to -0.25
     and 0.25), and the standard errors are NaN, with a warning, when the rank test does not reject rank < k at 5%
     (alpha sets the confidence level only), when m = k and the criterion is not zero, when a column of the Jacobian
@@ -2575,7 +2581,10 @@ def indirect_inference(simulate, shocks, y, statistic, rho0, cov=None, influence
     serially correlated beyond the variance used, as moments of a time series are); cov_shocks= (a list of
     shock entries for data sets of the size of the data: the covariance of the statistic across them, simulated
     at the estimate, in two steps; the choice for moments of a time series. At least 20; a warning under the
-    larger of 60 and 20 per statistic, since the inverse of an estimated covariance is too large).
+    larger of 60 and 20 per statistic, since the inverse of an estimated covariance is too large; with the
+    efficient weight and B sets for m statistics, B > m + 2, J is divided by (B - 1) / (B - m - 2) and the
+    covariance of the estimates multiplied by it (v2.12.1, "used"["cov_shocks_factor"]), which corrects the
+    average but not the extra spread a noisy weight gives the estimate).
     With none, only the estimates are returned (standard errors NaN, a warning).
     weight: the inverse of that covariance by default (efficient; J available); another positive definite matrix
     gives sandwich standard errors and no J.
@@ -2656,7 +2665,7 @@ def indirect_inference(simulate, shocks, y, statistic, rho0, cov=None, influence
             raise ValueError("the statistic is NaN or inf on a data set simulated from cov_shocks")
         return np.atleast_2d(np.cov(B.T))
 
-    lags, and_S, and_L, band_lags = None, float("nan"), None, None
+    lags, and_S, and_L, band_lags, f_cs = None, float("nan"), None, None, 1.0
     if cov is not None:
         V, src = np.atleast_2d(np.asarray(cov, float)), "cov"
         if V.shape != (m, m):
@@ -2720,18 +2729,21 @@ def indirect_inference(simulate, shocks, y, statistic, rho0, cov=None, influence
                 "they are not biased the way the efficient weight's are)",
                 f"{need} entries or more make them steadier"))
         elif n_cs < need:
-            # the inverse of a covariance estimated from B sets is too large by (B - 1) / (B - m - 2) on average
-            shrink = np.sqrt((n_cs - m - 2) / (n_cs - 1)) if n_cs > m + 2 else 0.0
             warns.append(_finding(
                 "warning", f"cov_shocks has {n_cs} data sets for {m} statistics: the inverse of a covariance "
-                "estimated from so few is too large, by (B - 1) / (B - m - 2) on average, so the standard errors "
-                + (f"are at least about {100 * (1 - shrink):.0f}% too small and J about "
-                   f"{100 * (1 / shrink ** 2 - 1):.0f}% too large (more when the sets are barely more than the "
-                   "statistics: the noisy weight also spreads the estimate)" if shrink > 0 else
-                   "and J cannot be trusted at all")
-                + "; measured: 13% to 17% with 4 statistics and 20 sets, 19% with 20 statistics and 60 sets",
+                "estimated from so few is too large, by (B - 1) / (B - m - 2) on average"
+                + (f" ({(n_cs - 1) / (n_cs - m - 2):.3g} here). J is divided by that factor and the variance of the "
+                   "estimates multiplied by it (v2.12.1), which corrects the average; the standard errors stay "
+                   "short when the sets are few for the statistics, because the noisy weight also spreads the "
+                   "estimate (after the correction, in an AR(1) with n = 500 matched by its autocorrelations: "
+                   "about 10% short with 8 statistics and 20 sets, coverage 0.89 against 0.93 with 1000 sets and "
+                   "J rejecting 10% at 5%; 2.5% short with 8 and 40; within 2% with 4 statistics)" if n_cs > m + 2 else
+                   ", and with so few it cannot be corrected: the standard errors and J cannot be trusted at all"),
                 f"pass at least {need} entries in cov_shocks (the larger of {COV_SHOCKS_FEW} and "
                 f"{COV_SHOCKS_PER_STAT} per statistic), or fewer statistics"))
+        if weight is None and n_cs > m + 2:
+            # v2.12.1: E[S^-1] = (B - 1) / (B - m - 2) Sigma^-1 for a covariance S from B normal draws
+            f_cs = (n_cs - 1) / (n_cs - m - 2)
     else:
         V, src = None, None
     if hac_lags is not None and influence is None:
@@ -2793,7 +2805,7 @@ def indirect_inference(simulate, shocks, y, statistic, rho0, cov=None, influence
     Bj = -D                                                       # d simulated statistics / d rho'
     df_j = m - k
     efficient = wsrc == "efficient"
-    crit = (lambda qv: qv / fac) if efficient else (lambda qv: qv)
+    crit = (lambda qv: qv / fac / f_cs) if efficient else (lambda qv: qv)
     J = float(crit(q)) if efficient else None
 
     zero_cols = [names[j] for j in range(k) if not np.any(D[:, j])]
@@ -2801,6 +2813,7 @@ def indirect_inference(simulate, shocks, y, statistic, rho0, cov=None, influence
     no_root = df_j == 0 and (q / fac > 1e-6 if efficient else q > 1e-10 * max(scale_q, np.finfo(float).tiny))
     if V is not None:
         Vr, inv_ok = _md_cov(D, W, fac * V)
+        Vr = Vr * f_cs
     else:
         _, inv_ok = _md_cov(D, W, np.eye(m))
         Vr = np.full((k, k), np.nan)
@@ -2885,6 +2898,7 @@ def indirect_inference(simulate, shocks, y, statistic, rho0, cov=None, influence
             "kernel": kernel if lags else None, "starts": len(rows),
             "hac_rule": None if hac_lags is None else (hac_lags if isinstance(hac_lags, str) else "user"),
             "andrews_bandwidth": and_S, "andrews_lags": and_L, "band_check_lags": band_lags,
+            "cov_shocks_factor": f_cs,
             "bounds": None if bounds is None else [tuple(b) if b is not None else None for b in bounds],
             "skill_version": SKILL_VERSION}
     out = {"estimand": "rho", "method": method, "params": pd.Series(rho, index=names), "table": tab,

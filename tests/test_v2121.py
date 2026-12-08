@@ -354,5 +354,37 @@ check("_hac_band: with 10 columns the cut uses z = isf(sf(3) / 10) (about 3.64):
       found is not None and est._hac_band(found[1], None, "parzen", False)[0] == found[2] and 3.6 < z_true < 3.7,
       None if found is None else found[0])
 
+# =========================================================================================================
+# 5. cov_shocks: the factor (B - 1) / (B - m - 2) of an inverse estimated covariance (item 3)
+# =========================================================================================================
+cs25 = [np.random.default_rng(900 + i).standard_normal(1000) for i in range(25)]
+fcs = quiet(est.indirect_inference, sim_ar1, sh7, y1, ar1_stat, [0.5, 1.5], cov_shocks=cs25, bounds=B_AR, starts=[])
+fct = 24 / 21
+Dj = fcs["jacobian"]
+cov_ex = fct * fcs["sim_factor"] * np.linalg.inv(Dj) @ fcs["stat_cov"] @ np.linalg.inv(Dj).T
+check("cov_shocks (25 sets, 2 statistics, efficient weight): factor 24/21 in 'used'; exactly identified, so the "
+      "covariance does not depend on the weight and must be factor x (1 + n/N) x B^-1 V B^-T (rel <= 1e-8)",
+      np.isclose(fcs["used"]["cov_shocks_factor"], fct, rtol=1e-14)
+      and np.allclose(fcs["cov"].to_numpy(), cov_ex, rtol=1e-8, atol=0), (fcs["cov"].to_numpy(), cov_ex))
+y3s = sim_ar1([0.6, 1.0], np.random.default_rng(31).standard_normal(800))
+
+
+def acf3(y):
+    y = y - y.mean()
+    d = y @ y
+    return np.array([y[j:] @ y[:-j] / d for j in (1, 2, 3)])
+
+
+sh3s = [np.random.default_rng(310 + i).standard_normal(800) for i in range(10)]
+cs30 = [np.random.default_rng(330 + i).standard_normal(800) for i in range(30)]
+f3s = quiet(est.indirect_inference, lambda r, e: sim_ar1([r[0], 1.0], e), sh3s, y3s, acf3, [0.4], cov_shocks=cs30,
+            bounds=[(-0.95, 0.95)], starts=[])
+check("cov_shocks (30 sets, 3 statistics, 1 parameter): J = criterion / ((1 + n/N) x 29/25)",
+      np.isclose(f3s["j"] * f3s["sim_factor"] * 29 / 25, f3s["objective"], rtol=1e-12)
+      and np.isclose(f3s["used"]["cov_shocks_factor"], 29 / 25), (f3s["j"], f3s["objective"]))
+fw3 = quiet(est.indirect_inference, lambda r, e: sim_ar1([r[0], 1.0], e), sh3s, y3s, acf3, [0.4], cov_shocks=cs30,
+            weight=np.eye(3), bounds=[(-0.95, 0.95)], starts=[])
+check("cov_shocks with weight=: no factor (the covariance is not inverted)", fw3["used"]["cov_shocks_factor"] == 1.0)
+
 print(f"\n{sum(ok)}/{len(ok)} checks passed")
 sys.exit(0 if all(ok) else 1)
