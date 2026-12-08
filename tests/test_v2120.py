@@ -175,7 +175,8 @@ check("estimation-theory.md section 9: when to use it, fixed shocks, both functi
       all(s in sec9 for s in ("With a likelihood, use `mle`", "common random numbers", "est.emm(", "est.indirect_inference(",
                               "Duffie and Singleton (1993)", "necessary, not sufficient", "1.20 with N = n = 200", "cc3b856",
                               "Gallant and Tauchen assume N large enough")), sec9[:200])
-r12 = rules[rules.index("## Rules added in v2.12.0"):] if "## Rules added in v2.12.0" in rules else ""
+_i12 = rules.index("## Rules added in v2.12.0") if "## Rules added in v2.12.0" in rules else -1
+r12 = rules[_i12:rules.find("\n## ", _i12 + 4) if rules.find("\n## ", _i12 + 4) > 0 else len(rules)] if _i12 >= 0 else ""  # v2.12.1: up to the next section
 check("interpretation-rules.md, v2.12.0: seven rules (likelihood first, never gmm on simulated moments, fixed shocks, "
       "the auxiliary model is a lens, J, order condition, small samples)",
       r12.count("\n- **") == 7 and "Never pass simulated moments to `estimation.gmm`" in r12

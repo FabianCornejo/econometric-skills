@@ -2564,7 +2564,9 @@ def indirect_inference(simulate, shocks, y, statistic, rho0, cov=None, influence
       "starts"     DataFrame, one row per starting value: ["start", "estimate", "criterion", "converged"]
       "used"       dict, keys ["n", "N", "H", "sim_factor", "weight", "cov_source", "hac_lags", "kernel",
                    "starts", "bounds", "hac_rule", "andrews_bandwidth", "andrews_lags", "band_check_lags",
-                   "skill_version"] (v2.12.1; the last three from influence=, None or NaN otherwise)
+                   "cov_shocks_factor", "skill_version"] (v2.12.1; Andrews' and the band check from influence=,
+                   None or NaN otherwise; cov_shocks_factor (B - 1) / (B - m - 2) with cov_shocks= and the
+                   efficient weight, 1 otherwise)
       "warnings"   list of dicts with keys ["level", "message", "action"]
 
     statistic(y, *stat_args) returns a vector: the estimates of an auxiliary model (an AR fitted by least
@@ -2896,11 +2898,10 @@ def indirect_inference(simulate, shocks, y, statistic, rho0, cov=None, influence
                        "criterion": [r[2] for r in rows], "converged": [r[3] for r in rows]})
     used = {"n": n, "N": N, "H": H, "sim_factor": fac, "weight": wsrc, "cov_source": src, "hac_lags": lags,
             "kernel": kernel if lags else None, "starts": len(rows),
+            "bounds": None if bounds is None else [tuple(b) if b is not None else None for b in bounds],
             "hac_rule": None if hac_lags is None else (hac_lags if isinstance(hac_lags, str) else "user"),
             "andrews_bandwidth": and_S, "andrews_lags": and_L, "band_check_lags": band_lags,
-            "cov_shocks_factor": f_cs,
-            "bounds": None if bounds is None else [tuple(b) if b is not None else None for b in bounds],
-            "skill_version": SKILL_VERSION}
+            "cov_shocks_factor": f_cs, "skill_version": SKILL_VERSION}
     out = {"estimand": "rho", "method": method, "params": pd.Series(rho, index=names), "table": tab,
            "cov": pd.DataFrame(Vr, index=names, columns=names), "j": J, "j_df": df_j, "j_p": j_p,
            "statistic": pd.Series(b_data, index=stat_names), "simulated": pd.Series(b_hat, index=stat_names),

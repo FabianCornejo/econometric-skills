@@ -386,5 +386,40 @@ fw3 = quiet(est.indirect_inference, lambda r, e: sim_ar1([r[0], 1.0], e), sh3s, 
             weight=np.eye(3), bounds=[(-0.95, 0.95)], starts=[])
 check("cov_shocks with weight=: no factor (the covariance is not inverted)", fw3["used"]["cov_shocks_factor"] == 1.0)
 
+# =========================================================================================================
+# 6. version, CHANGELOG, counts
+# =========================================================================================================
+import json  # noqa: E402
+import re  # noqa: E402
+
+import reporting  # noqa: E402
+
+read = lambda f: (ROOT / f).read_text(encoding="utf-8")  # noqa: E731
+mk = json.loads(read(".claude-plugin/marketplace.json"))["plugins"][0]
+ch = read("CHANGELOG.md")
+title = "## v2.12.1 — "
+i = ch.index(title) if title in ch else 0
+e = ch[i:ch.index("\n## v", i + 4)]
+vt = lambda v: tuple(int(x) for x in v.split("."))  # noqa: E731
+check("version 2.12.1 or later in reporting.SKILL_VERSION, equal to the marketplace's; the v2.12.1 entry comes before "
+      "v2.12.0", vt(reporting.SKILL_VERSION) >= (2, 12, 1) and mk["version"] == reporting.SKILL_VERSION
+      and e.startswith(title) and i < ch.index("## v2.12.0 — "), (reporting.SKILL_VERSION, mk["version"]))
+n_mk = re.search(r"(\d+) tested checks", mk["description"])
+n_rd = re.search(r"\*\*(\d+) checks\*\*", read("README.md"))
+n_ch = re.search(r"\*\*Checks:\*\* (\d+) in (\d+) files", e)
+check("the entry gives its count of checks and files; README and marketplace give the same number, at least it",
+      bool(n_mk and n_rd and n_ch) and "PLACEHOLDER" not in e and n_mk.group(1) == n_rd.group(1)
+      and int(n_rd.group(1)) >= int(n_ch.group(1)) > 5204
+      and len(list((ROOT / "tests").glob("test_*.py"))) >= int(n_ch.group(2)) and "`test_v2121.py`" in e,
+      (n_mk and n_mk.group(1), n_rd and n_rd.group(1), n_ch and n_ch.groups()))
+check("the entry states the measured numbers the code and the rules quote (26% to 66%, 3.5% to 7.2%, "
+      "(B - 1)/(B - m - 2), 77% to 87%)", all(s in e for s in ("26% to 66%", "3.5% to 7.2%", "(B − 1)/(B − m − 2)",
+                                                               "77% to 87%")))
+rules = read("econometrics/references/interpretation-rules.md")
+check("interpretation rules: the v2.12.1 section with the leverage, Andrews, quasi-t, bound and cov_shocks rules",
+      "## Rules added in v2.12.1" in rules and all(s in rules for s in (
+          "Leverage is the joint test", "`hac_lags=\"andrews\"` is a rule for the bandwidth", "A quasi-t points at a score",
+          "An interval that passes a bound", "`cov_shocks` with few sets, after v2.12.1")))
+
 print(f"\n{sum(ok)}/{len(ok)} checks passed")
 sys.exit(0 if all(ok) else 1)
