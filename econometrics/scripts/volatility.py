@@ -61,7 +61,7 @@ def stylized_facts(r, lags: int = 10, leverage_lags: int = 5, alpha: float = ALP
     volatility samples without it, more as n grew; the new one rejected 3.5% to 7.2% in the same designs (iid,
     t(5), GARCH-t, SV; n 200 to 5000), at most 7.2% with n = 200, and found a leverage of corr -0.6 in 62% of
     samples with n = 500 and 98% with n = 5000 (v2.12.1 simulations). "leverage_reading" is the sentence printed.
-    leverage_lags: 1 to n/4.
+    leverage_lags: 1 to n/4."""
     from statsmodels.stats.diagnostic import acorr_ljungbox, het_arch
     s = _returns(r)
     x = s.to_numpy()
