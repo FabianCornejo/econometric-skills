@@ -251,6 +251,41 @@ def _robust_q(x, lags: int):
     return q, float(stats.chi2.sf(q, lags)), t
 
 
+def _lr_without_largest(s: pd.Series, std_resid: pd.Series, mean: str, dist: str):
+    """LR of the GJR against the GARCH(1,1) on s with the observation of the largest |standardized residual| set
+    to the sample mean (v2.12.3): {"label", "value", "z", "lr", "p", "gamma"}, or None when a fit fails. The GJR
+    is searched from arch's start and from the GARCH estimates with γ = 0, as in garch_fit."""
+    from arch import arch_model
+    zr = std_resid.dropna()
+    if len(zr) == 0:
+        return None
+    lab = zr.abs().idxmax()
+    s2 = s.copy()
+    s2.loc[lab] = float(s.mean())
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            r0 = arch_model(s2, mean=mean, dist=dist, vol="GARCH", p=1, o=0, q=1).fit(disp="off", show_warning=False)
+            am1 = arch_model(s2, mean=mean, dist=dist, vol="GARCH", p=1, o=1, q=1)
+            r1 = am1.fit(disp="off", show_warning=False)
+            try:
+                start = [float(r0.params[nm]) if nm in r0.params.index else 0.0 for nm in r1.params.index]
+                r1b = am1.fit(disp="off", show_warning=False, starting_values=np.array(start))
+                if r1b.convergence_flag == 0 and (r1.convergence_flag != 0
+                                                  or float(r1b.loglikelihood) > float(r1.loglikelihood)):
+                    r1 = r1b
+            except Exception:  # noqa: BLE001 — the first search stands
+                pass
+        if r0.convergence_flag != 0 or r1.convergence_flag != 0 \
+                or float(r1.loglikelihood) < float(r0.loglikelihood) - 1e-4:
+            return None
+        lr = max(0.0, 2 * (float(r1.loglikelihood) - float(r0.loglikelihood)))
+        return {"label": lab, "value": float(s.loc[lab]), "z": float(zr.loc[lab]), "lr": lr,
+                "p": float(stats.chi2.sf(lr, 1)), "gamma": float(r1.params["gamma[1]"])}
+    except Exception:  # noqa: BLE001 — this check must never break the main fit
+        return None
+
+
 def _hc3_slope_t(x, y):
     """t of the slope of y on [1, x] with the HC3 standard error (residuals divided by 1 - leverage): the
     statsmodels OLS cov_type="HC3" one."""
@@ -611,6 +646,17 @@ def garch_fit(r, vol: str = "garch", dist: str = "t", mean: str = "Constant", va
             warn.append("asymmetry LR not available: the GJR fit did not converge or did not reach the likelihood "
                         "of this GARCH (rescale the returns, e.g. to percent); fit 'gjr' directly and read its γ")
         if ok_fit and p_lr < alpha:
+            # v2.12.3: one extreme return can make the LR reject in a symmetric GARCH (a single fall of 10 to 20 SD:
+            # see the docstring). The LR is computed again with the observation of the largest |z| set to the sample
+            # mean; when it no longer rejects, a warning qualifies the rejection (it does not replace the LR)
+            asym["without_largest"] = _lr_without_largest(s, res.std_resid, mean, dist)
+            wl = asym["without_largest"]
+            if wl is not None and np.isfinite(wl["p"]) and wl["p"] >= alpha:
+                warn.append(f"the asymmetry LR rests on one observation: with the return of the largest |z| "
+                            f"({wl['label']}: {wl['value']:.4g}, z = {wl['z']:.1f}) set to the sample mean, LR = "
+                            f"{wl['lr']:.2f}, p = {wl['p']:.2g} (it was {lr:.2f}, p = {p_lr:.2g}). A single extreme "
+                            "return can produce this rejection without any asymmetric response; look at that date "
+                            "and do not read the LR or γ as evidence of asymmetry on this sample alone")
             warn.append(f"asymmetry omitted: the GJR improves on this symmetric GARCH (LR = {lr:.2f}, p = {p_lr:.2g}, "
                         f"γ = {asym['gamma']:.4f}); use 'gjr' or 'egarch'"
                         + (f" — the sign-bias tests miss it here (joint p = {sb['joint_p']:.3f}): they have little "
