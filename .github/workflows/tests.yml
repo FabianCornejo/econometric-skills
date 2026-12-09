@@ -68,7 +68,8 @@ jobs:
             echo "$SECONDS" > "$logs/$b.sec"; echo "$status" > "$logs/$b.rc"
           }
           export -f one
-          jobs="$(nproc 2>/dev/null || echo "${NUMBER_OF_PROCESSORS:-2}")"
+          # nproc alone answers OMP_NUM_THREADS (1 here), not the number of cores
+          jobs="$(nproc --all 2>/dev/null || echo "${NUMBER_OF_PROCESSORS:-2}")"
           echo "running $(wc -l < "$logs/order.txt") test files, $jobs at a time"
           xargs -P "$jobs" -I{} bash -c 'one "$1"' _ {} < "$logs/order.txt" || status=1
           # one group per file, in alphabetical order; a file without a recorded exit code counts as failed
@@ -187,7 +188,8 @@ jobs:
             echo "$SECONDS" > "$logs/$b.sec"; echo "$status" > "$logs/$b.rc"
           }
           export -f one
-          jobs="$(nproc 2>/dev/null || echo "${NUMBER_OF_PROCESSORS:-2}")"
+          # nproc alone answers OMP_NUM_THREADS (1 here), not the number of cores
+          jobs="$(nproc --all 2>/dev/null || echo "${NUMBER_OF_PROCESSORS:-2}")"
           echo "running $(wc -l < "$logs/order.txt") test files, $jobs at a time"
           xargs -P "$jobs" -I{} bash -c 'one "$1"' _ {} < "$logs/order.txt" || status=1
           # one group per file, in alphabetical order; a file without a recorded exit code counts as failed
