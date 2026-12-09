@@ -60,8 +60,11 @@ jobs:
           export run logs
           # the longest files start first (minutes measured on main at 94f009b), then the others in alphabetical order
           slow="test_v250 test_sequential test_estimation test_did_sensitivity test_estimation_simulated test_v247 test_bayes test_v246"
+          # files with checks that put a limit on wall time (a text read in under 2 s, an enumeration in under 1 s) run
+          # alone after the others: next to three other files they failed on a slow runner (2.1 to 2.5 s against 2 s)
+          alone="test_did_sensitivity_vertices test_v2111 test_v2112 test_v252"
           { for s in $slow; do if [ -f "tests/$s.py" ]; then echo "tests/$s.py"; fi; done
-            for t in tests/test_*.py; do case " $slow " in *" $(basename "$t" .py) "*) ;; *) echo "$t" ;; esac; done; } > "$logs/order.txt"
+            for t in tests/test_*.py; do case " $slow $alone " in *" $(basename "$t" .py) "*) ;; *) echo "$t" ;; esac; done; } > "$logs/order.txt"
           one() {
             t="$1"; b="$(basename "$t" .py)"; status=0; SECONDS=0
             { $run "$t" || status=1; } > "$logs/$b.log" 2>&1
@@ -73,8 +76,9 @@ jobs:
           # checks with a time limit failed: half the virtual cores there; on Windows all 4 (no slowdown measured)
           jobs="$(nproc --all 2>/dev/null || echo "${NUMBER_OF_PROCESSORS:-2}")"
           if [ "$RUNNER_OS" = "Linux" ] && [ "$jobs" -gt 2 ]; then jobs=$((jobs / 2)); fi
-          echo "running $(wc -l < "$logs/order.txt") test files, $jobs at a time"
+          echo "running $(wc -l < "$logs/order.txt") test files, $jobs at a time, then alone: $alone"
           xargs -P "$jobs" -I{} bash -c 'one "$1"' _ {} < "$logs/order.txt" || status=1
+          for s in $alone; do if [ -f "tests/$s.py" ]; then one "tests/$s.py"; fi; done
           # one group per file, in alphabetical order; a file without a recorded exit code counts as failed
           for t in tests/test_*.py; do
             b="$(basename "$t" .py)"
@@ -183,8 +187,11 @@ jobs:
           export run logs
           # the longest files start first (minutes measured on main at 94f009b), then the others in alphabetical order
           slow="test_v250 test_sequential test_estimation test_did_sensitivity test_estimation_simulated test_v247 test_bayes test_v246"
+          # files with checks that put a limit on wall time (a text read in under 2 s, an enumeration in under 1 s) run
+          # alone after the others: next to three other files they failed on a slow runner (2.1 to 2.5 s against 2 s)
+          alone="test_did_sensitivity_vertices test_v2111 test_v2112 test_v252"
           { for s in $slow; do if [ -f "tests/$s.py" ]; then echo "tests/$s.py"; fi; done
-            for t in tests/test_*.py; do case " $slow " in *" $(basename "$t" .py) "*) ;; *) echo "$t" ;; esac; done; } > "$logs/order.txt"
+            for t in tests/test_*.py; do case " $slow $alone " in *" $(basename "$t" .py) "*) ;; *) echo "$t" ;; esac; done; } > "$logs/order.txt"
           one() {
             t="$1"; b="$(basename "$t" .py)"; status=0; SECONDS=0
             { $run "$t" || status=1; } > "$logs/$b.log" 2>&1
@@ -196,8 +203,9 @@ jobs:
           # checks with a time limit failed: half the virtual cores there; on Windows all 4 (no slowdown measured)
           jobs="$(nproc --all 2>/dev/null || echo "${NUMBER_OF_PROCESSORS:-2}")"
           if [ "$RUNNER_OS" = "Linux" ] && [ "$jobs" -gt 2 ]; then jobs=$((jobs / 2)); fi
-          echo "running $(wc -l < "$logs/order.txt") test files, $jobs at a time"
+          echo "running $(wc -l < "$logs/order.txt") test files, $jobs at a time, then alone: $alone"
           xargs -P "$jobs" -I{} bash -c 'one "$1"' _ {} < "$logs/order.txt" || status=1
+          for s in $alone; do if [ -f "tests/$s.py" ]; then one "tests/$s.py"; fi; done
           # one group per file, in alphabetical order; a file without a recorded exit code counts as failed
           for t in tests/test_*.py; do
             b="$(basename "$t" .py)"
