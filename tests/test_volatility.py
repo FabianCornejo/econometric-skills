@@ -428,13 +428,20 @@ def raises_value(f, *a):
     return ""
 
 
+def abs_m(nm, q):
+    try:
+        return vol._abs_moment(nm, q)
+    except Exception:  # noqa: BLE001 — the check then fails
+        return np.nan
+
+
 check("E|z|, the names of the distributions (review r2, S2-3 and S2-4): 'studentst' and 'StudentsT' are the t, "
       "'generalized error' and 'GED' the GED, 'gaussian' and 'Normal' the normal, 'skewstudent' and 'SkewT' the "
       "skewed t (closed forms, 1e-8; skewed t 1e-6); an unknown name is a ValueError that names it",
-      all(abs(vol._abs_moment(nm, p_nu) / t45 - 1) < 1e-8 for nm in ("studentst", "StudentsT", "T"))
-      and all(abs(vol._abs_moment(nm, _pd.Series({"nu": 1.3})) / g13 - 1) < 1e-8 for nm in ("generalized error", "GED"))
-      and all(abs(vol._abs_moment(nm, _pd.Series(dtype=float)) / np.sqrt(2 / np.pi) - 1) < 1e-8 for nm in ("gaussian", "Normal"))
-      and all(abs(vol._abs_moment(nm, _pd.Series({"eta": 4.0, "lambda": -0.9})) / hansen_abs(4.0, -0.9) - 1) < 1e-6
+      all(abs(abs_m(nm, p_nu) / t45 - 1) < 1e-8 for nm in ("studentst", "StudentsT", "T"))
+      and all(abs(abs_m(nm, _pd.Series({"nu": 1.3})) / g13 - 1) < 1e-8 for nm in ("generalized error", "GED"))
+      and all(abs(abs_m(nm, _pd.Series(dtype=float)) / np.sqrt(2 / np.pi) - 1) < 1e-8 for nm in ("gaussian", "Normal"))
+      and all(abs(abs_m(nm, _pd.Series({"eta": 4.0, "lambda": -0.9})) / hansen_abs(4.0, -0.9) - 1) < 1e-6
               for nm in ("skewstudent", "SkewT"))
       and "'cauchy'" in raises_value(vol._abs_moment, "Cauchy", p_nu))
 e2e = []
