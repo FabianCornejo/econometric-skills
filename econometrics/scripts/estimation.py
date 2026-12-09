@@ -2125,8 +2125,10 @@ def _bound_findings(names, est, se, lo, hi, _finding):
     for j in range(len(est)):
         for side, b in (("lower", lo[j]), ("upper", hi[j])):
             if _near_bound(est[j], se[j], b):
+                # v2.12.2: with no standard error (NaN) only an estimate on the bound itself gets here
+                where = "at or within one SE of" if np.isfinite(se[j]) else "at"
                 out.append(_finding(
-                    "warning", f"{names[j]} = {est[j]:.6g} is at or within one SE of its {side} bound {b:g}",
+                    "warning", f"{names[j]} = {est[j]:.6g} is {where} its {side} bound {b:g}",
                     "near a bound the t-ratio, the CI and the chi2 reference of J are not valid (Andrews 1999); "
                     "report the bound as binding and use a bootstrap from the simulator"))
     return out
@@ -2515,11 +2517,12 @@ def emm(simulate, shocks, y, aux_loglik, rho0, theta0=None, theta=None, aux_scor
     sf, flat = _starts_findings(rows, best, se, float(stats.chi2.ppf(1 - ALPHA, 1)), _finding, "this auxiliary model",
                                 errors, starts is None and bool(np.any(rho0 == 0)))
     warns += sf
-    warns += _bound_findings(names, rho, se, lo, hi, _finding)
     if flat:                                 # two different answers fit the data equally: no standard errors
         identified = False
         V = np.full((k, k), np.nan)
         tab = _table(rho, V, names, alpha)
+    # v2.12.2: after the standard errors are final, so that no finding quotes an SE that the result does not report
+    warns += _bound_findings(names, rho, tab["se"].to_numpy(), lo, hi, _finding)
     warns += _ci_bound_findings(names, tab, lo, hi, _finding)
     if df_j > 0 and identified:
         A = np.linalg.inv(M.T @ W @ M)
@@ -2915,11 +2918,12 @@ def indirect_inference(simulate, shocks, y, statistic, rho0, cov=None, influence
     sf, flat = _starts_findings(rows, best, se, gap, _finding, "these statistics", errs_,
                                 starts is None and bool(np.any(rho0 == 0)))
     warns += sf
-    warns += _bound_findings(names, rho, se, lo, hi, _finding)
     if flat:                                 # two different answers fit the data equally: no standard errors
         identified = False
         Vr = np.full((k, k), np.nan)
         tab = _table(rho, Vr, names, alpha)
+    # v2.12.2: after the standard errors are final, so that no finding quotes an SE that the result does not report
+    warns += _bound_findings(names, rho, tab["se"].to_numpy(), lo, hi, _finding)
     warns += _ci_bound_findings(names, tab, lo, hi, _finding)
     b_hat = b_data - dist(rho)
     dt = np.full(m, np.nan)
