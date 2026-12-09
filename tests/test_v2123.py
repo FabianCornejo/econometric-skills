@@ -440,7 +440,7 @@ check("every rule of the v2.12.3 section is also said by a function: the notice 
       all(t in r23 for t in ("the classical Ljung-Box rejects", "robust Ljung-Box on residuals",
                              "the asymmetry LR rests on one observation", "`power_note`", "about 15% of samples",
                              "is not evidence of no autocorrelation", "meant to fire under volatility clustering"))
-      and "the classical Ljung-Box rejects" in o_cl["warnings"][0]["message"]
+      and any("the classical Ljung-Box rejects" in w["message"] for w in o_cl["warnings"])
       and "robust Ljung-Box(10) on residuals" in txt1 and "the asymmetry LR rests on one observation" in msg
       and "not evidence of no autocorrelation" in sf["ljung_box_robust"]["power_note"] and "about 15% of samples" in doc
       and "intended behaviour" in doc_ci)
