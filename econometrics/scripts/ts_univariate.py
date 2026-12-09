@@ -221,7 +221,7 @@ def ts_identify(y, nlags: int = 24, alpha: float = ALPHA, max_pq: int = 3, show:
                 "samples)", "read the robust rows; check the variance with volatility.stylized_facts (Ljung-Box "
                 "on the squares, ARCH-LM) before adding AR or MA terms"))
     cl_only = [("PACF", p_cut_cl, p_cut), ("ACF", q_cut_cl, q_cut)]
-    if any((c or 0) > 0 and c != r_ for _, c, r_ in cl_only if c is not None) and not rej_rob:
+    if any((c or 0) > 0 and c != r_ for _, c, r_ in cl_only if c is not None):
         which = ", ".join(f"{nm} cutoff {c} with the classical band, {r_} with the robust one"
                           for nm, c, r_ in cl_only if c != r_)
         warns.append(_finding(

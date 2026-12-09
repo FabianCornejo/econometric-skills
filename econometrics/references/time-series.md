@@ -95,7 +95,7 @@ Treatment: level/slope dummies, estimating only on the current regime, or regime
 **Box-Jenkins protocol**:
 1. Transform (log if the variance grows with the level; Box-Cox).
 2. Determine d (section 3) and seasonal D.
-3. ACF/PACF of the stationary series (`ts_univariate.ts_identify(y)`: Bartlett bands for the ACF, ±1.96/√n for the PACF, Ljung-Box, cutoff suggestions and a BIC grid):
+3. ACF/PACF of the stationary series (`ts_univariate.ts_identify(y)`: bands that do not assume a constant variance (v2.12.3: the robust standard error times Bartlett's factor for the ACF, HC3 for the PACF) next to the classical Bartlett and ±1.96/√n ones, a robust and a classical Ljung-Box, cutoff suggestions from the robust bands and a BIC grid; with volatility clustering read the robust columns: the classical ones suggested an order in 28% to 61% of series without autocorrelation):
 
 | Model | ACF | PACF |
 |---|---|---|

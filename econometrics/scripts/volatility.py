@@ -550,7 +550,12 @@ def garch_fit(r, vol: str = "garch", dist: str = "t", mean: str = "Constant", va
     96% against γ = 0.10, n = 500 and 2000). "std_resid_skew" has the self-normalized t of z³ and its p; when it rejects under symmetric errors a
     warning says to refit with dist='skewt' (it came in 0.2% to 3.4% of symmetric samples, normal to t(4.2), and
     in 84% to 100% of samples with skewness -0.5 or -1). The GJR of the LR is searched from two starts (arch's
-    and the GARCH estimates with γ = 0). Also returned for news_impact: "vol", "dist", "converged", "param_cov".
+    and the GARCH estimates with γ = 0). One extreme return (v2.12.3): a single fall of 10 to 20 SDs in a symmetric
+    GARCH-t(5) made the LR reject in 19% to 64% of samples (n = 1000 and 2000). When the LR rejects it is computed
+    again with the return of the largest |z| set to the sample mean (asymmetry_lr["without_largest"]: label, value,
+    z, lr, p, gamma; None when a fit fails); when that LR does not reject, a warning says that the rejection rests
+    on one observation (a rejection without it: 1.8% to 4.4% of those samples; with γ = 0.10 the warning came in
+    0.2% to 9% of the rejections). Also returned for news_impact: "vol", "dist", "converged", "param_cov".
     With variance_dummies (a DataFrame of regressors aligned with r, e.g. a Monday or
     post-holiday dummy), the GARCH/GJR is estimated by its own likelihood with the regressors in the variance
     equation and Bollerslev-Wooldridge (QML sandwich) SEs; arch has no regressors in the variance."""

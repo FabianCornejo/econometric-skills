@@ -139,7 +139,7 @@ check("equivariance: with y replaced by 1e4 + 250 y the significance flags, the 
 # limits fixed before running (measured with 1000 samples: robust suggestion 15% to 18%, classical 45% to 62%;
 # robust Ljung-Box at some of the three lags about 12%, classical 60% to 85%)
 R_MC = 200
-cnt = dict(sug_r=0, sug_c=0, lb_r=0, lb_c=0, notice=0, quiet_cl=0)
+cnt = dict(sug_r=0, sug_c=0, lb_r=0, lb_c=0, notice=0, quiet_cl=0, band_notice=0, band_differs=0)
 rng = np.random.default_rng(21231)
 for _ in range(R_MC):
     o = quiet(tu.ts_identify, garch(rng, 500), max_pq=0, show=False)
@@ -150,11 +150,17 @@ for _ in range(R_MC):
     cnt["lb_c"] += rc
     cnt["notice"] += any("classical Ljung-Box rejects" in w["message"] for w in o["warnings"])
     cnt["quiet_cl"] += bool(rc and not rr)
+    cnt["band_notice"] += any("classical bands suggest another order" in w["message"] for w in o["warnings"])
+    cnt["band_differs"] += ((o["pacf_cutoff_classical"] or 0) > 0 and o["pacf_cutoff_classical"] != o["pacf_cutoff"]) \
+        or ((o["acf_cutoff_classical"] or 0) > 0 and o["acf_cutoff_classical"] != o["acf_cutoff"])
 check(f"GARCH(1,1) without autocorrelation, n = 500, {R_MC} samples: the robust bands suggest an AR or MA order in "
       "under 28% of them and the classical ones in over 33%", cnt["sug_r"] < 0.28 * R_MC and cnt["sug_c"] > 0.33 * R_MC, cnt)
 check("same samples: the robust Ljung-Box rejects at some of the three lags in under 21% and the classical one in "
       "over 45%; every sample where only the classical one rejects carries the notice, and no other sample does",
       cnt["lb_r"] < 0.21 * R_MC and cnt["lb_c"] > 0.45 * R_MC and cnt["notice"] == cnt["quiet_cl"] > 0, cnt)
+check("same samples: the notice 'the classical bands suggest another order' comes in every sample where a classical "
+      "cutoff is positive and differs from the robust one, in no other, and in over 20% of them",
+      cnt["band_notice"] == cnt["band_differs"] > 0.20 * R_MC, cnt)
 cnt_i = dict(sug_r=0, lb_r6=0)
 rng = np.random.default_rng(21232)
 for _ in range(R_MC):
@@ -174,9 +180,9 @@ for _ in range(100):
     o = quiet(tu.ts_identify, arma(garch(rng, 550), phi=0.6), max_pq=0, show=False)
     pw["ar_cut"] += o["pacf_cutoff"] == 1
 check("power under GARCH errors, n = 500, 100 samples each: the robust Ljung-Box (6 lags) rejects an AR(1) of 0.2 in "
-      "over 60%; the robust ACF band cuts an MA(1) of 0.6 at lag 1 in over 70% and the robust PACF band cuts an "
-      "AR(1) of 0.6 at lag 1 in over 70% (measured: 88% to 90% and 85%)",
-      pw["ar"] > 60 and pw["ma_cut"] > 70 and pw["ar_cut"] > 70, pw)
+      "over 45% (62% measured with 500 samples); the robust ACF band cuts an MA(1) of 0.6 at lag 1 in over 72% and "
+      "the robust PACF band cuts an AR(1) of 0.6 at lag 1 in over 72% (87% measured for both)",
+      pw["ar"] > 45 and pw["ma_cut"] > 72 and pw["ar_cut"] > 72, pw)
 short = dict(pacf=np.zeros(9), sug=0)
 rng = np.random.default_rng(21234)
 for _ in range(300):
@@ -203,6 +209,18 @@ check("printed, classical rejects and robust does not: both Ljung-Box tables, th
       and "NOTICE: the classical Ljung-Box rejects at" in txt and "action: read the robust rows" in txt
       and "valid only with a constant variance" in txt and o_cl["reading"] in txt
       and [w["level"] for w in o_cl["warnings"] if "classical Ljung-Box" in w["message"]] == ["notice"], txt[-900:])
+rng = np.random.default_rng(11)
+for _ in range(300):                                # a sample where the classical bands suggest another order
+    o_b, txt_b = shown(tu.ts_identify, garch(rng, 800), max_pq=0)
+    w_b = [w for w in o_b["warnings"] if "classical bands suggest another order" in w["message"]]
+    if w_b and o_b["pacf_cutoff_classical"] != o_b["pacf_cutoff"]:
+        break
+check("printed, classical bands suggesting another order: a NOTICE that gives both PACF cutoffs and the action to "
+      "use the robust ones",
+      len(w_b) == 1 and w_b[0]["level"] == "notice"
+      and f"PACF cutoff {o_b['pacf_cutoff_classical']} with the classical band, {o_b['pacf_cutoff']} with the robust one"
+      in w_b[0]["message"] and "NOTICE: the classical bands suggest another order" in txt_b
+      and "action: use the orders from the robust bands" in txt_b, (w_b, o_b["pacf_cutoff_classical"], o_b["pacf_cutoff"]))
 check("the printed correlogram has the robust bands and flags and names what each band assumes",
       all(c in txt for c in ("acf_band_robust", "acf_sig_robust", "pacf_band_robust", "pacf_sig_robust"))
       and "robust bands: ACF robust SE × Bartlett factor, PACF HC3" in txt and "assume a constant variance" in txt)
@@ -281,6 +299,17 @@ check("an AR(2) searched only up to AR(1): the robust check rejects and the read
       "the search or add regressors" in txt2, b2.residual_check)
 y_s = pd.Series(np.random.default_rng(4).normal(size=12))
 (b3, rk3), txt3 = shown(fc.auto_arima, y_s, d=0, max_p=0, max_q=0)
+e0 = np.random.default_rng(0).normal(size=64)
+y0 = np.empty(64)
+y0[:2] = e0[:2]
+for t in range(2, 64):
+    y0[t] = 0.2 * y0[t - 1] - 0.75 * y0[t - 2] + e0[t]
+(b4, rk4), txt4 = shown(fc.auto_arima, pd.Series(y0[50:]), d=0, max_p=2, max_q=0)       # 14 points: 2 lags, AR(2)
+check("as many ARMA parameters as lags (14 points, AR(2) selected, 2 lags): both p-values are NaN and the line says "
+      "'not computed', not that autocorrelation remains (the old line read the missing p as a rejection)",
+      rk4.iloc[0]["order"] == (2, 0, 0) and b4.residual_check["lags"] == 2 and b4.residual_check["model_df"] == 2
+      and np.isnan(b4.residual_check["robust_p"]) and np.isnan(b4.residual_check["classical_p"])
+      and "Ljung-Box(2) on residuals not computed" in txt4 and "autocorrelation remains" not in txt4, (b4.residual_check, txt4[-300:]))
 check("lags above the ARMA parameters and residuals that vary: both p-values are numbers; the docstring describes "
       "residual_check and says that not rejecting is not evidence",
       np.isfinite(b3.residual_check["robust_p"]) and b3.residual_check["lags"] == 2
@@ -309,7 +338,7 @@ for _ in range(60):
         if flagged and keep is None:
             keep = (x.copy(), f)
 check("symmetric GARCH-t(5) with one fall of 15 SD, n = 1000, 60 samples: the asymmetry LR rejects in over 30% of "
-      "them (56% measured) and rejects WITHOUT the one-observation warning in under 14% (2.6% measured)",
+      "them (51% measured) and rejects WITHOUT the one-observation warning in under 14% (2.6% measured)",
       one["n"] >= 55 and one["rej"] > 0.30 * one["n"] and one["quiet"] < 0.14 * one["n"], one)
 xk, fk = keep
 wl = fk["asymmetry_lr"]["without_largest"]
@@ -353,6 +382,64 @@ check("stylized_facts: when the robust Ljung-Box does not reject, 'power_note' i
                                                                  "detectable AR coefficient", "not of the Ljung-Box"))
       and sf_ar["ljung_box_robust"]["p"] < 0.05 and sf_ar["ljung_box_robust"]["power_note"] == ""
       and "Note: the robust Ljung-Box" not in txt_sf_ar and '"power_note"' in vol.stylized_facts.__doc__)
+
+# ================================================================ 7. version, CHANGELOG, counts, rules, references
+import json  # noqa: E402
+import re  # noqa: E402
+
+import reporting  # noqa: E402
+
+read = lambda f: (ROOT / f).read_text(encoding="utf-8")  # noqa: E731
+flat = lambda t: " ".join(t.split())  # noqa: E731
+mk = json.loads(read(".claude-plugin/marketplace.json"))["plugins"][0]
+ch = read("CHANGELOG.md")
+title = "## v2.12.3 — "
+i = ch.index(title) if title in ch else 0
+e = ch[i:ch.index("\n## v", i + 4)]
+vt = lambda v: tuple(int(x_) for x_ in v.split("."))  # noqa: E731
+check("version 2.12.3 or later in reporting.SKILL_VERSION, equal to the marketplace's; the v2.12.3 entry comes before "
+      "v2.12.2", vt(reporting.SKILL_VERSION) >= (2, 12, 3) and mk["version"] == reporting.SKILL_VERSION
+      and e.startswith(title) and i < ch.index("## v2.12.2 — "), (reporting.SKILL_VERSION, mk["version"]))
+n_mk = re.search(r"(\d+) tested checks", mk["description"])
+n_rd = re.search(r"\*\*(\d+) checks\*\*", read("README.md"))
+n_ch = re.search(r"\*\*Checks:\*\* (\d+) in (\d+) files", e)
+check("the entry gives its count of checks and files; README and marketplace give the same number, at least it",
+      bool(n_mk and n_rd and n_ch) and "PLACEHOLDER" not in e and int(n_mk.group(1)) == int(n_rd.group(1))
+      and int(n_rd.group(1)) >= int(n_ch.group(1)) > 5343
+      and len(list((ROOT / "tests").glob("test_*.py"))) >= int(n_ch.group(2)) >= 99 and "`test_v2123.py`" in e,
+      (n_mk and n_mk.group(1), n_rd and n_rd.group(1), n_ch and n_ch.groups()))
+rules = read("econometrics/references/interpretation-rules.md")
+j = rules.index("## Rules added in v2.12.3") if "## Rules added in v2.12.3" in rules else 0
+k = rules.find("\n## ", j + 4)
+r23 = rules[j:k if k > 0 else len(rules)] if j else ""
+doc_gf, doc_aa = flat(vol.garch_fit.__doc__), flat(fc.auto_arima.__doc__)
+val = read("VALIDATION.md")
+check("the entry, the docstrings, the rules and VALIDATION.md state the same measured numbers: ts_identify 21% to 80% "
+      "and 28% to 61% against 4% to 7% and 15% to 17%; auto_arima 23% to 70% against 3% to 8%; the asymmetry LR 19% "
+      "to 64%, 1.8% to 4.4% without the warning and 0.2% to 9%",
+      all(t in e for t in ("21% to 80%", "28% to 61%", "4% to 7%", "15% to 17%", "23% to 70%", "3% to 8%", "1.8% to 4.4%",
+                           "0.2% to 9%", "7% to 12%", "up to 21%", "62%", "17%"))
+      and all(t in doc for t in ("21% to 80%", "28% to 61%", "4% to 7%", "15% to 17%"))
+      and all(t in doc_aa for t in ("23% to 70%", "3% to 8%"))
+      and all(t in doc_gf for t in ("19% to 64%", "1.8% to 4.4%", "0.2% to 9%", 'asymmetry_lr["without_largest"]'))
+      and all(t in r23 for t in ("21% to 80%", "28% to 61%", "4% to 7%", "15% to 17%", "23% to 70%", "19% to 64%"))
+      and all(t in val for t in ("21% to 80% and 28% to 61%", "3% to 8% with GARCH errors", "1.8% to 4.4%")))
+check("every rule of the v2.12.3 section is also said by a function: the notice and the reading of ts_identify, "
+      "power_note, the printed line of auto_arima, the one-observation warning, the docstring of conformal_intervals",
+      all(t in r23 for t in ("the classical Ljung-Box rejects", "robust Ljung-Box on residuals",
+                             "the asymmetry LR rests on one observation", "`power_note`", "about 15% of samples",
+                             "is not evidence of no autocorrelation", "meant to fire under volatility clustering"))
+      and "the classical Ljung-Box rejects" in o_cl["warnings"][0]["message"]
+      and "robust Ljung-Box(10) on residuals" in txt1 and "the asymmetry LR rests on one observation" in msg
+      and "not evidence of no autocorrelation" in sf["ljung_box_robust"]["power_note"] and "about 15% of samples" in doc
+      and "intended behaviour" in doc_ci)
+check("references: time-series.md describes the robust bands of ts_identify and volatility.md the one-observation "
+      "check; the entry lists what was found and not fixed (white-noise suggestion rate, auto_arima's order, "
+      "state_space) and says that SKILL.md is unchanged",
+      all(t in read("econometrics/references/time-series.md") for t in ("HC3 for the PACF", "28% to 61%"))
+      and 'asymmetry_lr["without_largest"]' in read("econometrics/references/volatility.md")
+      and all(t in e for t in ("Found and not fixed here", "about 15% of samples", "41% to 47%", "`state_space`",
+                               "**`SKILL.md`** unchanged", "Levels in `VALIDATION.md` after this release")))
 
 print(f"\n{sum(ok)}/{len(ok)} checks passed")
 sys.exit(0 if all(ok) else 1)
