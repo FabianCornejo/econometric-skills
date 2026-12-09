@@ -84,6 +84,15 @@ def auto_arima(y: pd.Series, exog: pd.DataFrame | None = None, max_p: int = 5, m
 
     trend: None = automatic ('c' if d == 0, 't' (drift) if d == 1 and the mean change
     is significant, otherwise 'n').
+
+    Residual check (v2.12.3): the printed reading comes from the robust Ljung-Box on the residuals
+    (volatility._robust_q, min(10, n/5) lags, chi2 with the ARMA parameters discounted), which stays valid when
+    the variance of the errors changes over time; the classical p is printed next to it and assumes a constant
+    variance (on the residuals of a correctly specified model with GARCH errors it rejected in 23% to 43% of
+    samples, the robust one in 4% to 5%). `best.residual_check` has "lags", "model_df", "robust_p" and
+    "classical_p" (NaN when the lags do not exceed the ARMA parameters). A check on the residuals of a model
+    chosen by an information criterion is conservative, and "no residual autocorrelation detected" is not
+    evidence of none.
     """
     y = pd.Series(y).astype(float)
     d = select_d(y) if d is None else d
@@ -127,18 +136,40 @@ def auto_arima(y: pd.Series, exog: pd.DataFrame | None = None, max_p: int = 5, m
     best_row = rank.iloc[0]
     so = best_row["seasonal"] or (0, 0, 0, 0)
     best = fits[(*best_row["order"], so[0], so[1], so[2])]
+    # v2.12.3: the residual check that decides the printed reading is the robust Ljung-Box (volatility._robust_q),
+    # read against chi2(lags - p - q - P - Q). The classical one assumes a constant variance: on the residuals of a
+    # correctly specified AR(1) or MA(1) with GARCH errors it rejected in 23% to 43% of samples (n = 500), the
+    # robust one in 4% to 5%; with independent errors both gave 4% to 5%, with the same power against an omitted lag
+    from volatility import _robust_q
+    lb_lag = min(10, max(1, len(y) // 5))
+    k_arma = sum(best_row["order"][::2]) + so[0] + so[2]
+    resid = np.asarray(best.resid.iloc[d + D * (seasonal_period or 0):], float)
+    lbp = rbp = float("nan")
+    if lb_lag > k_arma:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            lbp = float(acorr_ljungbox(resid, lags=[lb_lag], model_df=k_arma)["lb_pvalue"].iloc[0])
+        if lb_lag < len(resid) - 1:
+            q_rob = _robust_q(resid, lb_lag)[0]
+            if np.isfinite(q_rob):
+                rbp = float(stats.chi2.sf(q_rob, lb_lag - k_arma))
+    best.residual_check = {"lags": int(lb_lag), "model_df": int(k_arma), "robust_p": rbp, "classical_p": lbp}
     if show:
-        lb_lag = min(10, max(1, len(y) // 5))
-        lb = acorr_ljungbox(best.resid.iloc[d + D * (seasonal_period or 0):], lags=[lb_lag],
-                            model_df=sum(best_row["order"][::2]) + so[0] + so[2])
-        lbp = float(lb["lb_pvalue"].iloc[0])
         print(f"\nAuto-ARIMA: d = {d}" + (f", D = {D} (s = {seasonal_period})" if seasonal_period else "")
               + f", trend = '{trend}', criterion = {crit}")
         print(rank.head(top).to_string(index=False, float_format=lambda v: f"{v:.2f}"))
-        print(f"Selected: ARIMA{best_row['order']}" + (f"x{so}" if seasonal_period else "")
-              + f" | Ljung-Box({lb_lag}) on residuals p = {lbp:.3f} → "
-              + ("residuals look like white noise" if lbp > ALPHA else
-                 "residual autocorrelation remains: enlarge the search or add regressors"))
+        if np.isfinite(rbp):
+            verdict = (f"robust Ljung-Box({lb_lag}) on residuals p = {rbp:.3f} → "
+                       + ("no residual autocorrelation detected" if rbp > ALPHA else
+                          "residual autocorrelation remains: enlarge the search or add regressors")
+                       + f" (classical p = {lbp:.3f}, valid only with a constant variance"
+                       + ("; it rejects and the robust one does not: check the variance of the residuals, "
+                          "volatility.stylized_facts, before enlarging the model)"
+                          if lbp <= ALPHA < rbp else ")"))
+        else:
+            verdict = (f"Ljung-Box({lb_lag}) on residuals not computed (the model has {k_arma} ARMA parameters "
+                       "for that many lags, or the residuals do not vary)")
+        print(f"Selected: ARIMA{best_row['order']}" + (f"x{so}" if seasonal_period else "") + " | " + verdict)
         if crit != "BIC" and rank.iloc[0]["order"] != rank.sort_values("BIC").iloc[0]["order"]:
             print("Note: BIC prefers a more parsimonious model; for forecasting, test both out of sample.")
     best.trend_used = trend
@@ -514,6 +545,9 @@ def conformal_intervals(actual, forecast, alpha: float = ALPHA, method: str = "a
       short record ACI behaves like split conformal on all errors so far.
     The dependence screen of "split" and "rolling" runs Ljung-Box on the errors and on their size, at 2.5% each
     (5% in all; it fired on 6-7% of i.i.d. normal series with 40 to 100 errors, about 5% with 200).
+    The screen keeps the classical Ljung-Box on purpose (v2.12.3): it asks whether the errors are exchangeable,
+    and a variance that changes over time breaks that as much as autocorrelation does (which is why it also tests
+    the size of the errors), so firing under volatility clustering is the intended behaviour here.
     Long horizons (v2.7.1, claude/medicoes-v2.7.1.md, M1; 1000 replications per cell, i.i.d. and GARCH returns,
     the forecast an expanding historical mean): with h = 21 and 120 to 1000 targets, the default gamma left 18-28%
     of the intervals infinite, with a longest run of up to ~300 rows (90th percentile), because ACI raised the level

@@ -73,7 +73,9 @@ def stylized_facts(r, lags: int = 10, leverage_lags: int = 5, alpha: float = ALP
     asset, rare one-sided events, a series that is not a return), the test rejects too often without any
     autocorrelation: up to 100% of independent samples with 90% to 98% of zeros, where the classical test
     rejected 4% to 15%. "ljung_box_robust" has "skew_ratio" (skewness²/√n), "zero_share" and "caution" (True when
-    skew_ratio > 0.15 or zero_share > 0.75). Measured in 220 cells without autocorrelation (iid and GARCH: sparse,
+    skew_ratio > 0.15 or zero_share > 0.75). "power_note" (v2.12.3) is the sentence printed when the robust test does
+    not reject: not evidence of no autocorrelation, and the detectable AR coefficient from a fitted AR's SE is not
+    the power of this joint test ("" when it rejects). Measured in 220 cells without autocorrelation (iid and GARCH: sparse,
     skewed, with one extreme fall; 1000 samples each, n = 250 to 5000, 5, 10 and 20 lags): the test rejected with
     "caution" False in 0% to 8.0% of the samples of a cell. The caution only qualifies a rejection: the robust
     row's reading then says that the rejection needs confirmation. It never sends to the classical row, because
@@ -199,9 +201,18 @@ def stylized_facts(r, lags: int = 10, leverage_lags: int = 5, alpha: float = ALP
                                 "method": "sum over the lags of the squared self-normalized t of each autocorrelation "
                                           "(Dalla, Giraitis and Phillips 2022, without cross-lag terms), chi2(lags)"},
            "clustering": bool(lb_r2["lb_pvalue"] < alpha or lm_p < alpha)}
+    # v2.12.3 (validation of v2.12.2: an answer gave the detectable AR(1) coefficient as what "the test" could
+    # detect): what a robust Ljung-Box that does not reject leaves open, said by the function
+    power_note = ("the robust Ljung-Box does not reject: this is not evidence of no autocorrelation, and the skill "
+                  "does not compute the power of this joint test; (z_{1-alpha/2} + z_power) × the SE of the "
+                  "coefficient of a fitted AR is the detectable AR coefficient, the power of the test of that "
+                  "coefficient, not of the Ljung-Box" if np.isfinite(p_rob) and p_rob >= alpha else "")
+    out["ljung_box_robust"]["power_note"] = power_note
     if show:
         print(f"\nStylized facts (n = {n})")
         print(facts.to_string(index=False, float_format=_fmt))
+        if power_note:
+            print("Note: " + power_note)
         print("\nReturns and later squared returns (negative = falls come before higher volatility; SE robust to "
               "volatility clustering):")
         print(lev_tab.to_string(float_format=_fmt))
