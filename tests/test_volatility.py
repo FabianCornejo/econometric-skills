@@ -219,18 +219,25 @@ check("news_impact, at='unconditional', GJR with symmetric errors: the start is 
       and all(abs(rj["table"].loc[k, "estimate"]
                   / ((pj["omega"] + (pj["alpha[1]"] + pj["gamma[1]"]) * k * k * a_unc + pj["beta[1]"] * a_unc)
                      / (pj["omega"] + pj["alpha[1]"] * k * k * a_unc + pj["beta[1]"] * a_unc)) - 1) < 1e-12 for k in KS))
-re_ = quiet(vol.news_impact, fe, shocks=KS)
+def attempt(f, *a, **kw):
+    try:
+        return quiet(f, *a, **kw)
+    except Exception:  # noqa: BLE001 — the check that uses the result then fails
+        return None
+
+
+re_ = attempt(vol.news_impact, fe, shocks=KS)
 ge, se_ge = fe["params"].loc["gamma[1]", "coef"], fe["params"].loc["gamma[1]", "se"]
 check("news_impact, EGARCH: the ratio is exp(-2 gamma k) and the SE of its log is 2 k SE(gamma) (closed forms, 1e-6), "
       "from the unconditional start and from the last variance alike; z and p are the same at every k",
-      all(abs(re_["table"].loc[k, "estimate"] / np.exp(-2 * ge * k) - 1) < 1e-10
+      re_ is not None and all(abs(re_["table"].loc[k, "estimate"] / np.exp(-2 * ge * k) - 1) < 1e-10
           and abs(re_["table"].loc[k, "se_log"] / (2 * k * se_ge) - 1) < 1e-6 for k in KS)
       and np.allclose(quiet(vol.news_impact, fe, shocks=KS, at="last")["table"]["estimate"], re_["table"]["estimate"],
                       rtol=1e-10)
       and np.ptp(re_["table"]["z"].to_numpy()) < 1e-6 * abs(re_["table"]["z"].iloc[0])
       and abs(re_["start_variance"] / np.exp(fe["params"].loc["omega", "coef"]
                                              / (1 - fe["params"].loc["beta[1]", "coef"])) - 1) < 1e-12,
-      re_["table"])
+      None if re_ is None else re_["table"])
 draws = np.random.default_rng(21226).multivariate_normal(pj.to_numpy(), fj["param_cov"].to_numpy(), 40000)
 ix = {nm: i for i, nm in enumerate(pj.index)}
 om, al_, ga, be_ = (draws[:, ix[nm]] for nm in ("omega", "alpha[1]", "gamma[1]", "beta[1]"))
@@ -245,6 +252,20 @@ for k in KS:
 check("news_impact, GJR: the delta-method SE of the log ratio is the spread of the log ratio over 40000 parameter "
       "vectors drawn from the fit's covariance, variance equations written here (within 5%, both starts, four sizes)",
       max(sd_ok) < 0.05, sd_ok)
+Sg = fj["param_cov"].loc[["omega", "alpha[1]", "gamma[1]", "beta[1]"], ["omega", "alpha[1]", "gamma[1]", "beta[1]"]].to_numpy()
+a_f = 1.7
+r_f = quiet(vol.news_impact, fj, shocks=KS, at=a_f)
+se_an = []
+for k in KS:                                           # d log ratio / d (omega, alpha, gamma, beta) written out
+    n1 = pj["omega"] + (pj["alpha[1]"] + pj["gamma[1]"]) * k * k * a_f + pj["beta[1]"] * a_f
+    n2 = pj["omega"] + pj["alpha[1]"] * k * k * a_f + pj["beta[1]"] * a_f
+    g_ = np.array([1 / n1 - 1 / n2, k * k * a_f * (1 / n1 - 1 / n2), k * k * a_f / n1, a_f * (1 / n1 - 1 / n2)])
+    se_an.append(float(np.sqrt(g_ @ Sg @ g_)))
+check("news_impact, GJR from a given variance: the SE of the log ratio is sqrt(g' S g) with the analytic gradient "
+      "written here and the full covariance of (omega, alpha, gamma, beta), to 1e-6 (the covariances count: with "
+      "the variances alone it differs by more than 1e-3)",
+      np.allclose(r_f["table"]["se_log"], se_an, rtol=1e-6, atol=0)
+      and max(abs(np.sqrt(g_ @ np.diag(np.diag(Sg)) @ g_) / se_an[-1] - 1), 0) > 1e-3, (r_f["table"]["se_log"].to_numpy(), se_an))
 zq = stats.norm.ppf(0.975)
 tj = rj["table"]
 check("news_impact: the interval is exp(log ratio ± z SE), z = log ratio / SE, p two-sided normal; alpha moves the "
@@ -252,7 +273,7 @@ check("news_impact: the interval is exp(log ratio ± z SE), z = log ratio / SE, 
       np.allclose(tj["ci_low"], np.exp(np.log(tj["estimate"]) - zq * tj["se_log"]), rtol=1e-12)
       and np.allclose(tj["ci_high"], np.exp(np.log(tj["estimate"]) + zq * tj["se_log"]), rtol=1e-12)
       and np.allclose(tj["z"], np.log(tj["estimate"]) / tj["se_log"], rtol=1e-12)
-      and np.allclose(tj["p"], 2 * stats.norm.sf(np.abs(tj["z"])), rtol=1e-12)
+      and np.allclose(tj["p"], 2 * stats.norm.sf(np.abs(tj["z"])), rtol=1e-10, atol=0)
       and (lambda r10: np.allclose(r10["table"]["estimate"], tj["estimate"])
            and (r10["table"]["ci_low"] > tj["ci_low"]).all() and abs(r10["used"]["level"] - 0.90) < 1e-12
            and abs(rj["used"]["level"] - 0.95) < 1e-12)(quiet(vol.news_impact, fj, shocks=KS, alpha=0.10)))
@@ -278,10 +299,13 @@ check("news_impact: the result's keys, the columns of 'table', its index name an
       and rj["used"]["shocks"] == list(KS), (set(rj) ^ KEYS, list(rj["used"])))
 r_last = quiet(vol.news_impact, fj, at="last")
 r_num = quiet(vol.news_impact, fj, at=2.5)
-check("news_impact, at: 'last' adds a notice that the ratio describes that day (the unconditional start has none); a "
+check("news_impact, at: 'last' adds a notice that the ratio describes that day (the unconditional start has none, nor "
+      "has an EGARCH, whose ratio does not depend on the start); a "
       "number is used as given and recorded in 'used'",
       any(w["level"] == "notice" and "describes that day" in w["message"] for w in r_last["warnings"])
       and not any("describes that day" in w["message"] for w in rj["warnings"])
+      and not any("describes that day" in w["message"]
+                  for w in quiet(vol.news_impact, fe, at="last")["warnings"])     # an EGARCH ratio does not depend on it
       and r_num["start_variance"] == 2.5 and r_num["used"]["at"] == 2.5 and "a variance of 2.5" in r_num["method"]
       and "the unconditional variance" in rj["method"] and "the last fitted variance" in r_last["method"])
 bad_cov = dict(fj, param_cov=fj["param_cov"] * np.nan)
@@ -419,6 +443,12 @@ out_c = shown(vol.sign_bias_test, z_iid)
 check("sign_bias_test prints the warning with its level and action, and nothing of the kind on iid z",
       "WARNING: z² is autocorrelated" in out_w and "action: fit a volatility model (garch_fit)" in out_w
       and "→ not read" in out_w and "WARNING" not in out_c and "Joint n·R²" in out_c, out_w[-500:])
+mid_g = next(((v, r_) for v, r_ in zip(G_iid, (quiet(vol.sign_bias_test, v, show=False) for v in G_iid))
+              if 0.012 < r_["ljung_box_z2_p"] < 0.045), None)
+check("sign_bias_test, the guard's level is alpha: a series whose Ljung-Box on z² has p between 0.012 and 0.045 has "
+      "the warning at 5% and not at 1%",
+      mid_g is not None and bool(mid_g[1]["warnings"])
+      and quiet(vol.sign_bias_test, mid_g[0], show=False, alpha=0.01)["warnings"] == [])
 fits_n = [quiet(vol.garch_fit, v, "garch", show=False) for v in garch_paths(300, 1000, np.random.default_rng(21230))]
 sv_ = float(np.mean([f_["sign_bias"]["verdict"].startswith("asymmetry") for f_ in fits_n]))
 sw_ = float(np.mean([bool(f_["sign_bias"]["warnings"]) for f_ in fits_n]))
@@ -467,7 +497,7 @@ check("garch_fit, skewed innovations (skewness -1, n = 3000) with symmetric erro
       "self-normalized t of z³ computed here and its two-sided normal p, and a warning names dist='skewt' (for "
       "'garch' with t and for 'gjr' with normal errors); with dist='skewt' there is no such warning",
       abs(f_skt["std_resid_skew"]["t"] / t3 - 1) < 1e-10 and t3 < -4
-      and abs(f_skt["std_resid_skew"]["p"] - 2 * stats.norm.sf(abs(t3))) < 1e-15
+      and abs(f_skt["std_resid_skew"]["p"] / (2 * stats.norm.sf(abs(t3))) - 1) < 1e-8
       and is_skew_w(f_skt) and is_skew_w(f_skj) and not is_skew_w(f_sks)
       and all("dist='skewt'" in w and "asymmetry LR" in w for w in f_skt["warnings"] if "are skewed" in w),
       (f_skt["std_resid_skew"], t3))

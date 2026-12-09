@@ -18,7 +18,7 @@ Origin: the backlog of v2.12.1 (its review and its notebook validation). Each it
 - **Levels in `VALIDATION.md` after this release** (315): A replicated against a fixed reference: 120; B known truth: 145; C execution only: 22; D no test: 28. `volatility.news_impact` enters at level A and `volatility.sign_bias_test` moves from D to A. For the 41 level-A functions whose reference is outside the Python scientific stack (the same as in v2.12.1; the numbers of R `testcorr` are compared in `tests/test_volatility.py` and are not measured there), `tools/validation_diffs.py` records the largest difference and its tolerance: all within tolerance; the closest is still `causal.did_imputation`'s state-clustered SE against R, 9.9e-9 of 1e-8.
 - **Found and not fixed here** (backlog): `ts_univariate.ts_identify` and `forecasting` use the classical Ljung-Box on series that may have volatility clustering; the robust statistic has no cross-lag terms (the `testcorr` default adds them above a threshold); `news_impact` does not take a fit with regressors in the variance; the R reference of the robust test is not in `tools/validation_diffs.py`.
 - **`SKILL.md`** unchanged (no routing run).
-- **Checks:** 5312 in 98 files (5258 in 96 in v2.12.1; new: `test_volatility.py`, `test_v2122.py`).
+- **Checks:** 5314 in 98 files (5258 in 96 in v2.12.1; new: `test_volatility.py`, `test_v2122.py`).
 
 ## v2.12.1 — Returns and later volatility read by a robust joint test; Andrews' bandwidth for emm and indirect inference; the cov_shocks factor applied; a notice when an interval passes a bound
 
