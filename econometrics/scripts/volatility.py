@@ -7,13 +7,17 @@ Use as a module:
 
 Functions
     stylized_facts(r)                    mean, SD, skewness, excess kurtosis and Jarque-Bera; Ljung-Box on returns
-                                         and on squared returns; ARCH-LM; leverage correlations corr(r_t, r²_{t+j})
-    sign_bias_test(z)                    Engle-Ng (1993) sign and size bias tests on standardized residuals
+                                         (classical, and robust to volatility clustering) and on squared returns;
+                                         ARCH-LM; leverage correlations corr(r_t, r²_{t+j})
+    sign_bias_test(z)                    Engle-Ng (1993) sign and size bias tests on the standardized residuals of
+                                         a fitted model (not on returns)
     garch_fit(r, vol)                    GARCH, GJR (threshold) or EGARCH by arch, with persistence, half-life,
                                          unconditional variance, Ljung-Box on z and z², sign bias, AIC/BIC; with
                                          variance_dummies, a GARCH/GJR whose variance equation has regressors
                                          (day of week, holidays, an event), by its own maximum likelihood with
                                          robust (Bollerslev-Wooldridge) SEs
+    news_impact(fit)                     from a garch_fit result: the next period's variance after a fall and after
+                                         a rise of the same size, their ratio with a confidence interval (v2.12.2)
 
 Names matter: GJR-GARCH (Glosten-Jagannathan-Runkle) is the threshold GARCH in the variance (TGARCH in
 Zakoian's form models the SD); EGARCH (Nelson) models the log-variance and is neither. Returns in % help the
@@ -48,10 +52,23 @@ def _returns(r) -> pd.Series:
 def stylized_facts(r, lags: int = 10, leverage_lags: int = 5, alpha: float = ALPHA, show: bool = True) -> dict:
     """The facts to check before modelling the variance of returns.
 
-    Fat tails (excess kurtosis > 0, Jarque-Bera); little autocorrelation in returns (Ljung-Box on r) but a
-    lot in squared returns (Ljung-Box on r², ARCH-LM): volatility clustering; negative corr(r_t, r²_{t+j}): falls
-    come before higher volatility (leverage, or skewed returns: see below). If r² shows no autocorrelation and ARCH-LM does
-    not reject, a constant variance is enough.
+    Fat tails (excess kurtosis > 0, Jarque-Bera); little autocorrelation in returns (the robust Ljung-Box on r)
+    but a lot in squared returns (Ljung-Box on r², ARCH-LM): volatility clustering; negative corr(r_t, r²_{t+j}):
+    falls come before higher volatility (leverage, or skewed returns: see below). If r² shows no autocorrelation
+    and ARCH-LM does not reject, a constant variance is enough.
+
+    Autocorrelation of the returns (v2.12.2): the table has two rows. "Ljung-Box on r" is the classical statistic,
+    kept because other software prints it; it gives each autocorrelation the variance 1/n of independent data and
+    its reading only says whether it rejects. "robust Ljung-Box on r" decides the reading: Q = sum over the lags
+    of t_k², t_k = sum_t e_tk / sqrt(sum_t e_tk²), e_tk = (r_t - mean)(r_{t-k} - mean), chi2(lags) ("ljung_box_robust":
+    statistic, p, lags, t, method; Dalla, Giraitis and Phillips 2022 without cross-lag terms, the t_k of R testcorr
+    to 1e-12). Measured (1000 samples per cell, n = 100 to 5000, 5, 10 and 20 lags) without autocorrelation: the
+    robust test rejected 3.3% to 7.8% at 5% in eleven designs (iid normal, t(5), t(3); GARCH(1,1) with t(6) or
+    skewed innovations, with a mean, near-integrated; GJR; two stochastic volatilities; a break in the variance),
+    where the classical one rejected 10% to 97% in those with volatility clustering or the break, more as n grew.
+    Power against an AR(1) of 0.10 with GARCH errors: 16% to 23% (n = 500), 44% to 69% (2000), 84% to 96% (5000);
+    with iid errors it is the classical test's. What it flags rightly but slightly: a GARCH-in-mean (λ = 0.10)
+    has a small true autocorrelation and was rejected 5% to 9%. Not rejecting does not show unpredictable returns.
 
     Leverage reading (v2.12.1): "leverage" has corr(r_t, r²_{t+j}), r² being the square of r minus
     its mean, each with a heteroskedasticity-robust SE (the HC3 t of the slope of r²_{t+j} on r_t, which is the
@@ -67,11 +84,10 @@ def stylized_facts(r, lags: int = 10, leverage_lags: int = 5, alpha: float = ALP
     What it does not tell apart: a negative correlation is what a leverage effect produces, and so do skewed
     returns with GARCH dynamics whose response to falls and rises is symmetric (a GARCH(1,1) with innovations of
     skewness -1: "yes" in 9% of samples with n = 100, 26% with 500, 92% with 5000), so confirm an asymmetric
-    response with sign_bias_test and garch_fit's asymmetry_lr. Autocorrelated returns break its level (6% to 11%
-    with an AR(1) of 0.2, 5% again on the residuals of an AR(1)); when Ljung-Box on r rejects, the reading says
-    that the level may not hold. That test rejects too often under volatility clustering (in 11% to 78% of such
-    samples without autocorrelation, where the level does hold): run it on the residuals of a model of the mean
-    and compare. leverage_lags: 1 to n/4."""
+    response with garch_fit's asymmetry_lr (sign_bias_test only on the residuals of a fitted model). Autocorrelated
+    returns break its level (6% to 11% with an AR(1) of 0.2, 5% again on the residuals of an AR(1)); when the
+    robust Ljung-Box on r rejects (v2.12.2; the classical one before), the reading says that the level does not
+    hold and to run the test on the residuals of a model of the mean. leverage_lags: 1 to n/4."""
     from statsmodels.stats.diagnostic import acorr_ljungbox, het_arch
     s = _returns(r)
     x = s.to_numpy()
@@ -131,7 +147,8 @@ def stylized_facts(r, lags: int = 10, leverage_lags: int = 5, alpha: float = ALP
     leverage = bool(p_sum < alpha)
     lone = [j for j in lev if t_l[j] < -z95]
     confirm = ("this is what a leverage effect produces, and so do skewed returns with GARCH dynamics, without any "
-               "asymmetric response: confirm with sign_bias_test and the GJR's asymmetry_lr (garch_fit)")
+               "asymmetric response: confirm with the GJR's asymmetry_lr (garch_fit, with dist='skewt' when the "
+               "returns are skewed); sign_bias_test only on the residuals of a fitted model")
     if leverage:
         reading = (f"returns are negatively correlated with later squared returns (one-sided robust test of the sum of "
                    f"the {L} lags, t = {t_sum:.2f}, p = {p_sum:.3g}): falls tend to come before higher volatility; "
@@ -445,7 +462,15 @@ def garch_fit(r, vol: str = "garch", dist: str = "t", mean: str = "Constant", va
     unconditional variance ω/(1 - persistence) for GARCH/GJR. Diagnostics on the standardized residuals z: Ljung-Box on z (mean) and z² (variance), the
     Engle-Ng sign-bias tests. For vol='garch' the asymmetry is tested by the LR of the GJR against the
     symmetric GARCH (γ = 0, χ²(1)): the sign-bias tests are a complement with little power under fat tails, and
-    a sign-bias p-value above 0.05 does not show symmetry. With variance_dummies (a DataFrame of regressors aligned with r, e.g. a Monday or
+    a sign-bias p-value above 0.05 does not show symmetry. Measured (v2.12.2, symmetric GARCH(1,1), 1000 samples
+    per cell, n = 500, 2000, 5000): the LR rejected 7.3%, 5.5% and 4.0% at 5% with t(6) innovations and 8.1%,
+    6.0% and 5.1% with normal ones; with innovations of skewness -1 and symmetric errors 6.2%, 7.8% and 13.6% (γ
+    absorbs the skewness), and 6.8%, 4.8% and 5.0% with dist='skewt' (500 samples) at the same power (45% and
+    96% against γ = 0.10, n = 500 and 2000). "std_resid_skew" has the self-normalized t of z³ and its p; when it rejects under symmetric errors a
+    warning says to refit with dist='skewt' (it came in 0.2% to 3.4% of symmetric samples, normal to t(4.2), and
+    in 84% to 100% of samples with skewness -0.5 or -1). The GJR of the LR is searched from two starts (arch's
+    and the GARCH estimates with γ = 0). Also returned for news_impact: "vol", "dist", "converged", "param_cov".
+    With variance_dummies (a DataFrame of regressors aligned with r, e.g. a Monday or
     post-holiday dummy), the GARCH/GJR is estimated by its own likelihood with the regressors in the variance
     equation and Bollerslev-Wooldridge (QML sandwich) SEs; arch has no regressors in the variance."""
     from statsmodels.stats.diagnostic import acorr_ljungbox
@@ -510,10 +535,22 @@ def garch_fit(r, vol: str = "garch", dist: str = "t", mean: str = "Constant", va
         # power with fat tails (v2.4.7.1: Ibovespa 2010-2026, sign bias p = 0.77, LR p = 2e-8)
         from arch import arch_model
         try:
+            am_g = arch_model(s, mean=mean, dist=dist, vol="GARCH", p=1, o=1, q=1)
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore")
-                rg = arch_model(s, mean=mean, dist=dist, vol="GARCH", p=1, o=1, q=1).fit(disp="off",
-                                                                                       show_warning=False)
+                rg = am_g.fit(disp="off", show_warning=False)
+                # v2.12.2: a second search from the GARCH estimates with γ = 0, a point of the GJR whose likelihood
+                # is that of the GARCH. With near-normal data (ν large, a flat likelihood) the default start
+                # stopped below the GARCH's likelihood and the LR was reported as not available (7% to 17% of
+                # GARCH samples with normal innovations, n = 500 to 5000)
+                try:
+                    start = [float(params[nm]) if nm in params.index else 0.0 for nm in rg.params.index]
+                    rg2 = am_g.fit(disp="off", show_warning=False, starting_values=np.array(start))
+                    if rg2.convergence_flag == 0 and (rg.convergence_flag != 0
+                                                      or float(rg2.loglikelihood) > float(rg.loglikelihood)):
+                        rg = rg2
+                except Exception:  # noqa: BLE001 — the first search stands
+                    pass
             ok_fit = rg.convergence_flag == 0 and float(rg.loglikelihood) >= llf - 1e-4
         except Exception:  # noqa: BLE001 — the asymmetry check must never break the main fit
             rg, ok_fit = None, False
@@ -524,13 +561,25 @@ def garch_fit(r, vol: str = "garch", dist: str = "t", mean: str = "Constant", va
                     "gamma_se": float(rg.std_err["gamma[1]"]), "gjr_bic": float(rg.bic)}
         else:
             asym = {"lr": np.nan, "p": np.nan, "gamma": np.nan, "gamma_se": np.nan, "gjr_bic": np.nan}
-            warn.append("asymmetry LR not available: the GJR fit did not converge (rescale the returns, e.g. to "
-                        "percent); rely on the sign-bias tests and fit 'gjr' directly")
+            warn.append("asymmetry LR not available: the GJR fit did not converge or did not reach the likelihood "
+                        "of this GARCH (rescale the returns, e.g. to percent); fit 'gjr' directly and read its γ")
         if ok_fit and p_lr < alpha:
             warn.append(f"asymmetry omitted: the GJR improves on this symmetric GARCH (LR = {lr:.2f}, p = {p_lr:.2g}, "
                         f"γ = {asym['gamma']:.4f}); use 'gjr' or 'egarch'"
                         + (f" — the sign-bias tests miss it here (joint p = {sb['joint_p']:.3f}): they have little "
                            "power with fat tails" if sb["joint_p"] >= alpha else ""))
+    # v2.12.2: skewed standardized residuals under a symmetric error distribution. The self-normalized t of z³
+    # (mean / (SD / sqrt(n))) stays near its level under fat tails, where the classical skewness test does not
+    z3 = z ** 3
+    sd3 = float(np.std(z3, ddof=1)) if len(z3) > 2 else 0.0
+    skew_t = float(np.mean(z3) / (sd3 / np.sqrt(len(z3)))) if sd3 > 0 else float("nan")
+    skew_p = float(2 * stats.norm.sf(abs(skew_t))) if np.isfinite(skew_t) else float("nan")
+    if vol in ("garch", "gjr") and dist not in _SKEWT and variance_dummies is None and skew_p < alpha:
+        warn.append(f"the standardized residuals are skewed (self-normalized t of z³ = {skew_t:.2f}, p = {skew_p:.2g}) "
+                    f"and '{dist}' errors are symmetric: γ then absorbs part of the skewness and the asymmetry LR "
+                    "rejects too often in long samples (measured with innovations of skewness -1: 6%, 8% and 14% at "
+                    "5% with n = 500, 2000 and 5000; 7%, 5% and 5% with dist='skewt'); refit with dist='skewt' "
+                    "before reading asymmetry_lr or γ")
     if vol == "gjr" and dist in _SKEWT and not np.isfinite(kappa):
         warn.append("E[z²·1(z<0)] of the fitted skewed t could not be computed: the persistence uses γ/2, which is "
                     "exact only for symmetric errors")
@@ -562,7 +611,7 @@ def garch_fit(r, vol: str = "garch", dist: str = "t", mean: str = "Constant", va
            "ljung_box_z2": {"stat": float(lb_z2["lb_stat"]), "p": float(lb_z2["lb_pvalue"])},
            "sign_bias": sb, "std_resid": pd.Series(z, index=s.index[-len(z):]), "conditional_variance": cond_var,
            "variance_dummies": dummies, "asymmetry_lr": asym, "warnings": warn,
-           "vol": vol, "dist": dist, "converged": bool(conv),
+           "vol": vol, "dist": dist, "converged": bool(conv), "std_resid_skew": {"t": skew_t, "p": skew_p},
            "param_cov": pd.DataFrame(np.asarray(param_cov, float), index=params.index, columns=params.index),
            "method": {"garch": "GARCH(1,1)", "gjr": "GJR-GARCH(1,1) (threshold in the variance)",
                       "egarch": "EGARCH(1,1) (log-variance; not a threshold GARCH)"}[vol]

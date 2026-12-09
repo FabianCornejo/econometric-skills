@@ -1,8 +1,9 @@
-"""volatility.py (module tests, rule T4): the robust test of no autocorrelation in returns used by stylized_facts
-(v2.12.2) and news_impact (v2.12.2).
+"""volatility.py (module tests, rule T4): the robust test of no autocorrelation in returns used by stylized_facts,
+news_impact, the verdict and the guard of sign_bias_test, and the asymmetry LR of garch_fit (all v2.12.2).
 
 References that are not the implementation:
-  - the robust statistic: the outer-product (LM) form, (rows) x the uncentred R² of a regression of ones on the
+  - the robust statistic: R testcorr 0.4.0 (ac.test, values pasted; run on 2026-12-08 on the series stored in
+    tests/data/v2122_testcorr_x.csv); the outer-product (LM) form, (rows) x the uncentred R² of a regression of ones on the
     products e_tk, by statsmodels; a closed form on an alternating series; simulations with the truth known
     (size under volatility clustering, power against an AR(1));
   - news_impact: the variance recursion of the arch package itself, with the parameters fixed (`fix`) and the last
@@ -92,6 +93,18 @@ check("robust test: each lag's t is the signed root of rows x uncentred R² of a
       "(statsmodels), to 1e-10, and Q is their sum of squares with a chi2(lags) right tail",
       np.allclose(t1, t_lm, rtol=1e-10, atol=0) and abs(q1 - float(np.sum(np.square(t_lm)))) < 1e-9 * q1
       and abs(p1 - stats.chi2.sf(float(np.sum(np.square(t_lm))), L)) < 1e-12, (t1, t_lm))
+x_r = np.loadtxt(ROOT / "tests" / "data" / "v2122_testcorr_x.csv")
+# R 4.6.2, testcorr 0.4.0 (GPL-3: numbers only), ac.test(x, max.lag = 6, lambda = 1e6), run on 2026-12-08: ttilde
+# and the cumulative qtilde; with the package's default threshold (2.576) qtilde is the same on this series
+T_R = [-0.582868039960473, 0.348830476128844, 0.642163629746467, -0.41236275082596, 0.137988708195299,
+       -1.01600274725513]
+Q_R = [0.339735152007363, 0.461417853083639, 0.873791980452797, 1.04383501872155, 1.06287590231096, 2.09513748474094]
+P_R6 = 0.910744050925093
+check("robust test against R testcorr on the stored series of 300 returns: the six t (ttilde) and the cumulative "
+      "Q (qtilde with no cross-lag terms) to 1e-12 relative, and the p of Q(6)",
+      len(x_r) == 300 and np.allclose(vol._robust_q(x_r, 6)[2], T_R, rtol=1e-12, atol=0)
+      and all(abs(vol._robust_q(x_r, m_)[0] / Q_R[m_ - 1] - 1) < 1e-12 for m_ in range(1, 7))
+      and abs(vol._robust_q(x_r, 6)[1] / P_R6 - 1) < 1e-12, vol._robust_q(x_r, 6))
 alt = np.tile([1.0, -1.0], 60)                         # n = 120, mean 0: products are -1 at lag 1, +1 at lag 2
 qa, pa, ta = vol._robust_q(alt, 2)
 check("robust test, closed form on an alternating series of n = 120: t1 = -sqrt(119), t2 = +sqrt(118), Q = 237",
@@ -412,6 +425,58 @@ sw_ = float(np.mean([bool(f_["sign_bias"]["warnings"]) for f_ in fits_n]))
 check("sign_bias_test on the residuals of a fitted symmetric GARCH (300 samples of 1000; bands fixed before running): "
       "verdict 'asymmetry' in at most 8% and the warning in at most 10%",
       sv_ <= 0.08 and sw_ <= 0.10, (sv_, sw_))
+# ---------------------------------------------------------------- garch_fit's asymmetry LR (v2.12.2)
+def garch_series(n, rng, innov, w=0.05, al=0.10, be=0.85):
+    e = innov(n + 300, rng)
+    x = np.empty(n + 300)
+    s2 = w / (1 - al - be)
+    for t in range(n + 300):
+        x[t] = np.sqrt(s2) * e[t]
+        s2 = w + al * x[t] ** 2 + be * s2
+    return x[300:]
+
+
+rng_n = np.random.default_rng(21231)
+fits_norm = [quiet(vol.garch_fit, garch_series(2000, rng_n, lambda m, g: g.standard_normal(m)), "garch", show=False)
+             for _ in range(60)]
+n_avail = sum(np.isfinite(f_["asymmetry_lr"]["p"]) for f_ in fits_norm)
+n_rej = sum(f_["asymmetry_lr"]["p"] < 0.05 for f_ in fits_norm)
+check("garch_fit, asymmetry LR on 60 symmetric GARCH samples with NORMAL innovations fitted with t errors: available "
+      "in all of them (v2.12.1: the GJR stopped below the GARCH's likelihood in 7% to 17%), LR >= 0, and rejected in "
+      "at most 8 of 60",
+      n_avail == 60 and all(f_["asymmetry_lr"]["lr"] >= 0 for f_ in fits_norm) and n_rej <= 8
+      and not any("not available" in w for f_ in fits_norm for w in f_["warnings"]), (n_avail, n_rej))
+x_n0 = garch_series(2000, np.random.default_rng(21232), lambda m, g: g.standard_normal(m))
+f_n0 = quiet(vol.garch_fit, x_n0, "garch", show=False)
+ll0 = arch_model(x_n0, mean="Constant", dist="t", vol="GARCH", p=1, o=0, q=1).fit(disp="off", show_warning=False)
+st_ = np.r_[ll0.params.to_numpy()[:3], 0.0, ll0.params.to_numpy()[3:]]
+am1 = arch_model(x_n0, mean="Constant", dist="t", vol="GARCH", p=1, o=1, q=1)
+ll1 = max(float(am1.fit(disp="off", show_warning=False).loglikelihood),
+          float(am1.fit(disp="off", show_warning=False, starting_values=st_).loglikelihood))
+check("garch_fit, asymmetry LR = 2 x (the higher of the GJR's two likelihoods, arch's start and the GARCH estimates "
+      "with gamma = 0, minus the GARCH's), computed with arch here (1e-6)",
+      abs(f_n0["asymmetry_lr"]["lr"] - max(0.0, 2 * (ll1 - float(ll0.loglikelihood)))) < 1e-6, f_n0["asymmetry_lr"])
+skew_in = lambda m, g: -(g.gamma(4.0, 1.0, m) - 4.0) / 2.0                                       # noqa: E731  skewness -1
+x_sk = garch_series(3000, np.random.default_rng(21233), skew_in)
+f_skt, f_sks, f_skj = (quiet(vol.garch_fit, x_sk, v_, dist=d_, show=False)
+                       for v_, d_ in (("garch", "t"), ("garch", "skewt"), ("gjr", "normal")))
+z_ = f_skt["std_resid"].to_numpy()
+t3 = float(np.mean(z_ ** 3) / (np.std(z_ ** 3, ddof=1) / np.sqrt(len(z_))))
+is_skew_w = lambda f_: any("standardized residuals are skewed" in w for w in f_["warnings"])    # noqa: E731
+check("garch_fit, skewed innovations (skewness -1, n = 3000) with symmetric errors: 'std_resid_skew' is the "
+      "self-normalized t of z³ computed here and its two-sided normal p, and a warning names dist='skewt' (for "
+      "'garch' with t and for 'gjr' with normal errors); with dist='skewt' there is no such warning",
+      abs(f_skt["std_resid_skew"]["t"] / t3 - 1) < 1e-10 and t3 < -4
+      and abs(f_skt["std_resid_skew"]["p"] - 2 * stats.norm.sf(abs(t3))) < 1e-15
+      and is_skew_w(f_skt) and is_skew_w(f_skj) and not is_skew_w(f_sks)
+      and all("dist='skewt'" in w and "asymmetry LR" in w for w in f_skt["warnings"] if "are skewed" in w),
+      (f_skt["std_resid_skew"], t3))
+n_sw = sum(is_skew_w(f_) for f_ in fits_n)
+check("garch_fit, the skewness warning on 300 symmetric GARCH-t(6) samples of 1000 (band fixed before running): in "
+      "at most 6% of them, and at alpha = 0.01 not in a sample whose p is between 0.01 and 0.05",
+      n_sw <= 18 and (lambda v: v is None or not is_skew_w(quiet(vol.garch_fit, v, "garch", alpha=0.01, show=False)))(
+          next((r_ for r_, f_ in zip(garch_paths(300, 1000, np.random.default_rng(21230)), fits_n)
+                if 0.012 < f_["std_resid_skew"]["p"] < 0.045), None)), n_sw)
 f_a01 = quiet(vol.garch_fit, P_null[0], "garch", alpha=0.01, lags=7, show=False)
 check("garch_fit passes its alpha and lags to the sign-bias test",
       f_a01["sign_bias"]["alpha"] == 0.01 and fits_n[0]["sign_bias"]["alpha"] == 0.05
