@@ -68,8 +68,11 @@ jobs:
             echo "$SECONDS" > "$logs/$b.sec"; echo "$status" > "$logs/$b.rc"
           }
           export -f one
-          # nproc alone answers OMP_NUM_THREADS (1 here), not the number of cores
+          # nproc alone answers OMP_NUM_THREADS (1 here), not the number of cores. On the Linux runners, 4 files at a
+          # time on the 4 virtual cores made each file 1.8 to 2.9 times slower (measured on this workflow) and two
+          # checks with a time limit failed: half the virtual cores there; on Windows all 4 (no slowdown measured)
           jobs="$(nproc --all 2>/dev/null || echo "${NUMBER_OF_PROCESSORS:-2}")"
+          if [ "$RUNNER_OS" = "Linux" ] && [ "$jobs" -gt 2 ]; then jobs=$((jobs / 2)); fi
           echo "running $(wc -l < "$logs/order.txt") test files, $jobs at a time"
           xargs -P "$jobs" -I{} bash -c 'one "$1"' _ {} < "$logs/order.txt" || status=1
           # one group per file, in alphabetical order; a file without a recorded exit code counts as failed
@@ -188,8 +191,11 @@ jobs:
             echo "$SECONDS" > "$logs/$b.sec"; echo "$status" > "$logs/$b.rc"
           }
           export -f one
-          # nproc alone answers OMP_NUM_THREADS (1 here), not the number of cores
+          # nproc alone answers OMP_NUM_THREADS (1 here), not the number of cores. On the Linux runners, 4 files at a
+          # time on the 4 virtual cores made each file 1.8 to 2.9 times slower (measured on this workflow) and two
+          # checks with a time limit failed: half the virtual cores there; on Windows all 4 (no slowdown measured)
           jobs="$(nproc --all 2>/dev/null || echo "${NUMBER_OF_PROCESSORS:-2}")"
+          if [ "$RUNNER_OS" = "Linux" ] && [ "$jobs" -gt 2 ]; then jobs=$((jobs / 2)); fi
           echo "running $(wc -l < "$logs/order.txt") test files, $jobs at a time"
           xargs -P "$jobs" -I{} bash -c 'one "$1"' _ {} < "$logs/order.txt" || status=1
           # one group per file, in alphabetical order; a file without a recorded exit code counts as failed
