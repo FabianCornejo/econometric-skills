@@ -224,20 +224,79 @@ check("stylized_facts, independent series with 95% of zeros and a shifted non-ze
       sh_r > 0.60 and sh_c < 0.20 and sh_k > 0.95, (sh_r, sh_c, sh_k))
 one_sp = next(f_ for f_ in f_sp if f_["ljung_box_robust"]["p"] < 0.05 and f_["ljung_box_robust"]["caution"])
 rd_sp = row(one_sp, "robust Ljung-Box on r (10 lags)")["reading"]
-check("stylized_facts, the caution: the robust row's reading says that the series is very skewed for this n, gives "
-      "skewness² / √n (scipy's skewness, computed here), says that the test can reject too often and to read the "
-      "classical row without volatility clustering; 'skew_ratio' is that number",
+check("stylized_facts, the caution (review r2): when the robust test rejects, its reading names the two reasons "
+      "(very skewed for this n, with skewness² / √n by scipy's skewness computed here, and the share of exact "
+      "zeros), says that the test can reject too often and that the rejection needs confirmation, and does not "
+      "send to the classical row; 'skew_ratio' and 'zero_share' are those numbers",
       "caution: a very skewed series for this n" in rd_sp and "can reject too often" in rd_sp
-      and "read the classical row" in rd_sp and f"= {one_sp['ljung_box_robust']['skew_ratio']:.2f} > 0.15" in rd_sp
+      and "this rejection needs confirmation" in rd_sp and "classical row" not in rd_sp
+      and f"= {one_sp['ljung_box_robust']['skew_ratio']:.2f} > 0.15" in rd_sp
+      and f"and {100 * one_sp['ljung_box_robust']['zero_share']:.0f}% of the values are exactly zero" in rd_sp
+      and rd_sp.startswith("autocorrelation in returns (model the mean: AR terms); caution: ")
       and all(abs(f_["ljung_box_robust"]["skew_ratio"] / (stats.skew(v) ** 2 / np.sqrt(len(v))) - 1) < 1e-10
+              and f_["ljung_box_robust"]["zero_share"] == float(np.mean(v == 0))
               for f_, v in zip(f_sp[:20], P_sp[:20])), rd_sp)
+keep_sp = [f_ for f_ in f_sp if f_["ljung_box_robust"]["caution"] and f_["ljung_box_robust"]["p"] >= 0.05]
+check("stylized_facts, the caution qualifies a rejection only (review r2, S1-1): in the samples with 'caution' True "
+      "where the robust test does not reject (at least 10 of the 300), the reading is 'no autocorrelation in "
+      "returns detected' and nothing else; no reading of the robust row sends to the classical row",
+      len(keep_sp) >= 10
+      and all(row(f_, "robust Ljung-Box on r (10 lags)")["reading"] == "no autocorrelation in returns detected"
+              for f_ in keep_sp)
+      and not any("classical row" in row(f_, "robust Ljung-Box on r (10 lags)")["reading"] for f_ in f_sp), len(keep_sp))
+# one extreme fall in a GARCH (review r2, S1-1): bands fixed before running, from mede_regra_cautela in the
+# development repository (GARCH-t(5), one fall of 20 SDs, n = 1500, 10 lags: caution 99%, robust 4.7%, classical 26%)
+rng_c = np.random.default_rng(21245)
+P_cr = garch_paths(200, 1500, rng_c, df=5)
+for v in P_cr:
+    v[rng_c.integers(1500)] = -20 * v.std()
+f_cr = [quiet(vol.stylized_facts, v, lags=L_MC) for v in P_cr]
+cr_k = float(np.mean([f_["ljung_box_robust"]["caution"] for f_ in f_cr]))
+cr_r = float(np.mean([f_["ljung_box_robust"]["p"] < 0.05 for f_ in f_cr]))
+cr_c = float(np.mean([row(f_, "Ljung-Box on r (10 lags)")["p"] < 0.05 for f_ in f_cr]))
+check("stylized_facts, GARCH-t(5) returns with one fall of 20 SDs (200 samples of 1500, no autocorrelation): the "
+      "caution is True in more than 90%, the robust test rejects in fewer than 10% and the classical one in more "
+      "than 12%; where the robust test does not reject the reading is 'no autocorrelation in returns detected', "
+      "and the classical row still says to read the robust row under clustering",
+      cr_k > 0.90 and cr_r < 0.10 and cr_c > 0.12
+      and all(row(f_, "robust Ljung-Box on r (10 lags)")["reading"] == "no autocorrelation in returns detected"
+              for f_ in f_cr if f_["ljung_box_robust"]["p"] >= 0.05)
+      and all("read the robust row" in row(f_, "Ljung-Box on r (10 lags)")["reading"] for f_ in f_cr), (cr_k, cr_r, cr_c))
+# sparse series whose third moment is zero (review r2, S2-1): 2% of non-zero values, +1 with probability 0.9 and
+# -2.08 otherwise; bands from the same measurement (n = 2000, 10 lags: robust 87%, classical 10%, caution 100%)
+rng_b = np.random.default_rng(21246)
+P_bl = np.where(rng_b.random((200, 2000)) < 0.98, 0.0, np.where(rng_b.random((200, 2000)) < 0.9, 1.0, -2.08))
+f_bl = [quiet(vol.stylized_facts, v, lags=L_MC) for v in P_bl]
+bl_r = float(np.mean([f_["ljung_box_robust"]["p"] < 0.05 for f_ in f_bl]))
+bl_s = float(np.mean([f_["ljung_box_robust"]["skew_ratio"] <= 0.15 for f_ in f_bl]))
+only_zero = next((f_ for f_ in f_bl if f_["ljung_box_robust"]["skew_ratio"] <= 0.15 and f_["ljung_box_robust"]["p"] < 0.05), None)
+check("stylized_facts, independent sparse series with a zero third moment (98% of zeros; 200 samples of 2000): the "
+      "robust test rejects in more than 60%; skewness² / √n is at or below 0.15 in more than 20% of the samples, "
+      "and 'caution' is True in every one by the share of zeros; a rejection with the zero trigger alone names "
+      "the share of zeros and not the skewness",
+      bl_r > 0.60 and bl_s > 0.20 and all(f_["ljung_box_robust"]["caution"] for f_ in f_bl) and only_zero is not None
+      and "caution: 98% of the values are exactly zero: on such series" in row(only_zero, "robust Ljung-Box on r (10 lags)")["reading"]
+      and "skewed" not in row(only_zero, "robust Ljung-Box on r (10 lags)")["reading"], (bl_r, bl_s))
+z_th = np.random.default_rng(21247).standard_normal(50)
+x_75 = np.concatenate([z_th, -z_th, np.zeros(300)])[np.random.default_rng(21248).permutation(400)]      # 75% of zeros
+x_76 = np.concatenate([z_th[:48], -z_th[:48], np.zeros(304)])[np.random.default_rng(21248).permutation(400)]  # 76%
+lb_75, lb_76 = (quiet(vol.stylized_facts, v, lags=5)["ljung_box_robust"] for v in (x_75, x_76))
+check("stylized_facts, the zero trigger's threshold is 0.75: a symmetric series (skewness 0) with exactly 75% of "
+      "zeros has no caution and one with 76% has it; 'caution' is 'skew_ratio > 0.15 or zero_share > 0.75'",
+      lb_75["zero_share"] == 0.75 and lb_75["caution"] is False and lb_76["zero_share"] == 0.76
+      and lb_76["caution"] is True and max(lb_75["skew_ratio"], lb_76["skew_ratio"]) < 1e-12, (lb_75, lb_76))
+z_sc = np.random.default_rng(21249).standard_normal(400)
+check("robust test, the cut for a constant series is far below any real variation: 1 + 1e-6·z gives the Q of z "
+      "(to 1e-6) and a constant series gives NaN",
+      abs(vol._robust_q(1 + 1e-6 * z_sc, 5)[0] / vol._robust_q(z_sc, 5)[0] - 1) < 1e-6
+      and np.isnan(vol._robust_q(np.full(50, 3.0), 5)[0]))
 P_gm = -(np.random.default_rng(21242).gamma(1.0, 1.0, (400, 500)) - 1.0)    # skewness -2: ratios on both sides of 0.15
 f_gm = [quiet(vol.stylized_facts, v, lags=L_MC)["ljung_box_robust"] for v in P_gm]
 check("stylized_facts, the caution's threshold is 0.15: among 400 samples with skewness near -2 there are ratios "
       "between 0.10 and 0.15 (no caution) and between 0.15 and 0.20 (caution), and the caution is exactly "
       "'skew_ratio > 0.15'; a reading without caution has no 'caution' in it",
       any(0.10 < f_["skew_ratio"] <= 0.15 for f_ in f_gm) and any(0.15 < f_["skew_ratio"] < 0.20 for f_ in f_gm)
-      and all(f_["caution"] == (f_["skew_ratio"] > 0.15) for f_ in f_gm)
+      and all(f_["caution"] == (f_["skew_ratio"] > 0.15) and f_["zero_share"] == 0 for f_ in f_gm)
       and "caution" not in row(f_g, "robust Ljung-Box on r (10 lags)")["reading"]
       and f_g["ljung_box_robust"]["caution"] is False)
 sh_g = float(np.mean([quiet(vol.stylized_facts, v, lags=L_MC)["ljung_box_robust"]["caution"] for v in P_null[:300]]))
@@ -300,8 +359,11 @@ pe = fe["params"]["coef"]
 nu_e = float(pe["nu"])
 eabs_t = 2 * np.sqrt(nu_e - 2) * special.gamma((nu_e + 1) / 2) / ((nu_e - 1) * np.sqrt(np.pi) * special.gamma(nu_e / 2))
 start_cf = float(np.exp((pe["omega"] + pe["alpha[1]"] * (eabs_t - np.sqrt(2 / np.pi))) / (1 - pe["beta[1]"])))
-sim_e = arch_model(None, mean="Constant", dist="t", **SPEC["egarch"]).simulate(
-    pe.to_numpy(), 300000, burn=2000, initial_value_vol=float(np.log(start_cf)))    # arch's own recursion
+from arch.univariate import GeneralizedError, SkewStudent, StudentsT  # noqa: E402
+
+am_e = arch_model(None, mean="Constant", dist="t", **SPEC["egarch"])
+am_e.distribution = StudentsT(seed=np.random.RandomState(21244))                    # a fixed sample (review r2, S3-2)
+sim_e = am_e.simulate(pe.to_numpy(), 300000, burn=2000, initial_value_vol=float(np.log(start_cf)))  # arch's recursion
 mean_log = float(np.mean(np.log(sim_e["volatility"].to_numpy() ** 2)))
 old_start = float(np.exp(pe["omega"] / (1 - pe["beta[1]"])))
 check("news_impact, EGARCH with t errors, at='unconditional' (review r1, S2-2): the start is exp of the mean "
@@ -320,13 +382,80 @@ for d_, th_, cf_ in (("normal", {}, np.sqrt(2 / np.pi)), ("t", {"nu": 4.5}, None
     abs_ok.append(abs(vol._abs_moment(d_, fe["params"]["coef"].iloc[:0].reindex(list(th_)).fillna(0) + list(th_.values())
                                       if th_ else fe["params"]["coef"].iloc[:0]) / cf_ - 1))
 z_sk = np.random.default_rng(21243)
-from arch.univariate import SkewStudent  # noqa: E402
 sk_draws = SkewStudent(seed=np.random.RandomState(7)).simulate([6.0, -0.3])(400000)
 import pandas as _pd  # noqa: E402
 abs_sk = vol._abs_moment("skewt", _pd.Series({"eta": 6.0, "lambda": -0.3}))
 check("E|z| used for the EGARCH start: the closed forms of the normal, the standardized t and the GED (1e-8), and "
       "the mean of |z| over 400000 draws of arch's skewed t (within 1%)",
       max(abs_ok) < 1e-8 and abs(abs_sk / float(np.mean(np.abs(sk_draws))) - 1) < 0.01, (abs_ok, abs_sk))
+
+
+def hansen_abs(eta, lam):
+    """E|z| of Hansen's (1994) skewed t, lam <= 0, in closed form: with y = b z + a, E y = a, so
+    E|y - a| = 2 (a F(a) - integral of y f(y) up to a); for a <= 0 the left branch is a t of unit variance scaled
+    by (1 - lam), whose partial first moment up to u is -c (eta-2)/(eta-1) (1 + u²/(eta-2))^(-(eta-1)/2)."""
+    c = special.gamma((eta + 1) / 2) / (np.sqrt(np.pi * (eta - 2)) * special.gamma(eta / 2))
+    a = 4 * lam * c * (eta - 2) / (eta - 1)
+    b = np.sqrt(1 + 3 * lam ** 2 - a ** 2)
+    u = a / (1 - lam)
+    cdf = (1 - lam) * stats.t.cdf(u * np.sqrt(eta / (eta - 2)), eta)
+    part = -(1 - lam) ** 2 * c * (eta - 2) / (eta - 1) * (1 + u * u / (eta - 2)) ** (-(eta - 1) / 2)
+    return 2 * (a * cdf - part) / b
+
+
+t4_abs = 2 * np.sqrt(2.0) * special.gamma(2.5) / (3 * np.sqrt(np.pi) * special.gamma(2.0))
+sk_strong = vol._abs_moment("skewt", _pd.Series({"eta": 4.0, "lambda": -0.9}))
+sk_draws2 = SkewStudent(seed=np.random.RandomState(8)).simulate([4.0, -0.9])(400000)
+check("E|z| of the skewed t with a strong asymmetry (eta = 4, lambda = -0.9; review r2, S2-4): Hansen's closed form "
+      "written here (1e-6), which the mean of |z| over 400000 draws of arch confirms (within 1%); it is more than "
+      "2% below E|z| of the t(4), and lambda = +0.9 gives the same value",
+      abs(sk_strong / hansen_abs(4.0, -0.9) - 1) < 1e-6 and abs(hansen_abs(4.0, -0.9) / float(np.mean(np.abs(sk_draws2))) - 1) < 0.01
+      and sk_strong < 0.98 * t4_abs
+      and abs(vol._abs_moment("skewt", _pd.Series({"eta": 4.0, "lambda": 0.9})) / sk_strong - 1) < 1e-8,
+      (sk_strong, hansen_abs(4.0, -0.9), t4_abs))
+p_nu = _pd.Series({"nu": 4.5})
+t45, g13 = (2 * np.sqrt(2.5) * special.gamma(2.75) / (3.5 * np.sqrt(np.pi) * special.gamma(2.25)),
+                       special.gamma(2 / 1.3) / np.sqrt(special.gamma(1 / 1.3) * special.gamma(3 / 1.3)))
+
+
+def raises_value(f, *a):
+    try:
+        f(*a)
+    except ValueError as e_:
+        return str(e_)
+    except Exception:  # noqa: BLE001
+        return ""
+    return ""
+
+
+check("E|z|, the names of the distributions (review r2, S2-3 and S2-4): 'studentst' and 'StudentsT' are the t, "
+      "'generalized error' and 'GED' the GED, 'gaussian' and 'Normal' the normal, 'skewstudent' and 'SkewT' the "
+      "skewed t (closed forms, 1e-8; skewed t 1e-6); an unknown name is a ValueError that names it",
+      all(abs(vol._abs_moment(nm, p_nu) / t45 - 1) < 1e-8 for nm in ("studentst", "StudentsT", "T"))
+      and all(abs(vol._abs_moment(nm, _pd.Series({"nu": 1.3})) / g13 - 1) < 1e-8 for nm in ("generalized error", "GED"))
+      and all(abs(vol._abs_moment(nm, _pd.Series(dtype=float)) / np.sqrt(2 / np.pi) - 1) < 1e-8 for nm in ("gaussian", "Normal"))
+      and all(abs(vol._abs_moment(nm, _pd.Series({"eta": 4.0, "lambda": -0.9})) / hansen_abs(4.0, -0.9) - 1) < 1e-6
+              for nm in ("skewstudent", "SkewT"))
+      and "'cauchy'" in raises_value(vol._abs_moment, "Cauchy", p_nu))
+e2e = []
+for d_in, d_low in (("GED", "ged"), ("SkewT", "skewt"), ("StudentsT", "t")):
+    f_d = quiet(vol.garch_fit, P_null[3], "egarch", dist=d_in, show=False)
+    r_d = attempt(vol.news_impact, f_d)
+    pd_ = f_d["params"]["coef"]
+    ez = {"ged": lambda q: special.gamma(2 / q["nu"]) / np.sqrt(special.gamma(1 / q["nu"]) * special.gamma(3 / q["nu"])),
+          "skewt": lambda q: hansen_abs(q["eta"], -abs(q["lambda"])),
+          "t": lambda q: 2 * np.sqrt(q["nu"] - 2) * special.gamma((q["nu"] + 1) / 2)
+                         / ((q["nu"] - 1) * np.sqrt(np.pi) * special.gamma(q["nu"] / 2))}[d_low](pd_)
+    st_cf = float(np.exp((pd_["omega"] + pd_["alpha[1]"] * (ez - np.sqrt(2 / np.pi))) / (1 - pd_["beta[1]"])))
+    st_norm = float(np.exp(pd_["omega"] / (1 - pd_["beta[1]"])))
+    e2e.append((d_in, f_d["dist"], None if r_d is None else r_d["start_variance"] / st_cf - 1, st_norm / st_cf - 1,
+                None if r_d is None else bool(r_d["table"]["se_log"].notna().all())))
+check("news_impact of an EGARCH fitted with dist 'GED', 'SkewT' and 'StudentsT' (capital letters; review r2, S2-3 "
+      "and S2-4): garch_fit stores the name in lower case, the unconditional start is exp((omega + alpha (E|z| - "
+      "sqrt(2/pi))) / (1 - beta)) with E|z| by the closed form of each distribution at the fitted shape (1e-6), "
+      "more than 1% away from the start with the normal's E|z|, and every row has its SE",
+      all(nm == nm_in.lower() and d1 is not None and abs(d1) < 1e-6 and abs(d2) > 0.01 and se_ok
+          for nm_in, nm, d1, d2, se_ok in e2e), e2e)
 draws = np.random.default_rng(21226).multivariate_normal(pj.to_numpy(), fj["param_cov"].to_numpy(), 40000)
 ix = {nm: i for i, nm in enumerate(pj.index)}
 om, al_, ga, be_ = (draws[:, ix[nm]] for nm in ("omega", "alpha[1]", "gamma[1]", "beta[1]"))
@@ -423,6 +552,26 @@ check("news_impact: a parameter covariance that is not finite gives the ratio wi
       and any(w["level"] == "warning" and "could not be computed" in w["message"] for w in r_bc["warnings"])
       and any(w["level"] == "warning" and "did not report convergence" in w["message"] for w in r_nc["warnings"])
       and not any(w["level"] == "warning" for w in rj["warnings"]), (r_bc["warnings"], r_nc["warnings"]))
+g_all = []
+for k in KS:
+    n1 = pj["omega"] + (pj["alpha[1]"] + pj["gamma[1]"]) * k * k * a_f + pj["beta[1]"] * a_f
+    n2 = pj["omega"] + pj["alpha[1]"] * k * k * a_f + pj["beta[1]"] * a_f
+    g_all.append(np.array([1 / n1 - 1 / n2, k * k * a_f * (1 / n1 - 1 / n2), k * k * a_f / n1, a_f * (1 / n1 - 1 / n2)]))
+g_lo, g_hi = g_all[1], g_all[-1]                        # shocks of 1 and 3 SDs
+u_ = g_hi - (g_hi @ g_lo) / (g_lo @ g_lo) * g_lo        # the part of the larger shock's gradient orthogonal to the other
+cov_in = fj["param_cov"].copy()
+blk = ["omega", "alpha[1]", "gamma[1]", "beta[1]"]
+cov_in.loc[blk, blk] = Sg - 2 * (g_hi @ Sg @ g_hi) / (g_hi @ u_) ** 2 * np.outer(u_, u_)
+r_in = quiet(vol.news_impact, dict(fj, param_cov=cov_in), shocks=(KS[1], KS[-1]), at=a_f)
+check("news_impact, the SE missing in part of the rows (review r2, S3-4): with an indefinite covariance that makes "
+      "g' S g negative at the shock of 3 SDs and leaves it unchanged at 1 SD, the row of 3 has NaN SE, interval and "
+      "p, the row of 1 keeps the SE of the fit's covariance (1e-4), and the warning that the SE could not be "
+      "computed is there",
+      bool(np.isnan(r_in["table"]["se_log"].iloc[-1])) and bool(np.isnan(r_in["table"]["p"].iloc[-1]))
+      and bool(np.isnan(r_in["table"]["ci_low"].iloc[-1]))
+      and np.allclose(r_in["table"]["se_log"].iloc[0], se_an[1], rtol=1e-4, atol=0)
+      and any(w["level"] == "warning" and "could not be computed" in w["message"] for w in r_in["warnings"]),
+      (r_in["table"], r_in["warnings"]))
 neg_par = fj["params"].copy()
 neg_par.loc["gamma[1]", "coef"] = -(neg_par.loc["alpha[1]", "coef"] + neg_par.loc["beta[1]", "coef"] / 4 + 0.2)
 r_neg = quiet(vol.news_impact, dict(fj, params=neg_par), at=1.0)
@@ -436,11 +585,18 @@ check("news_impact, edges of the review: a variance equation that turns negative
       and not any("not positive" in w["message"] or "is zero" in w["message"] for w in rj["warnings"])
       and raises(vol.news_impact, dict(fe, persistence=1.0), text="at='last'"),
       (r_neg["warnings"], r_zc["warnings"]))
-check("news_impact prints, for a GJR and an EGARCH, that the rows test the same hypothesis and that asymmetry is "
-      "decided by asymmetry_lr; a symmetric GARCH has no such line",
-      "the rows test the same hypothesis (γ = 0)" in shown(vol.news_impact, fj)
-      and "asymmetry_lr, not by one row" in shown(vol.news_impact, fe)
-      and "same hypothesis" not in shown(vol.news_impact, fg))
+check("news_impact prints (review r2, S3-1): for a GJR, that the rows test the same hypothesis with different p "
+      "and that asymmetry is decided by the asymmetry_lr of a 'garch' fit (a GJR fit has none); for an EGARCH, that "
+      "every row has the same p, the Wald test of gamma = 0, with no mention of asymmetry_lr; a symmetric GARCH has "
+      "neither line",
+      "the rows test the same hypothesis (γ = 0) at different sizes, and their p-values differ" in shown(vol.news_impact, fj)
+      and "fit vol='garch' and read its asymmetry_lr, not one row" in shown(vol.news_impact, fj)
+      and fj["asymmetry_lr"] is None and "same p" not in shown(vol.news_impact, fj)
+      and "every row has the same p: it is the Wald test of γ = 0" in shown(vol.news_impact, fe)
+      and "asymmetry_lr" not in shown(vol.news_impact, fe) and "same hypothesis" not in shown(vol.news_impact, fe)
+      and np.ptp(re_["table"]["p"].to_numpy()) < 1e-6 * re_["table"]["p"].iloc[0]
+      and np.ptp(rj["table"]["p"].to_numpy()) > 1e-6 * rj["table"]["p"].iloc[0]
+      and "same hypothesis" not in shown(vol.news_impact, fg) and "same p" not in shown(vol.news_impact, fg))
 dm = np.zeros((len(x2), 1))
 dm[::5, 0] = 1.0
 f_dum = quiet(vol.garch_fit, x2[:600], "garch", variance_dummies=dm[:600], show=False)
@@ -660,6 +816,12 @@ check("garch_fit, scope and wording of the skewness warning: not for an EGARCH (
       and f_skd["std_resid_skew"]["p"] < 0.05
       and all("γ can absorb part of the skewness" in w and "may reject too often" in w
               for w in f_skt["warnings"] if "are skewed" in w))
+f_up, f_lo = (quiet(vol.garch_fit, x_sk[:1500], "gjr", dist=d_, show=False) for d_ in ("SkewT", "skewt"))
+check("garch_fit with dist='SkewT' is the fit with dist='skewt' (it was a pre-existing error: the weight of the "
+      "falls in the persistence was 0.5 and the skewness warning appeared): same persistence, same warnings, "
+      "'dist' is 'skewt'",
+      f_up["dist"] == "skewt" and f_up["persistence"] == f_lo["persistence"] and f_up["warnings"] == f_lo["warnings"]
+      and not any("are skewed" in w for w in f_up["warnings"]), (f_up["persistence"], f_lo["persistence"], f_up["warnings"]))
 real_sb = vol.sign_bias_test
 
 
@@ -675,13 +837,21 @@ try:
     f_gd = quiet(vol.garch_fit, P_null[1], "garch", show=False)
     vol.sign_bias_test = fake_sb(False)
     f_ng = quiet(vol.garch_fit, P_null[1], "garch", show=False)
+    dm_g = np.zeros((len(P_null[1]), 1))
+    dm_g[::5, 0] = 1.0
+    f_ngd = quiet(vol.garch_fit, P_null[1], "garch", variance_dummies=dm_g, show=False)
+    vol.sign_bias_test = fake_sb(True)
+    f_gdd = quiet(vol.garch_fit, P_null[1], "garch", variance_dummies=dm_g, show=False)
 finally:
     vol.sign_bias_test = real_sb
 check("garch_fit, 'sign-bias tests reject' consults the guard (review r1, S3-4): with a joint p of 0.001 and no "
       "asymmetry by the LR, the warning is there when the sign-bias test has no warning of its own and absent when "
-      "its guard fired",
+      "its guard fired; the same with variance_dummies, where there is no LR (review r2, S3-4)",
       not f_ng["asymmetry_lr"]["p"] < 0.05 and any("sign-bias tests reject" in w for w in f_ng["warnings"])
-      and not any("sign-bias tests reject" in w for w in f_gd["warnings"]), (f_ng["warnings"], f_gd["warnings"]))
+      and not any("sign-bias tests reject" in w for w in f_gd["warnings"])
+      and f_ngd["asymmetry_lr"] is None and any("sign-bias tests reject" in w for w in f_ngd["warnings"])
+      and not any("sign-bias tests reject" in w for w in f_gdd["warnings"]),
+      (f_ng["warnings"], f_gd["warnings"], f_ngd["warnings"], f_gdd["warnings"]))
 from arch.univariate.base import ARCHModelResult  # noqa: E402
 
 orig_flag = ARCHModelResult.__dict__["convergence_flag"]

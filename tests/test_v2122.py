@@ -131,18 +131,36 @@ check("the entry, the docstrings, the rules and volatility.md state the same mea
       and all(t in doc_gf for t in ("6.2%, 7.8% and 13.6%", "6.8%, 4.8% and 5.0%", "0.2% to 3.4%", "84% to 100%"))
       and all(t in r22 for t in ("3.3% to 7.8%", "10% to 97%", "53% to 100%", "6%, 8% and 14%", "7%, 5% and 5%"))
       and all(t in ref for t in ("3.3% to 7.8%", "53% to 100%", "6%, 8% and 14%")))
-check("after the review: the limit of the robust test (3.0% to 9.4% at or below skewness²/√n = 0.15, up to 100% "
-      "above) is in the entry, the docstring, the rules and volatility.md; the entry and the docstring give the LR "
-      "with normal innovations of the delivered code (7.2%, 4.2%, 3.4%) and say where 8.1%, 6.0%, 5.1% come from; "
-      "the news-impact rule says that the rows test the same hypothesis and names the EGARCH start",
-      all("3.0% to 9.4%" in t and "0.15" in t for t in (e, doc_sf, r22))
-      and "above 0.15" in ref and "caution" in ref and "up to 100%" in doc_sf
+check("after the reviews: the limit of the robust test (up to 100%; 0% to 8.0% without the caution in 220 cells; the "
+      "two triggers 0.15 and 0.75) is in the entry, the docstring and the rules, and volatility.md names both "
+      "triggers; the entry and the docstring give the LR with normal innovations of the delivered code (7.2%, 4.2%, "
+      "3.4%) and say where 8.1%, 6.0%, 5.1% come from; the news-impact rule names the EGARCH start",
+      all("0% to 8.0%" in t and "0.15" in t and "220 cells" in t and "up to 100%" in t for t in (e, doc_sf, r22))
+      and all("7% to 46%" in t and "3% to 6%" in t for t in (e, doc_sf, r22))
+      and "zero_share > 0.75" in e and "zero_share > 0.75" in doc_sf and "more than 75% of the values" in r22
+      and "above 0.15" in ref and "more than 75% of the values are zero" in ref and "caution" in ref
       and "7.2%, 4.2%, 3.4%" in e and "in v2.12.1 over the samples where its LR was available" in e
       and "7.2%, 4.2% and 3.4%" in doc_gf and "in v2.12.1" in doc_gf
       and "every row tests γ = 0" in r22 and "variance at the mean log-variance" in r22
       and "variance at the mean log-variance" in flat(vol.news_impact.__doc__)
       and "every row tests γ = 0" in flat(vol.news_impact.__doc__)
       and "can absorb the skewness" in r22 and "single extreme outlier" in r22 and "tstests" in e and "tstests" in val)
+doc_ni = flat(vol.news_impact.__doc__)
+check("after the second review: no text sends from the caution to the classical row (the entry, the docstring, the "
+      "rules and volatility.md say that a rejection under the caution needs confirmation and that the caution never "
+      "sends to the classical row; 'neither test holds its level' and 'is the one that holds its level' are gone); "
+      "the texts of news_impact say that an EGARCH has the same p in every row and that the LR is the one of a "
+      "'garch' fit; the entry records the second review and the letter case of dist",
+      all("needs confirmation" in t and "ever sends to the classical row" in t.replace("Never move", "never sends")
+          for t in (e, doc_sf, ref))
+      and "needs confirmation" in r22 and "Never move to the classical row because of the caution" in r22
+      and not any(bad in t for t in (e, doc_sf, r22, ref, val)
+                  for bad in ("neither test holds its level", "is the one that holds its level",
+                              "the classical row is the valid one", "read the classical row if", "is conservative. The note"))
+      and all("same p" in t for t in (e, doc_ni, r22))
+      and "asymmetry_lr of a 'garch' fit" in doc_ni and "`asymmetry_lr` of a 'garch' fit" in e
+      and "`asymmetry_lr` of a `'garch'` fit" in r22 and "may not be finite" in doc_ni
+      and "**Second review**" in e and "stored in lower case" in e and "holds its level." in e and "holds its level." in doc_sf)
 check("interpretation rules: the v2.12.2 section with its six rules, after the v2.12.1 section",
       j > rules.index("## Rules added in v2.12.1") and all(t in r22 for t in (
           "Autocorrelation of returns is read from the robust row",

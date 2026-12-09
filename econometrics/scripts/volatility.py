@@ -69,15 +69,18 @@ def stylized_facts(r, lags: int = 10, leverage_lags: int = 5, alpha: float = ALP
     Power against an AR(1) of 0.10 with GARCH errors: 16% to 23% (n = 500), 44% to 69% (2000), 84% to 96% (5000);
     with iid errors it is the classical test's. What it flags rightly but slightly: a GARCH-in-mean (λ = 0.10)
     has a small true autocorrelation and was rejected 5% to 9%. Not rejecting does not show unpredictable returns.
-    Limit (review of v2.12.2): the products e_tk have the square of the skewness of r, and with a very skewed
-    series (many zeros and a shifted non-zero part, rare one-sided events, or a series that is not a return) the
-    test rejects too often. In 104 iid and GARCH cells without autocorrelation (1000 samples each, n = 250 to
-    5000) it rejected 3.0% to 9.4% where the median of skewness²/√n was at most 0.15 and up to 100% above it
-    (10% to 96% with 90% or 95% of zeros and a non-zero part N(1,1); 8% to 17% for a lognormal(0,1)), where the
-    classical test rejected 3% to 10% in the iid cells with fewer than 95% of zeros. Above 0.15 the robust row's
-    reading carries a caution ("skew_ratio" and "caution" in "ljung_box_robust"): without volatility clustering
-    read the classical row. The caution came in 0% to 4% of iid normal, t(5), GARCH and stochastic-volatility
-    samples and in 14% to 25% of samples with t(3) tails, where the test is conservative.
+    Limit (reviews of v2.12.2): with a very skewed series, or one that is mostly exact zeros (a thinly traded
+    asset, rare one-sided events, a series that is not a return), the test rejects too often without any
+    autocorrelation: up to 100% of independent samples with 90% to 98% of zeros, where the classical test
+    rejected 4% to 15%. "ljung_box_robust" has "skew_ratio" (skewness²/√n), "zero_share" and "caution" (True when
+    skew_ratio > 0.15 or zero_share > 0.75). Measured in 220 cells without autocorrelation (iid and GARCH: sparse,
+    skewed, with one extreme fall; 1000 samples each, n = 250 to 5000, 5, 10 and 20 lags): the test rejected with
+    "caution" False in 0% to 8.0% of the samples of a cell. The caution only qualifies a rejection: the robust
+    row's reading then says that the rejection needs confirmation. It never sends to the classical row, because
+    one extreme return trips the caution and hides the clustering from the tests on r² (GARCH-t(5) with one fall
+    of 10 to 20 SDs, n = 500 to 2500: the classical test rejected 7% to 46% and the robust one 3% to 6%). A robust
+    test that does not reject stands, caution or not. The caution was True in 0% to 4% of iid normal, t(5), GARCH
+    and stochastic-volatility samples and in 14% to 25% of samples with t(3) tails, where the test holds its level.
 
     Leverage reading (v2.12.1): "leverage" has corr(r_t, r²_{t+j}), r² being the square of r minus
     its mean, each with a heteroskedasticity-robust SE (the HC3 t of the slope of r²_{t+j} on r_t, which is the
@@ -104,14 +107,20 @@ def stylized_facts(r, lags: int = 10, leverage_lags: int = 5, alpha: float = ALP
     jb = stats.jarque_bera(x)
     lb_r = acorr_ljungbox(x, lags=[lags], return_df=True).iloc[0]
     q_rob, p_rob, t_rob = _robust_q(x, lags)
-    # review r1 of v2.12.2 (S2-1): the products e_tk have the square of the skewness of r, and with a very skewed
-    # series (many zeros and a shifted non-zero part, rare one-sided events) the self-normalized t is far from
-    # normal: the robust test then rejects too often where the classical one holds its level
+    # reviews r1 and r2 of v2.12.2: with a very skewed series or one that is mostly exact zeros, the products
+    # e_tk are far from normal sums and the robust test can reject too often. The caution qualifies a REJECTION
+    # of the robust test and nothing else: it never sends the reader to the classical row (one extreme return
+    # trips the skewness trigger and hides the clustering from the tests on r², where the classical row is the
+    # wrong one), and a robust test that does not reject stands
     skew_ratio = float(stats.skew(x) ** 2 / np.sqrt(n))
-    skew_caution = bool(skew_ratio > _SKEW_RATIO_MAX)
-    caution = (f"; caution: a very skewed series for this n (skewness² / √n = {skew_ratio:.2f} > {_SKEW_RATIO_MAX:g}): "
-               "this test can reject too often; if the rows on r² show no volatility clustering, read the classical "
-               "row" if skew_caution and np.isfinite(p_rob) else "")
+    zero_share = float(np.mean(x == 0))
+    why = (([f"a very skewed series for this n (skewness² / √n = {skew_ratio:.2f} > {_SKEW_RATIO_MAX:g})"]
+            if skew_ratio > _SKEW_RATIO_MAX else [])
+           + ([f"{100 * zero_share:.0f}% of the values are exactly zero"] if zero_share > _ZERO_SHARE_MAX else []))
+    skew_caution = bool(why)
+    caution = ("; caution: " + " and ".join(why) + ": on such series this test can reject too often, so this "
+               "rejection needs confirmation (look at the series; a single extreme return also trips this caution, "
+               "and then the rejection stands)" if skew_caution and np.isfinite(p_rob) and p_rob < alpha else "")
     lb_r2 = acorr_ljungbox((x - x.mean()) ** 2, lags=[lags], return_df=True).iloc[0]
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
@@ -186,7 +195,7 @@ def stylized_facts(r, lags: int = 10, leverage_lags: int = 5, alpha: float = ALP
                              "method": f"one-sided HC3 t of the slope of r²_(t+1) + ... + r²_(t+{L}) on r_t, r² of r minus its mean"},
            "leverage_reading": reading, "n": n,
            "ljung_box_robust": {"statistic": q_rob, "p": p_rob, "lags": int(lags), "t": [float(v) for v in t_rob],
-                                "skew_ratio": skew_ratio, "caution": skew_caution,
+                                "skew_ratio": skew_ratio, "zero_share": zero_share, "caution": skew_caution,
                                 "method": "sum over the lags of the squared self-normalized t of each autocorrelation "
                                           "(Dalla, Giraitis and Phillips 2022, without cross-lag terms), chi2(lags)"},
            "clustering": bool(lb_r2["lb_pvalue"] < alpha or lm_p < alpha)}
@@ -201,6 +210,7 @@ def stylized_facts(r, lags: int = 10, leverage_lags: int = 5, alpha: float = ALP
 
 
 _SKEW_RATIO_MAX = 0.15     # skewness² / sqrt(n) above which the robust test's level was measured to fail (v2.12.2)
+_ZERO_SHARE_MAX = 0.75     # share of exact zeros above which it was measured to fail whatever the skewness
 
 
 def _robust_q(x, lags: int):
@@ -500,6 +510,7 @@ def garch_fit(r, vol: str = "garch", dist: str = "t", mean: str = "Constant", va
     equation and Bollerslev-Wooldridge (QML sandwich) SEs; arch has no regressors in the variance."""
     from statsmodels.stats.diagnostic import acorr_ljungbox
     s = _returns(r)
+    dist = str(dist).lower()      # arch takes "SkewT" or "StudentsT"; the checks below compare lower-case names
     if vol not in ("garch", "gjr", "egarch"):
         raise ValueError("vol must be 'garch', 'gjr' or 'egarch'")
     if dist not in ("normal", "t") and variance_dummies is not None:
@@ -681,9 +692,12 @@ def _abs_moment(dist: str, p: pd.Series) -> float:
     own density). arch's EGARCH centres |z| at sqrt(2/π), which is E|z| of the normal only."""
     from arch.univariate import GeneralizedError, Normal, SkewStudent, StudentsT
     from scipy import integrate
-    d = (SkewStudent() if dist in _SKEWT else {"normal": Normal(), "gaussian": Normal(), "t": StudentsT(),
-                                               "studentst": StudentsT(), "ged": GeneralizedError(),
-                                               "generalized error": GeneralizedError()}[dist])
+    dist = str(dist).lower()
+    known = {"normal": Normal, "gaussian": Normal, "t": StudentsT, "studentst": StudentsT, "ged": GeneralizedError,
+             "generalized error": GeneralizedError}
+    if dist not in _SKEWT and dist not in known:
+        raise ValueError(f"E|z| is not available for the error distribution {dist!r}: use at='last' or a number")
+    d = SkewStudent() if dist in _SKEWT else known[dist]()
     th = np.array([float(p[nm]) for nm in d.parameter_names()])
     one = np.ones(1)
     f = lambda z: abs(z) * float(np.exp(d.loglikelihood(th, np.array([z]), one, individual=True)[0]))  # noqa: E731
@@ -727,10 +741,12 @@ def news_impact(fit: dict, shocks=(1.0, 2.0, 3.0), at="unconditional", alpha: fl
     fit's parameter covariance (numerical gradient; with 'skewt' and at="unconditional" η and λ enter too); p is
     two-sided for ratio = 1. For a symmetric GARCH the ratio is 1 by construction (SE 0, p NaN): fit 'gjr' or
     'egarch' to estimate it. For EGARCH the ratio is exp(-2γk), whatever the starting variance. The rows are not
-    separate tests: in a GJR and in an EGARCH every row tests γ = 0, and the Wald p changes with the shock size
-    (measured, GJR with γ = 0.12: the rows fell on opposite sides of 0.05 in 6% to 16% of samples of 300 to 1000).
-    Decide on asymmetry by garch_fit's asymmetry_lr; the rows say how large the effect is. A ratio without its
-    interval is not evidence of asymmetry."""
+    separate tests: every row tests γ = 0. In an EGARCH all rows have the same p (the Wald test of γ = 0); in a
+    GJR the Wald p changes with the shock size (measured with γ = 0.12: the rows fell on opposite sides of 0.05
+    in 6% to 16% of samples of 300 to 1000), so decide on asymmetry by the asymmetry_lr of a 'garch' fit of the
+    same returns; the rows say how large the effect is. With t or skewed-t errors the unconditional variance of
+    an EGARCH may not be finite; the EGARCH start does not use it. A ratio without its interval is not evidence
+    of asymmetry."""
     from reporting import SKILL_VERSION, _finding, _print_findings
     need = ("params", "vol", "dist", "param_cov", "conditional_variance", "n")
     if not isinstance(fit, dict) or any(k_ not in fit for k_ in need):
@@ -837,8 +853,10 @@ def news_impact(fit: dict, shocks=(1.0, 2.0, 3.0), at="unconditional", alpha: fl
         print(f"\n{out['method']} (n = {out['n']}; start variance {a0:.4f})")
         print(tab.to_string(float_format=_fmt))
         print(f"estimate = variance after a fall / after a rise; {100 * (1 - alpha):g}% CI; p two-sided for ratio = 1")
-        if vol != "garch":
-            print("the rows test the same hypothesis (γ = 0) at different sizes: decide on asymmetry by garch_fit's "
-                  "asymmetry_lr, not by one row")
+        if vol == "gjr":
+            print("the rows test the same hypothesis (γ = 0) at different sizes, and their p-values differ: to "
+                  "decide on asymmetry fit vol='garch' and read its asymmetry_lr, not one row")
+        elif vol == "egarch":
+            print("every row has the same p: it is the Wald test of γ = 0")
         _print_findings(warns)
     return out
