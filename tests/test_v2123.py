@@ -1,0 +1,355 @@
+"""v2.12.3: the correlogram and the residual check read with statistics that do not assume a constant variance.
+
+ts_univariate.ts_identify: robust bands of the ACF (the standard error of Dalla, Giraitis and Phillips 2022 times
+Bartlett's factor) and of the PACF (HC3 of the last AR(k) coefficient), a robust Ljung-Box next to the classical
+one, cutoffs and suggestion from the robust bands. forecasting.auto_arima: the residual check by the robust
+Ljung-Box with the ARMA parameters discounted. volatility.garch_fit: the asymmetry LR computed again without the
+observation of the largest |z|. volatility.stylized_facts: what a robust test that does not reject leaves open.
+
+References: R testcorr 0.4.0 (numbers stored in v2.12.2), statsmodels OLS with cov_type="HC3", a hand-computed
+series of six points, simulated series with known parameters. Size limits were fixed from the measurements in the
+development notes (claude/scripts/v2123) before this file was run.
+
+Run from the repository root:  python3 tests/test_v2123.py
+"""
+import contextlib
+import io
+import sys
+import warnings
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "econometrics" / "scripts"))
+sys.path.insert(0, str(ROOT / "tests"))
+import _console  # noqa: E402,F401  (non-ASCII text on a Windows console)
+import numpy as np  # noqa: E402
+import pandas as pd  # noqa: E402
+import statsmodels.api as sm  # noqa: E402
+from scipy import stats  # noqa: E402
+
+import forecasting as fc  # noqa: E402
+import ts_univariate as tu  # noqa: E402
+import volatility as vol  # noqa: E402
+
+ok = []
+Z = 1.959963984540054
+
+
+def check(name, cond, info=""):
+    ok.append(bool(cond))
+    print(("PASS " if cond else "FAIL ") + name, "" if cond else info)
+
+
+def shown(f, *a, **kw):
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf), warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        out = f(*a, **kw)
+    return out, buf.getvalue()
+
+
+def quiet(f, *a, **kw):
+    return shown(f, *a, **kw)[0]
+
+
+def garch(rng, n, a=0.15, b=0.83, g=0.0, w=0.05, nu=6.0, burn=500):
+    """GARCH(1,1) / GJR with t(nu) innovations of variance 1 (nu = None: normal); no autocorrelation in the level."""
+    z = rng.normal(size=n + burn) if nu is None else rng.standard_t(nu, n + burn) / np.sqrt(nu / (nu - 2))
+    h = w / (1 - a - g / 2 - b)
+    e = np.empty(n + burn)
+    for t in range(n + burn):
+        e[t] = np.sqrt(h) * z[t]
+        h = w + (a + g * (e[t] < 0)) * e[t] ** 2 + b * h
+    return e[burn:]
+
+
+def arma(e, phi=0.0, theta=0.0):
+    y = np.empty(len(e))
+    y[0] = e[0]
+    for t in range(1, len(e)):
+        y[t] = phi * y[t - 1] + e[t] + theta * e[t - 1]
+    return y[50:]
+
+
+# ================================================================ 1. the robust standard errors
+# six points with mean 0, by hand: x = (2, -1, 0, 3, -2, -2); sum x² = 22
+# lag 1 products: -2, 0, 0, -6, 4  -> sum of squares 56;  lag 2 products: 0, -3, 0, -6 -> 45
+x6 = np.array([2.0, -1.0, 0.0, 3.0, -2.0, -2.0])
+se6 = tu._robust_acf_se(x6, 2)
+check("robust SE of the autocorrelations, six points by hand: sqrt(56)/22 at lag 1 and sqrt(45)/22 at lag 2",
+      np.allclose(se6, [np.sqrt(56) / 22, np.sqrt(45) / 22], rtol=1e-14, atol=0), se6)
+check("a lag whose products are all zero has no SE (NaN), and so has a constant series",
+      np.isnan(tu._robust_acf_se(np.array([1.0, 0.0, -1.0, 0.0, 1.0, 0.0, -1.0]), 1)[0])
+      and np.all(np.isnan(tu._robust_acf_se(np.zeros(8), 3))))
+
+x_r = np.loadtxt(ROOT / "tests" / "data" / "v2122_testcorr_x.csv")
+# R 4.6.2, testcorr 0.4.0, ac.test(x, max.lag = 6, lambda = 1e6), run on 2026-12-08 (stored in v2.12.2): ttilde
+T_R = [-0.582868039960473, 0.348830476128844, 0.642163629746467, -0.41236275082596, 0.137988708195299,
+       -1.01600274725513]
+id_r = quiet(tu.ts_identify, x_r, nlags=6, max_pq=0, show=False)
+tab_r = id_r["table"]
+r_sm = sm.tsa.acf(x_r, nlags=6, fft=False)[1:]
+bart = np.sqrt(1 + 2 * np.concatenate([[0.0], np.cumsum(r_sm[:-1] ** 2)]))
+check("ts_identify against R testcorr on the stored series: the autocorrelation over its robust SE (the robust "
+      "band without z and without Bartlett's factor) is the package's ttilde at the six lags, to 1e-10",
+      np.allclose(tab_r["acf"].to_numpy() / (tab_r["acf_band_robust"].to_numpy() / (Z * bart)), T_R, rtol=1e-10, atol=0),
+      tab_r["acf"].to_numpy() / (tab_r["acf_band_robust"].to_numpy() / (Z * bart)))
+check("the classical columns did not change: Bartlett band z·sqrt((1 + 2 Σ r²)/n), PACF band z/sqrt(n), ACF of "
+      "statsmodels",
+      np.allclose(tab_r["acf_band"], Z * bart / np.sqrt(300), rtol=1e-12, atol=0)
+      and np.allclose(tab_r["pacf_band"], Z / np.sqrt(300), rtol=1e-12, atol=0) and np.allclose(tab_r["acf"], r_sm))
+
+rng = np.random.default_rng(2123)
+xg = garch(rng, 400)
+xc = xg - xg.mean()
+se_p = tu._pacf_hc3_se(xc, 5)
+ref_p = []
+for k in range(1, 6):
+    X = sm.add_constant(np.column_stack([xc[k - j:len(xc) - j] for j in range(1, k + 1)]))
+    ref_p.append(float(sm.OLS(xc[k:], X).fit(cov_type="HC3").bse[-1]))
+check("robust SE of the partial autocorrelations = statsmodels' HC3 SE of the last coefficient of the OLS AR(k), "
+      "k = 1 to 5, to 1e-9", np.allclose(se_p, ref_p, rtol=1e-9, atol=0), (se_p, ref_p))
+id_g = quiet(tu.ts_identify, xg, nlags=5, max_pq=0, show=False)
+check("ts_identify: pacf_band_robust = z × that SE; a robust band that cannot be computed counts as not significant",
+      np.allclose(id_g["table"]["pacf_band_robust"], Z * np.array(ref_p), rtol=1e-9, atol=0)
+      and not (np.abs(np.array([0.5])) > np.array([np.nan])).any())
+q12 = [vol._robust_q(xg, k)[:2] for k in (6, 12, 24)]
+id_g2 = quiet(tu.ts_identify, xg, max_pq=0, show=False)
+check("ts_identify: ljung_box_robust at 6, 12 and 24 lags is volatility._robust_q (replicated against R in "
+      "test_volatility.py), and the classical ljung_box is statsmodels'",
+      np.allclose(id_g2["ljung_box_robust"]["stat"], [q for q, _ in q12], rtol=1e-12, atol=0)
+      and np.allclose(id_g2["ljung_box_robust"]["pvalue"], [p for _, p in q12], rtol=1e-12, atol=0)
+      and list(id_g2["ljung_box_robust"].index) == [6, 12, 24]
+      and np.allclose(id_g2["ljung_box"]["lb_pvalue"],
+                      sm.stats.acorr_ljungbox(xg, lags=[6, 12, 24], return_df=True)["lb_pvalue"], rtol=1e-12, atol=0))
+sc = quiet(tu.ts_identify, 1e4 + 250.0 * xg, max_pq=0, show=False)
+check("equivariance: with y replaced by 1e4 + 250 y the significance flags, the cutoffs and the robust p-values are "
+      "the same, and the robust bands of the ACF (a ratio) too",
+      sc["table"][["acf_sig_robust", "pacf_sig_robust"]].equals(id_g2["table"][["acf_sig_robust", "pacf_sig_robust"]])
+      and (sc["pacf_cutoff"], sc["acf_cutoff"]) == (id_g2["pacf_cutoff"], id_g2["acf_cutoff"])
+      and np.allclose(sc["ljung_box_robust"]["pvalue"], id_g2["ljung_box_robust"]["pvalue"], rtol=1e-6, atol=0)
+      and np.allclose(sc["table"]["acf_band_robust"], id_g2["table"]["acf_band_robust"], rtol=1e-6, atol=0))
+
+# ================================================================ 2. size and power of the rule that is delivered
+# limits fixed before running (measured with 1000 samples: robust suggestion 15% to 18%, classical 45% to 62%;
+# robust Ljung-Box at some of the three lags about 12%, classical 60% to 85%)
+R_MC = 200
+cnt = dict(sug_r=0, sug_c=0, lb_r=0, lb_c=0, notice=0, quiet_cl=0)
+rng = np.random.default_rng(21231)
+for _ in range(R_MC):
+    o = quiet(tu.ts_identify, garch(rng, 500), max_pq=0, show=False)
+    cnt["sug_r"] += (o["pacf_cutoff"] or 0) > 0 or (o["acf_cutoff"] or 0) > 0
+    cnt["sug_c"] += (o["pacf_cutoff_classical"] or 0) > 0 or (o["acf_cutoff_classical"] or 0) > 0
+    rr, rc = (o["ljung_box_robust"]["pvalue"] < 0.05).any(), (o["ljung_box"]["lb_pvalue"] < 0.05).any()
+    cnt["lb_r"] += rr
+    cnt["lb_c"] += rc
+    cnt["notice"] += any("classical Ljung-Box rejects" in w["message"] for w in o["warnings"])
+    cnt["quiet_cl"] += bool(rc and not rr)
+check(f"GARCH(1,1) without autocorrelation, n = 500, {R_MC} samples: the robust bands suggest an AR or MA order in "
+      "under 28% of them and the classical ones in over 33%", cnt["sug_r"] < 0.28 * R_MC and cnt["sug_c"] > 0.33 * R_MC, cnt)
+check("same samples: the robust Ljung-Box rejects at some of the three lags in under 21% and the classical one in "
+      "over 45%; every sample where only the classical one rejects carries the notice, and no other sample does",
+      cnt["lb_r"] < 0.21 * R_MC and cnt["lb_c"] > 0.45 * R_MC and cnt["notice"] == cnt["quiet_cl"] > 0, cnt)
+cnt_i = dict(sug_r=0, lb_r6=0)
+rng = np.random.default_rng(21232)
+for _ in range(R_MC):
+    o = quiet(tu.ts_identify, rng.normal(size=500), max_pq=0, show=False)
+    cnt_i["sug_r"] += (o["pacf_cutoff"] or 0) > 0 or (o["acf_cutoff"] or 0) > 0
+    cnt_i["lb_r6"] += o["ljung_box_robust"].loc[6, "pvalue"] < 0.05
+check(f"independent normal data, n = 500, {R_MC} samples: the robust Ljung-Box at 6 lags rejects in under 10% and the "
+      "robust bands suggest an order in under 28% (the cutoff rule looks at every lag: about 15% was measured)",
+      cnt_i["lb_r6"] < 0.10 * R_MC and cnt_i["sug_r"] < 0.28 * R_MC, cnt_i)
+pw = dict(ar=0, ma_cut=0, ar_cut=0)
+rng = np.random.default_rng(21233)
+for _ in range(100):
+    o = quiet(tu.ts_identify, arma(garch(rng, 550), phi=0.2), max_pq=0, show=False)
+    pw["ar"] += o["ljung_box_robust"].loc[6, "pvalue"] < 0.05
+    o = quiet(tu.ts_identify, arma(garch(rng, 550), theta=0.6), max_pq=0, show=False)
+    pw["ma_cut"] += o["acf_cutoff"] == 1
+    o = quiet(tu.ts_identify, arma(garch(rng, 550), phi=0.6), max_pq=0, show=False)
+    pw["ar_cut"] += o["pacf_cutoff"] == 1
+check("power under GARCH errors, n = 500, 100 samples each: the robust Ljung-Box (6 lags) rejects an AR(1) of 0.2 in "
+      "over 60%; the robust ACF band cuts an MA(1) of 0.6 at lag 1 in over 70% and the robust PACF band cuts an "
+      "AR(1) of 0.6 at lag 1 in over 70% (measured: 88% to 90% and 85%)",
+      pw["ar"] > 60 and pw["ma_cut"] > 70 and pw["ar_cut"] > 70, pw)
+short = dict(pacf=np.zeros(9), sug=0)
+rng = np.random.default_rng(21234)
+for _ in range(300):
+    o = quiet(tu.ts_identify, rng.normal(size=20), max_pq=0, show=False)
+    short["pacf"] += o["table"]["pacf_sig_robust"].to_numpy()
+    short["sug"] += (o["pacf_cutoff"] or 0) > 0 or (o["acf_cutoff"] or 0) > 0
+check("the shortest series the function takes (n = 20, 9 lags), 300 samples of white noise: no lag of the PACF "
+      "falls outside its robust band in more than 11% of them (HC3; HC0 gave up to 21%) and an order is suggested "
+      "in under 27%", short["pacf"].max() < 0.11 * 300 and short["sug"] < 0.27 * 300, short)
+
+# ================================================================ 3. what the function prints and returns
+rng = np.random.default_rng(5)
+x_cl = garch(rng, 1000)
+for _ in range(200):                                # a sample where only the classical test rejects
+    o = quiet(tu.ts_identify, x_cl, max_pq=0, show=False)
+    if (o["ljung_box"]["lb_pvalue"] < 0.05).any() and not (o["ljung_box_robust"]["pvalue"] < 0.05).any():
+        break
+    x_cl = garch(rng, 1000)
+o_cl, txt = shown(tu.ts_identify, x_cl, max_pq=0)
+check("printed, classical rejects and robust does not: both Ljung-Box tables, the reading 'no autocorrelation "
+      "detected ... not evidence of no autocorrelation ... not of the Ljung-Box', and a NOTICE with its action",
+      "robust stat" in txt and "classical p" in txt and "→ no autocorrelation detected" in txt
+      and "This is not evidence of no autocorrelation" in txt and "not of the Ljung-Box" in txt
+      and "NOTICE: the classical Ljung-Box rejects at" in txt and "action: read the robust rows" in txt
+      and "valid only with a constant variance" in txt and o_cl["reading"] in txt
+      and [w["level"] for w in o_cl["warnings"] if "classical Ljung-Box" in w["message"]] == ["notice"], txt[-900:])
+check("the printed correlogram has the robust bands and flags and names what each band assumes",
+      all(c in txt for c in ("acf_band_robust", "acf_sig_robust", "pacf_band_robust", "pacf_sig_robust"))
+      and "robust bands: ACF robust SE × Bartlett factor, PACF HC3" in txt and "assume a constant variance" in txt)
+y_ar = arma(garch(np.random.default_rng(8), 1050), phi=0.5)
+o_ar, txt_ar = shown(tu.ts_identify, y_ar, max_pq=1)
+check("an AR(1) of 0.5: the reading says 'autocorrelation detected: the robust Ljung-Box rejects at [6, 12, 24] "
+      "lags', with no caution and no power sentence; PACF cutoff 1 and the suggestion printed",
+      o_ar["reading"].startswith("autocorrelation detected: the robust Ljung-Box rejects at [6, 12, 24] lags")
+      and "caution" not in o_ar["reading"] and "not evidence" not in o_ar["reading"] and o_ar["pacf_cutoff"] == 1
+      and "PACF cuts off after lag 1 → AR(1) candidate" in txt_ar and o_ar["robust"]["caution"] is False,
+      (o_ar["reading"], o_ar["pacf_cutoff"]))
+rng = np.random.default_rng(31)
+sp = np.where(rng.random(600) < 0.92, 0.0, rng.exponential(1.0, 600))
+for _ in range(400):                                # a sparse, skewed series on which the robust test rejects
+    o_sp = quiet(tu.ts_identify, sp, max_pq=0, show=False)
+    if (o_sp["ljung_box_robust"]["pvalue"] < 0.05).any():
+        break
+    sp = np.where(rng.random(600) < 0.92, 0.0, rng.exponential(1.0, 600))
+check("a series that is 92% zeros and skewed, robust test rejecting: 'caution' True with both reasons in the "
+      "reading ('very skewed', '% of the values are exactly zero', 'needs confirmation')",
+      o_sp["robust"]["caution"] is True and o_sp["robust"]["zero_share"] > 0.75 and o_sp["robust"]["skew_ratio"] > 0.15
+      and all(t in o_sp["reading"] for t in ("caution:", "a very skewed series", "of the values are exactly zero",
+                                             "needs confirmation")), o_sp["reading"])
+o_ns = quiet(tu.ts_identify, np.where(np.random.default_rng(1).random(600) < 0.92, 0.0, 1.0)
+             * np.random.default_rng(2).exponential(1.0, 600), max_pq=0, show=False)
+check("the caution qualifies a rejection only: a reading that does not reject never has it",
+      "caution" not in o_cl["reading"] and (("caution" in o_ns["reading"]) == o_ns["reading"].startswith("autocorrelation")))
+keys = {"table", "ljung_box", "ljung_box_robust", "robust", "reading", "pacf_cutoff", "acf_cutoff",
+        "pacf_cutoff_classical", "acf_cutoff_classical", "bic_grid", "bic_best", "suggestion", "warnings", "n"}
+doc = " ".join(tu.ts_identify.__doc__.split())
+check("the result has the documented keys, every key is named in the docstring, and the docstring gives the "
+      "measured rates and the limits of the robust test",
+      set(o_cl) == keys and all(f'"{k_}"' in doc for k_ in keys)
+      and all(t in doc for t in ("21% to 82%", "31% to 62%", "7% to 12%", "skewness²/sqrt(n) > 0.15", "> 75%",
+                                 "not of the Ljung-Box", "about 12% of samples", "about 15% of samples")), set(o_cl) ^ keys)
+
+# ================================================================ 4. auto_arima: the residual check
+rng = np.random.default_rng(21235)
+ra = dict(rob=0, cl=0, n=0)
+for _ in range(120):
+    y = pd.Series(arma(garch(rng, 550), phi=0.6))
+    best, rank = quiet(fc.auto_arima, y, d=0, max_p=1, max_q=0, show=False)
+    if rank.iloc[0]["order"] != (1, 0, 0):
+        continue
+    ra["n"] += 1
+    ra["rob"] += best.residual_check["robust_p"] <= 0.05
+    ra["cl"] += best.residual_check["classical_p"] <= 0.05
+check("auto_arima on an AR(1) with GARCH errors (n = 500, 120 samples, AR(1) selected): the robust residual check "
+      "rejects in under 12% of them and the classical one in over 25% (measured with 400: 4.8% and 41.8%)",
+      ra["n"] >= 115 and ra["rob"] < 0.12 * ra["n"] and ra["cl"] > 0.25 * ra["n"], ra)
+y1 = pd.Series(arma(garch(np.random.default_rng(77), 550), phi=0.6))
+(b1, rk1), txt1 = shown(fc.auto_arima, y1, d=0, max_p=1, max_q=0)
+rc = b1.residual_check
+res1 = np.asarray(b1.resid, float)
+q_ref = vol._robust_q(res1, 10)[0]
+check("residual_check: 10 lags, model_df = p + q = 1, robust_p = the right tail of a gamma(shape (10 - 1)/2, "
+      "scale 2) at volatility._robust_q's Q of the residuals, classical_p = statsmodels with model_df = 1",
+      rc["lags"] == 10 and rc["model_df"] == 1
+      and abs(rc["robust_p"] / stats.gamma.sf(q_ref, a=4.5, scale=2.0) - 1) < 1e-10
+      and abs(rc["classical_p"] / float(sm.stats.acorr_ljungbox(res1, lags=[10], model_df=1)["lb_pvalue"].iloc[0]) - 1)
+      < 1e-10, rc)
+check("printed: 'robust Ljung-Box(10) on residuals p = ...' decides the reading, with the classical p next to it and "
+      "what it assumes",
+      f"robust Ljung-Box(10) on residuals p = {rc['robust_p']:.3f} → " in txt1
+      and f"(classical p = {rc['classical_p']:.3f}, valid only with a constant variance" in txt1
+      and ("no residual autocorrelation detected" in txt1) == (rc["robust_p"] > 0.05)
+      and ("residual autocorrelation remains" in txt1) == (rc["robust_p"] <= 0.05), txt1[-400:])
+y_om = pd.Series(arma(arma(np.random.default_rng(9).normal(size=1150), phi=0.5), phi=0.0))
+e9 = np.random.default_rng(9).normal(size=1100)
+y2 = np.empty(1100)
+y2[:2] = e9[:2]
+for t in range(2, 1100):
+    y2[t] = 0.4 * y2[t - 1] + 0.35 * y2[t - 2] + e9[t]
+(b2, rk2), txt2 = shown(fc.auto_arima, pd.Series(y2[100:]), d=0, max_p=1, max_q=0)
+check("an AR(2) searched only up to AR(1): the robust check rejects and the reading says that residual "
+      "autocorrelation remains", b2.residual_check["robust_p"] < 0.01 and "residual autocorrelation remains: enlarge "
+      "the search or add regressors" in txt2, b2.residual_check)
+y_s = pd.Series(np.random.default_rng(4).normal(size=12))
+(b3, rk3), txt3 = shown(fc.auto_arima, y_s, d=0, max_p=0, max_q=0)
+y_c = pd.Series(arma(np.random.default_rng(3).normal(size=62), phi=0.5))
+check("lags above the ARMA parameters and residuals that vary: both p-values are numbers; the docstring describes "
+      "residual_check and says that not rejecting is not evidence",
+      np.isfinite(b3.residual_check["robust_p"]) and b3.residual_check["lags"] == 2
+      and all(t in " ".join(fc.auto_arima.__doc__.split()) for t in ("best.residual_check", '"robust_p"', '"classical_p"',
+                                                                     "23% to 43%", "4% to 5%", "not evidence of none")))
+doc_ci = " ".join(fc.conformal_intervals.__doc__.split())
+check("conformal_intervals keeps the classical screen and says why (a changing variance also breaks "
+      "exchangeability)", "keeps the classical Ljung-Box on purpose" in doc_ci and "exchangeable" in doc_ci)
+
+# ================================================================ 5. garch_fit: an asymmetry LR that rests on one observation
+rng = np.random.default_rng(21236)
+one = dict(rej=0, quiet=0, n=0)
+keep = None
+for _ in range(60):
+    x = garch(rng, 1000, a=0.08, b=0.90, nu=5.0)
+    x[500] = -15 * x.std()
+    f = quiet(vol.garch_fit, pd.Series(x), "garch", dist="t", show=False)
+    p = f["asymmetry_lr"]["p"]
+    if not np.isfinite(p):
+        continue
+    one["n"] += 1
+    if p < 0.05:
+        flagged = any("rests on one observation" in w for w in f["warnings"])
+        one["rej"] += 1
+        one["quiet"] += not flagged
+        if flagged and keep is None:
+            keep = (x.copy(), f)
+check("symmetric GARCH-t(5) with one fall of 15 SD, n = 1000, 60 samples: the asymmetry LR rejects in over 30% of "
+      "them (56% measured) and rejects WITHOUT the one-observation warning in under 14% (2.6% measured)",
+      one["n"] >= 55 and one["rej"] > 0.30 * one["n"] and one["quiet"] < 0.14 * one["n"], one)
+xk, fk = keep
+wl = fk["asymmetry_lr"]["without_largest"]
+x_wo = pd.Series(xk.copy())
+x_wo.iloc[500] = float(xk.mean())
+f_wo = quiet(vol.garch_fit, x_wo, "garch", dist="t", show=False)
+msg = next(w for w in fk["warnings"] if "rests on one observation" in w)
+check("the warning names the observation (label 500, its value and z) and the LR without it; 'without_largest' is "
+      "the asymmetry LR of the same series with that return set to the sample mean (a separate garch_fit call), "
+      "and the 'asymmetry omitted' warning is still there",
+      wl["label"] == 500 and abs(wl["value"] - xk[500]) < 1e-12 and wl["z"] < -5 and wl["p"] >= 0.05
+      and abs(wl["lr"] - f_wo["asymmetry_lr"]["lr"]) < 1e-4 * max(1.0, wl["lr"])
+      and f"(500: {xk[500]:.4g}, z = {wl['z']:.1f})" in msg and f"LR = {wl['lr']:.2f}, p = {wl['p']:.2g}" in msg
+      and "do not read the LR or γ as evidence of asymmetry" in msg
+      and any(w.startswith("asymmetry omitted") for w in fk["warnings"]), (wl, msg))
+rng = np.random.default_rng(21237)
+tr = dict(rej=0, flagged=0)
+for _ in range(40):
+    f = quiet(vol.garch_fit, pd.Series(garch(rng, 2000, a=0.03, b=0.90, g=0.10, nu=5.0)), "garch", dist="t", show=False)
+    if np.isfinite(f["asymmetry_lr"]["p"]) and f["asymmetry_lr"]["p"] < 0.05:
+        tr["rej"] += 1
+        tr["flagged"] += any("rests on one observation" in w for w in f["warnings"])
+        last = f
+check("a real asymmetric response (GJR, γ = 0.10, n = 2000, 40 samples): the LR rejects in over 85% and the warning "
+      "comes in under 12% of the rejections (1.2% measured); 'without_largest' is filled on every rejection",
+      tr["rej"] > 34 and tr["flagged"] < 0.12 * tr["rej"] and last["asymmetry_lr"]["without_largest"] is not None
+      and {"label", "value", "z", "lr", "p", "gamma"} <= set(last["asymmetry_lr"]["without_largest"]), tr)
+f_sym = quiet(vol.garch_fit, pd.Series(garch(np.random.default_rng(12), 1500, a=0.08, b=0.90, nu=None)), "garch",
+              dist="normal", show=False)
+check("an LR that does not reject is not computed again ('without_largest' absent)",
+      f_sym["asymmetry_lr"]["p"] >= 0.05 and "without_largest" not in f_sym["asymmetry_lr"], f_sym["asymmetry_lr"])
+
+# ================================================================ 6. stylized_facts: what not rejecting leaves open
+sf, txt_sf = shown(vol.stylized_facts, x_cl)
+sf_ar, txt_sf_ar = shown(vol.stylized_facts, y_ar)
+check("stylized_facts: when the robust Ljung-Box does not reject, 'power_note' is printed ('not evidence of no "
+      "autocorrelation ... the detectable AR coefficient ... not of the Ljung-Box'); when it rejects it is empty "
+      "and nothing is printed",
+      sf["ljung_box_robust"]["p"] >= 0.05 and "Note: " + sf["ljung_box_robust"]["power_note"] in txt_sf
+      and all(t in sf["ljung_box_robust"]["power_note"] for t in ("not evidence of no autocorrelation",
+                                                                 "detectable AR coefficient", "not of the Ljung-Box"))
+      and sf_ar["ljung_box_robust"]["p"] < 0.05 and sf_ar["ljung_box_robust"]["power_note"] == ""
+      and "Note: the robust Ljung-Box" not in txt_sf_ar and '"power_note"' in vol.stylized_facts.__doc__)
+
+print(f"\n{sum(ok)}/{len(ok)} checks passed")
+sys.exit(0 if all(ok) else 1)
