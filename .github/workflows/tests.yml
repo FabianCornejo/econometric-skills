@@ -44,6 +44,8 @@ jobs:
           fi
           pip list
       # v2.6.11: the latest job on Python 3.13 runs the suites under coverage; the report has no threshold.
+      # The test files run in parallel, one process per core (each already uses one BLAS thread); every file keeps its
+      # own log, printed afterwards as one group per file with its seconds.
       - name: Test suites
         env:
           COVERAGE_FILE: ${{ github.workspace }}/.coverage
@@ -54,10 +56,28 @@ jobs:
             pip install "coverage>=7.6"
             run="python -m coverage run -p --source=econometrics/scripts"
           fi
+          logs="$(mktemp -d)"
+          export run logs
+          # the longest files start first (minutes measured on main at 94f009b), then the others in alphabetical order
+          slow="test_v250 test_sequential test_estimation test_did_sensitivity test_estimation_simulated test_v247 test_bayes test_v246"
+          { for s in $slow; do if [ -f "tests/$s.py" ]; then echo "tests/$s.py"; fi; done
+            for t in tests/test_*.py; do case " $slow " in *" $(basename "$t" .py) "*) ;; *) echo "$t" ;; esac; done; } > "$logs/order.txt"
+          one() {
+            t="$1"; b="$(basename "$t" .py)"; status=0; SECONDS=0
+            { $run "$t" || status=1; } > "$logs/$b.log" 2>&1
+            echo "$SECONDS" > "$logs/$b.sec"; echo "$status" > "$logs/$b.rc"
+          }
+          export -f one
+          jobs="$(nproc 2>/dev/null || echo "${NUMBER_OF_PROCESSORS:-2}")"
+          echo "running $(wc -l < "$logs/order.txt") test files, $jobs at a time"
+          xargs -P "$jobs" -I{} bash -c 'one "$1"' _ {} < "$logs/order.txt" || status=1
+          # one group per file, in alphabetical order; a file without a recorded exit code counts as failed
           for t in tests/test_*.py; do
-            echo "::group::$t"
-            $run "$t" || status=1
+            b="$(basename "$t" .py)"
+            echo "::group::$t ($(cat "$logs/$b.sec" 2>/dev/null || echo "?") s)"
+            cat "$logs/$b.log" 2>/dev/null
             echo "::endgroup::"
+            if [ "$(cat "$logs/$b.rc" 2>/dev/null)" != "0" ]; then echo "::error::$t failed"; status=1; fi
           done
           exit $status
       - name: Line coverage report by VALIDATION.md level (no threshold)
@@ -154,10 +174,29 @@ jobs:
       - name: Test suites
         run: |
           status=0
+          run="python"
+          logs="$(mktemp -d)"
+          export run logs
+          # the longest files start first (minutes measured on main at 94f009b), then the others in alphabetical order
+          slow="test_v250 test_sequential test_estimation test_did_sensitivity test_estimation_simulated test_v247 test_bayes test_v246"
+          { for s in $slow; do if [ -f "tests/$s.py" ]; then echo "tests/$s.py"; fi; done
+            for t in tests/test_*.py; do case " $slow " in *" $(basename "$t" .py) "*) ;; *) echo "$t" ;; esac; done; } > "$logs/order.txt"
+          one() {
+            t="$1"; b="$(basename "$t" .py)"; status=0; SECONDS=0
+            { $run "$t" || status=1; } > "$logs/$b.log" 2>&1
+            echo "$SECONDS" > "$logs/$b.sec"; echo "$status" > "$logs/$b.rc"
+          }
+          export -f one
+          jobs="$(nproc 2>/dev/null || echo "${NUMBER_OF_PROCESSORS:-2}")"
+          echo "running $(wc -l < "$logs/order.txt") test files, $jobs at a time"
+          xargs -P "$jobs" -I{} bash -c 'one "$1"' _ {} < "$logs/order.txt" || status=1
+          # one group per file, in alphabetical order; a file without a recorded exit code counts as failed
           for t in tests/test_*.py; do
-            echo "::group::$t"
-            python "$t" || status=1
+            b="$(basename "$t" .py)"
+            echo "::group::$t ($(cat "$logs/$b.sec" 2>/dev/null || echo "?") s)"
+            cat "$logs/$b.log" 2>/dev/null
             echo "::endgroup::"
+            if [ "$(cat "$logs/$b.rc" 2>/dev/null)" != "0" ]; then echo "::error::$t failed"; status=1; fi
           done
           exit $status
       - name: Worked examples run end to end
