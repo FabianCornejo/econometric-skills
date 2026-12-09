@@ -120,6 +120,7 @@ j = rules.index("## Rules added in v2.12.2") if "## Rules added in v2.12.2" in r
 k = rules.find("\n## ", j + 4)
 r22 = rules[j:k if k > 0 else len(rules)] if j else ""
 ref = read("econometrics/references/volatility.md")
+val = read("VALIDATION.md")
 check("the entry, the docstrings, the rules and volatility.md state the same measured numbers: the robust test 3.3% "
       "to 7.8% and the classical 10% to 97%; the sign-bias joint test 3.1% to 4.7% against 9.0% to 13.4%, and 53% "
       "to 100% on demeaned returns; the LR 6.2%, 7.8%, 13.6% under skewness and 6.8%, 4.8%, 5.0% with the skewed t",
@@ -130,6 +131,18 @@ check("the entry, the docstrings, the rules and volatility.md state the same mea
       and all(t in doc_gf for t in ("6.2%, 7.8% and 13.6%", "6.8%, 4.8% and 5.0%", "0.2% to 3.4%", "84% to 100%"))
       and all(t in r22 for t in ("3.3% to 7.8%", "10% to 97%", "53% to 100%", "6%, 8% and 14%", "7%, 5% and 5%"))
       and all(t in ref for t in ("3.3% to 7.8%", "53% to 100%", "6%, 8% and 14%")))
+check("after the review: the limit of the robust test (3.0% to 9.4% at or below skewness²/√n = 0.15, up to 100% "
+      "above) is in the entry, the docstring, the rules and volatility.md; the entry and the docstring give the LR "
+      "with normal innovations of the delivered code (7.2%, 4.2%, 3.4%) and say where 8.1%, 6.0%, 5.1% come from; "
+      "the news-impact rule says that the rows test the same hypothesis and names the EGARCH start",
+      all("3.0% to 9.4%" in t and "0.15" in t for t in (e, doc_sf, r22))
+      and "above 0.15" in ref and "caution" in ref and "up to 100%" in doc_sf
+      and "7.2%, 4.2%, 3.4%" in e and "in v2.12.1 over the samples where its LR was available" in e
+      and "7.2%, 4.2% and 3.4%" in doc_gf and "in v2.12.1" in doc_gf
+      and "every row tests γ = 0" in r22 and "variance at the mean log-variance" in r22
+      and "variance at the mean log-variance" in flat(vol.news_impact.__doc__)
+      and "every row tests γ = 0" in flat(vol.news_impact.__doc__)
+      and "can absorb the skewness" in r22 and "single extreme outlier" in r22 and "tstests" in e and "tstests" in val)
 check("interpretation rules: the v2.12.2 section with its six rules, after the v2.12.1 section",
       j > rules.index("## Rules added in v2.12.1") and all(t in r22 for t in (
           "Autocorrelation of returns is read from the robust row",
@@ -146,7 +159,6 @@ check("volatility.md names the robust row, news_impact, the two starts and the s
       all(t in ref for t in ("`ljung_box_robust`", "`volatility.news_impact(fit)`", "two starts", '`dist="skewt"`',
                              "`std_resid_skew`"))
       and "news_impact(fit)" in vol.__doc__ and "news_impact" not in skill and "robust Ljung-Box" not in skill)
-val = read("VALIDATION.md")
 check("VALIDATION.md: news_impact and sign_bias_test are level A rows that cite tests/test_volatility.py",
       all(re.search(r"\| `volatility\." + f_ + r"` \| A \|[^\n]*test_volatility\.py: ", val)
           for f_ in ("news_impact", "sign_bias_test")))

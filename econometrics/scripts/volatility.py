@@ -69,6 +69,15 @@ def stylized_facts(r, lags: int = 10, leverage_lags: int = 5, alpha: float = ALP
     Power against an AR(1) of 0.10 with GARCH errors: 16% to 23% (n = 500), 44% to 69% (2000), 84% to 96% (5000);
     with iid errors it is the classical test's. What it flags rightly but slightly: a GARCH-in-mean (λ = 0.10)
     has a small true autocorrelation and was rejected 5% to 9%. Not rejecting does not show unpredictable returns.
+    Limit (review of v2.12.2): the products e_tk have the square of the skewness of r, and with a very skewed
+    series (many zeros and a shifted non-zero part, rare one-sided events, or a series that is not a return) the
+    test rejects too often. In 104 iid and GARCH cells without autocorrelation (1000 samples each, n = 250 to
+    5000) it rejected 3.0% to 9.4% where the median of skewness²/√n was at most 0.15 and up to 100% above it
+    (10% to 96% with 90% or 95% of zeros and a non-zero part N(1,1); 8% to 17% for a lognormal(0,1)), where the
+    classical test rejected 3% to 10% in the iid cells with fewer than 95% of zeros. Above 0.15 the robust row's
+    reading carries a caution ("skew_ratio" and "caution" in "ljung_box_robust"): without volatility clustering
+    read the classical row. The caution came in 0% to 4% of iid normal, t(5), GARCH and stochastic-volatility
+    samples and in 14% to 25% of samples with t(3) tails, where the test is conservative.
 
     Leverage reading (v2.12.1): "leverage" has corr(r_t, r²_{t+j}), r² being the square of r minus
     its mean, each with a heteroskedasticity-robust SE (the HC3 t of the slope of r²_{t+j} on r_t, which is the
@@ -95,6 +104,14 @@ def stylized_facts(r, lags: int = 10, leverage_lags: int = 5, alpha: float = ALP
     jb = stats.jarque_bera(x)
     lb_r = acorr_ljungbox(x, lags=[lags], return_df=True).iloc[0]
     q_rob, p_rob, t_rob = _robust_q(x, lags)
+    # review r1 of v2.12.2 (S2-1): the products e_tk have the square of the skewness of r, and with a very skewed
+    # series (many zeros and a shifted non-zero part, rare one-sided events) the self-normalized t is far from
+    # normal: the robust test then rejects too often where the classical one holds its level
+    skew_ratio = float(stats.skew(x) ** 2 / np.sqrt(n))
+    skew_caution = bool(skew_ratio > _SKEW_RATIO_MAX)
+    caution = (f"; caution: a very skewed series for this n (skewness² / √n = {skew_ratio:.2f} > {_SKEW_RATIO_MAX:g}): "
+               "this test can reject too often; if the rows on r² show no volatility clustering, read the classical "
+               "row" if skew_caution and np.isfinite(p_rob) else "")
     lb_r2 = acorr_ljungbox((x - x.mean()) ** 2, lags=[lags], return_df=True).iloc[0]
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
@@ -130,11 +147,11 @@ def stylized_facts(r, lags: int = 10, leverage_lags: int = 5, alpha: float = ALP
         # rejects far too often under volatility clustering; the reading of the returns comes from the robust row
         {"fact": f"Ljung-Box on r ({lags} lags)", "value": float(lb_r["lb_stat"]), "p": float(lb_r["lb_pvalue"]),
          "reading": ("rejects" if lb_r["lb_pvalue"] < alpha else "does not reject")
-         + "; valid only with a constant variance: read the robust row"},
+         + "; valid only with a constant variance (under volatility clustering read the robust row)"},
         {"fact": f"robust Ljung-Box on r ({lags} lags)", "value": q_rob, "p": p_rob,
          "reading": ("not computed (no variation in the products of returns)" if not np.isfinite(p_rob)
-                     else "autocorrelation in returns (model the mean: AR terms)" if p_rob < alpha
-                     else "no autocorrelation in returns detected")},
+                     else ("autocorrelation in returns (model the mean: AR terms)" if p_rob < alpha
+                           else "no autocorrelation in returns detected") + caution)},
         {"fact": f"Ljung-Box on r² ({lags} lags)", "value": float(lb_r2["lb_stat"]), "p": float(lb_r2["lb_pvalue"]),
          "reading": "volatility clustering" if lb_r2["lb_pvalue"] < alpha else "no clustering"},
         {"fact": f"ARCH-LM ({lags} lags)", "value": float(lm), "p": float(lm_p),
@@ -169,6 +186,7 @@ def stylized_facts(r, lags: int = 10, leverage_lags: int = 5, alpha: float = ALP
                              "method": f"one-sided HC3 t of the slope of r²_(t+1) + ... + r²_(t+{L}) on r_t, r² of r minus its mean"},
            "leverage_reading": reading, "n": n,
            "ljung_box_robust": {"statistic": q_rob, "p": p_rob, "lags": int(lags), "t": [float(v) for v in t_rob],
+                                "skew_ratio": skew_ratio, "caution": skew_caution,
                                 "method": "sum over the lags of the squared self-normalized t of each autocorrelation "
                                           "(Dalla, Giraitis and Phillips 2022, without cross-lag terms), chi2(lags)"},
            "clustering": bool(lb_r2["lb_pvalue"] < alpha or lm_p < alpha)}
@@ -182,6 +200,9 @@ def stylized_facts(r, lags: int = 10, leverage_lags: int = 5, alpha: float = ALP
     return out
 
 
+_SKEW_RATIO_MAX = 0.15     # skewness² / sqrt(n) above which the robust test's level was measured to fail (v2.12.2)
+
+
 def _robust_q(x, lags: int):
     """Test of no autocorrelation in x at lags 1..lags that stays valid under volatility clustering (v2.12.2).
     For each lag k, t_k = sum_t e_tk / sqrt(sum_t e_tk²) with e_tk = (x_t - mean)(x_{t-k} - mean): the sample
@@ -192,9 +213,12 @@ def _robust_q(x, lags: int):
     if isinstance(lags, (bool, np.bool_)) or int(lags) != lags or not 1 <= lags < len(x) - 1:
         raise ValueError(f"lags must be an integer from 1 to n - 2 = {len(x) - 2}")
     lags = int(lags)
-    xc = np.asarray(x, float) - np.mean(x)
+    xa = np.asarray(x, float)
+    xc = xa - np.mean(xa)
     n = len(xc)
     t = np.full(lags, np.nan)
+    if np.ptp(xa) <= 1e-12 * max(float(np.max(np.abs(xa))), np.finfo(float).tiny):
+        return float("nan"), float("nan"), t          # a constant series (0.3 repeated is not exact in floating point)
     for k in range(1, lags + 1):
         e = xc[k:] * xc[:n - k]
         d = float(e @ e)
@@ -463,8 +487,9 @@ def garch_fit(r, vol: str = "garch", dist: str = "t", mean: str = "Constant", va
     Engle-Ng sign-bias tests. For vol='garch' the asymmetry is tested by the LR of the GJR against the
     symmetric GARCH (γ = 0, χ²(1)): the sign-bias tests are a complement with little power under fat tails, and
     a sign-bias p-value above 0.05 does not show symmetry. Measured (v2.12.2, symmetric GARCH(1,1), 1000 samples
-    per cell, n = 500, 2000, 5000): the LR rejected 7.3%, 5.5% and 4.0% at 5% with t(6) innovations and 8.1%,
-    6.0% and 5.1% with normal ones; with innovations of skewness -1 and symmetric errors 6.2%, 7.8% and 13.6% (γ
+    per cell, n = 500, 2000, 5000): the LR rejected 7.3%, 5.5% and 4.0% at 5% with t(6) innovations and 7.2%,
+    4.2% and 3.4% with normal ones (500 samples; 8.1%, 6.0% and 5.1% in v2.12.1, over the 83% to 93% of samples
+    where its LR was available); with innovations of skewness -1 and symmetric errors 6.2%, 7.8% and 13.6% (γ
     absorbs the skewness), and 6.8%, 4.8% and 5.0% with dist='skewt' (500 samples) at the same power (45% and
     96% against γ = 0.10, n = 500 and 2000). "std_resid_skew" has the self-normalized t of z³ and its p; when it rejects under symmetric errors a
     warning says to refit with dist='skewt' (it came in 0.2% to 3.4% of symmetric samples, normal to t(4.2), and
@@ -576,9 +601,9 @@ def garch_fit(r, vol: str = "garch", dist: str = "t", mean: str = "Constant", va
     skew_p = float(2 * stats.norm.sf(abs(skew_t))) if np.isfinite(skew_t) else float("nan")
     if vol in ("garch", "gjr") and dist not in _SKEWT and variance_dummies is None and skew_p < alpha:
         warn.append(f"the standardized residuals are skewed (self-normalized t of z³ = {skew_t:.2f}, p = {skew_p:.2g}) "
-                    f"and '{dist}' errors are symmetric: γ then absorbs part of the skewness and the asymmetry LR "
-                    "rejects too often in long samples (measured with innovations of skewness -1: 6%, 8% and 14% at "
-                    "5% with n = 500, 2000 and 5000; 7%, 5% and 5% with dist='skewt'); refit with dist='skewt' "
+                    f"and '{dist}' errors are symmetric: γ can absorb part of the skewness and the asymmetry LR "
+                    "may reject too often in long samples (measured with innovations of skewness -1: 6%, 8% and 14% "
+                    "at 5% with n = 500, 2000 and 5000; 7%, 5% and 5% with dist='skewt'); refit with dist='skewt' "
                     "before reading asymmetry_lr or γ")
     if vol == "gjr" and dist in _SKEWT and not np.isfinite(kappa):
         warn.append("E[z²·1(z<0)] of the fitted skewed t could not be computed: the persistence uses γ/2, which is "
@@ -596,7 +621,8 @@ def garch_fit(r, vol: str = "garch", dist: str = "t", mean: str = "Constant", va
         warn.append("Ljung-Box rejects on z²: volatility dynamics not captured")
     if lb_z["lb_pvalue"] < alpha:
         warn.append("Ljung-Box rejects on z: autocorrelation left in the mean (add AR terms)")
-    if sb["joint_p"] < alpha and vol == "garch" and (asym is None or not asym["p"] < alpha):
+    if (sb["joint_p"] < alpha and not sb["warnings"] and vol == "garch"
+            and (asym is None or not asym["p"] < alpha)):
         warn.append("sign-bias tests reject: the symmetric GARCH misses an asymmetry; try 'gjr' or 'egarch'")
     if not conv:
         warn.append("the optimiser did not report convergence")
@@ -650,12 +676,29 @@ def _nic_var(vol: str, p: dict, a: float, k: float, sign: int) -> float:
     return float(p["omega"] + (p["alpha[1]"] + g) * k ** 2 * a + p["beta[1]"] * a)
 
 
+def _abs_moment(dist: str, p: pd.Series) -> float:
+    """E|z| of the standardized error distribution at the fitted shape parameters (numerical integral of arch's
+    own density). arch's EGARCH centres |z| at sqrt(2/π), which is E|z| of the normal only."""
+    from arch.univariate import GeneralizedError, Normal, SkewStudent, StudentsT
+    from scipy import integrate
+    d = (SkewStudent() if dist in _SKEWT else {"normal": Normal(), "gaussian": Normal(), "t": StudentsT(),
+                                               "studentst": StudentsT(), "ged": GeneralizedError(),
+                                               "generalized error": GeneralizedError()}[dist])
+    th = np.array([float(p[nm]) for nm in d.parameter_names()])
+    one = np.ones(1)
+    f = lambda z: abs(z) * float(np.exp(d.loglikelihood(th, np.array([z]), one, individual=True)[0]))  # noqa: E731
+    return float(integrate.quad(f, -np.inf, 0, limit=200)[0] + integrate.quad(f, 0, np.inf, limit=200)[0])
+
+
 def _nic_start(vol: str, dist: str, p: pd.Series, at, last: float) -> float:
     if at == "last":
         return float(last)
     if at == "unconditional":
         if vol == "egarch":
-            return float(np.exp(p["omega"] / (1 - p["beta[1]"])))
+            # E[ln s²] = (ω + α(E|z| - sqrt(2/π))) / (1 - β); its exponential is the variance at the mean
+            # log-variance, below the unconditional variance (review r1 of v2.12.2, S2-2)
+            return float(np.exp((p["omega"] + p["alpha[1]"] * (_abs_moment(dist, p) - np.sqrt(2 / np.pi)))
+                                / (1 - p["beta[1]"])))
         return float(p["omega"] / (1 - _persistence(vol, dist, p, strict=True)))
     return float(at)
 
@@ -669,21 +712,25 @@ def news_impact(fit: dict, shocks=(1.0, 2.0, 3.0), at="unconditional", alpha: fl
                         "estimate", "se_log", "ci_low", "ci_high", "z", "p"]: "estimate" is var_fall / var_rise
       "estimand"        "next-period variance after a fall / after a rise of the same size"
       "start_variance"  float, today's variance the two shocks start from
-      "method"          str, e.g. "news impact of GJR-GARCH(1,1), t errors, from the unconditional variance"
+      "method"          str, e.g. "news impact of GJR-GARCH(1,1) (threshold in the variance), t errors, from the
+                        unconditional variance"
       "n"               int
       "used"            dict, keys ["vol", "dist", "at", "start_variance", "shocks", "level", "n",
                         "skill_version"]
       "warnings"        list of dicts with keys ["level", "message", "action"]
 
     fit: the dict returned by garch_fit (vol 'garch', 'gjr' or 'egarch'; not with variance_dummies). A shock of k
-    SDs is r - mean = ∓k·sqrt(start variance). at: "unconditional" (GARCH/GJR: ω/(1 - persistence); EGARCH:
-    exp(ω/(1 - β)), the variance at the mean log-variance), "last" (the last fitted conditional variance) or a
-    positive number. The interval is exp(log ratio ± z·SE), SE by the delta method on the log ratio from the
+    SDs is r - mean = ∓k·sqrt(start variance). at: "unconditional" (GARCH/GJR: ω/(1 - persistence); EGARCH: the
+    variance at the mean log-variance, exp((ω + α(E|z| - sqrt(2/π)))/(1 - β)) with E|z| of the fitted errors,
+    which is below the unconditional variance and is named so in "method"), "last" (the last fitted conditional
+    variance) or a positive number. The interval is exp(log ratio ± z·SE), SE by the delta method on the log ratio from the
     fit's parameter covariance (numerical gradient; with 'skewt' and at="unconditional" η and λ enter too); p is
     two-sided for ratio = 1. For a symmetric GARCH the ratio is 1 by construction (SE 0, p NaN): fit 'gjr' or
-    'egarch' to estimate it. For EGARCH the ratio is exp(-2γk), whatever the starting variance. A ratio without
-    its interval is not evidence of asymmetry; the test of asymmetry of a symmetric GARCH is garch_fit's
-    asymmetry_lr."""
+    'egarch' to estimate it. For EGARCH the ratio is exp(-2γk), whatever the starting variance. The rows are not
+    separate tests: in a GJR and in an EGARCH every row tests γ = 0, and the Wald p changes with the shock size
+    (measured, GJR with γ = 0.12: the rows fell on opposite sides of 0.05 in 6% to 16% of samples of 300 to 1000).
+    Decide on asymmetry by garch_fit's asymmetry_lr; the rows say how large the effect is. A ratio without its
+    interval is not evidence of asymmetry."""
     from reporting import SKILL_VERSION, _finding, _print_findings
     need = ("params", "vol", "dist", "param_cov", "conditional_variance", "n")
     if not isinstance(fit, dict) or any(k_ not in fit for k_ in need):
@@ -759,9 +806,13 @@ def news_impact(fit: dict, shocks=(1.0, 2.0, 3.0), at="unconditional", alpha: fl
                               "the ratio is 1 by construction, not an estimate",
                               "fit vol='gjr' or 'egarch' and pass that fit; garch_fit's asymmetry_lr tests the "
                               "symmetric model against the GJR"))
-    elif tab["se_log"].isna().any():
+    elif not ((tab["var_fall"] > 0) & (tab["var_rise"] > 0)).all():
+        warns.append(_finding("warning", "the variance equation gives a variance that is not positive at these "
+                              "estimates and shock sizes",
+                              "do not report these rows: check the fit (a negative α + γ) or use smaller shocks"))
+    elif tab["se_log"].isna().any() or (tab["se_log"] == 0).any():
         warns.append(_finding("warning", "the standard error of the ratio could not be computed (the fit's "
-                              "parameter covariance is not finite, or a step left the parameter space)",
+                              "parameter covariance is not finite or is zero, or a step left the parameter space)",
                               "report the ratio as a point estimate without evidence of asymmetry, or refit "
                               "(rescale the returns to percent)"))
     if not fit.get("converged", True):
@@ -772,7 +823,9 @@ def news_impact(fit: dict, shocks=(1.0, 2.0, 3.0), at="unconditional", alpha: fl
                               "describes that day, not the model in general",
                               "use at='unconditional' for a description of the model"))
     name = fit.get("method", vol).split(", arch")[0]
-    where = {"unconditional": "the unconditional variance", "last": "the last fitted variance"}.get(
+    where = {"unconditional": ("the variance at the mean log-variance (below the unconditional variance)"
+                               if vol == "egarch" else "the unconditional variance"),
+             "last": "the last fitted variance"}.get(
         at if isinstance(at, str) else "", f"a variance of {a0:.6g}")
     out = {"table": tab, "estimand": "next-period variance after a fall / after a rise of the same size",
            "start_variance": a0, "method": f"news impact of {name}, from {where}", "n": int(fit["n"]),
@@ -784,5 +837,8 @@ def news_impact(fit: dict, shocks=(1.0, 2.0, 3.0), at="unconditional", alpha: fl
         print(f"\n{out['method']} (n = {out['n']}; start variance {a0:.4f})")
         print(tab.to_string(float_format=_fmt))
         print(f"estimate = variance after a fall / after a rise; {100 * (1 - alpha):g}% CI; p two-sided for ratio = 1")
+        if vol != "garch":
+            print("the rows test the same hypothesis (γ = 0) at different sizes: decide on asymmetry by garch_fit's "
+                  "asymmetry_lr, not by one row")
         _print_findings(warns)
     return out
