@@ -88,8 +88,8 @@ def auto_arima(y: pd.Series, exog: pd.DataFrame | None = None, max_p: int = 5, m
     Residual check (v2.12.3): the printed reading comes from the robust Ljung-Box on the residuals
     (volatility._robust_q, min(10, n/5) lags, chi2 with the ARMA parameters discounted), which stays valid when
     the variance of the errors changes over time; the classical p is printed next to it and assumes a constant
-    variance (on the residuals of a correctly specified model with GARCH errors it rejected in 23% to 43% of
-    samples, the robust one in 4% to 5%). `best.residual_check` has "lags", "model_df", "robust_p" and
+    variance (on the residuals of a correctly specified AR(1) or MA(1) with GARCH errors, n = 500 and 2000, it
+    rejected in 23% to 70% of samples, the robust one in 3% to 8%). `best.residual_check` has "lags", "model_df", "robust_p" and
     "classical_p" (NaN when the lags do not exceed the ARMA parameters). A check on the residuals of a model
     chosen by an information criterion is conservative, and "no residual autocorrelation detected" is not
     evidence of none.
@@ -138,8 +138,9 @@ def auto_arima(y: pd.Series, exog: pd.DataFrame | None = None, max_p: int = 5, m
     best = fits[(*best_row["order"], so[0], so[1], so[2])]
     # v2.12.3: the residual check that decides the printed reading is the robust Ljung-Box (volatility._robust_q),
     # read against chi2(lags - p - q - P - Q). The classical one assumes a constant variance: on the residuals of a
-    # correctly specified AR(1) or MA(1) with GARCH errors it rejected in 23% to 43% of samples (n = 500), the
-    # robust one in 4% to 5%; with independent errors both gave 4% to 5%, with the same power against an omitted lag
+    # correctly specified AR(1) or MA(1) with GARCH errors it rejected in 23% to 70% of samples (n = 500 and 2000),
+    # the robust one in 3% to 8%; with independent errors both gave 4% to 8%, with the same power against an
+    # omitted lag (61% and 61% with n = 500); under GARCH errors the robust one had 34% to 94% power in those cells
     from volatility import _robust_q
     lb_lag = min(10, max(1, len(y) // 5))
     k_arma = sum(best_row["order"][::2]) + so[0] + so[2]

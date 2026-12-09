@@ -115,9 +115,10 @@ def ts_identify(y, nlags: int = 24, alpha: float = ALPHA, max_pq: int = 3, show:
 
     Bands and tests that do not assume a constant variance decide the reading (v2.12.3). Under volatility
     clustering (GARCH-like series: returns, growth rates, forecast errors) the classical ones are too narrow: in
-    simulated series WITHOUT autocorrelation (GARCH(1,1), n = 500 and 2000, 1000 samples) the classical Ljung-Box
-    rejected in 21% to 82% of the samples and the old cutoff rule suggested an AR or MA order in 31% to 62%; the
-    robust ones gave 4% to 7% and 15% to 18%, the same as with independent data.
+    simulated series WITHOUT autocorrelation (GARCH(1,1) and GJR, n = 500 and 2000, 500 to 1000 samples) the
+    classical Ljung-Box rejected in 21% to 80% of the samples at each lag count and the classical bands suggested
+    an AR or MA order in 28% to 61%; the robust ones gave 4% to 7% and 15% to 17%, the same as with independent
+    data (4% to 7% and 14% to 17%).
     - ACF: `acf_band_robust` = z · sqrt(sum_t e_tk²)/sum_t x_t² · sqrt(1 + 2 Σ_{j<k} r_j²), with x the centred
       series and e_tk = x_t x_{t-k} (the standard error of Dalla, Giraitis and Phillips 2022 times Bartlett's
       factor, so that the band still widens after the lags of an MA: without the factor the lags after an MA(1)
@@ -216,7 +217,7 @@ def ts_identify(y, nlags: int = 24, alpha: float = ALPHA, max_pq: int = 3, show:
             warns.append(_finding(
                 "notice", f"the classical Ljung-Box rejects at {rej_cl} lags and the robust one does not: the "
                 "classical statistic assumes a constant variance, and with a variance that changes over time "
-                "(volatility clustering) it rejects without any autocorrelation (21% to 82% of simulated GARCH "
+                "(volatility clustering) it rejects without any autocorrelation (21% to 80% of simulated GARCH "
                 "samples)", "read the robust rows; check the variance with volatility.stylized_facts (Ljung-Box "
                 "on the squares, ARCH-LM) before adding AR or MA terms"))
     cl_only = [("PACF", p_cut_cl, p_cut), ("ACF", q_cut_cl, q_cut)]

@@ -110,9 +110,14 @@ for k in range(1, 6):
 check("robust SE of the partial autocorrelations = statsmodels' HC3 SE of the last coefficient of the OLS AR(k), "
       "k = 1 to 5, to 1e-9", np.allclose(se_p, ref_p, rtol=1e-9, atol=0), (se_p, ref_p))
 id_g = quiet(tu.ts_identify, xg, nlags=5, max_pq=0, show=False)
-check("ts_identify: pacf_band_robust = z × that SE; a robust band that cannot be computed counts as not significant",
+x_nan = np.tile([1.0, 0.0, -1.0, 0.0], 10)            # every lag-1 (and lag-3) product is zero: no robust SE there
+id_nan = quiet(tu.ts_identify, x_nan, nlags=4, max_pq=0, show=False)
+check("ts_identify: pacf_band_robust = z × that SE; a lag whose robust ACF band cannot be computed (all its "
+      "products zero) has a NaN band and counts as not significant",
       np.allclose(id_g["table"]["pacf_band_robust"], Z * np.array(ref_p), rtol=1e-9, atol=0)
-      and not (np.abs(np.array([0.5])) > np.array([np.nan])).any())
+      and np.isnan(id_nan["table"]["acf_band_robust"].iloc[0]) and not id_nan["table"]["acf_sig_robust"].iloc[0]
+      and np.isfinite(id_nan["table"]["acf_band_robust"].iloc[1]) and bool(id_nan["table"]["acf_sig_robust"].iloc[1]),
+      id_nan["table"])
 q12 = [vol._robust_q(xg, k)[:2] for k in (6, 12, 24)]
 id_g2 = quiet(tu.ts_identify, xg, max_pq=0, show=False)
 check("ts_identify: ljung_box_robust at 6, 12 and 24 lags is volatility._robust_q (replicated against R in "
@@ -231,7 +236,7 @@ doc = " ".join(tu.ts_identify.__doc__.split())
 check("the result has the documented keys, every key is named in the docstring, and the docstring gives the "
       "measured rates and the limits of the robust test",
       set(o_cl) == keys and all(f'"{k_}"' in doc for k_ in keys)
-      and all(t in doc for t in ("21% to 82%", "31% to 62%", "7% to 12%", "skewness²/sqrt(n) > 0.15", "> 75%",
+      and all(t in doc for t in ("21% to 80%", "28% to 61%", "15% to 17%", "7% to 12%", "skewness²/sqrt(n) > 0.15", "> 75%",
                                  "not of the Ljung-Box", "about 12% of samples", "about 15% of samples")), set(o_cl) ^ keys)
 
 # ================================================================ 4. auto_arima: the residual check
@@ -265,7 +270,6 @@ check("printed: 'robust Ljung-Box(10) on residuals p = ...' decides the reading,
       and f"(classical p = {rc['classical_p']:.3f}, valid only with a constant variance" in txt1
       and ("no residual autocorrelation detected" in txt1) == (rc["robust_p"] > 0.05)
       and ("residual autocorrelation remains" in txt1) == (rc["robust_p"] <= 0.05), txt1[-400:])
-y_om = pd.Series(arma(arma(np.random.default_rng(9).normal(size=1150), phi=0.5), phi=0.0))
 e9 = np.random.default_rng(9).normal(size=1100)
 y2 = np.empty(1100)
 y2[:2] = e9[:2]
@@ -277,12 +281,11 @@ check("an AR(2) searched only up to AR(1): the robust check rejects and the read
       "the search or add regressors" in txt2, b2.residual_check)
 y_s = pd.Series(np.random.default_rng(4).normal(size=12))
 (b3, rk3), txt3 = shown(fc.auto_arima, y_s, d=0, max_p=0, max_q=0)
-y_c = pd.Series(arma(np.random.default_rng(3).normal(size=62), phi=0.5))
 check("lags above the ARMA parameters and residuals that vary: both p-values are numbers; the docstring describes "
       "residual_check and says that not rejecting is not evidence",
       np.isfinite(b3.residual_check["robust_p"]) and b3.residual_check["lags"] == 2
       and all(t in " ".join(fc.auto_arima.__doc__.split()) for t in ("best.residual_check", '"robust_p"', '"classical_p"',
-                                                                     "23% to 43%", "4% to 5%", "not evidence of none")))
+                                                                     "23% to 70%", "3% to 8%", "not evidence of none")))
 doc_ci = " ".join(fc.conformal_intervals.__doc__.split())
 check("conformal_intervals keeps the classical screen and says why (a changing variance also breaks "
       "exchangeability)", "keeps the classical Ljung-Box on purpose" in doc_ci and "exchangeable" in doc_ci)
