@@ -20,7 +20,7 @@ Origin: the backlog of v2.12.2 (the same error it corrected in `volatility.styli
 - **Levels in `VALIDATION.md` after this release** (315): A replicated against a fixed reference: 120; B known truth: 145; C execution only: 22; D no test: 28. No function changes level. For the 41 level-A functions whose reference is outside the Python scientific stack (the same as in v2.12.2), `tools/validation_diffs.py` records the largest difference and its tolerance: all within tolerance; the closest is still `causal.did_imputation`'s state-clustered SE against R, 9.9e-9 of 1e-8.
 - **Found and not fixed here** (backlog): with independent data `ts_identify` still suggests an AR or MA order in about 15% of samples (the cutoff rule looks at every lag at 5%) and some of its three Ljung-Box lag counts rejects in about 12%; `auto_arima` with the AICc picks an order other than (0, 0, 0) in 41% to 47% of white-noise samples (max_p = max_q = 2); the Ljung-Box on the standardized residuals of `state_space` is the classical one; the robust ACF band times Bartlett's factor is a product measured in the designs above, not a published formula; the residual check on a model chosen by an information criterion is conservative; the fall designs of the asymmetry LR are GARCH-t(5) with one fall.
 - **`SKILL.md`** unchanged (no routing run).
-- **Checks:** 5381 in 99 files (5343 in 98 in v2.12.2; new: `test_v2123.py`).
+- **Checks:** 5382 in 99 files (5343 in 98 in v2.12.2; new: `test_v2123.py`).
 
 ## v2.12.2 — Autocorrelation of returns read by a test robust to volatility clustering; the sign-bias verdict and its use; the asymmetry LR always available and warned under skewed residuals; `volatility.news_impact`
 

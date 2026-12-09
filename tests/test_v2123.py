@@ -297,6 +297,16 @@ for t in range(2, 1100):
 check("an AR(2) searched only up to AR(1): the robust check rejects and the reading says that residual "
       "autocorrelation remains", b2.residual_check["robust_p"] < 0.01 and "residual autocorrelation remains: enlarge "
       "the search or add regressors" in txt2, b2.residual_check)
+rng = np.random.default_rng(21238)
+for _ in range(200):                                # an AR(1) with GARCH errors where only the classical check rejects
+    (b5, rk5), txt5 = shown(fc.auto_arima, pd.Series(arma(garch(rng, 550), phi=0.6)), d=0, max_p=1, max_q=0)
+    if b5.residual_check["classical_p"] <= 0.05 < b5.residual_check["robust_p"]:
+        break
+check("the classical check rejects and the robust one does not: the reading is 'no residual autocorrelation "
+      "detected' and the line says to check the variance of the residuals before enlarging the model",
+      b5.residual_check["classical_p"] <= 0.05 < b5.residual_check["robust_p"]
+      and "→ no residual autocorrelation detected (classical p = " in txt5 and "residual autocorrelation remains" not in txt5
+      and "it rejects and the robust one does not: check the variance of the residuals" in txt5, txt5[-400:])
 y_s = pd.Series(np.random.default_rng(4).normal(size=12))
 (b3, rk3), txt3 = shown(fc.auto_arima, y_s, d=0, max_p=0, max_q=0)
 e0 = np.random.default_rng(0).normal(size=64)
@@ -340,16 +350,17 @@ for _ in range(60):
 check("symmetric GARCH-t(5) with one fall of 15 SD, n = 1000, 60 samples: the asymmetry LR rejects in over 30% of "
       "them (51% measured) and rejects WITHOUT the one-observation warning in under 14% (2.6% measured)",
       one["n"] >= 55 and one["rej"] > 0.30 * one["n"] and one["quiet"] < 0.14 * one["n"], one)
-xk, fk = keep
-wl = fk["asymmetry_lr"]["without_largest"]
+# a mutant that never warns leaves `keep` empty: the check below must fail, not raise
+xk, fk = keep if keep is not None else (x, f)
+wl = fk["asymmetry_lr"].get("without_largest") or dict(label=None, value=np.nan, z=np.nan, p=np.nan, lr=np.nan)
 x_wo = pd.Series(xk.copy())
 x_wo.iloc[500] = float(xk.mean())
 f_wo = quiet(vol.garch_fit, x_wo, "garch", dist="t", show=False)
-msg = next(w for w in fk["warnings"] if "rests on one observation" in w)
+msg = next((w for w in fk["warnings"] if "rests on one observation" in w), "")
 check("the warning names the observation (label 500, its value and z) and the LR without it; 'without_largest' is "
       "the asymmetry LR of the same series with that return set to the sample mean (a separate garch_fit call), "
       "and the 'asymmetry omitted' warning is still there",
-      wl["label"] == 500 and abs(wl["value"] - xk[500]) < 1e-12 and wl["z"] < -5 and wl["p"] >= 0.05
+      keep is not None and wl["label"] == 500 and abs(wl["value"] - xk[500]) < 1e-12 and wl["z"] < -5 and wl["p"] >= 0.05
       and abs(wl["lr"] - f_wo["asymmetry_lr"]["lr"]) < 1e-4 * max(1.0, wl["lr"])
       and f"(500: {xk[500]:.4g}, z = {wl['z']:.1f})" in msg and f"LR = {wl['lr']:.2f}, p = {wl['p']:.2g}" in msg
       and "do not read the LR or γ as evidence of asymmetry" in msg
