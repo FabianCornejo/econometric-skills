@@ -747,8 +747,12 @@ def garch_fit(r, vol: str = "garch", dist: str = "t", mean: str = "Constant", va
         if ok_fit:
             lr = max(0.0, 2 * (float(rg.loglikelihood) - llf_s))
             p_lr = float(stats.chi2.sf(lr, 1))
+            try:
+                g_se = float(rg.std_err["gamma[1]"])
+            except np.linalg.LinAlgError:      # v2.12.4: a singular covariance of the GJR went through garch_fit
+                g_se = float("nan")
             asym = {"lr": lr, "p": p_lr, "gamma": float(rg.params["gamma[1]"]),
-                    "gamma_se": float(rg.std_err["gamma[1]"]), "gjr_bic": float(rg.bic) - 2 * lnc_n}
+                    "gamma_se": g_se, "gjr_bic": float(rg.bic) - 2 * lnc_n}
         else:
             asym = {"lr": np.nan, "p": np.nan, "gamma": np.nan, "gamma_se": np.nan, "gjr_bic": np.nan}
             warn.append("asymmetry LR not available: the GJR fit did not converge or did not reach the likelihood "
@@ -947,12 +951,21 @@ def news_impact(fit: dict, shocks=(1.0, 2.0, 3.0), at="unconditional", alpha: fl
         if not pers < 1:
             raise ValueError(f"persistence {pers:.4f} >= 1: there is no unconditional variance to start from; "
                              "use at='last' or a number")
-    a0 = _nic_start(vol, dist, par, at, last)
+    # v2.12.4: the computation runs in the unit garch_fit fitted in (c·r, fit["scale"]); the derivative steps of the
+    # SE are relative to max(1, |θ|), so with ω ~ 1e-5 (returns in decimals) a step left the parameter space and the
+    # SE came out NaN. The ratio does not depend on the unit; the variances are reported in the units of r
+    c = float(fit.get("scale", 1.0))
+    if c != 1.0:
+        par, cov = _from_scaled(par, cov, vol, 1.0 / c)
+        par = par.astype(float)
+        last = last * c ** 2
+    at_c = at if isinstance(at, str) else float(at) * c ** 2
+    a0 = _nic_start(vol, dist, par, at_c, last)
     if not np.isfinite(a0) or a0 <= 0:
         raise ValueError("the starting variance is not a positive number at these estimates; use at='last' or a number")
 
     def log_ratio(pv: pd.Series, k: float) -> float:
-        a = _nic_start(vol, dist, pv, at, last)
+        a = _nic_start(vol, dist, pv, at_c, last)
         if not np.isfinite(a) or a <= 0:
             return np.nan
         d = pv.to_dict()
@@ -964,7 +977,7 @@ def news_impact(fit: dict, shocks=(1.0, 2.0, 3.0), at="unconditional", alpha: fl
     rows = []
     for k in ks:
         d = par.to_dict()
-        vf, vr = _nic_var(vol, d, a0, k, -1), _nic_var(vol, d, a0, k, +1)
+        vf, vr = _nic_var(vol, d, a0, k, -1) / c ** 2, _nic_var(vol, d, a0, k, +1) / c ** 2
         lr = log_ratio(par, k)
         grad = np.zeros(len(par))
         ok = cov_ok and np.isfinite(lr)
@@ -990,6 +1003,7 @@ def news_impact(fit: dict, shocks=(1.0, 2.0, 3.0), at="unconditional", alpha: fl
                      "ci_high": float(np.exp(lr + zq * se)) if np.isfinite(se) else np.nan,
                      "z": z, "p": float(2 * stats.norm.sf(abs(z))) if np.isfinite(z) else np.nan})
     tab = pd.DataFrame(rows).set_index("shock_sd")
+    a0 = a0 / c ** 2                     # the starting variance in the units of r
     if vol == "garch":
         warns.append(_finding("notice", "a symmetric GARCH gives the same variance after a fall and after a rise: "
                               "the ratio is 1 by construction, not an estimate",

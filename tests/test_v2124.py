@@ -1,0 +1,369 @@
+"""v2.12.4: garch_fit with returns far from unit scale (e.g. in decimals).
+
+arch's optimiser with t errors failed on returns in decimals: an exception (in sign_bias_test, or a singular
+covariance) or, more often, a wrong fit reported as converged. garch_fit now fits c·r, with c a power of ten when
+the SD of r is outside [0.1, 10), and reports every number in the units of r; sign_bias_test does not raise on a z of
+a single sign; a singular covariance gives NaN with a warning; risk.var_garch chooses its scale the same way; the
+persistence warnings say that strong clustering with no break gives the same sign.
+
+References (none copies the implementation's map): arch itself, fitting the series in percent and evaluating the
+returned parameters on the original series with arch's .fix(); quantities that do not depend on the unit (the
+persistence and its SE, t-ratios, the variance of the EGARCH mean log-variance ω/(1 - β), which only shifts);
+least squares by numpy for the sign-bias regression; simulated series with known parameters. Limits were fixed
+from the development notes (claude/scripts/v2124) before this file was run.
+
+Run from the repository root:  python3 tests/test_v2124.py
+"""
+import contextlib
+import io
+import json
+import re
+import sys
+import warnings
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "econometrics" / "scripts"))
+sys.path.insert(0, str(ROOT / "tests"))
+import _console  # noqa: E402,F401  (non-ASCII text on a Windows console)
+import numpy as np  # noqa: E402
+import pandas as pd  # noqa: E402
+from arch import arch_model  # noqa: E402
+
+import risk  # noqa: E402
+import volatility as vol  # noqa: E402
+
+ok = []
+
+
+def check(name, cond, info=""):
+    ok.append(bool(cond))
+    print(("PASS " if cond else "FAIL ") + name, "" if cond else info)
+
+
+def shown(f, *a, **kw):
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf), warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        out = f(*a, **kw)
+    return out, buf.getvalue()
+
+
+def quiet(f, *a, **kw):
+    return shown(f, *a, **kw)[0]
+
+
+def read(rel):
+    return (ROOT / rel).read_text(encoding="utf-8")
+
+
+def safe(f, *a, **kw):
+    """the call's result, or the exception's type name (a check that calls outside a wrapper would be 'killed' by
+    an exception, which does not count)"""
+    try:
+        return quiet(f, *a, **kw)
+    except Exception as e:  # noqa: BLE001
+        return type(e).__name__
+
+
+def garch(rng, n, a=0.15, b=0.83, g=0.0, w=0.05, nu=6.0, burn=500):
+    """GARCH(1,1) / GJR with t(nu) innovations of variance 1; no autocorrelation in the level."""
+    z = rng.standard_t(nu, n + burn) / np.sqrt(nu / (nu - 2))
+    h = w / (1 - a - g / 2 - b)
+    e = np.empty(n + burn)
+    for t in range(n + burn):
+        e[t] = np.sqrt(h) * z[t]
+        h = w + (a + g * (e[t] < 0)) * e[t] ** 2 + b * h
+    return e[burn:]
+
+
+# ================================================================ 1. the scale factor
+sds_out = 10.0 ** np.random.default_rng(1).uniform(-6, 6, 400)
+sds_out = sds_out[(sds_out < 0.1) | (sds_out >= 10)]
+base = np.random.default_rng(2).standard_normal(200)
+base = (base - base.mean()) / base.std(ddof=1)
+cs = [vol._unit_scale(base * s) for s in sds_out]
+check("_unit_scale outside [0.1, 10): c is a power of ten and the SD of c·x is in [1, 10), over SDs from 1e-6 to "
+      "1e6 drawn log-uniformly",
+      len(cs) > 250 and all(abs(np.log10(c) - round(np.log10(c))) < 1e-9 and 1 <= c * s * (1 + 1e-12) and c * s < 10
+                            for c, s in zip(cs, sds_out)), [(s, c) for c, s in zip(cs, sds_out) if not 1 <= c * s < 10][:3])
+check("_unit_scale: one case on each side of each limit (SD 0.0999 and 0.1; 9.999 and 10; 0.01 and 1e4); constant, "
+      "one value and NaN give 1",
+      vol._unit_scale(base * 0.0999) == 100.0 and vol._unit_scale(base * 0.1) == 1.0
+      and vol._unit_scale(base * 9.999) == 1.0 and vol._unit_scale(base * 10.0) == 0.1
+      and vol._unit_scale(base * 0.01) == 100.0 and vol._unit_scale(base * 1e4) == 1e-4
+      and vol._unit_scale(np.ones(50)) == 1.0 and vol._unit_scale([3.0]) == 1.0
+      and vol._unit_scale(np.r_[base * 0.01, np.nan]) == 100.0,
+      [vol._unit_scale(base * s) for s in (0.0999, 0.1, 9.999, 10.0, 0.01, 1e4)])
+
+# ================================================================ 2. the same series in other units
+x0 = pd.Series(garch(np.random.default_rng(31236), 1000, a=0.03, g=0.25, b=0.80))   # seed 31236 raised in v2.12.3
+check("the series of the next checks is in the range that is not rescaled (SD in [0.1, 10))",
+      0.1 <= x0.std() < 10, x0.std())
+FACTORS = (100.0, 1000.0, 0.01)            # x0 / k: decimals, a thousandth, and x0·100
+INV = ("alpha[1]", "gamma[1]", "beta[1]", "nu")
+rows = {}
+for v in ("garch", "gjr", "egarch"):
+    for d in ("t", "normal"):
+        ref = quiet(vol.garch_fit, x0, v, dist=d, show=False)
+        rows[(v, d)] = [ref] + [safe(vol.garch_fit, x0 / k, v, dist=d, show=False) for k in FACTORS]
+n0 = len(x0)
+raised = [(key, i, f) for key, fs in rows.items() for i, f in enumerate(fs) if isinstance(f, str)]
+check("no exception in 24 fits (three vol, t and normal errors, the series and three rescalings); v2.12.3 raised "
+      "on this series in decimals",
+      not raised, raised)
+eq_bad = []
+for key, fs in rows.items():
+    ref = fs[0]
+    for k, f in zip(FACTORS, fs[1:]):
+        if isinstance(f, str):
+            continue
+        pi, pr = f["params"]["coef"], ref["params"]["coef"]
+        # tolerance 1e-4: x0/k·k is not x0 bit for bit, and arch's optimiser then ends ~1e-6 to 1e-5 apart (relative);
+        # the defect of v2.12.3 was a log-likelihood ~1000 below and persistences 0.01 to 0.97 apart
+        good = (abs(f["persistence"] - ref["persistence"]) < 1e-4
+                and abs(f["llf"] - (ref["llf"] + n0 * np.log(k))) < 1e-3
+                and all(abs(pi[nm] - pr[nm]) < 1e-4 * max(1.0, abs(pr[nm])) for nm in INV if nm in pr.index)
+                and abs(pi["mu"] * k / pr["mu"] - 1) < 1e-3
+                and np.allclose(f["std_resid"].to_numpy(), ref["std_resid"].to_numpy(), rtol=0, atol=1e-4)
+                and np.allclose(f["conditional_variance"].to_numpy() * k ** 2, ref["conditional_variance"].to_numpy(),
+                                rtol=1e-4, atol=0)
+                and f["scale"] == k and ref["scale"] == 1.0
+                and abs(f["bic"] - (ref["bic"] - 2 * n0 * np.log(k))) < 2e-3)
+        if key[0] != "egarch":
+            good = good and abs(pi["omega"] * k ** 2 / pr["omega"] - 1) < 1e-4
+        if not good:
+            eq_bad.append((key, k))
+check("equivariance: x0/k for k = 100, 1000 and 1/100 gives the fit of x0 — the same persistence, α, γ, β, ν and "
+      "standardized residuals; μ·k, ω·k² (GARCH, GJR) and the conditional variance·k² equal to x0's; llf(x0/k) = "
+      "llf(x0) + n·ln k (the density of r/k is k times that of r); BIC shifted by -2n·ln k; 'scale' = k",
+      not eq_bad and not raised, eq_bad)
+
+# arch's .fix() on the ORIGINAL series evaluates the returned parameters: the likelihood and the conditional
+# variance it gives must be those garch_fit reports. This checks μ, ω (including the EGARCH shift) and the sign of
+# the log-likelihood correction without using the implementation's formulas
+fix_bad = []
+SPEC = {"garch": dict(vol="GARCH", p=1, o=0, q=1), "gjr": dict(vol="GARCH", p=1, o=1, q=1),
+        "egarch": dict(vol="EGARCH", p=1, o=1, q=1)}
+for (v, d), fs in rows.items():
+    for k, f in zip(FACTORS, fs[1:]):
+        if isinstance(f, str):
+            continue
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            rf = arch_model(x0 / k, mean="Constant", dist=d, **SPEC[v]).fix(f["params"]["coef"].to_numpy())
+        if not (abs(float(rf.loglikelihood) - f["llf"]) < 1e-6 * abs(f["llf"])
+                and np.allclose(rf.conditional_volatility.to_numpy() ** 2, f["conditional_variance"].to_numpy(),
+                                rtol=1e-5, atol=0)):
+            fix_bad.append((v, d, k, float(rf.loglikelihood), f["llf"]))
+check("arch's .fix() with the returned parameters on the series in its own units (decimals, thousandths, x0·100) "
+      "gives the reported log-likelihood and conditional variance, in all 18 rescaled fits (EGARCH included: its ω "
+      "is not ω·k²)",
+      not fix_bad and not raised, fix_bad)
+
+cov_bad = []
+for (v, d), fs in rows.items():
+    ref = fs[0]
+    for k, f in zip(FACTORS, fs[1:]):
+        if isinstance(f, str):
+            continue
+        if abs(f["persistence_se"] / ref["persistence_se"] - 1) > 1e-3:
+            cov_bad.append((v, d, k, "persistence_se"))
+        tr, tf = ref["params"]["z"], f["params"]["z"]
+        names = ["mu"] + (["omega"] if v != "egarch" else []) + [nm for nm in INV if nm in tr.index]
+        if any(abs(tf[nm] / tr[nm] - 1) > 1e-3 for nm in names):
+            cov_bad.append((v, d, k, "t-ratios"))
+        if v == "egarch":
+            # the mean log-variance m = ω / (1 - β) only shifts with the unit (by -2·ln k), so its delta-method
+            # variance must not change: this is where the ω-β term of the covariance shows
+            def var_m(fit):
+                p, C = fit["params"]["coef"], fit["param_cov"]
+                g = pd.Series(0.0, index=p.index)
+                g["omega"], g["beta[1]"] = 1 / (1 - p["beta[1]"]), p["omega"] / (1 - p["beta[1]"]) ** 2
+                return float(g @ C @ g)
+            if abs(var_m(f) / var_m(ref) - 1) > 1e-3:
+                cov_bad.append((v, d, k, "var of omega/(1-beta)", var_m(f), var_m(ref)))
+check("covariance in the units of r: the persistence SE and the t-ratios of μ, ω, α, γ, β and ν do not change with "
+      "the unit, nor (EGARCH) the variance of the mean log-variance ω/(1 - β), which only shifts",
+      not cov_bad and not raised, cov_bad)
+
+asym_bad = []
+for d in ("t", "normal"):
+    ref, *others = rows[("garch", d)]
+    for k, f in zip(FACTORS, others):
+        if isinstance(f, str) or ref["asymmetry_lr"] is None:
+            continue
+        a_r, a_f = ref["asymmetry_lr"], f["asymmetry_lr"]
+        if not (abs(a_f["lr"] - a_r["lr"]) < 2e-3 and abs(a_f["gamma"] - a_r["gamma"]) < 1e-4
+                and abs(a_f["gjr_bic"] - (a_r["gjr_bic"] - 2 * n0 * np.log(k))) < 2e-3):
+            asym_bad.append((d, k, a_f, a_r))
+check("asymmetry LR and γ do not change with the unit, and the GJR's BIC moves like the GARCH's (-2n·ln k)",
+      not asym_bad and not raised, asym_bad)
+
+wl_rows = []
+x_big = x0.copy()
+x_big.iloc[400] = -12 * float(x0.std())                      # one large fall, so the LR rejects and is recomputed
+for k in (1.0, 100.0):
+    f = quiet(vol.garch_fit, x_big / k, "garch", show=False)
+    wl_rows.append((k, f["asymmetry_lr"].get("without_largest")))
+check("the observation set aside by the one-observation check is reported in the units of r (its value ÷ 100 in "
+      "decimals) with the same LR",
+      all(w is not None for _, w in wl_rows) and wl_rows[0][1]["label"] == wl_rows[1][1]["label"]
+      and abs(wl_rows[1][1]["value"] * 100 - wl_rows[0][1]["value"]) < 1e-9 * abs(wl_rows[0][1]["value"])
+      and abs(wl_rows[1][1]["lr"] - wl_rows[0][1]["lr"]) < 2e-3, wl_rows)
+
+D = pd.DataFrame({"mon": (np.arange(n0) % 5 == 0).astype(float)}, index=x0.index)
+f_d1 = quiet(vol.garch_fit, x0, "garch", variance_dummies=D, show=False)
+f_d2 = quiet(vol.garch_fit, x0 / 100, "garch", variance_dummies=D, show=False)
+check("variance_dummies (own QML): in decimals, δ·100² and ω·100² equal the fit in percent, the same persistence, "
+      "llf + n·ln 100, and the δ t-ratio unchanged",
+      abs(f_d2["persistence"] - f_d1["persistence"]) < 1e-6
+      and abs(f_d2["variance_dummies"]["coef"]["delta[mon]"] * 1e4 / f_d1["variance_dummies"]["coef"]["delta[mon]"] - 1) < 1e-5
+      and abs(f_d2["params"]["coef"]["omega"] * 1e4 / f_d1["params"]["coef"]["omega"] - 1) < 1e-5
+      and abs(f_d2["llf"] - (f_d1["llf"] + n0 * np.log(100))) < 1e-5
+      and abs(f_d2["variance_dummies"]["z"]["delta[mon]"] / f_d1["variance_dummies"]["z"]["delta[mon]"] - 1) < 1e-4,
+      (f_d1["persistence"], f_d2["persistence"], f_d1["llf"], f_d2["llf"]))
+
+f_ni1, f_ni2 = rows[("gjr", "t")][0], rows[("gjr", "t")][1]
+ni1 = quiet(vol.news_impact, f_ni1, show=False)
+ni2 = quiet(vol.news_impact, f_ni2, show=False)
+check("news_impact on a fit in decimals: the same ratios, standard errors and intervals as in percent (the SE was "
+      "NaN: a derivative step of 1e-5 took ω ~ 1e-5 out of the parameter space), and the starting variance ÷ 100²",
+      np.allclose(ni1["table"][["estimate", "ci_low", "ci_high"]].to_numpy(),
+                  ni2["table"][["estimate", "ci_low", "ci_high"]].to_numpy(), rtol=1e-4)
+      and ni2["table"]["se_log"].notna().all()
+      and abs(ni2["start_variance"] * 1e4 / ni1["start_variance"] - 1) < 1e-4,
+      (ni1["table"], ni2["table"]))
+
+# ================================================================ 3. the failure rate of v2.12.3, measured again
+seen_bad, seen_diff = [], []
+for seed in range(31210, 31230):                 # 31210, 31218 and 31225 raised in v2.12.3 (claude/scripts/v2124)
+    xs = pd.Series(garch(np.random.default_rng(seed), 1000, a=0.03, g=0.25, b=0.80))
+    fp = safe(vol.garch_fit, xs, "garch", show=False)
+    fd = safe(vol.garch_fit, xs / 100, "garch", show=False)
+    if isinstance(fp, str) or isinstance(fd, str):
+        seen_bad.append((seed, fp if isinstance(fp, str) else "", fd if isinstance(fd, str) else ""))
+        continue
+    z = fd["std_resid"].to_numpy()
+    if not (abs(fd["persistence"] - fp["persistence"]) < 1e-4 and 0.3 < np.mean(z < 0) < 0.7 and fd["converged"]):
+        seen_diff.append(seed)
+check("returns in decimals, 20 series of the scale check of v2.12.3 (three of which raised): no exception, and every "
+      "fit is the fit in percent (persistence to 1e-4, standardized residuals centred, converged)",
+      not seen_bad and not seen_diff, (seen_bad, seen_diff))
+
+rng_k = np.random.default_rng(31244)
+f_k = quiet(vol.garch_fit, pd.Series(garch(rng_k, 3000, a=0.08, b=0.90)) / 100, "garch", show=False)
+pk = f_k["params"]["coef"]
+check("known parameters, returns in decimals (GARCH-t(6), α = 0.08, β = 0.90, n = 3000): α in [0.05, 0.12], β in "
+      "[0.85, 0.94], persistence in [0.95, 0.995], ν in [4, 10], ω·100² in [0.02, 0.12] (true 0.05), converged",
+      0.05 <= pk["alpha[1]"] <= 0.12 and 0.85 <= pk["beta[1]"] <= 0.94 and 0.95 <= f_k["persistence"] <= 0.995
+      and 4 <= pk["nu"] <= 10 and 0.02 <= pk["omega"] * 1e4 <= 0.12 and f_k["converged"], pk.to_dict())
+
+f_show, txt = shown(vol.garch_fit, x0 / 100, "garch")
+check("the rescaling is said, in the warnings and on screen; the old 'look like decimals ... multiply by 100' is gone",
+      any("multiplied by 100 for the optimiser" in w and "units of r" in w for w in f_show["warnings"])
+      and "Warning: the returns were multiplied by 100" in txt
+      and not any("look like decimals" in w for w in f_show["warnings"]) and "look like decimals" not in txt,
+      f_show["warnings"])
+check("no rescaling notice when the SD is already in [0.1, 10)",
+      not any("multiplied by" in w for w in rows[("garch", "t")][0]["warnings"]))
+
+# ================================================================ 4. sign_bias_test with a z of a single sign
+z_ok = np.random.default_rng(5).standard_normal(400)
+sb_neg = safe(vol.sign_bias_test, -np.abs(z_ok) - 0.1, show=False)
+sb_pos = safe(vol.sign_bias_test, np.abs(z_ok) + 0.1, show=False)
+check("sign_bias_test with every z below 0 (and every z above 0): no exception (v2.12.3 raised a ValueError on the "
+      "first), NaN statistics, a warning that z has a single sign, and the verdict says it was not computed",
+      all(isinstance(s_, dict) and np.isnan(s_["joint_p"]) and s_["table"]["p"].isna().all()
+          and s_["verdict"].startswith("not computed")
+          and any("single sign" in w["message"] for w in s_["warnings"]) for s_ in (sb_neg, sb_pos)),
+      (sb_neg if isinstance(sb_neg, str) else sb_neg["warnings"], sb_pos if isinstance(sb_pos, str) else ""))
+sb_txt = shown(vol.sign_bias_test, -np.abs(z_ok) - 0.1)[1]
+check("its show prints that the test was not computed and the warning",
+      "not computed" in sb_txt and "single sign" in sb_txt, sb_txt)
+sb = quiet(vol.sign_bias_test, z_ok, show=False)
+y_, zl_ = z_ok[1:] ** 2, z_ok[:-1]
+Xn = np.column_stack([np.ones(len(zl_)), zl_ < 0, np.where(zl_ < 0, zl_, 0.0), np.where(zl_ >= 0, zl_, 0.0)])
+bn = np.linalg.lstsq(Xn, y_, rcond=None)[0]
+r2 = 1 - np.sum((y_ - Xn @ bn) ** 2) / np.sum((y_ - y_.mean()) ** 2)
+check("sign_bias_test on ordinary z: coefficients and n·R² equal numpy's least squares (unchanged by the fix)",
+      np.allclose(sb["table"]["coef"].to_numpy(), bn[1:], rtol=1e-9) and abs(sb["joint_stat"] - len(y_) * r2) < 1e-9,
+      (sb["table"]["coef"].to_numpy(), bn[1:]))
+
+# ================================================================ 5. a singular covariance from arch
+import arch.univariate.base as _ab  # noqa: E402
+_orig_pc = _ab.ARCHModelResult.param_cov
+
+
+def _raise_singular(self):
+    raise np.linalg.LinAlgError("Singular matrix")
+
+
+_ab.ARCHModelResult.param_cov = property(_raise_singular)
+try:
+    f_sing = safe(vol.garch_fit, x0, "garch", show=False)
+finally:
+    _ab.ARCHModelResult.param_cov = _orig_pc
+check("arch's covariance raising LinAlgError (v2.12.3: it went through garch_fit): no exception, the parameters "
+      "kept, NaN standard errors and persistence SE, a warning not to report the fit",
+      isinstance(f_sing, dict) and f_sing["params"]["se"].isna().all() and f_sing["params"]["coef"].notna().all()
+      and np.isnan(f_sing["persistence_se"])
+      and any("covariance could not be computed" in w for w in f_sing["warnings"]), f_sing)
+check("after the mock, arch's covariance works again (the next fits are not affected)",
+      np.isfinite(quiet(vol.garch_fit, x0, "garch", show=False)["persistence_se"]))
+
+# ================================================================ 6. persistence warnings
+_orig_pers = vol._persistence
+txt_p = {}
+for val in (0.995, 1.0005):
+    vol._persistence = lambda *a, _v=val, **k: _v
+    try:
+        txt_p[val] = " ".join(quiet(vol.garch_fit, x0, "garch", show=False)["warnings"])
+    finally:
+        vol._persistence = _orig_pers
+check("persistence above 0.99 and at or above 1: both warnings say that clustering with no break gives this too (with "
+      "the measured rates), that the skill has no tested test for a break in the variance, and not to say there is a "
+      "break from this number",
+      all("no break gives this too" in t and "11% to 34%" in t and "up to 3%" in t
+          and "no tested test for a break in the variance" in t and "do not say there is a break" in t
+          for t in txt_p.values())
+      and "≥ 1: integrated" in txt_p[1.0005] and "shocks last for months" in txt_p[0.995]
+      and "Check for breaks, which inflate" not in " ".join(txt_p.values()), txt_p)
+
+# ================================================================ 7. risk.var_garch
+xv = pd.Series(garch(np.random.default_rng(31250), 1150, a=0.08, b=0.90))
+vg_p = quiet(risk.var_garch, xv, 0.01, window=1000, refit_every=50)
+vg_d = quiet(risk.var_garch, xv / 100, 0.01, window=1000, refit_every=50)
+vg_s = quiet(risk.var_garch, xv / 100, 0.01, window=1000, refit_every=50, scale=100.0)
+check("var_garch with the default scale (None): returns in decimals give the VaR, ES and sigma of the returns in "
+      "percent ÷ 100; an explicit scale is still used (scale=100 on decimals is the same fit)",
+      np.allclose((vg_d[["VaR", "ES", "sigma"]] * 100).dropna().to_numpy(), vg_p[["VaR", "ES", "sigma"]].dropna().to_numpy(),
+                  rtol=1e-4)
+      and np.allclose(vg_s["VaR"].dropna().to_numpy(), vg_d["VaR"].dropna().to_numpy(), rtol=1e-9)
+      and vg_p["VaR"].notna().sum() == 150, (vg_p["VaR"].dropna().head(), vg_d["VaR"].dropna().head()))
+
+# ================================================================ 8. documentation and version
+cl = read("CHANGELOG.md")
+m = re.search(r"^## v2\.12\.4 — .*?(?=^## v)", cl, flags=re.S | re.M)
+e = m.group(0) if m else ""
+check("CHANGELOG: an entry v2.12.4 that gives the measured failure, the rule, the units of the output, the tests "
+      "rewritten, what was not fixed, SKILL.md unchanged and the levels line",
+      all(t in e for t in ("2% to 42%", "[0.1, 10)", "units of r", "test_v2472", "test_v2123", "k largest |z|",
+                           "**`SKILL.md`** unchanged", "Levels in `VALIDATION.md` after this release")), e[:300])
+import reporting  # noqa: E402
+mk = json.loads(read(".claude-plugin/marketplace.json"))
+check("version 2.12.4 in SKILL_VERSION, the marketplace and the top of the CHANGELOG",
+      reporting.SKILL_VERSION == "2.12.4" and mk["plugins"][0]["version"] == "2.12.4"
+      and cl.lstrip().startswith("# ") and re.search(r"^## v(\S+)", cl, flags=re.M).group(1) == "2.12.4")
+ir = read("econometrics/references/interpretation-rules.md")
+m2 = re.search(r"^## Rules added in v2\.12\.4.*?(?=^## |\Z)", ir, flags=re.S | re.M)
+sec = m2.group(0) if m2 else ""
+check("interpretation-rules.md: a section 'Rules added in v2.12.4' with the scale rule and 'a break in the variance "
+      "only with a test', after the v2.12.3 section",
+      "units of r" in sec and "break in the variance" in sec and "only with a test" in sec
+      and ir.find("## Rules added in v2.12.3") < ir.find("## Rules added in v2.12.4"), sec[:200])
+check("volatility.md says garch_fit rescales and reports in the units of r, and var_garch's scale=None",
+      all(t in read("econometrics/references/volatility.md") for t in ("units of r", "scale=None")))
+
+print(f"\n{sum(ok)}/{len(ok)} checks passed")
+sys.exit(0 if all(ok) else 1)
