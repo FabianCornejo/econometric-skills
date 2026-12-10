@@ -282,14 +282,18 @@ check("independent lognormal(0, 1.5) and 90%-zero series, n = 500, 150 samples e
       sk["ln"] < 12 and sk["z90"] < 12 and sk["ln_rob"] > 22 and sk["z90_rob"] > 22, sk)
 t_g = id_g2["table"]
 t_ar = o_ar["table"]                                # an AR(1): the ACF and the PACF flag different lags
+e_m1 = np.random.default_rng(31206).normal(size=1501)
+t_m1 = quiet(tu.ts_identify, e_m1[1:] - 0.8 * e_m1[:-1], max_pq=0, show=False)["table"]   # an MA(1): the reverse
 check("the three columns of each correlogram: *_sig is the classical band alone, *_sig_robust the robust band alone, "
       "*_flag both; in a GARCH sample, in a 90%-zero one (where the two bands disagree) and in an AR(1), where the "
-      "flags of the PACF are not those of the ACF",
+      "flags of the PACF are not those of the ACF, and in an MA(1), where the PACF is flagged at lags at which the "
+      "ACF is inside its classical band",
       all((tt[c + "_sig"] == (tt[c].abs() > tt[c + "_band"])).all()
           and (tt[c + "_sig_robust"] == (tt[c].abs() > tt[c + "_band_robust"])).all()
           and (tt[c + "_flag"] == (tt[c + "_sig"] & tt[c + "_sig_robust"])).all()
-          for tt in (t_g, t_, t_ar) for c in ("acf", "pacf"))
+          for tt in (t_g, t_, t_ar, t_m1) for c in ("acf", "pacf"))
       and (t_["acf_sig_robust"] != t_["acf_sig"]).any()
+      and (t_m1["pacf_flag"] != (t_m1["pacf_sig_robust"] & t_m1["acf_sig"])).any()
       and (t_ar["pacf_flag"] != t_ar["acf_sig"]).any() and (t_ar["pacf_flag"] != t_ar["acf_flag"]).any())
 o_a = quiet(tu.ts_identify, xg, max_pq=0, alpha=0.01, show=False)
 z01 = stats.norm.isf(0.005)
@@ -386,12 +390,15 @@ for _ in range(400):                                # white noise, no order, som
     x_w2 = rng.normal(size=300)
     o_w2 = quiet(tu.ts_identify, x_w2, max_pq=0, show=False)
     k_w2 = int(o_w2["table"][["acf_flag", "pacf_flag"]].to_numpy().sum())
-    if (o_w2["pacf_cutoff"], o_w2["acf_cutoff"]) == (0, 0) and k_w2 and o_w2["reading"].startswith("no autocorr"):
+    if (o_w2["pacf_cutoff"], o_w2["acf_cutoff"]) == (0, 0) and o_w2["reading"].startswith("no autocorr") \
+            and o_w2["table"]["acf_flag"].any() and o_w2["table"]["pacf_flag"].any():
         break
 check("white noise with a later lag flagged and no rejection: the suggestion gives the count ('k of the 48 lag tests "
       "... with no autocorrelation up to about 2.4 are flagged by chance (level 0.05 each) ... not a basis for a "
-      "term'), names the robust Ljung-Box, and does not ask about a seasonal term",
-      (o_w2["pacf_cutoff"], o_w2["acf_cutoff"]) == (0, 0) and k_w2 > 0 and len(o_w2["suggestion"]) == 1
+      "term'; k counts the flagged lags of the ACF and of the PACF, both present here), names the robust Ljung-Box, "
+      "and does not ask about a seasonal term",
+      (o_w2["pacf_cutoff"], o_w2["acf_cutoff"]) == (0, 0) and len(o_w2["suggestion"]) == 1
+      and o_w2["table"]["acf_flag"].any() and o_w2["table"]["pacf_flag"].any() and k_w2 >= 2
       and o_w2["suggestion"][0].startswith(f"no AR or MA order from the first lags; {k_w2} of the 48 lag tests "
                                            + ("is" if k_w2 == 1 else "are") + " flagged (the ")
       and o_w2["suggestion"][0].endswith(", and the robust Ljung-Box does not reject: with no autocorrelation up to "
@@ -444,7 +451,11 @@ check("no robust Ljung-Box at all: the suggestion says 'no lag outside its bands
       o_n["reading"].startswith("robust Ljung-Box not computed")
       and o_n["suggestion"] == ["no lag outside its bands (the robust Ljung-Box was not computed)"], o_n["suggestion"])
 x_lv = rng.normal(size=300)
-o_lv0, o_lv1 = (quiet(tu.ts_identify, v, max_pq=0, show=False) for v in (0.05 * x_lv, 1000.0 + 0.05 * x_lv))
+o_lv0 = quiet(tu.ts_identify, 0.05 * x_lv, max_pq=0, show=False)
+try:
+    o_lv1 = quiet(tu.ts_identify, 1000.0 + 0.05 * x_lv, max_pq=0, show=False)
+except ValueError:                                  # taken for a constant: the check below fails
+    o_lv1 = quiet(tu.ts_identify, rng.normal(size=300), max_pq=0, show=False)
 check("a series of level 1000 that varies by 0.05 is not 'constant': the same flags and cutoffs as without the level",
       o_lv0["table"][["acf_flag", "pacf_flag", "acf_sig", "pacf_sig"]].equals(
           o_lv1["table"][["acf_flag", "pacf_flag", "acf_sig", "pacf_sig"]])
@@ -620,6 +631,9 @@ check("d = 1 and D = 1 with period 4: the residual check drops the first d + D·
                  stats.gamma.sf(q_al, a=(10 - b_al.residual_check["model_df"]) / 2, scale=2), rtol=1e-10)
       and not np.isclose(q_al, vol._robust_q(np.asarray(b_al.resid.iloc[8:], float), 10)[0], rtol=1e-6),
       b_al.residual_check)
+(b_50, _), _ = shown(fc.auto_arima, pd.Series(np.cumsum(rng.normal(size=50))), d=1, max_p=1, max_q=0)
+check("the number of lags is min(10, n // 5) with n the length of the series given, before differencing: 50 points "
+      "and d = 1 give 10 lags", b_50.residual_check["lags"] == 10, b_50.residual_check)
 try:                                                # 15 points, D = 1, period 12: three residuals for three lags
     (b_sh, _), txt_sh = shown(fc.auto_arima, pd.Series(rng.normal(size=15)), d=0, D=1, seasonal_period=12,
                               max_p=0, max_q=0, max_P=0, max_Q=0)
@@ -717,7 +731,8 @@ finally:
     vol._lr_without_largest = _orig
 check("when the one-observation check cannot be computed the warnings say that it could not be run (it used to "
       "disappear in silence)", f_none["asymmetry_lr"].get("without_largest", "absent") is None
-      and any("could not be run" in w for w in f_none["warnings"])
+      and any("could not be run" in w and "look at the extreme returns before reading the LR" in w
+              and "decimals" not in w for w in f_none["warnings"])
       and not any(w.startswith("the asymmetry LR rests on one observation") for w in f_none["warnings"]),
       f_none["warnings"])
 f_sym = quiet(vol.garch_fit, pd.Series(garch(np.random.default_rng(12), 1500, a=0.08, b=0.90, nu=None)), "garch",
@@ -731,6 +746,23 @@ check("_lr_without_largest returns None when the standardized residuals do not m
       "NaN) instead of replacing the wrong observation",
       vol._lr_without_largest(s_dx, pd.Series(np.ones(len(s_dx) - 3)), "Constant", "t") is None
       and vol._lr_without_largest(s_dx, pd.Series(np.full(len(s_dx), np.nan)), "Constant", "t") is None)
+import arch  # noqa: E402
+x_sk = pd.Series(xk + np.where(np.arange(len(xk)) % 5 == 0, 3.0, 0.0))   # mean 0.6 above the median, roughly
+seen, _orig_am = [], arch.arch_model
+arch.arch_model = lambda y, *a, **k: (seen.append(np.asarray(y, float).copy()), _orig_am(y, *a, **k))[1]
+try:
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        wl_sk = vol._lr_without_largest(x_sk, pd.Series(np.where(np.arange(len(xk)) == 500, -9.0, 0.1)), "Constant", "t")
+finally:
+    arch.arch_model = _orig_am
+check("the series given to the two fits of _lr_without_largest is the original with the observation of the largest "
+      "|z| (position 500) set to the sample mean, not to the median (they differ by over 0.25 here), and nothing "
+      "else changed",
+      len(seen) == 2 and abs(float(x_sk.mean()) - float(x_sk.median())) > 0.25
+      and all(abs(v[500] - float(x_sk.mean())) < 1e-12 and np.array_equal(np.delete(v, 500), np.delete(x_sk.to_numpy(), 500))
+              for v in seen) and (wl_sk is None or wl_sk["value"] == float(x_sk.iloc[500])),
+      (len(seen), float(x_sk.mean()), float(x_sk.median()), [float(v[500]) for v in seen]))
 _orig_wl = vol._lr_without_largest
 vol._lr_without_largest = lambda *a, **k: None
 w_dec = []
