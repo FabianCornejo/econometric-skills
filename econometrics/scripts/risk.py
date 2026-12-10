@@ -146,8 +146,8 @@ def var_garch(r: pd.Series, alpha: float = 0.01, window: int = 1000, refit_every
     is run with fixed parameters, which is standard practice and ~20x faster than
     refitting daily. Returns are multiplied by `scale` for the optimizer and the
     output is converted back to return units. scale=None (v2.12.4; was 100, which assumed returns in decimals):
-    at each refit, the power of ten that puts the SD of that window's returns in [1, 10) when it is outside
-    [0.3, 10), as in volatility.garch_fit, chosen from the window only (no look-ahead), so returns in decimals and
+    at each refit, the power of ten that puts the SD of that window's returns in [1, 10), as in
+    volatility.garch_fit, chosen from the window only (no look-ahead), so returns in decimals and
     in percent give the same VaR; arch's fit with t errors fails far from unit scale (measured for garch_fit: with
     SD ~0.01 the fit matched the one in percent in 2% to 42% of series).
     o=1 gives GJR-GARCH (leverage effect).

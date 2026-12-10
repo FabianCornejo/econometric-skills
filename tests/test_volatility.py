@@ -783,6 +783,10 @@ check("garch_fit, asymmetry LR on 60 symmetric GARCH samples with NORMAL innovat
       and not any("not available" in w for f_ in fits_norm for w in f_["warnings"]), (n_avail, n_rej))
 x_n0 = garch_series(2000, np.random.default_rng(21232), lambda m, g: g.standard_normal(m))
 f_n0 = quiet(vol.garch_fit, x_n0, "garch", show=False)
+# since v2.12.4 garch_fit fits c·r when the SD of r is outside [1, 10) (this series: SD 0.9998, c = 10) and the LR
+# does not depend on the unit, so the reference is arch on the same rescaled series (until v2.12.3, on x_n0 itself)
+sd_n0 = float(np.std(x_n0, ddof=1))
+x_n0 = x_n0 * (1.0 if 1 <= sd_n0 < 10 else 10.0 ** (-np.floor(np.log10(sd_n0))))
 ll0 = arch_model(x_n0, mean="Constant", dist="t", vol="GARCH", p=1, o=0, q=1).fit(disp="off", show_warning=False)
 st_ = np.r_[ll0.params.to_numpy()[:3], 0.0, ll0.params.to_numpy()[3:]]
 am1 = arch_model(x_n0, mean="Constant", dist="t", vol="GARCH", p=1, o=1, q=1)

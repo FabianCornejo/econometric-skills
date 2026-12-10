@@ -2,7 +2,7 @@
 
 arch's optimiser with t errors failed on returns in decimals: an exception (in sign_bias_test, or a singular
 covariance) or, more often, a wrong fit reported as converged. garch_fit now fits c·r, with c a power of ten when
-the SD of r is outside [0.1, 10), and reports every number in the units of r; sign_bias_test does not raise on a z of
+the SD of r is outside [1, 10), and reports every number in the units of r; sign_bias_test does not raise on a z of
 a single sign; a singular covariance gives NaN with a warning; risk.var_garch chooses its scale the same way; the
 persistence warnings say that strong clustering with no break gives the same sign.
 
@@ -79,28 +79,28 @@ def garch(rng, n, a=0.15, b=0.83, g=0.0, w=0.05, nu=6.0, burn=500):
 
 # ================================================================ 1. the scale factor
 sds_out = 10.0 ** np.random.default_rng(1).uniform(-6, 6, 400)
-sds_out = sds_out[(sds_out < 0.3) | (sds_out >= 10)]
+sds_out = sds_out[(sds_out < 1) | (sds_out >= 10)]
 base = np.random.default_rng(2).standard_normal(200)
 base = (base - base.mean()) / base.std(ddof=1)
 cs = [vol._unit_scale(base * s) for s in sds_out]
-check("_unit_scale outside [0.3, 10): c is a power of ten and the SD of c·x is in [1, 10), over SDs from 1e-6 to "
+check("_unit_scale outside [1, 10): c is a power of ten and the SD of c·x is in [1, 10), over SDs from 1e-6 to "
       "1e6 drawn log-uniformly",
       len(cs) > 250 and all(abs(np.log10(c) - round(np.log10(c))) < 1e-9 and 1 <= c * s * (1 + 1e-12) and c * s < 10
                             for c, s in zip(cs, sds_out)), [(s, c) for c, s in zip(cs, sds_out) if not 1 <= c * s < 10][:3])
-check("_unit_scale: one case on each side of each limit (SD 0.2999 and 0.3; 9.999 and 10; 0.0999 and 0.1; 0.01 and 1e4); "
+check("_unit_scale: one case on each side of each limit (SD 0.9999 and 1; 9.999 and 10; 0.0999 and 0.1; 0.01 and 1e4); "
       "constant, one value and NaN give 1",
-      vol._unit_scale(base * 0.2999) == 10.0 and vol._unit_scale(base * 0.3) == 1.0
+      vol._unit_scale(base * 0.9999) == 10.0 and vol._unit_scale(base * 1.0) == 1.0
       and vol._unit_scale(base * 0.0999) == 100.0 and vol._unit_scale(base * 0.1) == 10.0
       and vol._unit_scale(base * 9.999) == 1.0 and vol._unit_scale(base * 10.0) == 0.1
       and vol._unit_scale(base * 0.01) == 100.0 and vol._unit_scale(base * 1e4) == 1e-4
       and vol._unit_scale(np.ones(50)) == 1.0 and vol._unit_scale([3.0]) == 1.0
       and vol._unit_scale(np.r_[base * 0.01, np.nan]) == 100.0,
-      [vol._unit_scale(base * s) for s in (0.2999, 0.3, 0.0999, 0.1, 9.999, 10.0, 0.01, 1e4)])
+      [vol._unit_scale(base * s) for s in (0.9999, 1.0, 0.0999, 0.1, 9.999, 10.0, 0.01, 1e4)])
 
 # ================================================================ 2. the same series in other units
 x0 = pd.Series(garch(np.random.default_rng(31236), 1000, a=0.03, g=0.25, b=0.80))   # seed 31236 raised in v2.12.3
-check("the series of the next checks is in the range that is not rescaled (SD in [0.3, 10))",
-      0.3 <= x0.std() < 10, x0.std())
+check("the series of the next checks is in the range that is not rescaled (SD in [1, 10))",
+      1 <= x0.std() < 10, x0.std())
 FACTORS = (100.0, 1000.0, 0.01)            # x0 / k: decimals, a thousandth, and x0·100
 INV = ("alpha[1]", "gamma[1]", "beta[1]", "nu")
 rows = {}
@@ -342,7 +342,7 @@ check("the rescaling is said, in the warnings and on screen; the old 'look like 
       and "Warning: the returns were multiplied by 100" in txt
       and not any("look like decimals" in w for w in f_show["warnings"]) and "look like decimals" not in txt,
       f_show["warnings"])
-check("no rescaling notice when the SD is already in [0.3, 10)",
+check("no rescaling notice when the SD is already in [1, 10)",
       not any("multiplied by" in w for w in rows[("garch", "t")][0]["warnings"]))
 
 # ================================================================ 4. sign_bias_test with a z of a single sign
@@ -527,13 +527,67 @@ check("sign_bias_test: the count of the single-sign message is over the lagged z
               for s_ in (sb_few, sb_col, sb_five, sb_r3)),
       (msgs(sb_last), msgs(sb_few), msgs(sb_col), msgs(sb_five), msgs(sb_r3)))
 
+# ================================================================ 7c. after the second review
+# var_garch between refits: every day uses the scale of its own refit. A series whose SD crosses 1 between windows
+# (the first windows ~0.5, the later ones ~3), so the scale changes from 10 to 1; each day must equal the VaR from
+# a call with that refit's scale given explicitly
+x_c = pd.Series(np.r_[garch(np.random.default_rng(31253), 1000, a=0.08, b=0.90),
+                      garch(np.random.default_rng(31254), 300, a=0.08, b=0.90)])
+x_c.iloc[:1000] *= 0.5 / x_c.iloc[:1000].std()
+x_c.iloc[1000:] *= 6.0 / x_c.iloc[1000:].std()
+vg_auto = safe(risk.var_garch, x_c, 0.01, window=1000, refit_every=100)
+blk = {}
+for t0_ in range(1000, 1300, 100):
+    c_ = vol._unit_scale(x_c.iloc[t0_ - 1000:t0_].dropna())
+    blk[t0_] = (c_, safe(risk.var_garch, x_c, 0.01, window=1000, refit_every=100, scale=c_))
+cs_seen = sorted({c_ for c_, _ in blk.values()})
+check("var_garch between refits uses the scale of the last refit: on a series whose window SD crosses 1, each block of "
+      "100 days equals the VaR computed with that block's scale given explicitly (the scale takes more than one value)",
+      isinstance(vg_auto, pd.DataFrame) and len(cs_seen) > 1
+      and all(isinstance(v_, pd.DataFrame)
+              and np.allclose(vg_auto["VaR"].iloc[t0_:t0_ + 100].to_numpy(), v_["VaR"].iloc[t0_:t0_ + 100].to_numpy(), rtol=1e-12)
+              for t0_, (c_, v_) in blk.items()), cs_seen)
+seen_sd2 = []
+_arch_pkg.arch_model = lambda y, *a, **k: (seen_sd2.append(float(np.std(np.asarray(y, float), ddof=1))), _orig_am_pkg(y, *a, **k))[1]
+try:
+    safe(risk.var_garch, x_la, 0.01, window=1000, refit_every=50, scale=1.0)
+finally:
+    _arch_pkg.arch_model = _orig_am_pkg
+check("var_garch with an explicit scale=1 fits the window as it is (SD 0.089), not rescaled",
+      len(seen_sd2) > 0 and abs(seen_sd2[0] / x_la.iloc[:1000].std() - 1) < 1e-9, seen_sd2[:2])
+_, txt_dum = shown(vol.garch_fit, x0 / 100, "garch", variance_dummies=D)
+dum_line = [ln for ln in txt_dum.splitlines() if ln.strip().startswith("delta[mon]")]
+check("printed in decimals with variance regressors: the δ rows (parameter table and regressor table) in significant "
+      "figures (not 0.0000)",
+      len(dum_line) == 2 and all("0.0000 " not in ln + " " and "e-0" in ln for ln in dum_line), dum_line)
+sb_0, sb_1 = safe(vol.sign_bias_test, np.array([]), show=False), safe(vol.sign_bias_test, np.array([0.3]), show=False)
+check("sign_bias_test with 0 or 1 value: NaN with the warning, no exception (add_constant raised before the guard)",
+      all(isinstance(s_, dict) and np.isnan(s_["joint_p"]) and "collinear or too few" in msgs(s_) for s_ in (sb_0, sb_1)),
+      (sb_0 if isinstance(sb_0, str) else "", sb_1 if isinstance(sb_1, str) else ""))
+vsrc = read("econometrics/scripts/volatility.py")
+irules, vmd = read("econometrics/references/interpretation-rules.md"), read("econometrics/references/volatility.md")
+check("texts of the fixes: no message tells to rescale to percent; the unavailable LR and news_impact point at the "
+      "extreme returns and the convergence; the break note says a difference between subsamples is not a test",
+      "rescale the returns" not in vsrc and "returns in percent, another" not in vsrc
+      and "(look at the extreme returns and the convergence of the fit)" in vsrc
+      and "(check its convergence and the extreme returns)" in vsrc
+      and "refit (another distribution; check the extreme returns)" in vsrc
+      and "a difference between them is not a \"\n               \"test of a break either" in vsrc)
+check("rules and references: the range [1, 10) in both; the older rules on persistence no longer ask for a 'break "
+      "check' or to 'test subsamples'; a difference between subsample estimates is not a test of a break",
+      "When the SD of r is outside [1, 10)" in irules and "when the SD of r is outside [1, 10)" in vmd
+      and "deserves a break check" not in irules and "test subsamples." not in vmd
+      and "without reading a difference between them as a test of a break" in irules
+      and "a difference between them is not a test of a break" in vmd
+      and "a break was not tested" in irules)
+
 # ================================================================ 8. documentation and version
 cl = read("CHANGELOG.md")
 m = re.search(r"^## v2\.12\.4 — .*?(?=^## v)", cl, flags=re.S | re.M)
 e = m.group(0) if m else ""
 check("CHANGELOG: an entry v2.12.4 that gives the measured failure, the rule, the units of the output, the tests "
       "rewritten, what was not fixed, SKILL.md unchanged and the levels line",
-      all(t in e for t in ("2% to 42%", "[0.3, 10)", "a difference between subsample", "data error", "units of r", "test_v2472", "test_v2123", "k largest |z|",
+      all(t in e for t in ("2% to 42%", "[1, 10)", "Second, focused review", "a difference between subsample", "data error", "units of r", "test_v2472", "test_v2123", "k largest |z|",
                            "**`SKILL.md`** unchanged", "Levels in `VALIDATION.md` after this release")), e[:300])
 import reporting  # noqa: E402
 mk = json.loads(read(".claude-plugin/marketplace.json"))

@@ -346,9 +346,10 @@ def sign_bias_test(z, show: bool = True, alpha: float = ALPHA, lags: int = 10) -
     # v2.12.4: has_constant="add". With "skip" (the default) a z of a single sign made the dummy constant, no
     # intercept was added and the table raised a ValueError (seen with returns in decimals, where arch's fit put
     # every standardized residual below 0)
-    X = sm.add_constant(np.column_stack([neg, neg * zl, (1 - neg) * zl]), has_constant="add")
     names = ["sign bias", "negative size bias", "positive size bias"]
     warns = []
+    X = (sm.add_constant(np.column_stack([neg, neg * zl, (1 - neg) * zl]), has_constant="add") if len(zl)
+         else np.empty((0, 4)))           # v2.12.4: with 0 or 1 value add_constant raised before this guard
     if len(y) <= X.shape[1] or np.linalg.matrix_rank(X) < X.shape[1]:
         warns.append(_finding(
             "warning", "the sign-bias regression cannot be estimated: "
@@ -487,17 +488,19 @@ _BREAK_NOTE = ("Strong volatility clustering with no break gives this too (measu
 
 
 def _unit_scale(x) -> float:
-    """v2.12.4: 1.0 when the SD of x is in [0.3, 10) (or is not positive and finite); otherwise the power of ten c
-    that puts the SD of c·x in [1, 10). arch's optimiser works with returns near unit scale and fails far from it.
-    Measured with the same series in many units (non-round factors), GJR-t(6) data, a fit counted wrong when its
-    log-likelihood is more than 0.05 below the best over the units: 0% wrong from SD 0.3 to 30 (2600 series: three
-    models, t, normal and skewed t errors, n = 500 and 1000; and 450 more from 0.2 to 30), but up to 1% at SD 0.2,
-    up to 3% at 0.12 to 0.15 and up to 13% at 0.08, always with converged=True; with returns in decimals (SD ~0.01)
-    the fit matched the one in percent in 2% to 42% of series. Inside [0.3, 10) nothing is rescaled, so those fits
-    are the same as before v2.12.4. Limit: a data error (one huge return) inflates the SD and can leave c = 1 on a
-    series in decimals; no choice of scale fixed that case in the measurements."""
+    """v2.12.4: the power of ten c that puts the SD of c·x in [1, 10) (1.0 when the SD is already there, or is not
+    positive and finite). arch's optimiser works with returns near unit scale and fails far from it. Measured with
+    the same series in several units (non-round factors), a fit counted wrong when its log-likelihood is more than
+    0.05 below the best over the units: GJR-t(6) data with persistence 0.82 (n = 500 and 1000, three models, t,
+    normal and skewed t errors): wrong in up to 13% of series at SD 0.08 and up to 3% at 0.12 to 0.15; persistence
+    0.98 to 0.999 (6600 series, n = 1000 to 5000): up to 18% at SD 0.3 and 10% at 0.5, and from SD 0.8 to 30 at
+    most 2% in a cell (0.05% to 0.12% of all fits), with no scale better than another there (failures of the
+    optimiser that the scale does not remove). With returns in decimals (SD ~0.01) the fit matched the one in
+    percent in 2% to 42% of series, often with converged=True. Limit: a data error (one huge return) inflates the
+    SD; in the case measured (a pair ±ln 10 in a series in decimals) the fit was wrong in most series whatever the
+    scale chosen by the three rules tried."""
     sd = float(np.nanstd(np.asarray(x, float), ddof=1)) if np.size(x) > 1 else float("nan")
-    if not np.isfinite(sd) or sd <= 0 or 0.3 <= sd < 10:
+    if not np.isfinite(sd) or sd <= 0 or 1 <= sd < 10:
         return 1.0
     c = 10.0 ** (-int(np.floor(np.log10(sd))))
     while c * sd >= 10:          # log10 at an exact power of ten can land one ulp off
@@ -651,7 +654,7 @@ def garch_fit(r, vol: str = "garch", dist: str = "t", mean: str = "Constant", va
     and in 32% with γ = 0.25 and n = 150 (small samples: the warning does not rule out asymmetry); and an extreme
     return can also hide a real asymmetry (the LR fell from 88% to 35% to 48% of rejections, n = 1000), which
     this check does not see. Also returned for news_impact: "vol", "dist", "converged", "param_cov", "scale".
-    Units (v2.12.4): when the SD of r is outside [0.3, 10) the fit runs on c·r ("scale" = c, a power of ten that
+    Units (v2.12.4): when the SD of r is outside [1, 10) the fit runs on c·r ("scale" = c, a power of ten that
     puts the SD in [1, 10)) and every number is reported in the units of r: μ ÷ c, ω, the variances and the
     variance regressors ÷ c², the EGARCH ω - 2·ln(c)·(1 - β), the log-likelihood + n·ln c, the covariance through
     the Jacobian of that map; a warning says so. arch's optimiser with t errors fails far from unit scale: with
