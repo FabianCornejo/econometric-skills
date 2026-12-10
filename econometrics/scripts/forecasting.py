@@ -159,18 +159,20 @@ def auto_arima(y: pd.Series, exog: pd.DataFrame | None = None, max_p: int = 5, m
         print(f"\nAuto-ARIMA: d = {d}" + (f", D = {D} (s = {seasonal_period})" if seasonal_period else "")
               + f", trend = '{trend}', criterion = {crit}")
         print(rank.head(top).to_string(index=False, float_format=lambda v: f"{v:.2f}"))
+        sel = f"Selected: ARIMA{best_row['order']}" + (f"x{so}" if seasonal_period else "")
         if np.isfinite(rbp):
-            verdict = (f"robust Ljung-Box({lb_lag}) on residuals p = {rbp:.3f} → "
-                       + ("no residual autocorrelation detected" if rbp > ALPHA else
-                          "residual autocorrelation remains: enlarge the search or add regressors")
+            reading = (("no residual autocorrelation detected" if rbp > ALPHA else
+                        "residual autocorrelation remains: enlarge the search or add regressors")
                        + f" (classical p = {lbp:.3f}, valid only with a constant variance"
                        + ("; it rejects and the robust one does not: check the variance of the residuals, "
                           "volatility.stylized_facts, before enlarging the model)"
                           if lbp <= ALPHA < rbp else ")"))
+            # the arrow stays inside the print call: tests/test_windows_console.py finds the modules that print
+            # characters cp1252 cannot encode by reading the print calls, and then runs this module under cp1252
+            print(f"{sel} | robust Ljung-Box({lb_lag}) on residuals p = {rbp:.3f} → {reading}")
         else:
-            verdict = (f"Ljung-Box({lb_lag}) on residuals not computed (the model has {k_arma} ARMA parameters "
-                       "for that many lags, or the residuals do not vary)")
-        print(f"Selected: ARIMA{best_row['order']}" + (f"x{so}" if seasonal_period else "") + " | " + verdict)
+            print(f"{sel} | Ljung-Box({lb_lag}) on residuals not computed (the model has {k_arma} ARMA parameters "
+                  "for that many lags, or the residuals do not vary)")
         if crit != "BIC" and rank.iloc[0]["order"] != rank.sort_values("BIC").iloc[0]["order"]:
             print("Note: BIC prefers a more parsimonious model; for forecasting, test both out of sample.")
     best.trend_used = trend
