@@ -225,15 +225,57 @@ check("variance_dummies (own QML): in decimals, δ·100² and ω·100² equal th
       (f_d1["persistence"], f_d2["persistence"], f_d1["llf"], f_d2["llf"]))
 
 f_ni1, f_ni2 = rows[("gjr", "t")][0], rows[("gjr", "t")][1]
-ni1 = quiet(vol.news_impact, f_ni1, show=False)
-ni2 = quiet(vol.news_impact, f_ni2, show=False)
+ni1 = safe(vol.news_impact, f_ni1, show=False)
+ni2 = safe(vol.news_impact, f_ni2, show=False)
+ni_ok = isinstance(ni1, dict) and isinstance(ni2, dict)
 check("news_impact on a fit in decimals: the same ratios, standard errors and intervals as in percent (the SE was "
-      "NaN: a derivative step of 1e-5 took ω ~ 1e-5 out of the parameter space), and the starting variance ÷ 100²",
-      np.allclose(ni1["table"][["estimate", "ci_low", "ci_high"]].to_numpy(),
-                  ni2["table"][["estimate", "ci_low", "ci_high"]].to_numpy(), rtol=1e-4)
+      "NaN: a derivative step of 1e-5 took ω ~ 1e-5 out of the parameter space), and the starting variance and the "
+      "variances after a fall and after a rise ÷ 100²",
+      ni_ok and np.allclose(ni1["table"][["estimate", "ci_low", "ci_high"]].to_numpy(),
+                            ni2["table"][["estimate", "ci_low", "ci_high"]].to_numpy(), rtol=1e-4)
       and ni2["table"]["se_log"].notna().all()
-      and abs(ni2["start_variance"] * 1e4 / ni1["start_variance"] - 1) < 1e-4,
-      (ni1["table"], ni2["table"]))
+      and abs(ni2["start_variance"] * 1e4 / ni1["start_variance"] - 1) < 1e-4
+      and np.allclose(ni2["table"][["var_fall", "var_rise"]].to_numpy() * 1e4,
+                      ni1["table"][["var_fall", "var_rise"]].to_numpy(), rtol=1e-4),
+      (ni1, ni2))
+ni3 = safe(vol.news_impact, f_ni1, at=2.0, show=False)
+ni4 = safe(vol.news_impact, f_ni2, at=2.0e-4, show=False)
+check("news_impact with a starting variance given as a number, in the units of r (2 in percent, 2e-4 in decimals): "
+      "the same ratios, and variances ÷ 100²",
+      isinstance(ni3, dict) and isinstance(ni4, dict)
+      and abs(ni4["start_variance"] * 1e4 / ni3["start_variance"] - 1) < 1e-9
+      and np.allclose(ni4["table"]["estimate"].to_numpy(), ni3["table"]["estimate"].to_numpy(), rtol=1e-4)
+      and np.allclose(ni4["table"][["var_fall", "var_rise"]].to_numpy() * 1e4,
+                      ni3["table"][["var_fall", "var_rise"]].to_numpy(), rtol=1e-4), (ni3, ni4))
+
+# the second start of the GJR (from the GARCH's estimates, in the unit of the fit): on these series of the design of
+# test_volatility.py (symmetric GARCH, NORMAL innovations, n = 2000) arch's default start stops below the GARCH's
+# likelihood (seeds from claude/scripts/v2124/procura_gjr_partida.log), so only that start gives the LR
+
+
+def garch_n(n, rng, w=0.05, al=0.10, be=0.85):
+    e_ = rng.standard_normal(n + 300)
+    xx = np.empty(n + 300)
+    s2_ = w / (1 - al - be)
+    for t in range(n + 300):
+        xx[t] = np.sqrt(s2_) * e_[t]
+        s2_ = w + al * xx[t] ** 2 + be * s2_
+    return pd.Series(xx[300:])
+
+
+st_bad = []
+for seed in (31265, 31283, 31297):
+    xg = garch_n(2000, np.random.default_rng(seed))
+    gp, gd = safe(vol.garch_fit, xg, "garch", show=False), safe(vol.garch_fit, xg / 100, "garch", show=False)
+    if not (isinstance(gp, dict) and isinstance(gd, dict) and np.isfinite(gd["asymmetry_lr"]["lr"])
+            and abs(gd["asymmetry_lr"]["lr"] - gp["asymmetry_lr"]["lr"]) < 0.1
+            and not any("not available" in w for w in gd["warnings"])):
+        st_bad.append((seed, gp if isinstance(gp, str) else gp["asymmetry_lr"],
+                       gd if isinstance(gd, str) else gd["asymmetry_lr"]))
+check("asymmetry LR in decimals where arch's default start of the GJR fails (three series): available and within 0.1 "
+      "of the LR in percent (the second start is taken from the GARCH's estimates in the unit of the fit; with normal "
+      "innovations the GJR's likelihood is flat and a last-bit difference in the series moved the LR from 0.07 to 0.11)",
+      not st_bad, st_bad)
 
 # ================================================================ 3. the failure rate of v2.12.3, measured again
 seen_bad, seen_diff = [], []
