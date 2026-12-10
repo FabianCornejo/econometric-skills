@@ -477,12 +477,13 @@ _BREAK_NOTE = ("Strong volatility clustering with no break gives this too (measu
 
 
 def _unit_scale(x) -> float:
-    """v2.12.4: the power of ten c that puts the SD of c·x in [1, 10) (1.0 when the SD is not positive and finite).
-    arch's optimiser works with returns near unit scale and fails far from it (measured, GJR-t(6) data, n = 1000,
-    dist='t': the fit matched the one in percent in 100% of series with SD 0.1 to 10, and in 2% to 42% with SD
-    ~0.01, returns in decimals, often with converged=True)."""
+    """v2.12.4: 1.0 when the SD of x is in [0.1, 10) (or is not positive and finite); otherwise the power of ten c
+    that puts the SD of c·x in [1, 10). arch's optimiser works with returns near unit scale and fails far from it
+    (measured, GJR-t(6) data, n = 1000, dist='t': the fit matched the one in percent in 100% of series with SD
+    0.096 to 9.6, in 17% to 93% with SD 0.03 and in 2% to 42% with SD ~0.01, returns in decimals, often with
+    converged=True). Inside [0.1, 10) nothing is rescaled, so those fits are the same as before v2.12.4."""
     sd = float(np.nanstd(np.asarray(x, float), ddof=1)) if np.size(x) > 1 else float("nan")
-    if not np.isfinite(sd) or sd <= 0:
+    if not np.isfinite(sd) or sd <= 0 or 0.1 <= sd < 10:
         return 1.0
     c = 10.0 ** (-int(np.floor(np.log10(sd))))
     while c * sd >= 10:          # log10 at an exact power of ten can land one ulp off

@@ -276,8 +276,11 @@ with warnings.catch_warnings(record=True) as rec2:
     arch_model(rd, vol="GARCH", p=1, o=1, q=1, dist="t").fit(disp="off")
 arch_leaks = [x for x in rec2 if issubclass(x.category, ConvergenceWarning)]
 check("garch_fit on decimal returns: arch fails and warns when called directly, but no ConvergenceWarning "
-      "escapes garch_fit (main fit and auxiliary GJR)",
-      len(arch_leaks) > 0 and not leaked and any("asymmetry LR not available" in w for w in fd["warnings"]))
+      "escapes garch_fit (main fit and auxiliary GJR); since v2.12.4 the fit runs on the rescaled returns, says so, "
+      "and the asymmetry LR is available (until v2.12.3 this check required 'asymmetry LR not available')",
+      len(arch_leaks) > 0 and not leaked and fd["scale"] > 1
+      and any("multiplied by" in w for w in fd["warnings"])
+      and not any("asymmetry LR not available" in w for w in fd["warnings"]), fd["warnings"])
 
 # ---------------------------------------------------------------- documentation and version
 rules = (SKILL / "references" / "interpretation-rules.md").read_text(encoding="utf-8")
