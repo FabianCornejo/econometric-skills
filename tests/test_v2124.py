@@ -79,27 +79,28 @@ def garch(rng, n, a=0.15, b=0.83, g=0.0, w=0.05, nu=6.0, burn=500):
 
 # ================================================================ 1. the scale factor
 sds_out = 10.0 ** np.random.default_rng(1).uniform(-6, 6, 400)
-sds_out = sds_out[(sds_out < 0.1) | (sds_out >= 10)]
+sds_out = sds_out[(sds_out < 0.3) | (sds_out >= 10)]
 base = np.random.default_rng(2).standard_normal(200)
 base = (base - base.mean()) / base.std(ddof=1)
 cs = [vol._unit_scale(base * s) for s in sds_out]
-check("_unit_scale outside [0.1, 10): c is a power of ten and the SD of c·x is in [1, 10), over SDs from 1e-6 to "
+check("_unit_scale outside [0.3, 10): c is a power of ten and the SD of c·x is in [1, 10), over SDs from 1e-6 to "
       "1e6 drawn log-uniformly",
       len(cs) > 250 and all(abs(np.log10(c) - round(np.log10(c))) < 1e-9 and 1 <= c * s * (1 + 1e-12) and c * s < 10
                             for c, s in zip(cs, sds_out)), [(s, c) for c, s in zip(cs, sds_out) if not 1 <= c * s < 10][:3])
-check("_unit_scale: one case on each side of each limit (SD 0.0999 and 0.1; 9.999 and 10; 0.01 and 1e4); constant, "
-      "one value and NaN give 1",
-      vol._unit_scale(base * 0.0999) == 100.0 and vol._unit_scale(base * 0.1) == 1.0
+check("_unit_scale: one case on each side of each limit (SD 0.2999 and 0.3; 9.999 and 10; 0.0999 and 0.1; 0.01 and 1e4); "
+      "constant, one value and NaN give 1",
+      vol._unit_scale(base * 0.2999) == 10.0 and vol._unit_scale(base * 0.3) == 1.0
+      and vol._unit_scale(base * 0.0999) == 100.0 and vol._unit_scale(base * 0.1) == 10.0
       and vol._unit_scale(base * 9.999) == 1.0 and vol._unit_scale(base * 10.0) == 0.1
       and vol._unit_scale(base * 0.01) == 100.0 and vol._unit_scale(base * 1e4) == 1e-4
       and vol._unit_scale(np.ones(50)) == 1.0 and vol._unit_scale([3.0]) == 1.0
       and vol._unit_scale(np.r_[base * 0.01, np.nan]) == 100.0,
-      [vol._unit_scale(base * s) for s in (0.0999, 0.1, 9.999, 10.0, 0.01, 1e4)])
+      [vol._unit_scale(base * s) for s in (0.2999, 0.3, 0.0999, 0.1, 9.999, 10.0, 0.01, 1e4)])
 
 # ================================================================ 2. the same series in other units
 x0 = pd.Series(garch(np.random.default_rng(31236), 1000, a=0.03, g=0.25, b=0.80))   # seed 31236 raised in v2.12.3
-check("the series of the next checks is in the range that is not rescaled (SD in [0.1, 10))",
-      0.1 <= x0.std() < 10, x0.std())
+check("the series of the next checks is in the range that is not rescaled (SD in [0.3, 10))",
+      0.3 <= x0.std() < 10, x0.std())
 FACTORS = (100.0, 1000.0, 0.01)            # x0 / k: decimals, a thousandth, and x0·100
 INV = ("alpha[1]", "gamma[1]", "beta[1]", "nu")
 rows = {}
@@ -132,11 +133,17 @@ for key, fs in rows.items():
                 and abs(f["bic"] - (ref["bic"] - 2 * n0 * np.log(k))) < 2e-3)
         if key[0] != "egarch":
             good = good and abs(pi["omega"] * k ** 2 / pr["omega"] - 1) < 1e-4
+        # the warnings, apart from the rescaling notice and the digits, and the verdict of the asymmetry LR
+        norm = lambda ws: sorted(re.sub(r"[-+]?\d[\d.,e+-]*", "#", w) for w in ws if "multiplied by" not in w)  # noqa: E731
+        good = good and norm(f["warnings"]) == norm(ref["warnings"])
+        if ref["asymmetry_lr"] is not None:
+            good = good and (f["asymmetry_lr"]["p"] < 0.05) == (ref["asymmetry_lr"]["p"] < 0.05)
         if not good:
             eq_bad.append((key, k))
 check("equivariance: x0/k for k = 100, 1000 and 1/100 gives the fit of x0 — the same persistence, α, γ, β, ν and "
       "standardized residuals; μ·k, ω·k² (GARCH, GJR) and the conditional variance·k² equal to x0's; llf(x0/k) = "
-      "llf(x0) + n·ln k (the density of r/k is k times that of r); BIC shifted by -2n·ln k; 'scale' = k",
+      "llf(x0) + n·ln k (the density of r/k is k times that of r); BIC shifted by -2n·ln k; 'scale' = k; the same "
+      "warnings (but the rescaling notice) and the same verdict of the asymmetry LR",
       not eq_bad and not raised, eq_bad)
 
 # arch's .fix() on the ORIGINAL series evaluates the returned parameters: the likelihood and the conditional
@@ -335,7 +342,7 @@ check("the rescaling is said, in the warnings and on screen; the old 'look like 
       and "Warning: the returns were multiplied by 100" in txt
       and not any("look like decimals" in w for w in f_show["warnings"]) and "look like decimals" not in txt,
       f_show["warnings"])
-check("no rescaling notice when the SD is already in [0.1, 10)",
+check("no rescaling notice when the SD is already in [0.3, 10)",
       not any("multiplied by" in w for w in rows[("garch", "t")][0]["warnings"]))
 
 # ================================================================ 4. sign_bias_test with a z of a single sign
@@ -412,13 +419,99 @@ check("var_garch with the default scale (None): returns in decimals give the VaR
       and np.allclose(vg_s["VaR"].dropna().to_numpy(), vg_d["VaR"].dropna().to_numpy(), rtol=1e-9)
       and vg_p["VaR"].notna().sum() == 150, (vg_p["VaR"].dropna().head(), vg_d["VaR"].dropna().head()))
 
+# ================================================================ 7b. after the first review
+f_g1, f_g2 = rows[("gjr", "t")][0], rows[("gjr", "t")][1]
+ni5, ni6 = safe(vol.news_impact, f_g1, at="last", show=False), safe(vol.news_impact, f_g2, at="last", show=False)
+check("news_impact with at='last' on a fit in decimals: the same ratios and standard errors as in percent (the "
+      "starting variance and the parameter covariance both go to the fitted unit: with at='last' ω matters)",
+      isinstance(ni5, dict) and isinstance(ni6, dict)
+      and np.allclose(ni6["table"][["estimate", "se_log"]].to_numpy(), ni5["table"][["estimate", "se_log"]].to_numpy(),
+                      rtol=1e-3)
+      and abs(ni6["start_variance"] * 1e4 / ni5["start_variance"] - 1) < 1e-4, (ni5, ni6))
+uv_bad = [(key, k) for key, fs in rows.items() if key[0] != "egarch" for k, f in zip(FACTORS, fs[1:])
+          if not isinstance(f, str) and not abs(f["unconditional_variance"] * k ** 2 / fs[0]["unconditional_variance"] - 1) < 1e-4]
+check("unconditional variance in the units of r: ÷ k² for x0/k (GARCH, GJR, t and normal), and in the QML path with "
+      "variance regressors",
+      not uv_bad and abs(f_d2["unconditional_variance"] * 1e4 / f_d1["unconditional_variance"] - 1) < 1e-4,
+      (uv_bad, f_d1["unconditional_variance"], f_d2["unconditional_variance"]))
+f_ar1, f_ar2 = safe(vol.garch_fit, x0, "garch", mean="AR", show=False), safe(vol.garch_fit, x0 / 100, "garch", mean="AR", show=False)
+f_ha1, f_ha2 = safe(vol.garch_fit, x0, "garch", mean="HAR", show=False), safe(vol.garch_fit, x0 / 100, "garch", mean="HAR", show=False)
+check("the intercept of mean='AR' and 'HAR' (named 'Const' by arch) is divided by the scale like μ",
+      all(isinstance(f, dict) for f in (f_ar1, f_ar2, f_ha1, f_ha2))
+      and abs(f_ar2["params"]["coef"]["Const"] * 100 / f_ar1["params"]["coef"]["Const"] - 1) < 1e-3
+      and abs(f_ha2["params"]["coef"]["Const"] * 100 / f_ha1["params"]["coef"]["Const"] - 1) < 1e-3,
+      [f if isinstance(f, str) else f["params"]["coef"].get("Const") for f in (f_ar1, f_ar2, f_ha1, f_ha2)])
+
+from arch.utility.exceptions import ConvergenceWarning  # noqa: E402
+_fit0 = _abm.ARCHModel.fit
+
+
+def _warn_fit(self, *a, **k):
+    warnings.warn("forced by the test", ConvergenceWarning)
+    return _fit0(self, *a, **k)
+
+
+_abm.ARCHModel.fit = _warn_fit
+try:
+    with warnings.catch_warnings(record=True) as rec_cw:
+        warnings.resetwarnings()
+        warnings.simplefilter("default")
+        f_cw = vol.garch_fit(x_big / 100, "garch", show=False)         # main fit, the GJR and the one-observation check
+finally:
+    _abm.ARCHModel.fit = _fit0
+check("a ConvergenceWarning raised inside every arch fit (main, the GJR of the LR, the one-observation check) does "
+      "not leak out of garch_fit (the decimal returns no longer make arch warn, so the check of test_v2472 alone "
+      "would not see a leak)",
+      not [w_ for w_ in rec_cw if issubclass(w_.category, ConvergenceWarning)]
+      and f_cw["asymmetry_lr"].get("without_largest") is not None, [str(w_.message) for w_ in rec_cw][:3])
+
+_, txt_dec = shown(vol.garch_fit, x0 / 100, "garch")
+om_line = [ln for ln in txt_dec.splitlines() if ln.strip().startswith("omega")]
+check("printed in decimals: ω and its SE in significant figures (were 0.0000), and the unconditional variance too",
+      len(om_line) == 1 and "0.0000 " not in om_line[0] + " " and "e-0" in om_line[0]
+      and (m_uv := re.search(r"unconditional variance ([0-9.e-]+)", txt_dec)) is not None
+      and abs(float(m_uv.group(1).rstrip(".")) / quiet(vol.garch_fit, x0 / 100, "garch", show=False)["unconditional_variance"] - 1) < 1e-3,
+      (om_line, txt_dec[:600]))
+_, txt_ni = shown(vol.news_impact, f_g2)
+check("printed by news_impact in decimals: the starting variance and the variances in significant figures",
+      (m_sv := re.search(r"start variance ([0-9.e-]+)\)", txt_ni)) is not None
+      and abs(float(m_sv.group(1)) / quiet(vol.news_impact, f_g2, show=False)["start_variance"] - 1) < 1e-3
+      and re.search(r"\n1\.0\s+0\.000\d\s", txt_ni) is None, txt_ni[:500])
+
+# no look-ahead in var_garch: the scale comes from the window, so the first block does not change when later returns
+# change (the review's constructed case: SD of the first window 0.089, of the whole series 0.215)
+x_la = pd.Series(np.r_[garch(np.random.default_rng(31251), 1000, a=0.08, b=0.90) * 0.089 / 1.0,
+                       garch(np.random.default_rng(31252), 100, a=0.08, b=0.90) * 1.5])
+x_la.iloc[:1000] *= 0.089 / x_la.iloc[:1000].std()
+vg_full = safe(risk.var_garch, x_la, 0.01, window=1000, refit_every=50)
+vg_cut = safe(risk.var_garch, x_la.iloc[:1050], 0.01, window=1000, refit_every=50)
+check("var_garch: the VaR of the first 50 days after the window is the same with or without the later returns "
+      "(the scale is chosen from each window), on a series whose SD crosses the limit later",
+      isinstance(vg_full, pd.DataFrame) and isinstance(vg_cut, pd.DataFrame)
+      and x_la.std() >= 0.3 > x_la.iloc[:1000].std()
+      and np.allclose(vg_full["VaR"].iloc[1000:1050].to_numpy(), vg_cut["VaR"].iloc[1000:1050].to_numpy(), rtol=1e-12),
+      (x_la.std(), x_la.iloc[:1000].std()))
+
+z_last = np.abs(z_ok) + 0.1
+z_last[-1] = -1.0                       # the only negative value is the last one, which is not a lagged value
+sb_last = safe(vol.sign_bias_test, z_last, show=False)
+sb_few = safe(vol.sign_bias_test, np.array([0.5, -0.7, 1.1, -0.3]), show=False)   # mixed signs, too few
+sb_col = safe(vol.sign_bias_test, np.where(z_ok < 0, -1.0, 1.0), show=False)
+msgs = lambda s_: " ".join(w["message"] for w in s_["warnings"]) if isinstance(s_, dict) else s_   # noqa: E731
+check("sign_bias_test: the count of the single-sign message is over the lagged z used ('0 of 399 below 0' when the "
+      "only negative is the last value); four values (too few) and z of ±1 (collinear regressors) give NaN with "
+      "'collinear or too few'",
+      "(0 of 399 below 0)" in msgs(sb_last)
+      and all(isinstance(s_, dict) and np.isnan(s_["joint_p"]) and "collinear or too few" in msgs(s_) for s_ in (sb_few, sb_col)),
+      (msgs(sb_last), msgs(sb_few), msgs(sb_col)))
+
 # ================================================================ 8. documentation and version
 cl = read("CHANGELOG.md")
 m = re.search(r"^## v2\.12\.4 — .*?(?=^## v)", cl, flags=re.S | re.M)
 e = m.group(0) if m else ""
 check("CHANGELOG: an entry v2.12.4 that gives the measured failure, the rule, the units of the output, the tests "
       "rewritten, what was not fixed, SKILL.md unchanged and the levels line",
-      all(t in e for t in ("2% to 42%", "[0.1, 10)", "units of r", "test_v2472", "test_v2123", "k largest |z|",
+      all(t in e for t in ("2% to 42%", "[0.3, 10)", "a difference between subsample", "data error", "units of r", "test_v2472", "test_v2123", "k largest |z|",
                            "**`SKILL.md`** unchanged", "Levels in `VALIDATION.md` after this release")), e[:300])
 import reporting  # noqa: E402
 mk = json.loads(read(".claude-plugin/marketplace.json"))

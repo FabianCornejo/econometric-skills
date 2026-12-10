@@ -146,35 +146,36 @@ def var_garch(r: pd.Series, alpha: float = 0.01, window: int = 1000, refit_every
     is run with fixed parameters, which is standard practice and ~20x faster than
     refitting daily. Returns are multiplied by `scale` for the optimizer and the
     output is converted back to return units. scale=None (v2.12.4; was 100, which assumed returns in decimals):
-    the power of ten that puts the SD of the returns in [1, 10), as in volatility.garch_fit, so returns in
-    decimals and in percent give the same VaR; arch's fit with t errors fails far from unit scale (measured for
-    garch_fit: with SD ~0.01 the fit matched the one in percent in 2% to 42% of series).
+    at each refit, the power of ten that puts the SD of that window's returns in [1, 10) when it is outside
+    [0.3, 10), as in volatility.garch_fit, chosen from the window only (no look-ahead), so returns in decimals and
+    in percent give the same VaR; arch's fit with t errors fails far from unit scale (measured for garch_fit: with
+    SD ~0.01 the fit matched the one in percent in 2% to 42% of series).
     o=1 gives GJR-GARCH (leverage effect).
     """
     from arch import arch_model
     from volatility import _unit_scale
-    if scale is None:
-        scale = _unit_scale(r.astype(float).dropna())
-    x = r.astype(float) * scale
-    n = len(x)
+    r = r.astype(float)
+    n = len(r)
     out = pd.DataFrame(index=r.index, columns=["VaR", "ES", "sigma", "nu"], dtype=float)
-    params = None
+    params, c = None, 1.0
     for t in range(window, n):
         lo = 0 if expanding else t - window
         if params is None or (t - window) % refit_every == 0:
-            am = arch_model(x.iloc[lo:t], mean=mean, vol=vol, p=1, o=o, q=1, dist=dist)
+            c = float(scale) if scale is not None else _unit_scale(r.iloc[lo:t].dropna())
+            am = arch_model(r.iloc[lo:t] * c, mean=mean, vol=vol, p=1, o=o, q=1, dist=dist)
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore")
                 params = am.fit(disp="off", show_warning=False).params
-        # filter returns up to t-1 with fixed parameters; the 1-step forecast is for day t
-        am = arch_model(x.iloc[lo:t], mean=mean, vol=vol, p=1, o=o, q=1, dist=dist)
+        # filter returns up to t-1 with fixed parameters (in the unit c of the last refit); the 1-step forecast is for
+        # day t
+        am = arch_model(r.iloc[lo:t] * c, mean=mean, vol=vol, p=1, o=o, q=1, dist=dist)
         fr = am.fix(params).forecast(horizon=1, reindex=False)
         mu = float(fr.mean.iloc[0, 0])
         s = float(np.sqrt(fr.variance.iloc[0, 0]))
         nu = float(params["nu"]) if "nu" in params else None
         d = "t" if dist == "t" else "normal"
-        out.iloc[t] = [-(mu + s * _q(d, alpha, nu)) / scale, -(mu + s * _es_factor(d, alpha, nu)) / scale,
-                       s / scale, nu if nu else np.nan]
+        out.iloc[t] = [-(mu + s * _q(d, alpha, nu)) / c, -(mu + s * _es_factor(d, alpha, nu)) / c,
+                       s / c, nu if nu else np.nan]
     return out
 
 

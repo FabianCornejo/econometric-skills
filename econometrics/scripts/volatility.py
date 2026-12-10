@@ -39,6 +39,12 @@ def _fmt(v):
     return f"{v:.4f}" if isinstance(v, (float, np.floating)) and np.isfinite(v) else str(v)
 
 
+def _fmt_sig(v):
+    """v2.12.4: four significant figures, for the tables of garch_fit and news_impact (with returns in decimals ω
+    and the variances are ~1e-5 and printed as 0.0000 with _fmt)"""
+    return f"{v:.4g}" if isinstance(v, (float, np.floating)) and np.isfinite(v) else str(v)
+
+
 def _returns(r) -> pd.Series:
     s = pd.Series(r).astype(float).dropna()
     if len(s) < 100:
@@ -346,8 +352,9 @@ def sign_bias_test(z, show: bool = True, alpha: float = ALPHA, lags: int = 10) -
     if len(y) <= X.shape[1] or np.linalg.matrix_rank(X) < X.shape[1]:
         warns.append(_finding(
             "warning", "the sign-bias regression cannot be estimated: "
-            + (f"z has a single sign ({int(np.sum(zz < 0))} of {len(zz)} below 0), so these are not the standardized "
-               "residuals of a fit that worked" if neg.min() == neg.max() else "its regressors are collinear or too few"),
+            + (f"the lagged z have a single sign ({int(neg.sum())} of {len(zl)} below 0), so these are not the "
+               "standardized residuals of a fit that worked" if len(zl) and neg.min() == neg.max()
+               else "its regressors are collinear or too few"),
             "check the volatility fit (its mean and convergence) before any test on its residuals"))
         tab = pd.DataFrame({"coef": np.nan, "t": np.nan, "p": np.nan}, index=names)
         out = {"table": tab, "joint_stat": float("nan"), "joint_p": float("nan"),
@@ -475,17 +482,22 @@ _SKEWT = ("skewt", "skewstudent")
 _BREAK_NOTE = ("Strong volatility clustering with no break gives this too (measured with a GARCH-t of persistence 0.98 "
                "or 0.99 and no break: above 0.99 in 11% to 34% of samples, 1 or more in up to 3%), and a break in "
                "the variance also inflates it. The skill has no tested test for a break in the variance: do not say "
-               "there is a break from this number; estimate on subsamples and report what they show")
+               "there is a break from this number; estimates on subsamples can be reported, but a difference between them is not a "
+               "test of a break either")
 
 
 def _unit_scale(x) -> float:
-    """v2.12.4: 1.0 when the SD of x is in [0.1, 10) (or is not positive and finite); otherwise the power of ten c
-    that puts the SD of c·x in [1, 10). arch's optimiser works with returns near unit scale and fails far from it
-    (measured, GJR-t(6) data, n = 1000, dist='t': the fit matched the one in percent in 100% of series with SD
-    0.096 to 9.6, in 17% to 93% with SD 0.03 and in 2% to 42% with SD ~0.01, returns in decimals, often with
-    converged=True). Inside [0.1, 10) nothing is rescaled, so those fits are the same as before v2.12.4."""
+    """v2.12.4: 1.0 when the SD of x is in [0.3, 10) (or is not positive and finite); otherwise the power of ten c
+    that puts the SD of c·x in [1, 10). arch's optimiser works with returns near unit scale and fails far from it.
+    Measured with the same series in many units (non-round factors), GJR-t(6) data, a fit counted wrong when its
+    log-likelihood is more than 0.05 below the best over the units: 0% wrong from SD 0.3 to 30 (2600 series: three
+    models, t, normal and skewed t errors, n = 500 and 1000; and 450 more from 0.2 to 30), but up to 1% at SD 0.2,
+    up to 3% at 0.12 to 0.15 and up to 13% at 0.08, always with converged=True; with returns in decimals (SD ~0.01)
+    the fit matched the one in percent in 2% to 42% of series. Inside [0.3, 10) nothing is rescaled, so those fits
+    are the same as before v2.12.4. Limit: a data error (one huge return) inflates the SD and can leave c = 1 on a
+    series in decimals; no choice of scale fixed that case in the measurements."""
     sd = float(np.nanstd(np.asarray(x, float), ddof=1)) if np.size(x) > 1 else float("nan")
-    if not np.isfinite(sd) or sd <= 0 or 0.1 <= sd < 10:
+    if not np.isfinite(sd) or sd <= 0 or 0.3 <= sd < 10:
         return 1.0
     c = 10.0 ** (-int(np.floor(np.log10(sd))))
     while c * sd >= 10:          # log10 at an exact power of ten can land one ulp off
@@ -639,7 +651,7 @@ def garch_fit(r, vol: str = "garch", dist: str = "t", mean: str = "Constant", va
     and in 32% with γ = 0.25 and n = 150 (small samples: the warning does not rule out asymmetry); and an extreme
     return can also hide a real asymmetry (the LR fell from 88% to 35% to 48% of rejections, n = 1000), which
     this check does not see. Also returned for news_impact: "vol", "dist", "converged", "param_cov", "scale".
-    Units (v2.12.4): when the SD of r is outside [0.1, 10) the fit runs on c·r ("scale" = c, a power of ten that
+    Units (v2.12.4): when the SD of r is outside [0.3, 10) the fit runs on c·r ("scale" = c, a power of ten that
     puts the SD in [1, 10)) and every number is reported in the units of r: μ ÷ c, ω, the variances and the
     variance regressors ÷ c², the EGARCH ω - 2·ln(c)·(1 - β), the log-likelihood + n·ln c, the covariance through
     the Jacobian of that map; a warning says so. arch's optimiser with t errors fails far from unit scale: with
@@ -766,7 +778,7 @@ def garch_fit(r, vol: str = "garch", dist: str = "t", mean: str = "Constant", va
         else:
             asym = {"lr": np.nan, "p": np.nan, "gamma": np.nan, "gamma_se": np.nan, "gjr_bic": np.nan}
             warn.append("asymmetry LR not available: the GJR fit did not converge or did not reach the likelihood "
-                        "of this GARCH (rescale the returns, e.g. to percent); fit 'gjr' directly and read its γ")
+                        "of this GARCH (look at the extreme returns and the convergence of the fit); fit 'gjr' directly and read its γ")
         if ok_fit and p_lr < alpha:
             # v2.12.3: one extreme return can make the LR reject in a symmetric GARCH (see the docstring). The LR is
             # computed again with the observation of the largest |z| set to the sample mean; when it no longer
@@ -843,20 +855,20 @@ def garch_fit(r, vol: str = "garch", dist: str = "t", mean: str = "Constant", va
                                    if variance_dummies is not None else ", arch")}
     if show:
         print(f"\n{out['method']} (n = {n})")
-        print(tab.to_string(float_format=_fmt))
+        print(tab.to_string(float_format=_fmt_sig))
         print(f"Persistence {pers:.4f} (SE {pers_se:.4f}; {100 * (1 - alpha):g}% CI {pers_ci[0]:.4f} to {pers_ci[1]:.4f})"
               + (f" [κ = E[z²·1(z<0)] = {kappa:.4f}]" if vol == "gjr" and dist in _SKEWT else "")
               + f"; half-life {half_life:.1f} periods ({100 * (1 - alpha):g}% CI {half_life_ci[0]:.1f} to "
               + f"{half_life_ci[1]:.1f})"
               + (" [log-variance: not comparable with a GARCH/GJR half-life]" if vol == "egarch" else "")
-              + (f"; unconditional variance {uncond:.4f}" if np.isfinite(uncond) else ""))
+              + (f"; unconditional variance {uncond:.4g}" if np.isfinite(uncond) else ""))
         print(f"Ljung-Box({lags}) z: p = {lb_z['lb_pvalue']:.4f}; z²: p = {lb_z2['lb_pvalue']:.4f}; sign bias joint "
               f"p = {sb['joint_p']:.4f}; AIC {out['aic']:.2f}, BIC {out['bic']:.2f}")
         if asym is not None:
             print(f"Asymmetry (LR, GJR vs this GARCH): LR = {asym['lr']:.2f}, p = {asym['p']:.4g}; γ = {asym['gamma']:.4f} "
                   f"(SE {asym['gamma_se']:.4f})")
         if dummies is not None:
-            print("Regressors in the variance:\n" + dummies.to_string(float_format=_fmt))
+            print("Regressors in the variance:\n" + dummies.to_string(float_format=_fmt_sig))
         for w in warn:
             print("Warning:", w)
     return out
@@ -1028,10 +1040,10 @@ def news_impact(fit: dict, shocks=(1.0, 2.0, 3.0), at="unconditional", alpha: fl
         warns.append(_finding("warning", "the standard error of the ratio could not be computed (the fit's "
                               "parameter covariance is not finite or is zero, or a step left the parameter space)",
                               "report the ratio as a point estimate without evidence of asymmetry, or refit "
-                              "(rescale the returns to percent)"))
+                              "(check its convergence and the extreme returns)"))
     if not fit.get("converged", True):
         warns.append(_finding("warning", "the fit did not report convergence",
-                              "do not report these numbers: refit (returns in percent, another distribution)"))
+                              "do not report these numbers: refit (another distribution; check the extreme returns)"))
     if at == "last" and vol != "egarch":
         warns.append(_finding("notice", f"the shocks start from the last fitted variance ({a0:.4g}), so the ratio "
                               "describes that day, not the model in general",
@@ -1048,8 +1060,8 @@ def news_impact(fit: dict, shocks=(1.0, 2.0, 3.0), at="unconditional", alpha: fl
                     "skill_version": SKILL_VERSION},
            "warnings": warns}
     if show:
-        print(f"\n{out['method']} (n = {out['n']}; start variance {a0:.4f})")
-        print(tab.to_string(float_format=_fmt))
+        print(f"\n{out['method']} (n = {out['n']}; start variance {a0:.4g})")
+        print(tab.to_string(float_format=_fmt_sig))
         print(f"estimate = variance after a fall / after a rise; {100 * (1 - alpha):g}% CI; p two-sided for ratio = 1")
         if vol == "gjr":
             print("the rows test the same hypothesis (γ = 0) at different sizes, and their p-values differ: to "
