@@ -215,13 +215,15 @@ check("the observation set aside by the one-observation check is reported in the
 D = pd.DataFrame({"mon": (np.arange(n0) % 5 == 0).astype(float)}, index=x0.index)
 f_d1 = quiet(vol.garch_fit, x0, "garch", variance_dummies=D, show=False)
 f_d2 = quiet(vol.garch_fit, x0 / 100, "garch", variance_dummies=D, show=False)
-check("variance_dummies (own QML): in decimals, δ·100² and ω·100² equal the fit in percent, the same persistence, "
-      "llf + n·ln 100, and the δ t-ratio unchanged",
+check("variance_dummies (own QML): in decimals, δ·100², ω·100² and the conditional variance·100² equal the fit in "
+      "percent, the same persistence and standardized residuals, llf + n·ln 100, and the δ t-ratio unchanged",
       abs(f_d2["persistence"] - f_d1["persistence"]) < 1e-6
       and abs(f_d2["variance_dummies"]["coef"]["delta[mon]"] * 1e4 / f_d1["variance_dummies"]["coef"]["delta[mon]"] - 1) < 1e-5
       and abs(f_d2["params"]["coef"]["omega"] * 1e4 / f_d1["params"]["coef"]["omega"] - 1) < 1e-5
       and abs(f_d2["llf"] - (f_d1["llf"] + n0 * np.log(100))) < 1e-5
-      and abs(f_d2["variance_dummies"]["z"]["delta[mon]"] / f_d1["variance_dummies"]["z"]["delta[mon]"] - 1) < 1e-4,
+      and abs(f_d2["variance_dummies"]["z"]["delta[mon]"] / f_d1["variance_dummies"]["z"]["delta[mon]"] - 1) < 1e-4
+      and np.allclose(f_d2["std_resid"].to_numpy(), f_d1["std_resid"].to_numpy(), rtol=0, atol=1e-4)
+      and np.allclose(f_d2["conditional_variance"].to_numpy() * 1e4, f_d1["conditional_variance"].to_numpy(), rtol=1e-4),
       (f_d1["persistence"], f_d2["persistence"], f_d1["llf"], f_d2["llf"]))
 
 f_ni1, f_ni2 = rows[("gjr", "t")][0], rows[("gjr", "t")][1]
@@ -272,6 +274,29 @@ for seed in (31265, 31283, 31297):
             and not any("not available" in w for w in gd["warnings"])):
         st_bad.append((seed, gp if isinstance(gp, str) else gp["asymmetry_lr"],
                        gd if isinstance(gd, str) else gd["asymmetry_lr"]))
+starts = []
+import arch.univariate.base as _abm  # noqa: E402
+_ab_fit = _abm.ARCHModel.fit
+
+
+def _rec_fit(self, *a, **k):
+    if k.get("starting_values") is not None:
+        starts.append((list(self.volatility.parameter_names()) if hasattr(self.volatility, "parameter_names") else None,
+                       np.asarray(k["starting_values"], float).copy()))
+    return _ab_fit(self, *a, **k)
+
+
+_abm.ARCHModel.fit = _rec_fit
+try:
+    g_rec = safe(vol.garch_fit, garch_n(2000, np.random.default_rng(31265)) / 100, "garch", show=False)
+finally:
+    _abm.ARCHModel.fit = _ab_fit
+pr_ = g_rec["params"]["coef"] if isinstance(g_rec, dict) else None
+check("the second start of the GJR is in the unit of the fit (c·r): its μ and ω are the GARCH's μ·100 and ω·100², "
+      "with γ = 0 (recorded from the call to arch)",
+      pr_ is not None and len(starts) >= 1
+      and abs(starts[0][1][0] / (pr_["mu"] * 100) - 1) < 1e-9 and abs(starts[0][1][1] / (pr_["omega"] * 1e4) - 1) < 1e-9
+      and starts[0][1][3] == 0.0, (starts[:1], pr_))
 check("asymmetry LR in decimals where arch's default start of the GJR fails (three series): available and within 0.1 "
       "of the LR in percent (the second start is taken from the GARCH's estimates in the unit of the fit; with normal "
       "innovations the GJR's likelihood is flat and a last-bit difference in the series moved the LR from 0.07 to 0.11)",
