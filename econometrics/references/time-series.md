@@ -95,7 +95,7 @@ Treatment: level/slope dummies, estimating only on the current regime, or regime
 **Box-Jenkins protocol**:
 1. Transform (log if the variance grows with the level; Box-Cox).
 2. Determine d (section 3) and seasonal D.
-3. ACF/PACF of the stationary series (`ts_univariate.ts_identify(y)`: a lag is flagged when it is outside both the classical band (Bartlett for the ACF, ±1.96/√n for the PACF) and a band that does not assume a constant variance (v2.12.3: the robust standard error times Bartlett's factor for the ACF, HC3 for the PACF); a robust and a classical Ljung-Box, cutoff suggestions from the flags and a BIC grid. With volatility clustering the classical bands alone suggested an order in 28% to 61% of series without autocorrelation; on skewed or sparse data the robust ones alone in 18% to 80%):
+3. ACF/PACF of the stationary series (`ts_univariate.ts_identify(y)`: a lag is flagged when it is outside both the classical band (Bartlett for the ACF, ±1.96/√n for the PACF) and a band that does not assume a constant variance (v2.12.3: the robust standard error times Bartlett's factor for the ACF, HC3 for the PACF); a robust and a classical Ljung-Box, cutoff suggestions from the flags and a BIC grid. With volatility clustering the classical bands alone suggested an order in 28% to 61% of series without autocorrelation; on skewed or sparse data the robust ones alone in 18% to 80%. Limit: with very skewed or heavy-tailed errors the rule misses MA lags, so when the notice "the classical bands alone give another order" comes, both orders are candidates and the BIC grid compares them):
 
 | Model | ACF | PACF |
 |---|---|---|

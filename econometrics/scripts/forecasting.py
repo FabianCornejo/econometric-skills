@@ -93,8 +93,11 @@ def auto_arima(y: pd.Series, exog: pd.DataFrame | None = None, max_p: int = 5, m
     self-normalized statistic is a measured approximation, not a theorem (with dependent errors the limit is a
     weighted sum of chi-squares). The seasonal P + Q are discounted only when the lags reach the seasonal period;
     with fewer lags than the period the check does not look at the seasonal lag, so it has little power against
-    an omitted seasonal term (18% to 25% measured in the review). `best.residual_check` has "lags", "model_df",
-    "robust_p" and "classical_p" (NaN when the lags do not exceed the discounted parameters). A check on the
+    an omitted seasonal term (18% to 25% measured in the review); with a period of 10 or less the seasonal lag
+    is among the lags and P + Q are discounted, and then a correctly specified model with P + Q = 2 rejected in
+    4% to 9% of samples (periods 4, 7 and 10, in the review). `best.residual_check` has "lags", "model_df",
+    "robust_p" and "classical_p" (NaN when the lags do not exceed the discounted parameters or the residuals
+    left after the differencing). A check on the
     residuals of a model chosen by an information criterion is conservative, and "no residual autocorrelation
     detected" is not evidence of none.
     """
@@ -141,7 +144,7 @@ def auto_arima(y: pd.Series, exog: pd.DataFrame | None = None, max_p: int = 5, m
     so = best_row["seasonal"] or (0, 0, 0, 0)
     best = fits[(*best_row["order"], so[0], so[1], so[2])]
     # v2.12.3: the residual check that decides the printed reading is the robust Ljung-Box (volatility._robust_q),
-    # read against chi2(lags - p - q - P - Q). The classical one assumes a constant variance: on the residuals of a
+    # read against chi2(lags - p - q, less P + Q when the lags reach the seasonal period). The classical one assumes a constant variance: on the residuals of a
     # correctly specified AR(1) or MA(1) with GARCH errors it rejected in 23% to 70% of samples (n = 500 and 2000),
     # the robust one in 3% to 8%; with independent errors both gave 4% to 8%, with the same power against an
     # omitted lag (61% and 61% with n = 500); under GARCH errors the robust one had 34% to 94% power in those cells
@@ -154,14 +157,14 @@ def auto_arima(y: pd.Series, exog: pd.DataFrame | None = None, max_p: int = 5, m
     k_arma = sum(best_row["order"][::2]) + k_seas
     resid = np.asarray(best.resid.iloc[d + D * (seasonal_period or 0):], float)
     lbp = rbp = float("nan")
-    if lb_lag > k_arma:
+    # both statistics need more residuals than lags: after differencing a short seasonal series few are left
+    if lb_lag > k_arma and lb_lag < len(resid) - 1:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             lbp = float(acorr_ljungbox(resid, lags=[lb_lag], model_df=k_arma)["lb_pvalue"].iloc[0])
-        if lb_lag < len(resid) - 1:
-            q_rob = _robust_q(resid, lb_lag)[0]
-            if np.isfinite(q_rob):
-                rbp = float(stats.chi2.sf(q_rob, lb_lag - k_arma))
+        q_rob = _robust_q(resid, lb_lag)[0]
+        if np.isfinite(q_rob):
+            rbp = float(stats.chi2.sf(q_rob, lb_lag - k_arma))
     best.residual_check = {"lags": int(lb_lag), "model_df": int(k_arma), "robust_p": rbp, "classical_p": lbp}
     if show:
         print(f"\nAuto-ARIMA: d = {d}" + (f", D = {D} (s = {seasonal_period})" if seasonal_period else "")
@@ -180,7 +183,7 @@ def auto_arima(y: pd.Series, exog: pd.DataFrame | None = None, max_p: int = 5, m
             print(f"{sel} | robust Ljung-Box({lb_lag}) on residuals p = {rbp:.3f} → {reading}")
         else:
             print(f"{sel} | Ljung-Box({lb_lag}) on residuals not computed (the model has {k_arma} ARMA parameters "
-                  "for that many lags, or the residuals do not vary)")
+                  "for that many lags, the residuals do not vary, or too few are left after the differencing)")
         if crit != "BIC" and rank.iloc[0]["order"] != rank.sort_values("BIC").iloc[0]["order"]:
             print("Note: BIC prefers a more parsimonious model; for forecasting, test both out of sample.")
     best.trend_used = trend

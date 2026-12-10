@@ -2,7 +2,7 @@
 
 ts_univariate.ts_identify: robust bands of the ACF (the standard error of Dalla, Giraitis and Phillips 2022 times
 Bartlett's factor) and of the PACF (HC3 of the last AR(k) coefficient), a robust Ljung-Box next to the classical
-one, cutoffs and suggestion from the robust bands. forecasting.auto_arima: the residual check by the robust
+one, cutoffs and suggestion from the lags outside both bands (the flags). forecasting.auto_arima: the residual check by the robust
 Ljung-Box with the ARMA parameters discounted. volatility.garch_fit: the asymmetry LR computed again without the
 observation of the largest |z|. volatility.stylized_facts: what a robust test that does not reject leaves open.
 
@@ -115,8 +115,8 @@ id_nan = quiet(tu.ts_identify, x_nan, nlags=4, max_pq=0, show=False)
 check("ts_identify: pacf_band_robust = z × that SE; a lag whose robust ACF band cannot be computed (all its "
       "products zero) has a NaN band and counts as not significant",
       np.allclose(id_g["table"]["pacf_band_robust"], Z * np.array(ref_p), rtol=1e-9, atol=0)
-      and np.isnan(id_nan["table"]["acf_band_robust"].iloc[0]) and not id_nan["table"]["acf_sig_robust"].iloc[0]
-      and np.isfinite(id_nan["table"]["acf_band_robust"].iloc[1]) and bool(id_nan["table"]["acf_sig_robust"].iloc[1]),
+      and np.isnan(id_nan["table"]["acf_band_robust"].iloc[0]) and not id_nan["table"]["acf_flag"].iloc[0]
+      and np.isfinite(id_nan["table"]["acf_band_robust"].iloc[1]) and bool(id_nan["table"]["acf_flag"].iloc[1]),
       id_nan["table"])
 q12 = [vol._robust_q(xg, k)[:2] for k in (6, 12, 24)]
 id_g2 = quiet(tu.ts_identify, xg, max_pq=0, show=False)
@@ -130,7 +130,7 @@ check("ts_identify: ljung_box_robust at 6, 12 and 24 lags is volatility._robust_
 sc = quiet(tu.ts_identify, 1e4 + 250.0 * xg, max_pq=0, show=False)
 check("equivariance: with y replaced by 1e4 + 250 y the significance flags, the cutoffs and the robust p-values are "
       "the same, and the robust bands of the ACF (a ratio) too",
-      sc["table"][["acf_sig_robust", "pacf_sig_robust"]].equals(id_g2["table"][["acf_sig_robust", "pacf_sig_robust"]])
+      sc["table"][["acf_flag", "pacf_flag"]].equals(id_g2["table"][["acf_flag", "pacf_flag"]])
       and (sc["pacf_cutoff"], sc["acf_cutoff"]) == (id_g2["pacf_cutoff"], id_g2["acf_cutoff"])
       and np.allclose(sc["ljung_box_robust"]["pvalue"], id_g2["ljung_box_robust"]["pvalue"], rtol=1e-6, atol=0)
       and np.allclose(sc["table"]["acf_band_robust"], id_g2["table"]["acf_band_robust"], rtol=1e-6, atol=0))
@@ -186,7 +186,7 @@ short = dict(pacf=np.zeros(9), sug=0)
 rng = np.random.default_rng(21234)
 for _ in range(300):
     o = quiet(tu.ts_identify, rng.normal(size=20), max_pq=0, show=False)
-    short["pacf"] += o["table"]["pacf_sig_robust"].to_numpy()
+    short["pacf"] += o["table"]["pacf_flag"].to_numpy()
     short["sug"] += (o["pacf_cutoff"] or 0) > 0 or (o["acf_cutoff"] or 0) > 0
 check("the shortest series the function takes (n = 20, 9 lags), 300 samples of white noise: no lag of the PACF "
       "falls outside its robust band in more than 11% of them (HC3; HC0 gave up to 21%) and an order is suggested "
@@ -218,14 +218,16 @@ for _ in range(300):                                # a sample where the classic
             and o_b["pacf_cutoff_classical"] != o_b["pacf_cutoff"] and o_b["acf_cutoff_classical"] == o_b["acf_cutoff"]:
         break
 check("printed, classical bands alone giving another PACF order: a NOTICE with both PACF cutoffs, without the ACF "
-      "(its two cutoffs agree), and the action to use the orders from both bands",
+      "(its two cutoffs agree); it says which order is valid when, and the action treats both as candidates",
       len(w_b) == 1 and w_b[0]["level"] == "notice"
       and f"(PACF: cutoff {o_b['pacf_cutoff_classical']} with the classical band alone, cutoff {o_b['pacf_cutoff']} "
           "with both)" in w_b[0]["message"] and "ACF:" not in w_b[0]["message"].replace("PACF:", "")
       and "NOTICE: the classical bands alone give another order" in txt_b
-      and "action: use the orders from both bands" in txt_b, (w_b, o_b["pacf_cutoff_classical"], o_b["pacf_cutoff"]))
+      and "the two-band rule misses MA lags" in w_b[0]["message"]
+      and "action: treat both orders as candidates: compare them with the BIC grid below" in txt_b
+      and "use the orders from both bands" not in txt_b, (w_b, o_b["pacf_cutoff_classical"], o_b["pacf_cutoff"]))
 check("the printed correlogram has the robust bands and flags and names what each band assumes",
-      all(c in txt for c in ("acf_band_robust", "acf_sig_robust", "pacf_band_robust", "pacf_sig_robust"))
+      all(c in txt for c in ("acf_band_robust", "acf_flag", "pacf_band_robust", "pacf_flag"))
       and "robust bands: ACF robust SE × Bartlett factor, PACF HC3" in txt and "assume a constant variance" in txt)
 y_ar = arma(garch(np.random.default_rng(8), 1050), phi=0.5)
 o_ar, txt_ar = shown(tu.ts_identify, y_ar, max_pq=1)
@@ -279,19 +281,23 @@ check("independent lognormal(0, 1.5) and 90%-zero series, n = 500, 150 samples e
       "of them (0.5% and 0.8% measured), while a robust band alone flags one of the first three lags in over 15%",
       sk["ln"] < 12 and sk["z90"] < 12 and sk["ln_rob"] > 22 and sk["z90_rob"] > 22, sk)
 t_g = id_g2["table"]
-check("a lag is flagged when it is outside both bands: acf_sig_robust = (|acf| > acf_band_robust) and acf_sig, the "
-      "same for the PACF, in a GARCH sample and in a lognormal one (where the two bands disagree)",
-      all((tt["acf_sig_robust"] == ((tt["acf"].abs() > tt["acf_band_robust"]) & tt["acf_sig"])).all()
-          and (tt["pacf_sig_robust"] == ((tt["pacf"].abs() > tt["pacf_band_robust"]) & tt["pacf_sig"])).all()
-          for tt in (t_g, t_))
-      and ((t_["acf"].abs() > t_["acf_band_robust"]) != t_["acf_sig"]).any())
+t_ar = o_ar["table"]                                # an AR(1): the ACF and the PACF flag different lags
+check("the three columns of each correlogram: *_sig is the classical band alone, *_sig_robust the robust band alone, "
+      "*_flag both; in a GARCH sample, in a 90%-zero one (where the two bands disagree) and in an AR(1), where the "
+      "flags of the PACF are not those of the ACF",
+      all((tt[c + "_sig"] == (tt[c].abs() > tt[c + "_band"])).all()
+          and (tt[c + "_sig_robust"] == (tt[c].abs() > tt[c + "_band_robust"])).all()
+          and (tt[c + "_flag"] == (tt[c + "_sig"] & tt[c + "_sig_robust"])).all()
+          for tt in (t_g, t_, t_ar) for c in ("acf", "pacf"))
+      and (t_["acf_sig_robust"] != t_["acf_sig"]).any()
+      and (t_ar["pacf_flag"] != t_ar["acf_sig"]).any() and (t_ar["pacf_flag"] != t_ar["acf_flag"]).any())
 o_a = quiet(tu.ts_identify, xg, max_pq=0, alpha=0.01, show=False)
 z01 = stats.norm.isf(0.005)
 check("alpha = 0.01: every band is the alpha = 0.05 band times z(0.005)/z(0.025), the flags use them, and the "
       "reading names the level",
       all(np.allclose(o_a["table"][c], id_g2["table"][c] * z01 / Z, rtol=1e-12, atol=0)
           for c in ("acf_band", "acf_band_robust", "pacf_band", "pacf_band_robust"))
-      and (o_a["table"]["acf_sig_robust"] == ((o_a["table"]["acf"].abs() > o_a["table"]["acf_band_robust"])
+      and (o_a["table"]["acf_flag"] == ((o_a["table"]["acf"].abs() > o_a["table"]["acf_band_robust"])
                                               & (o_a["table"]["acf"].abs() > o_a["table"]["acf_band"]))).all()
       and "level 0.01 each" in o_a["reading"])
 try:
@@ -309,22 +315,23 @@ for _ in range(200):                                # a seasonal AR(12) whose fi
         y_s12[t] = 0.6 * y_s12[t - 12] + e_s[t]
     o_s12 = quiet(tu.ts_identify, y_s12[100:], max_pq=0, show=False)
     if (o_s12["pacf_cutoff"], o_s12["acf_cutoff"]) == (0, 0) \
-            and list(o_s12["table"]["acf_sig_robust"]) != list(o_s12["table"]["pacf_sig_robust"]):
+            and list(o_s12["table"]["acf_flag"]) != list(o_s12["table"]["pacf_flag"]):
         break
 check("a seasonal AR(12) of 0.6: both cutoffs are 0, the suggestion does not say white noise, it lists lag 12 among "
       "the flagged lags of the ACF and of the PACF, and the reading says 'autocorrelation detected'",
       (o_s12["pacf_cutoff"], o_s12["acf_cutoff"]) == (0, 0) and len(o_s12["suggestion"]) == 1
       and "white noise" not in o_s12["suggestion"][0] and "no AR or MA order from the first lags" in o_s12["suggestion"][0]
-      and f"the ACF is outside its bands at lags {[int(k) for k in o_s12['table'].index[o_s12['table']['acf_sig_robust']]]}"
+      and f"the ACF is outside its bands at lags {[int(k) for k in o_s12['table'].index[o_s12['table']['acf_flag']]]}"
       in o_s12["suggestion"][0]
-      and f"the PACF is outside its bands at lags {[int(k) for k in o_s12['table'].index[o_s12['table']['pacf_sig_robust']]]}"
-      in o_s12["suggestion"][0] and bool(o_s12["table"].loc[12, "acf_sig_robust"])
-      and list(o_s12["table"].index[o_s12["table"]["acf_sig_robust"]]) != list(o_s12["table"].index[o_s12["table"]["pacf_sig_robust"]])
+      and f"the PACF is outside its bands at lags {[int(k) for k in o_s12['table'].index[o_s12['table']['pacf_flag']]]}"
+      in o_s12["suggestion"][0] and bool(o_s12["table"].loc[12, "acf_flag"])
+      and o_s12["suggestion"][0].endswith("and the robust Ljung-Box rejects: a seasonal or higher-order term?")
+      and list(o_s12["table"].index[o_s12["table"]["acf_flag"]]) != list(o_s12["table"].index[o_s12["table"]["pacf_flag"]])
       and o_s12["reading"].startswith("autocorrelation detected"), o_s12["suggestion"])
 rng = np.random.default_rng(21242)
 for _ in range(300):                                # white noise with no lag flagged and no rejection
     o_w = quiet(tu.ts_identify, rng.normal(size=300), max_pq=0, show=False)
-    if not o_w["table"][["acf_sig_robust", "pacf_sig_robust"]].to_numpy().any() \
+    if not o_w["table"][["acf_flag", "pacf_flag"]].to_numpy().any() \
             and o_w["reading"].startswith("no autocorrelation"):
         break
 check("white noise with no lag flagged: the suggestion says 'no lag outside its bands and the robust Ljung-Box does "
@@ -333,7 +340,7 @@ check("white noise with no lag flagged: the suggestion says 'no lag outside its 
       o_w["suggestion"] == ["no lag outside its bands and the robust Ljung-Box does not reject: no autocorrelation "
                             "detected (not evidence of none)"]
       and (not ((o_sp["pacf_cutoff"], o_sp["acf_cutoff"]) == (0, 0)
-                and not o_sp["table"][["acf_sig_robust", "pacf_sig_robust"]].to_numpy().any())
+                and not o_sp["table"][["acf_flag", "pacf_flag"]].to_numpy().any())
            or "under the caution of the reading above" in o_sp["suggestion"][0]), (o_w["suggestion"], o_sp["suggestion"]))
 blk = np.concatenate([np.tile([1.0, -1.0], 4), np.zeros(32)])           # 8 values, then 32 zeros: no products at lags 8 to 31
 o_m = quiet(tu.ts_identify, np.tile(blk, 6), max_pq=0, show=False)
@@ -341,13 +348,13 @@ check("lags 8 to 24 without any product (blocks of 8 values 32 zeros apart): the
       "the reading says that 12 and 24 were not computed, and those lags are not flagged",
       np.isfinite(o_m["ljung_box_robust"].loc[6, "pvalue"]) and o_m["ljung_box_robust"]["pvalue"].iloc[1:].isna().all()
       and "rejects at [6] lags" in o_m["reading"] and "(not computed at [12, 24] lags" in o_m["reading"]
-      and not o_m["table"]["acf_sig_robust"].iloc[7:].any() and o_m["table"]["acf_band_robust"].iloc[7:].isna().all(),
+      and not o_m["table"]["acf_flag"].iloc[7:].any() and o_m["table"]["acf_band_robust"].iloc[7:].isna().all(),
       (o_m["reading"], o_m["ljung_box_robust"]))
 t_p3 = quiet(tu.ts_identify, np.tile([1.0, 0.0, -1.0], 12), max_pq=0, show=False)["table"]
 check("a period-3 series (the AR(k) regression is singular from k = 2): the robust PACF band is NaN at lags 2 and 3, "
       "the classical band alone flags them, and they are not flagged",
       t_p3["pacf_band_robust"].iloc[1:3].isna().all() and t_p3["pacf_sig"].iloc[1:3].all()
-      and not t_p3["pacf_sig_robust"].iloc[1:3].any(), t_p3[["pacf", "pacf_band", "pacf_band_robust"]].head(4))
+      and not t_p3["pacf_flag"].iloc[1:3].any(), t_p3[["pacf", "pacf_band", "pacf_band_robust"]].head(4))
 o_n = quiet(tu.ts_identify, np.tile([1.0, 0.0, -1.0, 0.0], 10), nlags=1, max_pq=0, show=False)
 check("no robust Ljung-Box at all (every lag-1 product is zero, one lag asked): the reading is 'robust Ljung-Box not "
       "computed ...'", o_n["reading"].startswith("robust Ljung-Box not computed"), o_n["reading"])
@@ -369,9 +376,116 @@ check("pacf_cutoff_classical and acf_cutoff_classical are the cutoffs of pacf_si
       o_c["pacf_cutoff_classical"] != o_c["acf_cutoff_classical"]
       and o_c["pacf_cutoff_classical"] == first_quiet(o_c["table"]["pacf_sig"])
       and o_c["acf_cutoff_classical"] == first_quiet(o_c["table"]["acf_sig"])
-      and o_c["pacf_cutoff"] == first_quiet(o_c["table"]["pacf_sig_robust"])
-      and o_c["acf_cutoff"] == first_quiet(o_c["table"]["acf_sig_robust"]),
+      and o_c["pacf_cutoff"] == first_quiet(o_c["table"]["pacf_flag"])
+      and o_c["acf_cutoff"] == first_quiet(o_c["table"]["acf_flag"]),
       (o_c["pacf_cutoff_classical"], o_c["acf_cutoff_classical"]))
+
+# ---------------------------------------------------------------- 2c. after the second review
+rng = np.random.default_rng(31201)
+for _ in range(400):                                # white noise, no order, some later lag flagged, no rejection
+    x_w2 = rng.normal(size=300)
+    o_w2 = quiet(tu.ts_identify, x_w2, max_pq=0, show=False)
+    k_w2 = int(o_w2["table"][["acf_flag", "pacf_flag"]].to_numpy().sum())
+    if (o_w2["pacf_cutoff"], o_w2["acf_cutoff"]) == (0, 0) and k_w2 and o_w2["reading"].startswith("no autocorr"):
+        break
+check("white noise with a later lag flagged and no rejection: the suggestion gives the count ('k of the 48 lag tests "
+      "... with no autocorrelation up to about 2.4 are flagged by chance (level 0.05 each) ... not a basis for a "
+      "term'), names the robust Ljung-Box, and does not ask about a seasonal term",
+      (o_w2["pacf_cutoff"], o_w2["acf_cutoff"]) == (0, 0) and k_w2 > 0 and len(o_w2["suggestion"]) == 1
+      and o_w2["suggestion"][0].startswith(f"no AR or MA order from the first lags; {k_w2} of the 48 lag tests "
+                                           + ("is" if k_w2 == 1 else "are") + " flagged (the ")
+      and o_w2["suggestion"][0].endswith(", and the robust Ljung-Box does not reject: with no autocorrelation up to "
+                                         "about 2.4 are flagged by chance (level 0.05 each), so these lags alone "
+                                         "are not a basis for a term")
+      and "seasonal" not in o_w2["suggestion"][0], o_w2["suggestion"])
+for _ in range(400):                                # the same at alpha = 0.10: the count follows alpha
+    o_w3 = quiet(tu.ts_identify, rng.normal(size=300), max_pq=0, alpha=0.10, show=False)
+    if (o_w3["pacf_cutoff"], o_w3["acf_cutoff"]) == (0, 0) and o_w3["reading"].startswith("no autocorr") \
+            and o_w3["table"][["acf_flag", "pacf_flag"]].to_numpy().any():
+        break
+check("the same line at alpha = 0.10 says 'up to about 4.8 are flagged by chance (level 0.1 each)'",
+      (o_w3["pacf_cutoff"], o_w3["acf_cutoff"]) == (0, 0)
+      and "up to about 4.8 are flagged by chance (level 0.1 each)" in o_w3["suggestion"][0], o_w3["suggestion"])
+for _ in range(600):                                # weak autocorrelation at eight lags: no lag flagged, the test rejects
+    e_sp = rng.normal(size=160)
+    y_sp = e_sp[8:] + 0.13 * sum(e_sp[8 - j:160 - j] for j in range(1, 9))
+    o_spr = quiet(tu.ts_identify, y_sp, max_pq=0, show=False)
+    if not o_spr["table"][["acf_flag", "pacf_flag"]].to_numpy().any() and not o_spr["robust"]["caution"] \
+            and o_spr["reading"].startswith("autocorrelation detected"):
+        break
+check("no lag flagged, no caution and a robust Ljung-Box that rejects: the suggestion is 'no lag outside its bands, "
+      "but the robust Ljung-Box rejects: autocorrelation spread over several lags'",
+      o_spr["reading"].startswith("autocorrelation detected") and not o_spr["robust"]["caution"]
+      and o_spr["suggestion"] == ["no lag outside its bands, but the robust Ljung-Box rejects: autocorrelation "
+                                  "spread over several lags"], (o_spr["suggestion"], o_spr["reading"]))
+for _ in range(600):                                # two lags asked: the classical band flags the last one, the pair does not
+    o_nc = quiet(tu.ts_identify, arma(garch(rng, 350), phi=0.45), nlags=2, max_pq=0, show=False)
+    if o_nc["acf_cutoff_classical"] is None and o_nc["acf_cutoff"] is not None:
+        break
+w_nc = [w["message"] for w in o_nc["warnings"] if "classical bands alone give another order" in w["message"]]
+check("a classical cutoff that does not exist (the last lag asked is outside the classical band): the notice says "
+      "'ACF: no cutoff with the classical band alone, cutoff k with both', never 'cutoff None'",
+      o_nc["acf_cutoff_classical"] is None and o_nc["acf_cutoff"] is not None and len(w_nc) == 1
+      and f"ACF: no cutoff with the classical band alone, cutoff {o_nc['acf_cutoff']} with both" in w_nc[0]
+      and "None" not in w_nc[0], (w_nc, o_nc["acf_cutoff_classical"], o_nc["acf_cutoff"]))
+for _ in range(100):                                # blocks of four 1 and four -1 in random order, 32 zeros apart (mean 0)
+    x_pb = np.concatenate([np.concatenate([rng.permutation([1.0] * 4 + [-1.0] * 4), np.zeros(32)]) for _ in range(8)])
+    o_pb = quiet(tu.ts_identify, x_pb, max_pq=0, show=False)
+    if o_pb["reading"].startswith("no autocorrelation detected"):
+        break
+check("a robust Ljung-Box computed at 6 lags only and not rejecting: the reading lists [6] as read, says that 12 and "
+      "24 were not computed before the sentence on power, and the later-lags line or the no-lag line names the test",
+      o_pb["reading"].startswith("no autocorrelation detected: the robust Ljung-Box does not reject at [6] lags "
+                                 "(level 0.05 each) (not computed at [12, 24] lags: a lag there has no variation in "
+                                 "its products). This is not evidence of no autocorrelation")
+      and o_pb["reading"].endswith("it says nothing about the power of the Ljung-Box"), o_pb["reading"])
+check("no robust Ljung-Box at all: the suggestion says 'no lag outside its bands (the robust Ljung-Box was not "
+      "computed)', not that it does not reject",
+      o_n["reading"].startswith("robust Ljung-Box not computed")
+      and o_n["suggestion"] == ["no lag outside its bands (the robust Ljung-Box was not computed)"], o_n["suggestion"])
+x_lv = rng.normal(size=300)
+o_lv0, o_lv1 = (quiet(tu.ts_identify, v, max_pq=0, show=False) for v in (0.05 * x_lv, 1000.0 + 0.05 * x_lv))
+check("a series of level 1000 that varies by 0.05 is not 'constant': the same flags and cutoffs as without the level",
+      o_lv0["table"][["acf_flag", "pacf_flag", "acf_sig", "pacf_sig"]].equals(
+          o_lv1["table"][["acf_flag", "pacf_flag", "acf_sig", "pacf_sig"]])
+      and (o_lv0["pacf_cutoff"], o_lv0["acf_cutoff"]) == (o_lv1["pacf_cutoff"], o_lv1["acf_cutoff"])
+      and np.allclose(o_lv0["table"]["acf"], o_lv1["table"]["acf"], atol=1e-8))
+x20 = np.random.default_rng(31202).normal(size=20)
+xc20 = x20 - x20.mean()
+se20, ref20, lev20 = tu._pacf_hc3_se(xc20, 9), [], []
+for k in range(1, 10):
+    X20 = sm.add_constant(np.column_stack([xc20[k - j:len(xc20) - j] for j in range(1, k + 1)]))
+    f20 = sm.OLS(xc20[k:], X20).fit(cov_type="HC3")
+    ref20.append(float(f20.bse[-1]))
+    lev20.append(float(f20.get_influence().hat_matrix_diag.max()))
+check("the HC3 SE of the PACF in a series of 20 points, 9 lags, where some leverage is above 0.5: equal to "
+      "statsmodels' HC3 to 1e-6 at every lag (a floor on 1 - h above the numerical one would change it)",
+      max(lev20) > 0.5 and np.allclose(se20, ref20, rtol=1e-6, atol=0), (lev20, se20, ref20))
+ma2 = {"both": 0, "classical": 0}
+rng = np.random.default_rng(31203)
+for _ in range(100):                                # the limit of the two-band rule (second review), pinned
+    e_ln = rng.lognormal(0, 1.0, 202)
+    o_ln = quiet(tu.ts_identify, e_ln[2:] + 0.5 * e_ln[1:-1] + 0.4 * e_ln[:-2], max_pq=0, show=False)
+    ma2["both"] += o_ln["acf_cutoff"] == 2
+    ma2["classical"] += o_ln["acf_cutoff_classical"] == 2
+check("the known limit: an MA(2) with lognormal(0, 1) errors, n = 200, 100 samples: the classical band alone puts "
+      "the ACF cutoff at 2 in over 78 of them and the flags in 35 to 75 (55% and 90% measured: MA lags are missed), "
+      "and the docstring states this limit",
+      ma2["classical"] > 78 and 35 <= ma2["both"] <= 75
+      and "it misses MA lags when the errors are very skewed or heavy-tailed" in tu.ts_identify.__doc__, ma2)
+rng = np.random.default_rng(31204)
+for _ in range(400):                                # independent lognormal data in which an order is suggested
+    o_cs = quiet(tu.ts_identify, rng.lognormal(0, 1.0, 300), max_pq=0, show=False)
+    if o_cs["robust"]["caution"] and any("candidate" in t for t in o_cs["suggestion"]):
+        break
+check("a series under caution with an order suggested: the last line of the suggestion is the caution (the robust "
+      "band can be too narrow, an MA lag can go unflagged, compare with the BIC grid); without caution no such line",
+      o_cs["robust"]["caution"] and any("candidate" in t for t in o_cs["suggestion"])
+      and o_cs["suggestion"][-1].startswith("caution: a very skewed series for this n")
+      and "the robust band can be too narrow" in o_cs["suggestion"][-1]
+      and "an MA lag can go unflagged" in o_cs["suggestion"][-1] and "BIC grid" in o_cs["suggestion"][-1]
+      and not any(t.startswith("caution") for o_ in (o_ar, o_w2, o_spr) for t in o_["suggestion"])
+      and not o_ar["robust"]["caution"], o_cs["suggestion"])
 
 # ================================================================ 4. auto_arima: the residual check
 rng = np.random.default_rng(21235)
@@ -485,6 +599,38 @@ doc_ci = " ".join(fc.conformal_intervals.__doc__.split())
 check("conformal_intervals keeps the classical screen and says why (a changing variance also breaks "
       "exchangeability)", "keeps the classical Ljung-Box on purpose" in doc_ci and "exchangeable" in doc_ci)
 
+# ---------------------------------------------------------------- 4c. after the second review
+rng = np.random.default_rng(31205)
+e7 = rng.normal(size=95)
+y7 = e7.copy()
+for t in range(7, 95):
+    y7[t] = 0.5 * y7[t - 7] + e7[t]
+(b7, rk7), _ = shown(fc.auto_arima, pd.Series(y7[60:]), d=0, D=0, seasonal_period=7, max_p=0, max_q=0, max_P=1, max_Q=0)
+check("35 points and period 7: the check uses 7 lags, equal to the period, and the seasonal AR found is discounted "
+      "(model_df = 1)", b7.residual_check["lags"] == 7 and rk7.iloc[0]["seasonal"][0] == 1
+      and b7.residual_check["model_df"] == 1, (rk7.iloc[0]["seasonal"], b7.residual_check))
+y_al = np.cumsum(rng.normal(size=120))
+y_al = pd.Series(y_al + np.tile(rng.normal(size=4), 30))
+(b_al, _), _ = shown(fc.auto_arima, y_al, d=1, D=1, seasonal_period=4, max_p=0, max_q=1, max_P=0, max_Q=1)
+r_al = np.asarray(b_al.resid.iloc[5:], float)       # d + D·s = 1 + 4 residuals dropped, not (d + D)·s = 8
+q_al = vol._robust_q(r_al, 10)[0]
+check("d = 1 and D = 1 with period 4: the residual check drops the first d + D·s = 5 residuals (robust_p is the "
+      "chi-square tail of the robust Q of resid[5:], and differs from that of resid[8:])",
+      np.isclose(b_al.residual_check["robust_p"],
+                 stats.gamma.sf(q_al, a=(10 - b_al.residual_check["model_df"]) / 2, scale=2), rtol=1e-10)
+      and not np.isclose(q_al, vol._robust_q(np.asarray(b_al.resid.iloc[8:], float), 10)[0], rtol=1e-6),
+      b_al.residual_check)
+try:                                                # 15 points, D = 1, period 12: three residuals for three lags
+    (b_sh, _), txt_sh = shown(fc.auto_arima, pd.Series(rng.normal(size=15)), d=0, D=1, seasonal_period=12,
+                              max_p=0, max_q=0, max_P=0, max_Q=0)
+    sh = (b_sh.residual_check, txt_sh)
+except Exception as ex:  # noqa: BLE001 — v2.12.2 raised ValueError inside the Ljung-Box here
+    sh = ({"robust_p": 0.0, "classical_p": 0.0}, f"{type(ex).__name__}: {ex}")
+check("fewer residuals than lags after the seasonal difference (15 points, D = 1, period 12): no exception; both p "
+      "are NaN and the line says 'not computed ... too few are left after the differencing'",
+      np.isnan(sh[0]["robust_p"]) and np.isnan(sh[0]["classical_p"])
+      and "on residuals not computed" in sh[1] and "too few are left after the differencing" in sh[1], sh)
+
 # ================================================================ 5. garch_fit: an asymmetry LR that rests on one observation
 rng = np.random.default_rng(21236)
 one = dict(rej=0, quiet=0, n=0)
@@ -498,7 +644,7 @@ for _ in range(60):
         continue
     one["n"] += 1
     if p < 0.05:
-        flagged = any("rests on one observation" in w for w in f["warnings"])
+        flagged = any(w.startswith("the asymmetry LR rests on one observation") for w in f["warnings"])
         one["rej"] += 1
         one["quiet"] += not flagged
         if flagged and keep is None:
@@ -577,6 +723,32 @@ f_sym = quiet(vol.garch_fit, pd.Series(garch(np.random.default_rng(12), 1500, a=
 check("an LR that does not reject is not computed again ('without_largest' absent)",
       f_sym["asymmetry_lr"]["p"] >= 0.05 and "without_largest" not in f_sym["asymmetry_lr"], f_sym["asymmetry_lr"])
 
+# ---------------------------------------------------------------- 5c. after the second review
+s_dx = pd.Series(xk)
+check("_lr_without_largest returns None when the standardized residuals do not match the series (shorter, or all "
+      "NaN) instead of replacing the wrong observation",
+      vol._lr_without_largest(s_dx, pd.Series(np.ones(len(s_dx) - 3)), "Constant", "t") is None
+      and vol._lr_without_largest(s_dx, pd.Series(np.full(len(s_dx), np.nan)), "Constant", "t") is None)
+_orig_wl = vol._lr_without_largest
+vol._lr_without_largest = lambda *a, **k: None
+w_dec = []
+try:
+    for seed_dec in range(31210, 31250):            # fits in decimals are erratic (and some raise): the first sample
+        try:                                        # whose LR rejects, so that the check of one observation is tried
+            f_dec = quiet(vol.garch_fit, pd.Series(garch(np.random.default_rng(seed_dec), 1000, a=0.03, g=0.25,
+                                                         b=0.80)) / 100.0, "garch", show=False)
+        except Exception:  # noqa: BLE001 — an older defect of garch_fit with returns in decimals (backlog)
+            continue
+        w_dec = [w for w in f_dec["warnings"] if "could not be run" in w]
+        if w_dec:
+            break
+finally:
+    vol._lr_without_largest = _orig_wl
+check("returns in decimals and a check that could not be run: the warning names the scale ('the returns look like "
+      "decimals ... multiply by 100 and run it again'), not the extreme returns",
+      len(w_dec) == 1 and "the returns look like decimals, which makes the fits fail: multiply by 100 and run it "
+      "again before reading the LR" in w_dec[0] and "look at the extreme returns" not in w_dec[0], w_dec)
+
 # ================================================================ 6. stylized_facts: what not rejecting leaves open
 sf, txt_sf = shown(vol.stylized_facts, x_cl)
 sf_ar, txt_sf_ar = shown(vol.stylized_facts, y_ar)
@@ -585,7 +757,7 @@ check("stylized_facts: when the robust Ljung-Box does not reject, 'power_note' i
       "and nothing is printed",
       sf["ljung_box_robust"]["p"] >= 0.05 and "Note: " + sf["ljung_box_robust"]["power_note"] in txt_sf
       and all(t in sf["ljung_box_robust"]["power_note"] for t in ("not evidence of no autocorrelation",
-                                                                 "robust (HC) SE", "computed in the script",
+                                                                 "robust (HC) SE", "compute it in your script and print it",
                                                                  "nothing about the power of the Ljung-Box"))
       and sf_ar["ljung_box_robust"]["p"] < 0.05 and sf_ar["ljung_box_robust"]["power_note"] == ""
       and "Note: the robust Ljung-Box" not in txt_sf_ar and '"power_note"' in vol.stylized_facts.__doc__)
@@ -635,14 +807,14 @@ doc_gf, doc_aa = flat(vol.garch_fit.__doc__), flat(fc.auto_arima.__doc__)
 val = read("VALIDATION.md")
 check("the entry, the docstrings, the rules and VALIDATION.md state the same measured numbers: ts_identify 21% to 80% "
       "and 28% to 61% against 4% to 7% and 14% to 17%, and 18% to 80% against 0% to 12% on skewed or sparse data; "
-      "auto_arima 23% to 70% against 3% to 8%; the asymmetry LR 19% to 64%, 1.8% to 4.4% without the warning, 0% to "
-      "9% and 18%, and 25% to 48% with two or three extreme returns",
+      "auto_arima 23% to 70% against 3% to 8%; the asymmetry LR 19% to 64%, 1.8% to 4.4% without the warning, 1% to "
+      "5% and 18%, and 25% to 48% with two or three extreme returns",
       all(t in e for t in ("21% to 80%", "28% to 61%", "4% to 7%", "14% to 17%", "18% to 80%", "0% to 12%", "23% to 70%",
-                           "3% to 8%", "1.8% to 4.4%", "0% to 9%", "25% to 48%", "7% to 12%", "10% to 39%", "up to 21%",
+                           "3% to 8%", "1.8% to 4.4%", "1% to 5%", "25% to 48%", "7% to 12%", "10% to 39%", "up to 21%",
                            "62%", "17%", "92% to 94%", "9% to 15%", "measured approximation", "by position"))
       and all(t in doc for t in ("21% to 80%", "28% to 61%", "4% to 7%", "14% to 17%", "18% to 80%", "0% to 12%"))
       and all(t in doc_aa for t in ("23% to 70%", "3% to 8%"))
-      and all(t in doc_gf for t in ("19% to 64%", "1.8% to 4.4%", "0% to 9%", "25% to 48%", "ONE",
+      and all(t in doc_gf for t in ("19% to 64%", "1.8% to 4.4%", "1% to 5%", "32% with", "25% to 48%", "ONE",
                                     'asymmetry_lr["without_largest"]'))
       and all(t in r23 for t in ("21% to 80%", "28% to 61%", "14% to 17%", "18% to 80%", "0% to 12%", "23% to 70%",
                                  "19% to 64%", "25% to 48%"))

@@ -224,9 +224,9 @@ _ZERO_SHARE_MAX = 0.75     # share of exact zeros above which it was measured to
 
 # What a robust Ljung-Box that does not reject leaves open (v2.12.3; printed by stylized_facts and ts_identify)
 _POWER_NOTE = ("This is not evidence of no autocorrelation, and the skill does not compute the power of this joint "
-               "test. For one AR coefficient, (z_{1-alpha/2} + z_power) × its robust (HC) SE from a fitted AR, "
-               "computed in the script, is the smallest coefficient that the test of that coefficient would detect "
-               "with that power; it says nothing about the power of the Ljung-Box")
+               "test. For one AR coefficient, (z_{1-alpha/2} + z_power) × its robust (HC) SE from a fitted AR (compute "
+               "it in your script and print it) is the smallest coefficient that the test of that coefficient would "
+               "detect with that power; it says nothing about the power of the Ljung-Box")
 
 
 def _robust_q(x, lags: int):
@@ -564,8 +564,9 @@ def garch_fit(r, vol: str = "garch", dist: str = "t", mean: str = "Constant", va
     warning says so); when that LR does not reject, a warning says that the rejection rests on one observation
     (a rejection without it: 1.8% to 4.4% of those samples). Limits, measured in the review: the check is of ONE
     observation (with two or three extreme returns the LR rejected without the warning in 25% to 48% of symmetric
-    samples, and in 14% with the fall at the second observation); with a real but weak asymmetry (γ = 0.10) the
-    warning came in 0% to 9% of the rejections with n = 1000 and 2000 and in 18% with n = 500; and an extreme
+    samples, and in 14% with the fall at the second observation); with a real asymmetry and no extreme return
+    planted the warning came in 1% to 5% of the rejections (γ = 0.10, n = 1000 and 2000), in 18% with n = 500
+    and in 32% with γ = 0.25 and n = 150 (small samples: the warning does not rule out asymmetry); and an extreme
     return can also hide a real asymmetry (the LR fell from 88% to 35% to 48% of rejections, n = 1000), which
     this check does not see. Also returned for news_impact: "vol", "dist", "converged", "param_cov".
     With variance_dummies (a DataFrame of regressors aligned with r, e.g. a Monday or
@@ -670,9 +671,11 @@ def garch_fit(r, vol: str = "garch", dist: str = "t", mean: str = "Constant", va
             asym["without_largest"] = _lr_without_largest(s, res.std_resid, mean, dist)
             wl = asym["without_largest"]
             if wl is None:
+                scale = any("look like decimals" in w for w in warn)
                 warn.append("the check of whether the asymmetry LR rests on one observation could not be run (a fit "
-                            "without the return of the largest |z| failed): look at the extreme returns before "
-                            "reading the LR")
+                            "without the return of the largest |z| failed): "
+                            + ("the returns look like decimals, which makes the fits fail: multiply by 100 and run "
+                               "it again" if scale else "look at the extreme returns") + " before reading the LR")
             elif np.isfinite(wl["p"]) and wl["p"] >= alpha:
                 warn.append(f"the asymmetry LR rests on one observation: with the return of the largest |z| "
                             f"({wl['label']}: {wl['value']:.4g}, z = {wl['z']:.1f}) set to the sample mean, LR = "
