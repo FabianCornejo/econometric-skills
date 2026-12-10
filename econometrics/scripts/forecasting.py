@@ -86,13 +86,17 @@ def auto_arima(y: pd.Series, exog: pd.DataFrame | None = None, max_p: int = 5, m
     is significant, otherwise 'n').
 
     Residual check (v2.12.3): the printed reading comes from the robust Ljung-Box on the residuals
-    (volatility._robust_q, min(10, n/5) lags, chi2 with the ARMA parameters discounted), which stays valid when
-    the variance of the errors changes over time; the classical p is printed next to it and assumes a constant
-    variance (on the residuals of a correctly specified AR(1) or MA(1) with GARCH errors, n = 500 and 2000, it
-    rejected in 23% to 70% of samples, the robust one in 3% to 8%). `best.residual_check` has "lags", "model_df", "robust_p" and
-    "classical_p" (NaN when the lags do not exceed the ARMA parameters). A check on the residuals of a model
-    chosen by an information criterion is conservative, and "no residual autocorrelation detected" is not
-    evidence of none.
+    (volatility._robust_q, min(10, n/5) lags), read against chi2(lags - p - q), which stays close to its level
+    when the variance of the errors changes over time; the classical p is printed next to it and assumes a
+    constant variance (on the residuals of a correctly specified AR(1) or MA(1) with GARCH errors, n = 500 and
+    2000, it rejected in 23% to 70% of samples, the robust one in 3% to 8%). Discounting the ARMA parameters in a
+    self-normalized statistic is a measured approximation, not a theorem (with dependent errors the limit is a
+    weighted sum of chi-squares). The seasonal P + Q are discounted only when the lags reach the seasonal period;
+    with fewer lags than the period the check does not look at the seasonal lag, so it has little power against
+    an omitted seasonal term (18% to 25% measured in the review). `best.residual_check` has "lags", "model_df",
+    "robust_p" and "classical_p" (NaN when the lags do not exceed the discounted parameters). A check on the
+    residuals of a model chosen by an information criterion is conservative, and "no residual autocorrelation
+    detected" is not evidence of none.
     """
     y = pd.Series(y).astype(float)
     d = select_d(y) if d is None else d
@@ -143,7 +147,11 @@ def auto_arima(y: pd.Series, exog: pd.DataFrame | None = None, max_p: int = 5, m
     # omitted lag (61% and 61% with n = 500); under GARCH errors the robust one had 34% to 94% power in those cells
     from volatility import _robust_q
     lb_lag = min(10, max(1, len(y) // 5))
-    k_arma = sum(best_row["order"][::2]) + so[0] + so[2]
+    # the seasonal parameters are discounted only when the lags reach the seasonal period: below it they barely
+    # restrict the residual autocorrelations, and discounting them made a correctly specified (1,0,0)(1,0,1,12)
+    # reject in 9% to 15% of samples (review of v2.12.3; 3% to 6% without them)
+    k_seas = so[0] + so[2] if seasonal_period and lb_lag >= seasonal_period else 0
+    k_arma = sum(best_row["order"][::2]) + k_seas
     resid = np.asarray(best.resid.iloc[d + D * (seasonal_period or 0):], float)
     lbp = rbp = float("nan")
     if lb_lag > k_arma:
@@ -550,7 +558,9 @@ def conformal_intervals(actual, forecast, alpha: float = ALPHA, method: str = "a
     (5% in all; it fired on 6-7% of i.i.d. normal series with 40 to 100 errors, about 5% with 200).
     The screen keeps the classical Ljung-Box on purpose (v2.12.3): it asks whether the errors are exchangeable,
     and a variance that changes over time breaks that as much as autocorrelation does (which is why it also tests
-    the size of the errors), so firing under volatility clustering is the intended behaviour here.
+    the size of the errors), so firing under volatility clustering is the intended behaviour here. With a stationary
+    volatility the average coverage stays close to nominal; what is lost is the exact guarantee and the coverage in
+    the periods of high volatility.
     Long horizons (v2.7.1, claude/medicoes-v2.7.1.md, M1; 1000 replications per cell, i.i.d. and GARCH returns,
     the forecast an expanding historical mean): with h = 21 and 120 to 1000 targets, the default gamma left 18-28%
     of the intervals infinite, with a longest run of up to ~300 rows (90th percentile), because ACI raised the level

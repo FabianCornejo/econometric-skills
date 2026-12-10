@@ -32,7 +32,7 @@ A good self-test: replace the signal with the *future* return. If the backtest d
 - **d** from repeated KPSS tests (`select_d`, H0 = stationary), as in pmdarima and R's `forecast`: the series is differenced only when there is evidence against stationarity. `test="adf"` is available; see `time-series.md` §3 for reading ADF and KPSS together.
 - **Trend**: constant if d = 0; drift if d = 1 and the mean change is significant; none otherwise. A drift in a differenced model is a deterministic trend in levels: dangerous for long horizons.
 - **(p, q)** by exhaustive search ranked by AICc (small-sample corrected); BIC is also reported because it picks more parsimonious models that often forecast better.
-- **Residual check**: Ljung-Box on residuals with degrees of freedom adjusted for p + q. Autocorrelation left over means the search space or the regressors are insufficient.
+- **Residual check**: the robust Ljung-Box on the residuals (v2.12.3; χ² with p + q discounted, a measured approximation), printed with the classical p, which assumes a constant variance; `best.residual_check` has both. Autocorrelation left over by the robust line means the search space or the regressors are insufficient; a rejection by the classical line alone points to a changing variance. In a seasonal search the check uses fewer lags than the period and does not test the seasonal lag.
 
 Caveats:
 - The model with the lowest AIC is not necessarily the best forecaster; compare the top 2–3 out of sample.

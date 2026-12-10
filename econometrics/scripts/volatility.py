@@ -203,10 +203,8 @@ def stylized_facts(r, lags: int = 10, leverage_lags: int = 5, alpha: float = ALP
            "clustering": bool(lb_r2["lb_pvalue"] < alpha or lm_p < alpha)}
     # v2.12.3 (validation of v2.12.2: an answer gave the detectable AR(1) coefficient as what "the test" could
     # detect): what a robust Ljung-Box that does not reject leaves open, said by the function
-    power_note = ("the robust Ljung-Box does not reject: this is not evidence of no autocorrelation, and the skill "
-                  "does not compute the power of this joint test; (z_{1-alpha/2} + z_power) × the SE of the "
-                  "coefficient of a fitted AR is the detectable AR coefficient, the power of the test of that "
-                  "coefficient, not of the Ljung-Box" if np.isfinite(p_rob) and p_rob >= alpha else "")
+    power_note = ("the robust Ljung-Box does not reject. " + _POWER_NOTE
+                  if np.isfinite(p_rob) and p_rob >= alpha else "")
     out["ljung_box_robust"]["power_note"] = power_note
     if show:
         print(f"\nStylized facts (n = {n})")
@@ -222,6 +220,13 @@ def stylized_facts(r, lags: int = 10, leverage_lags: int = 5, alpha: float = ALP
 
 _SKEW_RATIO_MAX = 0.15     # skewness² / sqrt(n) above which the robust test's level was measured to fail (v2.12.2)
 _ZERO_SHARE_MAX = 0.75     # share of exact zeros above which it was measured to fail whatever the skewness
+
+
+# What a robust Ljung-Box that does not reject leaves open (v2.12.3; printed by stylized_facts and ts_identify)
+_POWER_NOTE = ("This is not evidence of no autocorrelation, and the skill does not compute the power of this joint "
+               "test. For one AR coefficient, (z_{1-alpha/2} + z_power) × its robust (HC) SE from a fitted AR, "
+               "computed in the script, is the smallest coefficient that the test of that coefficient would detect "
+               "with that power; it says nothing about the power of the Ljung-Box")
 
 
 def _robust_q(x, lags: int):
@@ -253,15 +258,17 @@ def _robust_q(x, lags: int):
 
 def _lr_without_largest(s: pd.Series, std_resid: pd.Series, mean: str, dist: str):
     """LR of the GJR against the GARCH(1,1) on s with the observation of the largest |standardized residual| set
-    to the sample mean (v2.12.3): {"label", "value", "z", "lr", "p", "gamma"}, or None when a fit fails. The GJR
-    is searched from arch's start and from the GARCH estimates with γ = 0, as in garch_fit."""
+    to the sample mean (v2.12.3): {"label", "value", "z", "lr", "p", "gamma"}, or None when it cannot be computed
+    (no standardized residual, or a fit that fails or does not converge). The observation is found and replaced by
+    position, so a repeated index label does not matter. The GJR is searched from arch's start and from the GARCH
+    estimates with γ = 0, as in garch_fit."""
     from arch import arch_model
-    zr = std_resid.dropna()
-    if len(zr) == 0:
+    zr = np.asarray(std_resid, float)
+    if len(zr) != len(s) or not np.isfinite(zr).any():
         return None
-    lab = zr.abs().idxmax()
+    pos = int(np.nanargmax(np.abs(zr)))
     s2 = s.copy()
-    s2.loc[lab] = float(s.mean())
+    s2.iloc[pos] = float(s.mean())
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
@@ -280,7 +287,7 @@ def _lr_without_largest(s: pd.Series, std_resid: pd.Series, mean: str, dist: str
                 or float(r1.loglikelihood) < float(r0.loglikelihood) - 1e-4:
             return None
         lr = max(0.0, 2 * (float(r1.loglikelihood) - float(r0.loglikelihood)))
-        return {"label": lab, "value": float(s.loc[lab]), "z": float(zr.loc[lab]), "lr": lr,
+        return {"label": s.index[pos], "value": float(s.iloc[pos]), "z": float(zr[pos]), "lr": lr,
                 "p": float(stats.chi2.sf(lr, 1)), "gamma": float(r1.params["gamma[1]"])}
     except Exception:  # noqa: BLE001 — this check must never break the main fit
         return None
@@ -551,11 +558,16 @@ def garch_fit(r, vol: str = "garch", dist: str = "t", mean: str = "Constant", va
     warning says to refit with dist='skewt' (it came in 0.2% to 3.4% of symmetric samples, normal to t(4.2), and
     in 84% to 100% of samples with skewness -0.5 or -1). The GJR of the LR is searched from two starts (arch's
     and the GARCH estimates with γ = 0). One extreme return (v2.12.3): a single fall of 10 to 20 SDs in a symmetric
-    GARCH-t(5) made the LR reject in 19% to 64% of samples (n = 1000 and 2000). When the LR rejects it is computed
-    again with the return of the largest |z| set to the sample mean (asymmetry_lr["without_largest"]: label, value,
-    z, lr, p, gamma; None when a fit fails); when that LR does not reject, a warning says that the rejection rests
-    on one observation (a rejection without it: 1.8% to 4.4% of those samples; with γ = 0.10 the warning came in
-    0.2% to 9% of the rejections). Also returned for news_impact: "vol", "dist", "converged", "param_cov".
+    GARCH-t(5) made the LR reject in 19% to 64% of samples (n = 1000 and 2000); a single rise does the same, with
+    γ̂ > 0. When the LR rejects it is computed again with the return of the largest |z| set to the sample mean
+    (asymmetry_lr["without_largest"]: label, value, z, lr, p, gamma; None when it cannot be computed, and then a
+    warning says so); when that LR does not reject, a warning says that the rejection rests on one observation
+    (a rejection without it: 1.8% to 4.4% of those samples). Limits, measured in the review: the check is of ONE
+    observation (with two or three extreme returns the LR rejected without the warning in 25% to 48% of symmetric
+    samples, and in 14% with the fall at the second observation); with a real but weak asymmetry (γ = 0.10) the
+    warning came in 0% to 9% of the rejections with n = 1000 and 2000 and in 18% with n = 500; and an extreme
+    return can also hide a real asymmetry (the LR fell from 88% to 35% to 48% of rejections, n = 1000), which
+    this check does not see. Also returned for news_impact: "vol", "dist", "converged", "param_cov".
     With variance_dummies (a DataFrame of regressors aligned with r, e.g. a Monday or
     post-holiday dummy), the GARCH/GJR is estimated by its own likelihood with the regressors in the variance
     equation and Bollerslev-Wooldridge (QML sandwich) SEs; arch has no regressors in the variance."""
@@ -651,17 +663,22 @@ def garch_fit(r, vol: str = "garch", dist: str = "t", mean: str = "Constant", va
             warn.append("asymmetry LR not available: the GJR fit did not converge or did not reach the likelihood "
                         "of this GARCH (rescale the returns, e.g. to percent); fit 'gjr' directly and read its γ")
         if ok_fit and p_lr < alpha:
-            # v2.12.3: one extreme return can make the LR reject in a symmetric GARCH (a single fall of 10 to 20 SD:
-            # see the docstring). The LR is computed again with the observation of the largest |z| set to the sample
-            # mean; when it no longer rejects, a warning qualifies the rejection (it does not replace the LR)
+            # v2.12.3: one extreme return can make the LR reject in a symmetric GARCH (see the docstring). The LR is
+            # computed again with the observation of the largest |z| set to the sample mean; when it no longer
+            # rejects, a warning qualifies the rejection (it does not replace the LR). The check is of ONE
+            # observation: with two or three extreme returns it does not protect
             asym["without_largest"] = _lr_without_largest(s, res.std_resid, mean, dist)
             wl = asym["without_largest"]
-            if wl is not None and np.isfinite(wl["p"]) and wl["p"] >= alpha:
+            if wl is None:
+                warn.append("the check of whether the asymmetry LR rests on one observation could not be run (a fit "
+                            "without the return of the largest |z| failed): look at the extreme returns before "
+                            "reading the LR")
+            elif np.isfinite(wl["p"]) and wl["p"] >= alpha:
                 warn.append(f"the asymmetry LR rests on one observation: with the return of the largest |z| "
                             f"({wl['label']}: {wl['value']:.4g}, z = {wl['z']:.1f}) set to the sample mean, LR = "
                             f"{wl['lr']:.2f}, p = {wl['p']:.2g} (it was {lr:.2f}, p = {p_lr:.2g}). A single extreme "
-                            "return can produce this rejection without any asymmetric response; look at that date "
-                            "and do not read the LR or γ as evidence of asymmetry on this sample alone")
+                            "return, up or down, can produce this rejection without any asymmetric response; look "
+                            "at that date and do not read the LR or γ as evidence of asymmetry on this sample alone")
             warn.append(f"asymmetry omitted: the GJR improves on this symmetric GARCH (LR = {lr:.2f}, p = {p_lr:.2g}, "
                         f"γ = {asym['gamma']:.4f}); use 'gjr' or 'egarch'"
                         + (f" — the sign-bias tests miss it here (joint p = {sb['joint_p']:.3f}): they have little "
