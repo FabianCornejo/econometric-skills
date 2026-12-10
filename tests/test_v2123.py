@@ -711,6 +711,8 @@ _orig = vol._lr_without_largest
 vol._lr_without_largest = lambda *a, **k: None
 try:
     f_none = quiet(vol.garch_fit, pd.Series(xk), "garch", dist="t", show=False)
+except Exception as ex:  # noqa: BLE001 — the check below then fails with the reason
+    f_none = {"asymmetry_lr": {}, "warnings": [f"{type(ex).__name__}: {ex}"]}
 finally:
     vol._lr_without_largest = _orig
 check("when the one-observation check cannot be computed the warnings say that it could not be run (it used to "
