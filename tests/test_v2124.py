@@ -472,7 +472,7 @@ check("printed in decimals: ω and its SE in significant figures (were 0.0000), 
       and (m_uv := re.search(r"unconditional variance ([0-9.e-]+)", txt_dec)) is not None
       and abs(float(m_uv.group(1).rstrip(".")) / quiet(vol.garch_fit, x0 / 100, "garch", show=False)["unconditional_variance"] - 1) < 1e-3,
       (om_line, txt_dec[:600]))
-_, txt_ni = shown(vol.news_impact, f_g2)
+txt_ni = (lambda r_: r_[1] if isinstance(r_, tuple) else "")(safe(shown, vol.news_impact, f_g2))
 check("printed by news_impact in decimals: the starting variance and the variances in significant figures",
       (m_sv := re.search(r"start variance ([0-9.e-]+)\)", txt_ni)) is not None
       and abs(float(m_sv.group(1)) / quiet(vol.news_impact, f_g2, show=False)["start_variance"] - 1) < 1e-3
@@ -485,6 +485,24 @@ x_la = pd.Series(np.r_[garch(np.random.default_rng(31251), 1000, a=0.08, b=0.90)
 x_la.iloc[:1000] *= 0.089 / x_la.iloc[:1000].std()
 vg_full = safe(risk.var_garch, x_la, 0.01, window=1000, refit_every=50)
 vg_cut = safe(risk.var_garch, x_la.iloc[:1050], 0.01, window=1000, refit_every=50)
+import arch as _arch_pkg  # noqa: E402
+seen_sd, _am0 = [], risk.__dict__.get("arch_model")
+_orig_am_pkg = _arch_pkg.arch_model
+
+
+def _rec_am(y, *a, **k):
+    seen_sd.append(float(np.std(np.asarray(y, float), ddof=1)))
+    return _orig_am_pkg(y, *a, **k)
+
+
+_arch_pkg.arch_model = _rec_am
+try:
+    safe(risk.var_garch, x_la, 0.01, window=1000, refit_every=50)
+finally:
+    _arch_pkg.arch_model = _orig_am_pkg
+check("var_garch: the first refit gets the first window multiplied by the scale of that window (SD 0.089 → ×100, "
+      "SD ~8.9), not by the scale of the whole series (SD over 0.3 → ×1): recorded from the call to arch",
+      len(seen_sd) > 0 and abs(seen_sd[0] / (x_la.iloc[:1000].std() * 100) - 1) < 1e-9, seen_sd[:2])
 check("var_garch: the VaR of the first 50 days after the window is the same with or without the later returns "
       "(the scale is chosen from each window), on a series whose SD crosses the limit later",
       isinstance(vg_full, pd.DataFrame) and isinstance(vg_cut, pd.DataFrame)
@@ -497,13 +515,17 @@ z_last[-1] = -1.0                       # the only negative value is the last on
 sb_last = safe(vol.sign_bias_test, z_last, show=False)
 sb_few = safe(vol.sign_bias_test, np.array([0.5, -0.7, 1.1, -0.3]), show=False)   # mixed signs, too few
 sb_col = safe(vol.sign_bias_test, np.where(z_ok < 0, -1.0, 1.0), show=False)
+sb_five = safe(vol.sign_bias_test, np.array([0.5, -0.7, 1.1, -0.3, 0.9]), show=False)   # 4 rows for 4 columns
+z_r3 = np.where(z_ok < 0, -1.0, np.abs(z_ok) + 0.1)                 # rank 3: the negative size term is -1 × the dummy
+sb_r3 = safe(vol.sign_bias_test, z_r3, show=False)
 msgs = lambda s_: " ".join(w["message"] for w in s_["warnings"]) if isinstance(s_, dict) else s_   # noqa: E731
 check("sign_bias_test: the count of the single-sign message is over the lagged z used ('0 of 399 below 0' when the "
-      "only negative is the last value); four values (too few) and z of ±1 (collinear regressors) give NaN with "
-      "'collinear or too few'",
+      "only negative is the last value); four and five values (too few rows: an exact fit), z of ±1 (rank 2) and z "
+      "whose negative values are all -1 (rank 3 of 4) give NaN with 'collinear or too few'",
       "(0 of 399 below 0)" in msgs(sb_last)
-      and all(isinstance(s_, dict) and np.isnan(s_["joint_p"]) and "collinear or too few" in msgs(s_) for s_ in (sb_few, sb_col)),
-      (msgs(sb_last), msgs(sb_few), msgs(sb_col)))
+      and all(isinstance(s_, dict) and np.isnan(s_["joint_p"]) and "collinear or too few" in msgs(s_)
+              for s_ in (sb_few, sb_col, sb_five, sb_r3)),
+      (msgs(sb_last), msgs(sb_few), msgs(sb_col), msgs(sb_five), msgs(sb_r3)))
 
 # ================================================================ 8. documentation and version
 cl = read("CHANGELOG.md")
