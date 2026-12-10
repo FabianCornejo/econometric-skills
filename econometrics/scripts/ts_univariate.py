@@ -7,8 +7,9 @@ Use as a module:
     from ts_univariate import *
 
 Functions
-    ts_identify(y)                        ACF (Bartlett bands) and PACF (±z/sqrt(n)), Ljung-Box, the orders the
-                                          correlogram suggests and a BIC grid of small ARMA models
+    ts_identify(y)                        ACF and PACF with bands robust to a changing variance (classical ones
+                                          alongside), classical and robust Ljung-Box, the orders the correlogram
+                                          suggests and a BIC grid of small ARMA models
     detrend(y, method)                    polynomial trend, HP (two-sided or one-sided/real-time), Hamilton,
                                           Baxter-King, Christiano-Fitzgerald; reports what each filter loses or
                                           revises at the end of the sample
@@ -66,26 +67,150 @@ def _ols(y, X):
 # =============================================================================
 # Identification
 # =============================================================================
+def _robust_acf_se(xc: np.ndarray, nlags: int) -> np.ndarray:
+    """Standard error of each sample autocorrelation of the centred series xc that does not assume a constant
+    variance: sqrt(sum_t e_tk²) / sum_t xc_t², e_tk = xc_t xc_{t-k} (Dalla, Giraitis and Phillips 2022; the t_k of
+    volatility._robust_q is the autocorrelation over this SE). NaN for a lag whose products are all zero."""
+    den = float(xc @ xc)
+    se = np.full(nlags, np.nan)
+    if den <= 0:
+        return se
+    for k in range(1, nlags + 1):
+        e = xc[k:] * xc[:-k]
+        d = float(e @ e)
+        if d > 0:
+            se[k - 1] = np.sqrt(d) / den
+    return se
+
+
+def _pacf_hc3_se(xc: np.ndarray, nlags: int) -> np.ndarray:
+    """Heteroskedasticity-robust (HC3) standard error of the last coefficient of the OLS regression of xc_t on a
+    constant and xc_{t-1}, ..., xc_{t-k}, for k = 1..nlags: the SE of the partial autocorrelation at lag k without
+    the constant-variance assumption behind ±z/sqrt(n). HC3 because HC0 and HC1 were too narrow in short series
+    (v2.12.3, white noise with n = 20: a lag outside the band in up to 21% of samples with HC0 and 10% with HC1,
+    23% and 9% with GARCH errors, against 6% with HC3).
+    NaN for a lag whose regression is singular."""
+    n = len(xc)
+    se = np.full(nlags, np.nan)
+    for k in range(1, nlags + 1):
+        X = np.column_stack([np.ones(n - k)] + [xc[k - j:n - j] for j in range(1, k + 1)])
+        try:
+            xtxi = np.linalg.inv(X.T @ X)
+        except np.linalg.LinAlgError:
+            continue
+        u = xc[k:] - X @ (xtxi @ (X.T @ xc[k:]))
+        h = np.einsum("ij,jk,ik->i", X, xtxi, X)
+        w = (u / np.clip(1.0 - h, 1e-8, None)) ** 2
+        v = float((xtxi @ ((X * w[:, None]).T @ X) @ xtxi)[-1, -1])
+        if np.isfinite(v) and v > 0:
+            se[k - 1] = np.sqrt(v)
+    return se
+
+
+_SKEW_RATIO_MAX = 0.15     # the two limits of volatility.stylized_facts (v2.12.2) for the robust Ljung-Box:
+_ZERO_SHARE_MAX = 0.75     # skewness² / sqrt(n) and the share of exact zeros above which it can reject too often
+
+
 def ts_identify(y, nlags: int = 24, alpha: float = ALPHA, max_pq: int = 3, show: bool = True) -> dict:
     """Correlogram of a (stationary) series with the bands that make it readable.
 
-    ACF bands: ±z·sqrt((1 + 2 Σ_{j<k} r_j²)/n) (Bartlett: under an MA(k−1), wider as k grows); PACF bands:
-    ±z/sqrt(n). Ljung-Box at 6, 12 and 24 lags (or fewer). Suggested orders: the last lag before the PACF (for an
-    AR) or the ACF (for an MA) stays inside its band for three lags in a row, and the (p, q) with the lowest BIC
-    in a grid up to max_pq. The correlogram is a starting point; residual checks decide. Difference the series
-    first if it has a unit root (adf_bootstrap, diagnostics.stationarity)."""
+    A lag is flagged ("acf_flag", "pacf_flag") when it is outside BOTH its classical band and a band that does
+    not assume a constant variance (v2.12.3); the flags decide the cutoffs and the suggestion, and the robust
+    Ljung-Box decides the reading. Why both: under volatility clustering (GARCH-like series: returns, growth
+    rates, forecast errors) the classical bands are too narrow, and on skewed or sparse data with a constant
+    variance the robust ones are. Measured on simulated series WITHOUT autocorrelation:
+    - GARCH(1,1) and GJR, n = 500 and 2000: the classical Ljung-Box rejected in 21% to 80% of samples at each lag
+      count and the classical bands alone suggested an AR or MA order in 28% to 61%; the robust Ljung-Box rejected
+      4% to 7% and the flags suggested an order in 14% to 17%, as with independent data (13% to 15%).
+    - independent skewed or sparse data (exponential, chi-square, lognormal, 80% to 95% zeros, one value of 15 SDs;
+      n = 100 to 2000): the robust bands alone suggested an order in 18% to 80% of samples, the classical ones in
+      6% to 18%, the flags in 0% to 12% (conservative: with strong skewness under 2% of the lags are flagged).
+    Limits of the two-band rule, measured in the review:
+    - it misses MA lags when the errors are very skewed or heavy-tailed, because the robust band is then too wide
+      where there is autocorrelation: an MA(2) with lognormal or t(3) errors, n = 200 and 500, had its ACF cutoff
+      at lag 2 in 26% to 87% of samples where the classical band alone (valid there: the variance is constant)
+      gave 85% to 93%; with exponential or chi-square(1) errors the loss was at most 11 points, and an AR order
+      was not lost. The BIC grid picked the MA(2) in 94 of 100 of the worst samples: when the function gives
+      the notice "the classical bands alone give another order", both orders are candidates.
+    - with volatility clustering AND innovations of skewness 2 or more at the same time, both bands are too
+      narrow: an order was suggested in 17% to 29% of series without autocorrelation (classical bands alone: 34%
+      to 83%); with the skewness of returns (-0.5 to -1), 13% to 17%. On a series under "caution" the suggestion
+      says so.
+    Bands:
+    - ACF: `acf_band_robust` = z · sqrt(sum_t e_tk²)/sum_t x_t² · sqrt(1 + 2 Σ_{j<k} r_j²), with x the centred
+      series and e_tk = x_t x_{t-k} (the standard error of Dalla, Giraitis and Phillips 2022 times Bartlett's
+      factor, so that the band still widens after the lags of an MA: without the factor the lags after an MA(1)
+      of 0.6 fell outside in 7% to 12% of samples, and after an MA(1) to MA(6) in 10% to 39%). The product is a
+      measured rule, not a published formula. `acf_band` is the classical Bartlett band, z·sqrt((1 + 2 Σ r_j²)/n).
+    - PACF: `pacf_band_robust` = z · the HC3 standard error of the last coefficient of the OLS AR(k) regression
+      (in very short series it exceeds 1 at the higher lags, which are then never flagged); `pacf_band` is the
+      classical z/sqrt(n).
+    - Ljung-Box at 6, 12 and 24 lags (or fewer): "ljung_box" is the classical statistic (valid only with a constant
+      variance); "ljung_box_robust" is the sum of the squared robust t of each autocorrelation, chi2(lags)
+      (volatility._robust_q). Each lag count is a test at level alpha: with no autocorrelation, some of the three
+      rejects in about 12% of samples.
+    Suggested orders: the last lag before the PACF (for an AR) or the ACF (for an MA) stays unflagged for three
+    lags in a row ("pacf_cutoff", "acf_cutoff"; those of the classical bands alone are in "pacf_cutoff_classical"
+    and "acf_cutoff_classical"), and the (p, q) with the lowest BIC in a grid up to max_pq. With white noise the
+    rule still suggests some order in about 15% of samples (it looks at every lag at level alpha): the correlogram
+    is a starting point; residual checks decide. When both cutoffs are 0 the suggestion says which later lags are
+    flagged, not that the series is white noise: it asks about a seasonal or higher-order term only when the
+    robust Ljung-Box rejects; when it does not, it gives the count against the 2·nlags·alpha flagged by chance
+    (in white noise some later lag is flagged in about half of the samples). Difference the series first if it
+    has a unit root (adf_bootstrap, diagnostics.stationarity). A constant series raises ValueError.
+
+    Limits of the robust Ljung-Box (measured in v2.12.2): on a very skewed series (skewness²/sqrt(n) > 0.15) or
+    one that is mostly exact zeros (> 75%) it can reject too often (up to 73% in the independent skewed and sparse
+    series above); "robust" has "skew_ratio", "zero_share" and "caution", and a rejection under caution is
+    qualified in "reading", and the suggestion carries a caution line. When it does not reject, that is not evidence of no
+    autocorrelation, and the skill does not compute the power of this joint test: for one AR coefficient,
+    (z_{1-alpha/2} + z_power) × its robust (HC) SE (table["pacf_band_robust"] / z at lag 1 is the HC3 SE of the
+    AR(1) coefficient) is the smallest coefficient that the test of that coefficient
+    would detect with that power, which says nothing about the power of the Ljung-Box.
+
+    Returns a dict:
+        "table": DataFrame by lag: acf, acf_band, acf_sig, acf_band_robust, acf_sig_robust, acf_flag, pacf,
+            pacf_band, pacf_sig, pacf_band_robust, pacf_sig_robust, pacf_flag (*_sig: outside the classical band
+            alone; *_sig_robust: outside the robust band alone; *_flag: outside both)
+        "ljung_box": DataFrame by lags: lb_stat, lb_pvalue (classical)
+        "ljung_box_robust": DataFrame by lags: stat, pvalue
+        "robust": {"skew_ratio", "zero_share", "caution"}
+        "reading": str, what the robust Ljung-Box says
+        "pacf_cutoff", "acf_cutoff": int or None (both bands); "pacf_cutoff_classical", "acf_cutoff_classical"
+        "bic_grid": DataFrame p, q, bic, aic; "bic_best": (p, q) or None
+        "suggestion": list of str; "warnings": list of findings (level, message, action); "n": int
+    Example: res["ljung_box_robust"].loc[12, "pvalue"]; res["table"]["acf_flag"]; res["reading"]"""
     from statsmodels.tsa.stattools import acf, pacf
     from statsmodels.stats.diagnostic import acorr_ljungbox
+    from volatility import _robust_q, _POWER_NOTE
+    from reporting import _finding, _print_findings
     s = _series(y)
     n = len(s)
     nlags = min(nlags, n // 2 - 1)
     z = stats.norm.ppf(1 - alpha / 2)
+    x = s.to_numpy()
+    if np.ptp(x) <= 1e-12 * max(float(np.max(np.abs(x))), 1e-300):
+        # the autocorrelations of a constant are rounding residue (0.97, 0.93, ... on thirty copies of 0.3)
+        raise ValueError("ts_identify: the series is constant (to floating-point precision); it has no correlogram")
+    xc = x - x.mean()
     r = acf(s, nlags=nlags, fft=True)[1:]
     ph = pacf(s, nlags=nlags, method="ywm")[1:]
-    acf_band = z * np.sqrt((1 + 2 * np.concatenate([[0], np.cumsum(r[:-1] ** 2)])) / n)
+    bartlett = np.sqrt(1 + 2 * np.concatenate([[0], np.cumsum(r[:-1] ** 2)]))
+    acf_band = z * bartlett / np.sqrt(n)
     pacf_band = np.full(nlags, z / np.sqrt(n))
-    tab = pd.DataFrame({"acf": r, "acf_band": acf_band, "acf_sig": np.abs(r) > acf_band,
-                        "pacf": ph, "pacf_band": pacf_band, "pacf_sig": np.abs(ph) > pacf_band},
+    acf_band_rob = z * _robust_acf_se(xc, nlags) * bartlett
+    pacf_band_rob = z * _pacf_hc3_se(xc, nlags)
+    # a lag counts as significant when it is outside BOTH bands (v2.12.3, after review): the robust one is the wider
+    # under volatility clustering, the classical one on skewed or sparse independent data, where the robust one is
+    # too narrow. A lag whose robust band could not be computed (NaN) is not counted as significant
+    acf_sig_cl, pacf_sig_cl = np.abs(r) > acf_band, np.abs(ph) > pacf_band
+    acf_sig_rb, pacf_sig_rb = np.abs(r) > acf_band_rob, np.abs(ph) > pacf_band_rob
+    tab = pd.DataFrame({"acf": r, "acf_band": acf_band, "acf_sig": acf_sig_cl,
+                        "acf_band_robust": acf_band_rob, "acf_sig_robust": acf_sig_rb,
+                        "acf_flag": acf_sig_rb & acf_sig_cl,
+                        "pacf": ph, "pacf_band": pacf_band, "pacf_sig": pacf_sig_cl,
+                        "pacf_band_robust": pacf_band_rob, "pacf_sig_robust": pacf_sig_rb,
+                        "pacf_flag": pacf_sig_rb & pacf_sig_cl},
                        index=pd.RangeIndex(1, nlags + 1, name="lag"))
 
     def cutoff(sig):
@@ -93,9 +218,55 @@ def ts_identify(y, nlags: int = 24, alpha: float = ALPHA, max_pq: int = 3, show:
             if not sig[k:k + 3].any():
                 return k                          # lags 1..k significant at most, then three quiet lags
         return None
-    p_cut, q_cut = cutoff(tab["pacf_sig"].to_numpy()), cutoff(tab["acf_sig"].to_numpy())
+    p_cut, q_cut = cutoff(tab["pacf_flag"].to_numpy()), cutoff(tab["acf_flag"].to_numpy())
+    p_cut_cl, q_cut_cl = cutoff(tab["pacf_sig"].to_numpy()), cutoff(tab["acf_sig"].to_numpy())
     lags_lb = [k for k in (6, 12, 24) if k <= nlags] or [nlags]
     lb = acorr_ljungbox(s, lags=lags_lb, return_df=True)
+    rob = [_robust_q(x, k)[:2] for k in lags_lb]
+    lb_rob = pd.DataFrame({"stat": [q for q, _ in rob], "pvalue": [p_ for _, p_ in rob]},
+                          index=pd.Index(lags_lb, name=lb.index.name))
+    skew_ratio = float(stats.skew(x) ** 2 / np.sqrt(n))
+    zero_share = float(np.mean(x == 0))
+    why = (([f"a very skewed series for this n (skewness² / √n = {skew_ratio:.2f} > {_SKEW_RATIO_MAX:g})"]
+            if skew_ratio > _SKEW_RATIO_MAX else [])
+           + ([f"{100 * zero_share:.0f}% of the values are exactly zero"] if zero_share > _ZERO_SHARE_MAX else []))
+    read_lb = [k for k in lags_lb if np.isfinite(lb_rob.loc[k, "pvalue"])]
+    missing = [k for k in lags_lb if k not in read_lb]
+    rej_rob = [k for k in read_lb if lb_rob.loc[k, "pvalue"] < alpha]
+    rej_cl = [k for k in lags_lb if lb.loc[k, "lb_pvalue"] < alpha]
+    warns = []
+    not_computed = (f" (not computed at {missing} lags: a lag there has no variation in its products)"
+                    if missing and read_lb else "")
+    if not read_lb:
+        reading = "robust Ljung-Box not computed (no variation in the products of the series with its lags)"
+    elif rej_rob:
+        reading = (f"autocorrelation detected: the robust Ljung-Box rejects at {rej_rob} lags (level {alpha:g} "
+                   f"each){not_computed}")
+        if why:
+            reading += ("; caution: " + " and ".join(why) + ": on such series this test can reject too often, so "
+                        "this rejection needs confirmation (look at the series; a single extreme value also trips "
+                        "this caution, and then the rejection stands)")
+    else:
+        reading = (f"no autocorrelation detected: the robust Ljung-Box does not reject at {read_lb} lags (level "
+                   f"{alpha:g} each){not_computed}. " + _POWER_NOTE)
+        if rej_cl:
+            warns.append(_finding(
+                "notice", f"the classical Ljung-Box rejects at {rej_cl} lags and the robust one does not: the "
+                "classical statistic assumes a constant variance, and with a variance that changes over time "
+                "(volatility clustering) it rejects without any autocorrelation (21% to 80% of simulated GARCH "
+                "samples)", "read the robust rows; check the variance with volatility.stylized_facts (Ljung-Box "
+                "on the squares, ARCH-LM) before adding AR or MA terms"))
+    differ = [(nm, c, r_) for nm, c, r_ in (("PACF", p_cut_cl, p_cut), ("ACF", q_cut_cl, q_cut)) if c != r_]
+    if differ:
+        say = lambda c: "no cutoff" if c is None else f"cutoff {c}"  # noqa: E731
+        which = ", ".join(f"{nm}: {say(c)} with the classical band alone, {say(r_)} with both"
+                          for nm, c, r_ in differ)
+        warns.append(_finding(
+            "notice", f"the classical bands alone give another order ({which}): a lag is flagged only when it is "
+            "outside the classical and the robust band. The classical order is the valid one when the variance is "
+            "constant (with very skewed or heavy-tailed errors the two-band rule misses MA lags); the two-band "
+            "order when the variance changes over time", "treat both orders as candidates: compare them with the "
+            "BIC grid below and confirm with the residuals of the fitted model"))
     grid = []
     from statsmodels.tsa.arima.model import ARIMA
     with warnings.catch_warnings():
@@ -115,13 +286,59 @@ def ts_identify(y, nlags: int = 24, alpha: float = ALPHA, max_pq: int = 3, show:
     if q_cut is not None and q_cut > 0:
         suggestion.append(f"ACF cuts off after lag {q_cut} → MA({q_cut}) candidate")
     if p_cut == 0 and q_cut == 0:
-        suggestion.append("no significant autocorrelation: white noise (check Ljung-Box)")
-    out = {"table": tab, "ljung_box": lb, "pacf_cutoff": p_cut, "acf_cutoff": q_cut, "bic_grid": grid,
-           "bic_best": best, "suggestion": suggestion, "n": n}
+        # the cutoff rule only looks at the first three lags: it does not say that the series is white noise
+        later = {nm: [int(k) for k in tab.index[tab[col].to_numpy()]]
+                 for nm, col in (("ACF", "acf_flag"), ("PACF", "pacf_flag"))}
+        n_flag = len(later["ACF"]) + len(later["PACF"])
+        where = "; ".join(f"the {nm} is outside its bands at lags {v}" for nm, v in later.items() if v)
+        if n_flag and rej_rob:
+            suggestion.append("no AR or MA order from the first lags, but " + where + " and the robust Ljung-Box "
+                              "rejects: a seasonal or higher-order term?")
+        elif n_flag:
+            # 2·nlags lag tests at level alpha: some are flagged by chance (about half of white-noise samples have one)
+            suggestion.append(
+                f"no AR or MA order from the first lags; {n_flag} of the {2 * nlags} lag tests "
+                f"{'is' if n_flag == 1 else 'are'} flagged ({where})"
+                + (", and the robust Ljung-Box does not reject" if read_lb else "") + ": with no autocorrelation "
+                f"up to about {2 * nlags * alpha:.1f} are flagged by chance (level {alpha:g} each), so these lags "
+                "alone are not a basis for a term")
+        elif rej_rob and why:
+            suggestion.append("no lag outside its bands; the robust Ljung-Box rejects, but under the caution of "
+                              "the reading above (it rejects too often on such series): not a basis for AR or MA "
+                              "terms")
+        elif rej_rob:
+            suggestion.append("no lag outside its bands, but the robust Ljung-Box rejects: autocorrelation spread "
+                              "over several lags")
+        elif read_lb:
+            suggestion.append("no lag outside its bands and the robust Ljung-Box does not reject: no "
+                              "autocorrelation detected (not evidence of none)")
+        else:
+            suggestion.append("no lag outside its bands (the robust Ljung-Box was not computed)")
+    if why and not any("under the caution" in t for t in suggestion):
+        # skewed or sparse series: the robust statistics are the unreliable ones, and the classical ones only hold
+        # with a constant variance
+        suggestion.append(
+            "caution: " + " and ".join(why) + ": on such series the robust band can be too narrow (the classical "
+            "one then holds only if the variance is constant) and too wide where there is autocorrelation (an MA "
+            "lag can go unflagged): compare with the BIC grid and confirm any order with the residuals of the "
+            "fitted model")
+    out = {"table": tab, "ljung_box": lb, "ljung_box_robust": lb_rob,
+           "robust": {"skew_ratio": skew_ratio, "zero_share": zero_share, "caution": bool(why)}, "reading": reading,
+           "pacf_cutoff": p_cut, "acf_cutoff": q_cut, "pacf_cutoff_classical": p_cut_cl,
+           "acf_cutoff_classical": q_cut_cl, "bic_grid": grid, "bic_best": best, "suggestion": suggestion,
+           "warnings": warns, "n": n}
     if show:
-        print(f"\nCorrelogram (n = {n}; ACF bands Bartlett, PACF bands ±{z:.2f}/√n)")
-        print(tab.head(min(nlags, 12)).to_string(float_format=_fmt))
-        print("\nLjung-Box:\n" + lb.to_string(float_format=_fmt))
+        print(f"\nCorrelogram (n = {n}; robust bands: ACF robust SE × Bartlett factor, PACF HC3; classical bands "
+              f"(Bartlett, ±{z:.2f}/√n) assume a constant variance; a lag is flagged when outside both)")
+        cols = ["acf", "acf_band_robust", "acf_band", "acf_flag", "pacf", "pacf_band_robust", "pacf_band",
+                "pacf_flag"]
+        print(tab[cols].head(min(nlags, 12)).to_string(float_format=_fmt))
+        both = pd.concat([lb.rename(columns={"lb_stat": "classical stat", "lb_pvalue": "classical p"}),
+                          lb_rob.rename(columns={"stat": "robust stat", "pvalue": "robust p"})], axis=1)
+        print("\nLjung-Box (the classical one is valid only with a constant variance; read the robust one):\n"
+              + both.to_string(float_format=_fmt))
+        print("→ " + reading)
+        _print_findings(warns)
         for line in suggestion:
             print("•", line)
         if best:

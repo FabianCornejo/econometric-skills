@@ -95,7 +95,7 @@ Treatment: level/slope dummies, estimating only on the current regime, or regime
 **Box-Jenkins protocol**:
 1. Transform (log if the variance grows with the level; Box-Cox).
 2. Determine d (section 3) and seasonal D.
-3. ACF/PACF of the stationary series (`ts_univariate.ts_identify(y)`: Bartlett bands for the ACF, ±1.96/√n for the PACF, Ljung-Box, cutoff suggestions and a BIC grid):
+3. ACF/PACF of the stationary series (`ts_univariate.ts_identify(y)`: a lag is flagged when it is outside both the classical band (Bartlett for the ACF, ±1.96/√n for the PACF) and a band that does not assume a constant variance (v2.12.3: the robust standard error times Bartlett's factor for the ACF, HC3 for the PACF); a robust and a classical Ljung-Box, cutoff suggestions from the flags and a BIC grid. With volatility clustering the classical bands alone suggested an order in 28% to 61% of series without autocorrelation; on skewed or sparse data the robust ones alone in 18% to 80%. Limit: with very skewed or heavy-tailed errors the rule misses MA lags, so when the notice "the classical bands alone give another order" comes, both orders are candidates and the BIC grid compares them):
 
 | Model | ACF | PACF |
 |---|---|---|
@@ -105,7 +105,7 @@ Treatment: level/slope dummies, estimating only on the current regime, or regime
 
 4. Start with a large ARMA, estimate the smaller combinations and choose by **BIC** (more parsimonious and consistent; AIC tends to choose larger models). Do not drop a theoretically relevant lag just because it is not significant.
 5. Check stationarity (AR roots outside the unit circle) and invertibility (MA roots outside the unit circle).
-6. Residuals must be white noise: Ljung-Box (`acorr_ljungbox(res.resid, lags=[12, 24], model_df=p+q)`), no remaining ARCH effect.
+6. Residuals: no autocorrelation detected by the robust Ljung-Box (`auto_arima` prints it and stores it in `best.residual_check`; the classical `acorr_ljungbox(res.resid, lags=[12, 24], model_df=p+q)` is valid only with a constant variance and rejected 23% to 70% of correctly specified models with GARCH errors), and no remaining ARCH effect (if there is one, model the variance; do not add ARMA terms for it).
 
 ```python
 from statsmodels.tsa.statespace.sarimax import SARIMAX
