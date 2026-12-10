@@ -325,7 +325,9 @@ def sign_bias_test(z, show: bool = True, alpha: float = ALPHA, lags: int = 10) -
     100% with HC3). When Ljung-Box on z² (lags) rejects, z does not look standardized: a warning says so and the
     verdict is not read ("warnings": dicts with level, message, action). Measured: the warning came in 85% to
     100% of those demeaned-returns samples (verdict "asymmetry" left in 0% to 2%) and in 3% to 8% of the samples
-    of residuals of the fitted model (300 per cell)."""
+    of residuals of the fitted model (300 per cell). When the regression cannot be estimated (z of a single sign, as
+    from a failed fit, or too few or collinear regressors) every statistic is NaN, the verdict says "not computed"
+    and a warning says why (v2.12.4; it raised a ValueError)."""
     import statsmodels.api as sm
     from statsmodels.stats.diagnostic import acorr_ljungbox
     from reporting import _finding, _print_findings
@@ -636,7 +638,15 @@ def garch_fit(r, vol: str = "garch", dist: str = "t", mean: str = "Constant", va
     planted the warning came in 1% to 5% of the rejections (γ = 0.10, n = 1000 and 2000), in 18% with n = 500
     and in 32% with γ = 0.25 and n = 150 (small samples: the warning does not rule out asymmetry); and an extreme
     return can also hide a real asymmetry (the LR fell from 88% to 35% to 48% of rejections, n = 1000), which
-    this check does not see. Also returned for news_impact: "vol", "dist", "converged", "param_cov".
+    this check does not see. Also returned for news_impact: "vol", "dist", "converged", "param_cov", "scale".
+    Units (v2.12.4): when the SD of r is outside [0.1, 10) the fit runs on c·r ("scale" = c, a power of ten that
+    puts the SD in [1, 10)) and every number is reported in the units of r: μ ÷ c, ω, the variances and the
+    variance regressors ÷ c², the EGARCH ω - 2·ln(c)·(1 - β), the log-likelihood + n·ln c, the covariance through
+    the Jacobian of that map; a warning says so. arch's optimiser with t errors fails far from unit scale: with
+    returns in decimals the fit matched the one in percent in 2% to 42% of series (GJR-t(6), n = 1000), often
+    with converged=True, and raised in 5% to 38% of cells. Persistence warnings: a persistence above 0.99 or at
+    or above 1 is also what strong clustering with no break gives (above 0.99 in 11% to 34% of samples of a
+    GARCH-t of persistence 0.98 or 0.99), and the skill has no tested test for a break in the variance.
     With variance_dummies (a DataFrame of regressors aligned with r, e.g. a Monday or
     post-holiday dummy), the GARCH/GJR is estimated by its own likelihood with the regressors in the variance
     equation and Bollerslev-Wooldridge (QML sandwich) SEs; arch has no regressors in the variance."""
@@ -923,7 +933,8 @@ def news_impact(fit: dict, shocks=(1.0, 2.0, 3.0), at="unconditional", alpha: fl
     in 6% to 16% of samples of 300 to 1000), so decide on asymmetry by the asymmetry_lr of a 'garch' fit of the
     same returns; the rows say how large the effect is. With t or skewed-t errors the unconditional variance of
     an EGARCH may not be finite; the EGARCH start does not use it. A ratio without its interval is not evidence
-    of asymmetry."""
+    of asymmetry. The computation runs in the unit garch_fit fitted in (its "scale"); the variances are reported
+    in the units of r (v2.12.4: on a fit in decimals the SE was NaN)."""
     from reporting import SKILL_VERSION, _finding, _print_findings
     need = ("params", "vol", "dist", "param_cov", "conditional_variance", "n")
     if not isinstance(fit, dict) or any(k_ not in fit for k_ in need):
