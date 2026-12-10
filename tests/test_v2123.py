@@ -308,14 +308,18 @@ for _ in range(200):                                # a seasonal AR(12) whose fi
     for t in range(12, 700):
         y_s12[t] = 0.6 * y_s12[t - 12] + e_s[t]
     o_s12 = quiet(tu.ts_identify, y_s12[100:], max_pq=0, show=False)
-    if (o_s12["pacf_cutoff"], o_s12["acf_cutoff"]) == (0, 0):
+    if (o_s12["pacf_cutoff"], o_s12["acf_cutoff"]) == (0, 0) \
+            and list(o_s12["table"]["acf_sig_robust"]) != list(o_s12["table"]["pacf_sig_robust"]):
         break
 check("a seasonal AR(12) of 0.6: both cutoffs are 0, the suggestion does not say white noise, it lists lag 12 among "
       "the flagged lags of the ACF and of the PACF, and the reading says 'autocorrelation detected'",
       (o_s12["pacf_cutoff"], o_s12["acf_cutoff"]) == (0, 0) and len(o_s12["suggestion"]) == 1
       and "white noise" not in o_s12["suggestion"][0] and "no AR or MA order from the first lags" in o_s12["suggestion"][0]
-      and "the ACF is outside its bands at lags [" in o_s12["suggestion"][0]
-      and "the PACF is outside its bands at lags [" in o_s12["suggestion"][0] and bool(o_s12["table"].loc[12, "acf_sig_robust"])
+      and f"the ACF is outside its bands at lags {[int(k) for k in o_s12['table'].index[o_s12['table']['acf_sig_robust']]]}"
+      in o_s12["suggestion"][0]
+      and f"the PACF is outside its bands at lags {[int(k) for k in o_s12['table'].index[o_s12['table']['pacf_sig_robust']]]}"
+      in o_s12["suggestion"][0] and bool(o_s12["table"].loc[12, "acf_sig_robust"])
+      and list(o_s12["table"].index[o_s12["table"]["acf_sig_robust"]]) != list(o_s12["table"].index[o_s12["table"]["pacf_sig_robust"]])
       and o_s12["reading"].startswith("autocorrelation detected"), o_s12["suggestion"])
 rng = np.random.default_rng(21242)
 for _ in range(300):                                # white noise with no lag flagged and no rejection
@@ -339,6 +343,11 @@ check("lags 8 to 24 without any product (blocks of 8 values 32 zeros apart): the
       and "rejects at [6] lags" in o_m["reading"] and "(not computed at [12, 24] lags" in o_m["reading"]
       and not o_m["table"]["acf_sig_robust"].iloc[7:].any() and o_m["table"]["acf_band_robust"].iloc[7:].isna().all(),
       (o_m["reading"], o_m["ljung_box_robust"]))
+t_p3 = quiet(tu.ts_identify, np.tile([1.0, 0.0, -1.0], 12), max_pq=0, show=False)["table"]
+check("a period-3 series (the AR(k) regression is singular from k = 2): the robust PACF band is NaN at lags 2 and 3, "
+      "the classical band alone flags them, and they are not flagged",
+      t_p3["pacf_band_robust"].iloc[1:3].isna().all() and t_p3["pacf_sig"].iloc[1:3].all()
+      and not t_p3["pacf_sig_robust"].iloc[1:3].any(), t_p3[["pacf", "pacf_band", "pacf_band_robust"]].head(4))
 o_n = quiet(tu.ts_identify, np.tile([1.0, 0.0, -1.0, 0.0], 10), nlags=1, max_pq=0, show=False)
 check("no robust Ljung-Box at all (every lag-1 product is zero, one lag asked): the reading is 'robust Ljung-Box not "
       "computed ...'", o_n["reading"].startswith("robust Ljung-Box not computed"), o_n["reading"])
@@ -401,9 +410,10 @@ y2[:2] = e9[:2]
 for t in range(2, 1100):
     y2[t] = 0.4 * y2[t - 1] + 0.35 * y2[t - 2] + e9[t]
 (b2, rk2), txt2 = shown(fc.auto_arima, pd.Series(y2[100:]), d=0, max_p=1, max_q=0)
-check("an AR(2) searched only up to AR(1): the robust check rejects and the reading says that residual "
-      "autocorrelation remains", b2.residual_check["robust_p"] < 0.01 and "residual autocorrelation remains: enlarge "
-      "the search or add regressors" in txt2, b2.residual_check)
+check("an AR(2) searched only up to AR(1): both checks reject, the reading says that residual autocorrelation "
+      "remains, and the hint about the variance (for a rejection by the classical check alone) is not printed", b2.residual_check["robust_p"] < 0.01 and "residual autocorrelation remains: enlarge "
+      "the search or add regressors" in txt2 and b2.residual_check["classical_p"] < 0.01
+      and "check the variance of the residuals" not in txt2, b2.residual_check)
 rng = np.random.default_rng(21238)
 for _ in range(200):                                # an AR(1) with GARCH errors where only the classical check rejects
     (b5, rk5), txt5 = shown(fc.auto_arima, pd.Series(arma(garch(rng, 550), phi=0.6)), d=0, max_p=1, max_q=0)
@@ -459,6 +469,11 @@ check("seasonal parameters in model_df: counted when the 10 lags reach the perio
       and abs(b7.residual_check["robust_p"] / stats.gamma.sf(vol._robust_q(np.asarray(b7.resid, float), 10)[0],
                                                               a=(10 - b7.residual_check["model_df"]) / 2, scale=2.0) - 1) < 1e-10,
       (rk7.iloc[0]["order"], so7, b7.residual_check, rk8.iloc[0]["order"], so8, b8.residual_check))
+y_q4 = e4.copy()
+y_q4[4:] = e4[4:] + 0.8 * e4[:-4]
+(b10, rk10), _ = shown(fc.auto_arima, pd.Series(y_q4[60:]), d=0, D=0, seasonal_period=4, max_p=0, max_q=0, max_P=0, max_Q=1)
+check("a seasonal MA(4) found as (0,0,0)(0,0,1,4): model_df = 1 (the seasonal Q counts when the lags reach the "
+      "period)", rk10.iloc[0]["seasonal"][2] == 1 and b10.residual_check["model_df"] == 1, (rk10.iloc[0]["seasonal"], b10.residual_check))
 (b9, rk9), _ = shown(fc.auto_arima, pd.Series(np.cumsum(y_s4[60:]) + 5 * np.sin(np.arange(400) * np.pi / 2)), d=0, D=1,
                      seasonal_period=4, max_p=1, max_q=0, max_P=0, max_Q=0)
 r9 = np.asarray(b9.resid, float)
@@ -530,16 +545,22 @@ check("a repeated date at the fall: the observation is replaced by position, 'wi
       and abs(wl_dup["lr"] - wl["lr"]) < 1e-6 * max(1.0, wl["lr"]) and abs(wl_dup["value"] - xk[500]) < 1e-12
       and any("rests on one observation" in w for w in f_dup["warnings"]), wl_dup)
 agree = {}
-for kw in (dict(dist="normal"), dict(dist="t", mean="Zero"), dict(dist="skewt")):
-    f_k = quiet(vol.garch_fit, pd.Series(xk), "garch", show=False, **kw)
+for shift, kw in ((0.0, dict(dist="normal")), (0.0, dict(dist="t", mean="Zero")), (0.0, dict(dist="skewt")),
+                  (2.0, dict(dist="t"))):                      # the last one: a series whose mean is not zero
+    f_k = quiet(vol.garch_fit, pd.Series(xk) + shift, "garch", show=False, **kw)
     wl_k = f_k["asymmetry_lr"].get("without_largest")
-    f_k2 = quiet(vol.garch_fit, x_wo, "garch", show=False, **kw)
+    x_wo_k = pd.Series(xk) + shift
+    x_wo_k.iloc[500] = float((pd.Series(xk) + shift).mean())
+    f_k2 = quiet(vol.garch_fit, x_wo_k, "garch", show=False, **kw)
+    kw = dict(kw, shift=shift)
     agree[str(kw)] = (f_k["asymmetry_lr"]["p"] < 0.05, None if wl_k is None else
                       abs(wl_k["lr"] - f_k2["asymmetry_lr"]["lr"]) < 1e-3 * max(1.0, wl_k["lr"]) + 1e-4)
 check("the LR without the observation is computed with the same mean and distribution as the fit: with dist "
-      "'normal', mean 'Zero' and dist 'skewt' it equals the asymmetry LR of a separate garch_fit call with the same "
-      "options (in every case where the LR rejects, and in at least two of the three)",
-      sum(r_ for r_, _ in agree.values()) >= 2 and all(a_ is True for r_, a_ in agree.values() if r_), agree)
+      "'normal', mean 'Zero', dist 'skewt', and on the series shifted by 2 (replaced by the sample mean, not by "
+      "zero), it equals the asymmetry LR of a separate garch_fit call with the same options (in every case where "
+      "the LR rejects: at least three of the four, the shifted one among them)",
+      sum(r_ for r_, _ in agree.values()) >= 3 and all(a_ is True for r_, a_ in agree.values() if r_)
+      and list(agree.values())[-1][0], agree)
 _orig = vol._lr_without_largest
 vol._lr_without_largest = lambda *a, **k: None
 try:
@@ -547,7 +568,7 @@ try:
 finally:
     vol._lr_without_largest = _orig
 check("when the one-observation check cannot be computed the warnings say that it could not be run (it used to "
-      "disappear in silence)", f_none["asymmetry_lr"]["without_largest"] is None
+      "disappear in silence)", f_none["asymmetry_lr"].get("without_largest", "absent") is None
       and any("could not be run" in w for w in f_none["warnings"])
       and not any(w.startswith("the asymmetry LR rests on one observation") for w in f_none["warnings"]),
       f_none["warnings"])
