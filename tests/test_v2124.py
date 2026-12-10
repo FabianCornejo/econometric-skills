@@ -269,8 +269,12 @@ st_bad = []
 for seed in (31265, 31283, 31297):
     xg = garch_n(2000, np.random.default_rng(seed))
     gp, gd = safe(vol.garch_fit, xg, "garch", show=False), safe(vol.garch_fit, xg / 100, "garch", show=False)
+    # only availability: the LR's value is not compared. With normal innovations fitted with t errors the likelihood is
+    # flat in ν and arch stops where its tolerance lets it; x and (x/100)·100, one bit apart, gave GARCH
+    # log-likelihoods 0.03 to 0.2 apart and LRs from 0.07 to 0.70 (arch 7.2.0 and 9.0.0, in percent too;
+    # claude/scripts/v2124/diag_ci_min_*.log). The unit of the second start is checked by the recorded call above
     if not (isinstance(gp, dict) and isinstance(gd, dict) and np.isfinite(gd["asymmetry_lr"]["lr"])
-            and abs(gd["asymmetry_lr"]["lr"] - gp["asymmetry_lr"]["lr"]) < 0.1
+            and np.isfinite(gp["asymmetry_lr"]["lr"])
             and not any("not available" in w for w in gd["warnings"])):
         st_bad.append((seed, gp if isinstance(gp, str) else gp["asymmetry_lr"],
                        gd if isinstance(gd, str) else gd["asymmetry_lr"]))
@@ -297,9 +301,8 @@ check("the second start of the GJR is in the unit of the fit (c·r): its μ and 
       pr_ is not None and len(starts) >= 1
       and abs(starts[0][1][0] / (pr_["mu"] * 100) - 1) < 1e-9 and abs(starts[0][1][1] / (pr_["omega"] * 1e4) - 1) < 1e-9
       and starts[0][1][3] == 0.0, (starts[:1], pr_))
-check("asymmetry LR in decimals where arch's default start of the GJR fails (three series): available and within 0.1 "
-      "of the LR in percent (the second start is taken from the GARCH's estimates in the unit of the fit; with normal "
-      "innovations the GJR's likelihood is flat and a last-bit difference in the series moved the LR from 0.07 to 0.11)",
+check("asymmetry LR in decimals where arch's default start of the GJR fails (three series): available, as in percent "
+      "(no 'not available' warning)",
       not st_bad, st_bad)
 
 # ================================================================ 3. the failure rate of v2.12.3, measured again
