@@ -114,17 +114,37 @@ _SEP_ACTION = ("estimate on the region of common support only (drop, or analyse 
                "confounder; a penalized logit (Firth) gives finite scores, but then the penalty, not the data, sets them")
 
 
+def _gram_schmidt(X):
+    """Gram-Schmidt on the unit-norm columns of X in their order, twice per column: a column is kept when what it
+    adds to the span of the columns kept before it has norm above 1e-10. Returns (list of orthonormal vectors,
+    positions of the columns kept)."""
+    basis, kept = [], []
+    for j in range(X.shape[1]):
+        v = X[:, j].copy()
+        for _ in range(2):
+            for q in basis:
+                v -= (q @ v) * q
+        nv = np.linalg.norm(v)
+        if nv > 1e-10:
+            basis.append(v / nv)
+            kept.append(j)
+    return basis, kept
+
+
 def _normalized_columns(X):
     """Columns centred when the constant is in their span, and scaled to unit norm; zero columns dropped.
     With a constant column, the others are centred. Without one, the constant may still be in the span (dummies
-    of every category, as in "-1 + C(g)"; decided by projection, residual below 1e-13·sqrt(n)): then every column is
-    centred and a column of ones is appended, which keeps the span and takes out offsets such as x + 1e12 (v2.12.5
-    review r2, B1). The cut is tight because a column far from zero is nearly constant: with 1e-8, x + 1e8 in a
-    formula without a constant passed for one, and another model was fitted (review r3, C1). Without a constant in
-    the formula, an offset above about 1e13 standard deviations is still taken for one; x has then lost almost all
-    its digits; so is a pair of large columns that add up to a constant (a = x + c, b = 1 - a) from c of about 1e2
-    to 1e4 (review r4, D2; to be fixed). A column of zeros is not a constant column (review r3, C2: it centred the
-    others in "-1 + x + zero").
+    of every category, as in "-1 + C(g)"; decided by projecting 1 on the Gram-Schmidt basis of the columns, residual
+    below 1e-13·sqrt(n)): then every column is centred and a column of ones is appended, which keeps the span and
+    takes out offsets such as x + 1e12 (v2.12.5 review r2, B1). The cut is tight because a column far from zero is
+    nearly constant: with 1e-8, x + 1e8 in a formula without a constant passed for one, and another model was
+    fitted (review r3, C1). Without a constant in the formula, a column or a combination of the columns kept by
+    Gram-Schmidt that comes within about 1e-13·sqrt(n) of the constant is taken for it: x + c from c of about 1e13
+    standard deviations, where x has lost almost all its digits (review r5, E1). The other way round, a pair of
+    large columns that add up to a constant (a = x + c, b = 1 - a) is not seen to bring it from c of about 1e4
+    (the scores still right), and from about 1e5 b is left out and the scores are several times off, under the
+    NOTICE (7 times in a measured case with n 100; reviews r4, D2, and r5, E3; to be fixed). A column of zeros is
+    not a constant column (review r3, C2: it centred the others in "-1 + x + zero").
     Returns (matrix, positions in X of the columns kept; -1 marks the appended constant)."""
     X = np.asarray(X, float)
     n = X.shape[0]
@@ -137,9 +157,14 @@ def _normalized_columns(X):
         nrm0 = np.linalg.norm(X, axis=0)
         Xs = X[:, nrm0 > 0] / nrm0[nrm0 > 0]
         one = np.ones(n)
-        # rcond fixed: numpy's default, eps·max(n, k), grows with n and cut the direction that tells x + 1e10 from
-        # the constant, which was then lost with n 1e5 (v2.12.5 review r4, D1)
-        resid = one - Xs @ np.linalg.lstsq(Xs, one, rcond=1e-15)[0] if Xs.shape[1] else one
+        # projection by the same Gram-Schmidt as the basis, not lstsq: lstsq's default rcond, eps·max(n, k), grows
+        # with n and cut the direction that tells x + 1e10 from the constant (v2.12.5 review r4, D1), and with a
+        # fixed rcond the decision still changed with the platform's linear algebra (Windows CI, d9c1e2e: lost at
+        # 1e11 with n 1e5); Gram-Schmidt uses only inner products
+        resid = one.copy()
+        for _ in range(2):
+            for q in _gram_schmidt(Xs)[0]:
+                resid -= (q @ resid) * q
         if np.linalg.norm(resid) < 1e-13 * np.sqrt(n):
             X = np.column_stack([X - X.mean(0), one])
             cols = np.r_[cols, -1]
@@ -161,18 +186,9 @@ def _column_basis(X):
     # dropping the dependent columns left the later columns orthogonalized against a column of rounding noise when
     # the dependent column came first (found while fixing v2.12.5 review r2: part of x left outside the basis, and the
     # scores wrong)
-    basis, kept = [], []
-    for j in range(X.shape[1]):
-        v = X[:, j].copy()
-        for _ in range(2):
-            for q in basis:
-                v -= (q @ v) * q
-        nv = np.linalg.norm(v)
-        if nv > 1e-10:
-            basis.append(v / nv)
-            kept.append(int(cols[j]))
+    basis, kept = _gram_schmidt(X)
     Q = np.column_stack(basis) if basis else np.zeros((X.shape[0], 0))
-    return Q, [c for c in kept if c >= 0]
+    return Q, [int(cols[j]) for j in kept if cols[j] >= 0]
 
 
 def _separation(X, d, names=None) -> dict:

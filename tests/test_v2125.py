@@ -338,6 +338,22 @@ for slope_, sd_, lo_, hi_ in ((12, 1007, 31, 34), (12, 2014, 34.2, 36), (13, 204
 check("largest |x'b| of about 33, 34.7 and 36.5 without separation: no WARNING about the edges",
       all(t_ is not None and lo_ < t_ < hi_ and not any("of 0 or 1 (|x'b|" in w["message"] for w in w_)
           for t_, lo_, hi_, w_ in quiet), quiet)
+# and the WARNING just above the cut (review r5, O1: a cut of 36.75 survived): one unit on the side of 0 placed at
+# |x'b| of about 36.743 with the slope of a first fit (a unit at p near 1e-16 barely moves the fit)
+rg = np.random.default_rng(4000)
+xo = rg.normal(size=200)
+do_ = (rg.random(200) < 1 / (1 + np.exp(-4 * xo))).astype(int)
+p0o, _ = shown(causal.propensity_score, pd.DataFrame({"d": do_, "x": xo}), "d", ["x"], show=False)
+b1o, b0o = np.polyfit(xo, np.log(p0o) - np.log1p(-p0o), 1)
+io_ = int(np.argmin(xo))
+xo2 = xo.copy()
+xo2[io_] = (-36.743 - b0o) / b1o
+p1o, _ = shown(causal.propensity_score, pd.DataFrame({"d": do_, "x": xo2}), "d", ["x"], show=False)
+topo = float(np.max(-np.log(p1o)))
+check("one unit at |x'b| between 36.7368 and 36.75 (side of 0, score about 1.1e-16, not 0): the WARNING",
+      do_[io_] == 0 and 36.7368 <= topo < 36.75 and float(np.min(p1o)) > 0
+      and any("within about 2e-16 of 0 or 1" in w["message"] for w in p1o.attrs["warnings"]),
+      (topo, p1o.attrs["warnings"]))
 
 # the constant in the span without a constant column ("-1 + C(g)") and an offset of 1e9 to 1e12 (review r2, B1)
 rg = np.random.default_rng(7)
@@ -459,6 +475,11 @@ with warnings.catch_warnings():
 pneg, _ = shown(causal.propensity_score, Dneg, "d", formula="-1 + x + neg", show=False)
 check("'-1 + x + neg' with neg = -2: no column left out, the scores those of d ~ x with a constant (1e-12)",
       pneg.attrs["warnings"] == [] and float(np.max(np.abs(pneg.to_numpy() - rneg))) < 1e-12, pneg.attrs["warnings"])
+pnp, _ = shown(causal.propensity_score, Dneg.assign(pos=3.0), "d", formula="-1 + neg + pos + x", show=False)
+check("'-1 + neg + pos + x' (two constant columns): the NOTICE names pos, the later one, not neg (review r5, E2: "
+      "with 'X[0] > 0' the negative column was not constant and neg was named)",
+      pnp.attrs["warnings"][0]["message"].startswith("pos left out")
+      and float(np.max(np.abs(pnp.to_numpy() - rneg))) < 1e-12, pnp.attrs["warnings"])
 # C2: a column of zeros without a constant in the model is not a constant column
 rg = np.random.default_rng(33)
 xpz = np.abs(rg.normal(size=300)) + 0.5
@@ -650,7 +671,7 @@ check("CHANGELOG: a v2.12.5 entry before v2.12.4 with the measured failures, the
           "learned_on", "show=True", "**`SKILL.md`** unchanged", "Levels in `VALIDATION.md` after this release",
           "C → A", "D → B", "2.12.4 or later", "**Independent review r1**", "9.1 s with 1e6", "dummy trap",
           "within about 2e-16 of 0 or 1", "**Independent review r2**", "**Independent review r3**",
-          "**Independent review r4**", "rcond", "Gram-Schmidt", "(E3)", "1e-13"))
+          "**Independent review r4**", "**Independent review r5**", "Gram-Schmidt basis the fit uses", "rcond", "Gram-Schmidt", "(E3)", "1e-13"))
       and all(t not in e for t in ("2.77", "7.8 s", "about 0.057", "2.8%", "25% off", "about 1.1e-16")),
       e[:200])
 vt = lambda v: tuple(int(x_) for x_ in v.split("."))  # noqa: E731
