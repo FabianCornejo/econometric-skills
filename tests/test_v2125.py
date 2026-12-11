@@ -271,6 +271,9 @@ dd_ = pd.DataFrame({"d": rg.integers(0, 2, 60), "x": rg.normal(size=60)}, index=
 check("a repeated index with show=True (the default) runs (v2.12.5 review A1: IndexError)",
       refusal(causal.propensity_score, dd_, "d", ["x"]) is None)
 
+# the guard WARNING without a constant column and a column far from zero (v2.12.5, decision E8 of review r7)
+only_guard = lambda ws: len(ws) == 1 and ws[0]["level"] == "warning" and "far from zero" in ws[0]["message"]  # noqa: E731
+
 # a logit with known parameters: n 20000, P(d = 1) = expit(-0.4 + 0.8 x1 - 0.5 x2)
 rg = np.random.default_rng(2125)
 Xk = rg.normal(size=(20000, 2))
@@ -368,9 +371,9 @@ for off in (1e9, 1e12):
     pg_, _ = shown(causal.propensity_score, Dg.assign(xs=xg + off), "d", formula="-1 + C(g) + xs", show=False)
     lost_g = float(np.max(np.abs((xg + off) - off - xg)))
     offs[off] = (float(np.max(np.abs(pg_.to_numpy() - refg) / np.minimum(refg, 1 - refg))), lost_g, pg_.attrs["warnings"])
-check("'-1 + C(g) + xs' with xs = x + 1e9 and + 1e12: no column left out, the scores those of C(g) + x within 1000 "
+check("'-1 + C(g) + xs' with xs = x + 1e9 and + 1e12: no column left out (only the WARNING of a column far from zero), the scores those of C(g) + x within 1000 "
       "times what storing x at that offset lost (before: xs dropped and the scores 3.24 off, relative)",
-      all(w == [] and dif <= 1e3 * max(lo, 1e-13) for dif, lo, w in offs.values()), offs)
+      all(only_guard(w) and dif <= 1e3 * max(lo, 1e-13) for dif, lo, w in offs.values()), offs)
 Dm = pd.DataFrame({"d": dg, "x": xg, "x2": rg.normal(size=300), "ga": (gg == "a") * 1.0, "gb": (gg == "b") * 1.0,
                    "gc": (gg == "c") * 1.0})
 pmid, _ = shown(causal.propensity_score, Dm, "d", ["x", "ga", "gb", "gc", "x2"], show=False)
@@ -464,7 +467,7 @@ for off in (1e9, 1e11, 1e12):
     bigL[off] = (float(np.max(np.abs(pL.to_numpy() - rL) / np.minimum(rL, 1 - rL))), lostL, pL.attrs["warnings"])
 check("'-1 + C(g) + xs' with n 100000 and xs = x + 1e9, 1e11 and 1e12: the constant is found in the span (no "
       "column left out) and the scores are those of C(g) + x within 1000 times what storing x lost",
-      all(w == [] and dif <= 1e3 * max(lo, 1e-13) for dif, lo, w in bigL.values()), bigL)
+      all(only_guard(w) and dif <= 1e3 * max(lo, 1e-13) for dif, lo, w in bigL.values()), bigL)
 # the column far from zero before the columns that make up the constant (review r6, G1: the projection's Gram-
 # Schmidt in the formula's order cut f, the constant was lost and the scores were 4 to 13 times off)
 rg = np.random.default_rng(35)
@@ -476,13 +479,19 @@ with warnings.catch_warnings():
     warnings.simplefilter("ignore")
     rmf = smf.logit("d ~ xc + m", Dmf).fit(disp=False).predict(Dmf).to_numpy()
 mfo = {}
-for off in (1e11, 1e12):
-    pmf, _ = shown(causal.propensity_score, Dmf.assign(xs=xm + off), "d", formula="-1 + xs + m + f", show=False)
-    lost_mf = float(np.max(np.abs((xm + off) - off - xm)))
-    mfo[off] = (float(np.max(np.abs(pmf.to_numpy() - rmf) / np.minimum(rmf, 1 - rmf))), lost_mf, pmf.attrs["warnings"])
-check("'-1 + xs + m + f' (f = 1 - m) with xs = x + 1e11 and 1e12: the constant is found (no column left out) and the "
+# review r7, H2: the sign and the scale of the key (|mean| of the unit-norm columns) are held by -(x + c) and by
+# x + c in another unit
+for tag, xs_ in (("1e11", xm + 1e11), ("1e12", xm + 1e12), ("-(x + 1e11)", -(xm + 1e11)),
+                 ("(x + 1e11)·1e-15", (xm + 1e11) * 1e-15)):
+    pmf, _ = shown(causal.propensity_score, Dmf.assign(xs=xs_), "d", formula="-1 + xs + m + f", show=False)
+    sc_ = 1e-15 if "1e-15" in tag else (-1.0 if tag.startswith("-") else 1.0)
+    off = 1e12 if tag == "1e12" else 1e11
+    lost_mf = float(np.max(np.abs(xs_ / sc_ - off - xm)))
+    mfo[tag] = (float(np.max(np.abs(pmf.to_numpy() - rmf) / np.minimum(rmf, 1 - rmf))), lost_mf, pmf.attrs["warnings"])
+check("'-1 + xs + m + f' (f = 1 - m) with xs = x + 1e11, 1e12, -(x + 1e11) and (x + 1e11)·1e-15: the constant is "
+      "found (no column left out; only the WARNING of a column far from zero) and the "
       "scores are those of d ~ x + m within 1000 times what storing x lost",
-      all(w == [] and dif <= 1e3 * max(lo, 1e-13) for dif, lo, w in mfo.values()), mfo)
+      all(only_guard(w) and dif <= 1e3 * max(lo, 1e-13) for dif, lo, w in mfo.values()), mfo)
 # a negative constant column is a constant column (review r4, D3: "X[0] > 0" survived)
 rg = np.random.default_rng(34)
 xn = rg.normal(size=300)
@@ -498,6 +507,37 @@ check("'-1 + neg + pos + x' (two constant columns): the NOTICE names pos, the la
       "with 'X[0] > 0' the negative column was not constant and neg was named)",
       pnp.attrs["warnings"][0]["message"].startswith("pos left out")
       and float(np.max(np.abs(pnp.to_numpy() - rneg))) < 1e-12, pnp.attrs["warnings"])
+# review r7, H1: two columns near the constant (N = m + c, xs = x + c); with the key not rounded, which came first
+# in the projection was decided by rounding, and the constant was lost or found with the order of the rows
+h1_ = []
+for k_ in range(10):
+    o_ = np.random.default_rng(500 + k_).permutation(300)
+    Dh = pd.DataFrame({"d": Dmf["d"].to_numpy()[o_], "xc": xm[o_], "m": mm[o_]})
+    Dh["N"], Dh["xs"] = Dh["m"] + 1e11, Dh["xc"] + 1e11
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        rh = smf.logit("d ~ xc + m", Dh).fit(disp=False).predict(Dh).to_numpy()
+    ph, _ = shown(causal.propensity_score, Dh, "d", formula="-1 + N + m + xs", show=False)
+    h1_.append((float(np.max(np.abs(ph.to_numpy() - rh) / np.minimum(rh, 1 - rh))), ph.attrs["warnings"]))
+check("'-1 + N + m + xs' (N = m + 1e11, xs = x + 1e11) in 10 orders of the rows: the constant is found every time "
+      "(only the WARNING of a column far from zero) and the scores are those of d ~ x + m within 1e-3 (review r7, H1)",
+      all(only_guard(w) and e_ < 1e-3 for e_, w in h1_), [e_ for e_, _ in h1_])
+# the guard WARNING (decision E8 of review r7): without a constant column, from |mean| of 1e4 times the SD; measured
+# failures start at 1e5 ("-1 + a + b", b = 1 - a) and 1e7 ("-1 + xs + N + m"); nothing with a constant column
+gw = {}
+for tag, f_, D_ in (("-1 + C(g) + xs, 1e5", "-1 + C(g) + xs", Dg.assign(xs=xg + 1e5)),
+                    ("-1 + C(g) + xs, 1e3", "-1 + C(g) + xs", Dg.assign(xs=xg + 1e3)),
+                    ("-1 + C(g) + year", "-1 + C(g) + xs", Dg.assign(xs=np.round(2012 + 7 * xg))),
+                    ("xs + m with a constant, 1e10", "xs + m", Dmf.assign(xs=xm + 1e10)),
+                    ("-1 + xs + N + m, 1e7", "-1 + xs + N + m", Dmf.assign(xs=xm + 1e7, N=mm + 1e7))):
+    pw_, _ = shown(causal.propensity_score, D_, "d", formula=f_, show=False)
+    gw[tag] = [(w["level"], w["message"][:40]) for w in pw_.attrs["warnings"]]
+gfar = {t: any(lv == "warning" and "far from zero" in m_ for lv, m_ in w) for t, w in gw.items()}
+check("the WARNING of a column far from zero: '-1 + C(g) + xs' with 1e5 names xs; not with 1e3, a year, or a "
+      "constant column with 1e10; and '-1 + xs + N + m' with 1e7 (scores wrong there, measured) gets it",
+      gfar == {"-1 + C(g) + xs, 1e5": True, "-1 + C(g) + xs, 1e3": False, "-1 + C(g) + year": False,
+               "xs + m with a constant, 1e10": False, "-1 + xs + N + m, 1e7": True}
+      and gw["-1 + C(g) + xs, 1e5"][0][1].startswith("xs far from zero (1e+05"), gw)
 # C2: a column of zeros without a constant in the model is not a constant column
 rg = np.random.default_rng(33)
 xpz = np.abs(rg.normal(size=300)) + 0.5
@@ -689,7 +729,7 @@ check("CHANGELOG: a v2.12.5 entry before v2.12.4 with the measured failures, the
           "learned_on", "show=True", "**`SKILL.md`** unchanged", "Levels in `VALIDATION.md` after this release",
           "C → A", "D → B", "2.12.4 or later", "**Independent review r1**", "9.1 s with 1e6", "dummy trap",
           "within about 2e-16 of 0 or 1", "**Independent review r2**", "**Independent review r3**",
-          "**Independent review r4**", "**Independent review r5**", "**Independent review r6**", "by |mean|, smallest first", "rcond", "Gram-Schmidt", "(E3)", "1e-13"))
+          "**Independent review r4**", "**Independent review r5**", "**Independent review r6**", "by |mean|, smallest first", "**Independent review r7**", "far from zero", "rcond", "Gram-Schmidt", "(E3)", "1e-13"))
       and all(t not in e for t in ("2.77", "7.8 s", "about 0.057", "2.8%", "25% off", "about 1.1e-16")),
       e[:200])
 vt = lambda v: tuple(int(x_) for x_ in v.split("."))  # noqa: E731

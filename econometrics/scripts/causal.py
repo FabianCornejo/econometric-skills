@@ -135,10 +135,14 @@ def _normalized_columns(X):
     """Columns centred when the constant is in their span, and scaled to unit norm; zero columns dropped.
     With a constant column, the others are centred. Without one, the constant may still be in the span (dummies
     of every category, as in "-1 + C(g)"; decided by projecting 1 on the Gram-Schmidt basis of the columns, residual
-    below 1e-13·sqrt(n)): then every column is centred and a column of ones is appended, which keeps the span and
-    takes out offsets such as x + 1e12 (v2.12.5 review r2, B1). The cut is tight because a column far from zero is
-    nearly constant: with 1e-8, x + 1e8 in a formula without a constant passed for one, and another model was
-    fitted (review r3, C1). Without a constant in the formula, a column or a combination of the columns kept by
+    below 1e-13·sqrt(n); for this projection the columns go in by |mean|, smallest first, and columns within about
+    1e-6 of the constant keep the formula's order): then every column is centred and a column of ones is appended,
+    which keeps the span and takes out offsets such as x + 1e12 (v2.12.5 review r2, B1; reviews r6, G1, and r7, H1).
+    With two columns within about 1e-10 of the constant, the later one in the formula is cut, and if it was the one
+    needed the constant is lost ("-1 + xs + N + m" with N = m + 1e11), as with the pair a, b below; propensity_score
+    warns, without a constant column, from |mean| of 1e4 times the SD. The cut is tight because a column far from
+    zero is nearly constant: with 1e-8, x + 1e8 in a formula without a constant passed for one, and another model
+    was fitted (review r3, C1). Without a constant in the formula, a column or a combination of the columns kept by
     Gram-Schmidt that comes within about 1e-13·sqrt(n) of the constant is taken for it: x + c from c of about 1e13
     standard deviations, where x has lost almost all its digits (review r5, E1). The other way round, a pair of
     large columns that add up to a constant (a = x + c, b = 1 - a) is not seen to bring it from c of about 1e4
@@ -163,8 +167,12 @@ def _normalized_columns(X):
         # 1e11 with n 1e5); Gram-Schmidt uses only inner products. The columns go in by |mean|, smallest first, so
         # the ones most like the constant come last and are the ones cut at 1e-10: in "-1 + xs + m + f" (f = 1 - m)
         # with xs = x + 1e11, the formula's order cut f and lost the constant (review r6, G1: scores 4 to 13 times
-        # off). The basis of the fit keeps the formula's order.
-        proj = _gram_schmidt(Xs[:, np.argsort(np.abs(Xs.mean(0)), kind="stable")])[0]
+        # off). The basis of the fit keeps the formula's order. The key is |mean|·sqrt(n) rounded to 12 places:
+        # columns within about 1e-6 of the constant all give 1.0 and keep the formula's order, so which of two of
+        # them comes first is not decided by rounding (review r7, H1: with N = m + 1e11 and xs = x + 1e11 the
+        # constant was lost or found with the order of the rows).
+        key = np.round(np.abs(Xs.mean(0)) * np.sqrt(n), 12)
+        proj = _gram_schmidt(Xs[:, np.argsort(key, kind="stable")])[0]
         resid = one.copy()
         for _ in range(2):
             for q in proj:
@@ -265,6 +273,9 @@ def propensity_score(df: pd.DataFrame, treat: str, covs: list[str] | None = None
     constant in the formula but with dummies of every category, the constant takes the place of the last dummy,
     which is named too: "-1 + C(g) + x + 2x" names C(g)[c] and 2x (v2.12.5 review r3, C3; to be fixed). The scores
     do not depend on which one is named.
+    Without a constant column in the formula, a WARNING names the columns whose |mean| is above 1e4 times their SD:
+    whether the constant is in the model, and the centring of such columns, are then at the limit of the data's
+    precision (scores wrong with no other warning from 1e5 in the cases measured; v2.12.5, decision E8 of review r7).
     A WARNING says when scores come within about 2e-16 of 0 or 1 without separation (ipw and nn_match refuse
     exactly 0 and 1). With separation the maximum-likelihood estimate does not exist, the scores of the separated
     units go to 0 or 1, and those units have no comparison units: the overlap problem is in the data, and a
@@ -311,6 +322,25 @@ def propensity_score(df: pd.DataFrame, treat: str, covs: list[str] | None = None
                              "collinear with the other columns (the scores do not change; the coefficients of the "
                              "collinear columns are not identified)",
                              "drop the constant covariate or one dummy per category if this was not intended"))
+    # without a constant column, columns far from zero put two decisions at the limit of the data's precision:
+    # whether the constant is in the span (which decides the model fitted) and the centring of those columns.
+    # Measured (claude/guarda-v2.12.5.md of the development repository): scores wrong without other warning from
+    # |mean|/SD of 1e5 ("-1 + a + b", b = 1 - a) and 1e7 ("-1 + xs + N + m", N = m + c); nothing up to 1e10 with a
+    # constant column. Plausible covariates stay below 1e4 (a year 280, a timestamp over a year 190); a timestamp
+    # over a day or less goes above (v2.12.5, decision E8 of review r7).
+    sd0 = X0.std(0)
+    if not ((np.ptp(X0, axis=0) == 0) & (X0[0] != 0)).any():
+        with np.errstate(divide="ignore", invalid="ignore"):
+            far = np.where(sd0 > 0, np.abs(X0.mean(0)) / sd0, 0.0)
+        big = [names[j] for j in np.flatnonzero(far > 1e4)]
+        if big:
+            warn.append(_finding("warning", f"{', '.join(big)} far from zero ({float(far.max()):.0e} times their SD) "
+                                 "in a formula without a constant: whether the constant is in the model, and the "
+                                 "centring of these columns, are at the limit of the data's precision, and the "
+                                 "scores can be wrong with no other warning",
+                                 "add the constant to the formula (drop -1), or centre these columns (x - x.mean()) "
+                                 "if the model has dummies of every category; without a constant on purpose, "
+                                 "rescale them"))
     Qs = Qk * np.sqrt(len(dv))
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
