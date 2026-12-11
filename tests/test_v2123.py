@@ -771,17 +771,18 @@ try:
         try:                                        # whose LR rejects, so that the check of one observation is tried
             f_dec = quiet(vol.garch_fit, pd.Series(garch(np.random.default_rng(seed_dec), 1000, a=0.03, g=0.25,
                                                          b=0.80)) / 100.0, "garch", show=False)
-        except Exception:  # noqa: BLE001 — an older defect of garch_fit with returns in decimals (backlog)
+        except Exception:  # noqa: BLE001 — garch_fit raised here with returns in decimals until v2.12.3
             continue
         w_dec = [w for w in f_dec["warnings"] if "could not be run" in w]
         if w_dec:
             break
 finally:
     vol._lr_without_largest = _orig_wl
-check("returns in decimals and a check that could not be run: the warning names the scale ('the returns look like "
-      "decimals ... multiply by 100 and run it again'), not the extreme returns",
-      len(w_dec) == 1 and "the returns look like decimals, which makes the fits fail: multiply by 100 and run it "
-      "again before reading the LR" in w_dec[0] and "look at the extreme returns" not in w_dec[0], w_dec)
+check("returns in decimals and a check that could not be run: since v2.12.4 the fit runs on the rescaled returns, so "
+      "the warning points at the extreme returns and no longer at the scale (until v2.12.3 it said 'the returns look "
+      "like decimals ... multiply by 100'); the rescaling is said in its own warning",
+      len(w_dec) == 1 and "look at the extreme returns before reading the LR" in w_dec[0]
+      and "decimals" not in w_dec[0] and any("multiplied by 100" in w for w in f_dec["warnings"]), w_dec)
 
 # ================================================================ 6. stylized_facts: what not rejecting leaves open
 sf, txt_sf = shown(vol.stylized_facts, x_cl)

@@ -152,13 +152,18 @@ def gjr_sim(seed, n=2000, om=0.05, a=0.03, g=0.08, b=0.88, nu=6.0):
 from arch import arch_model  # noqa: E402
 r0 = gjr_sim(0)
 fg = vo.garch_fit(r0, "garch", show=False)
-ra = arch_model(r0, vol="GARCH", p=1, o=0, q=1, dist="t").fit(disp="off", show_warning=False)
+# since v2.12.4 garch_fit fits c·r when the SD of r is outside [1, 10) (this series: SD just below 1, c = 10); α, β, γ
+# and their covariance do not depend on the unit, so the reference is arch on the same rescaled series (until
+# v2.12.3 it was arch on r0 itself)
+sd_r0 = float(np.std(np.asarray(r0, float), ddof=1))
+c0 = 1.0 if 1 <= sd_r0 < 10 else 10.0 ** (-np.floor(np.log10(sd_r0)))
+ra = arch_model(r0 * c0, vol="GARCH", p=1, o=0, q=1, dist="t").fit(disp="off", show_warning=False)
 C = ra.param_cov
 se_closed = np.sqrt(C.loc["alpha[1]", "alpha[1]"] + C.loc["beta[1]", "beta[1]"] + 2 * C.loc["alpha[1]", "beta[1]"])
 check("garch_fit GARCH: persistence SE = √(Var α + Var β + 2 Cov) from arch's covariance",
       abs(fg["persistence_se"] - se_closed) < 1e-4 * se_closed, f"({fg['persistence_se']:.5f} vs {se_closed:.5f})")
 fj = vo.garch_fit(r0, "gjr", show=False)
-Cj = arch_model(r0, vol="GARCH", p=1, o=1, q=1, dist="t").fit(disp="off", show_warning=False).param_cov
+Cj = arch_model(r0 * c0, vol="GARCH", p=1, o=1, q=1, dist="t").fit(disp="off", show_warning=False).param_cov
 w = pd.Series({"alpha[1]": 1.0, "gamma[1]": 0.5, "beta[1]": 1.0})
 se_j = float(np.sqrt(w @ Cj.loc[w.index, w.index] @ w))
 lo, hi = fj["persistence_ci"]
@@ -276,8 +281,11 @@ with warnings.catch_warnings(record=True) as rec2:
     arch_model(rd, vol="GARCH", p=1, o=1, q=1, dist="t").fit(disp="off")
 arch_leaks = [x for x in rec2 if issubclass(x.category, ConvergenceWarning)]
 check("garch_fit on decimal returns: arch fails and warns when called directly, but no ConvergenceWarning "
-      "escapes garch_fit (main fit and auxiliary GJR)",
-      len(arch_leaks) > 0 and not leaked and any("asymmetry LR not available" in w for w in fd["warnings"]))
+      "escapes garch_fit (main fit and auxiliary GJR); since v2.12.4 the fit runs on the rescaled returns, says so, "
+      "and the asymmetry LR is available (until v2.12.3 this check required 'asymmetry LR not available')",
+      len(arch_leaks) > 0 and not leaked and fd["scale"] > 1
+      and any("multiplied by" in w for w in fd["warnings"])
+      and not any("asymmetry LR not available" in w for w in fd["warnings"]), fd["warnings"])
 
 # ---------------------------------------------------------------- documentation and version
 rules = (SKILL / "references" / "interpretation-rules.md").read_text(encoding="utf-8")

@@ -39,6 +39,12 @@ def _fmt(v):
     return f"{v:.4f}" if isinstance(v, (float, np.floating)) and np.isfinite(v) else str(v)
 
 
+def _fmt_sig(v):
+    """v2.12.4: four significant figures, for the tables of garch_fit and news_impact (with returns in decimals ω
+    and the variances are ~1e-5 and printed as 0.0000 with _fmt)"""
+    return f"{v:.4g}" if isinstance(v, (float, np.floating)) and np.isfinite(v) else str(v)
+
+
 def _returns(r) -> pd.Series:
     s = pd.Series(r).astype(float).dropna()
     if len(s) < 100:
@@ -325,7 +331,9 @@ def sign_bias_test(z, show: bool = True, alpha: float = ALPHA, lags: int = 10) -
     100% with HC3). When Ljung-Box on z² (lags) rejects, z does not look standardized: a warning says so and the
     verdict is not read ("warnings": dicts with level, message, action). Measured: the warning came in 85% to
     100% of those demeaned-returns samples (verdict "asymmetry" left in 0% to 2%) and in 3% to 8% of the samples
-    of residuals of the fitted model (300 per cell)."""
+    of residuals of the fitted model (300 per cell). When the regression cannot be estimated (z of a single sign, as
+    from a failed fit, or too few or collinear regressors) every statistic is NaN, the verdict says "not computed"
+    and a warning says why (v2.12.4; it raised a ValueError)."""
     import statsmodels.api as sm
     from statsmodels.stats.diagnostic import acorr_ljungbox
     from reporting import _finding, _print_findings
@@ -335,13 +343,32 @@ def sign_bias_test(z, show: bool = True, alpha: float = ALPHA, lags: int = 10) -
     y = zz[1:] ** 2
     zl = zz[:-1]
     neg = (zl < 0).astype(float)
-    X = sm.add_constant(np.column_stack([neg, neg * zl, (1 - neg) * zl]))
-    fit = sm.OLS(y, X).fit()
+    # v2.12.4: has_constant="add". With "skip" (the default) a z of a single sign made the dummy constant, no
+    # intercept was added and the table raised a ValueError (seen with returns in decimals, where arch's fit put
+    # every standardized residual below 0)
     names = ["sign bias", "negative size bias", "positive size bias"]
+    warns = []
+    X = (sm.add_constant(np.column_stack([neg, neg * zl, (1 - neg) * zl]), has_constant="add") if len(zl)
+         else np.empty((0, 4)))           # v2.12.4: with 0 or 1 value add_constant raised before this guard
+    if len(y) <= X.shape[1] or np.linalg.matrix_rank(X) < X.shape[1]:
+        warns.append(_finding(
+            "warning", "the sign-bias regression cannot be estimated: "
+            + (f"the lagged z have a single sign ({int(neg.sum())} of {len(zl)} below 0), so these are not the "
+               "standardized residuals of a fit that worked" if len(zl) and neg.min() == neg.max()
+               else "its regressors are collinear or too few"),
+            "check the volatility fit (its mean and convergence) before any test on its residuals"))
+        tab = pd.DataFrame({"coef": np.nan, "t": np.nan, "p": np.nan}, index=names)
+        out = {"table": tab, "joint_stat": float("nan"), "joint_p": float("nan"),
+               "verdict": "not computed: the regression cannot be estimated", "alpha": float(alpha),
+               "ljung_box_z2_p": float("nan"), "warnings": warns}
+        if show:
+            print("\nEngle-Ng sign-bias tests on standardized residuals: not computed")
+            _print_findings(warns)
+        return out
+    fit = sm.OLS(y, X).fit()
     tab = pd.DataFrame({"coef": fit.params[1:], "t": fit.tvalues[1:], "p": fit.pvalues[1:]}, index=names)
     joint = float(len(y) * fit.rsquared)
     p_joint = float(stats.chi2.sf(joint, 3))
-    warns = []
     lb_p = float("nan")
     if len(zz) > lags + 2:
         lb_p = float(acorr_ljungbox(zz ** 2, lags=[lags], return_df=True)["lb_pvalue"].iloc[0])
@@ -448,6 +475,64 @@ def _garch_mle(r: np.ndarray, D: np.ndarray, gjr: bool, dist: str, return_cov: b
 
 
 _SKEWT = ("skewt", "skewstudent")
+
+
+# v2.12.4: a persistence near or above 1 is not evidence of a break. Measured (GARCH(1,1)-t(6) with no break, in
+# percent, 300 samples per cell, n = 600 and 1500): the warning "persistence > 0.99" came in 11% to 34% of samples
+# with true persistence 0.98 or 0.99, and "persistence >= 1" in 0% to 3%
+_BREAK_NOTE = ("Strong volatility clustering with no break gives this too (measured with a GARCH-t of persistence 0.98 "
+               "or 0.99 and no break: above 0.99 in 11% to 34% of samples, 1 or more in up to 3%), and a break in "
+               "the variance also inflates it. The skill has no tested test for a break in the variance: do not say "
+               "there is a break from this number; estimates on subsamples can be reported, but a difference between them is not a "
+               "test of a break either")
+
+
+def _unit_scale(x) -> float:
+    """v2.12.4: the power of ten c that puts the SD of c·x in [1, 10) (1.0 when the SD is already there, or is not
+    positive and finite). arch's optimiser works with returns near unit scale and fails far from it. Measured with
+    the same series in several units (non-round factors), a fit counted wrong when its log-likelihood is more than
+    0.05 below the best over the units: GJR-t(6) data with persistence 0.82 (n = 500 and 1000, three models, t,
+    normal and skewed t errors): wrong in up to 13% of series at SD 0.08 and up to 3% at 0.12 to 0.15; up to 18% at SD 0.3 (GJR-t, persistence
+    0.999, n = 2000, 60 series); persistence 0.98 to 0.999 (6600 series, n = 1000 to 5000): up to 10% at SD 0.5, and
+    from SD 0.8 to 30 at most 2% in a cell (0.05% to 0.12% of all fits), with no scale better than another there (failures of the
+    optimiser that the scale does not remove). With returns in decimals (SD ~0.01) the fit matched the one in
+    percent in 2% to 42% of series, often with converged=True. Limit: a data error (one huge return) inflates the
+    SD; in the case measured (a pair ±ln 10 in a series in decimals) the fit was wrong in most series whatever the
+    scale chosen by the three rules tried."""
+    sd = float(np.nanstd(np.asarray(x, float), ddof=1)) if np.size(x) > 1 else float("nan")
+    if not np.isfinite(sd) or sd <= 0 or 1 <= sd < 10:
+        return 1.0
+    c = 10.0 ** (-int(np.floor(np.log10(sd))))
+    while c * sd >= 10:          # log10 at an exact power of ten can land one ulp off
+        c /= 10
+    while c * sd < 1:
+        c *= 10
+    return c
+
+
+def _from_scaled(params: pd.Series, cov, vol: str, c: float):
+    """v2.12.4: parameters and covariance of a fit to c·r, in the units of r. The mean intercept ('mu' or 'Const')
+    divides by c; ω and the variance regressors 'delta[...]' by c² (GARCH, GJR); the EGARCH ω becomes
+    ω - 2·ln(c)·(1 - β), because the log-variance shifts by -2·ln c. The rest (α, γ, β, AR terms, ν, η, λ) does not
+    change. The covariance goes through the Jacobian J of that map (J Σ J'), so the EGARCH ω picks up β's
+    variance."""
+    names = list(params.index)
+    th = params.astype(float).to_numpy().copy()
+    J = np.eye(len(th))
+    lc = np.log(c)
+    for i, nm in enumerate(names):
+        if nm in ("mu", "Const"):
+            th[i] /= c
+            J[i, i] = 1 / c
+        elif nm == "omega" and vol == "egarch":
+            j = names.index("beta[1]")
+            th[i] = params.iloc[i] - 2 * lc * (1 - params.iloc[j])
+            J[i, j] = 2 * lc
+        elif nm == "omega" or nm.startswith("delta["):
+            th[i] /= c ** 2
+            J[i, i] = 1 / c ** 2
+    cov = np.asarray(cov, float)
+    return pd.Series(th, index=params.index), J @ cov @ J.T
 
 
 def _neg_weight(dist: str, params: pd.Series) -> float:
@@ -568,7 +653,15 @@ def garch_fit(r, vol: str = "garch", dist: str = "t", mean: str = "Constant", va
     planted the warning came in 1% to 5% of the rejections (γ = 0.10, n = 1000 and 2000), in 18% with n = 500
     and in 32% with γ = 0.25 and n = 150 (small samples: the warning does not rule out asymmetry); and an extreme
     return can also hide a real asymmetry (the LR fell from 88% to 35% to 48% of rejections, n = 1000), which
-    this check does not see. Also returned for news_impact: "vol", "dist", "converged", "param_cov".
+    this check does not see. Also returned for news_impact: "vol", "dist", "converged", "param_cov", "scale".
+    Units (v2.12.4): when the SD of r is outside [1, 10) the fit runs on c·r ("scale" = c, a power of ten that
+    puts the SD in [1, 10)) and every number is reported in the units of r: μ ÷ c, ω, the variances and the
+    variance regressors ÷ c², the EGARCH ω - 2·ln(c)·(1 - β), the log-likelihood + n·ln c, the covariance through
+    the Jacobian of that map; a warning says so. arch's optimiser with t errors fails far from unit scale: with
+    returns in decimals the fit matched the one in percent in 2% to 42% of series (GJR-t(6), n = 1000), often
+    with converged=True, and raised in 5% to 38% of cells. Persistence warnings: a persistence above 0.99 or at
+    or above 1 is also what strong clustering with no break gives (above 0.99 in 11% to 34% of samples of a
+    GARCH-t of persistence 0.98 or 0.99), and the skill has no tested test for a break in the variance.
     With variance_dummies (a DataFrame of regressors aligned with r, e.g. a Monday or
     post-holiday dummy), the GARCH/GJR is estimated by its own likelihood with the regressors in the variance
     equation and Bollerslev-Wooldridge (QML sandwich) SEs; arch has no regressors in the variance."""
@@ -580,24 +673,42 @@ def garch_fit(r, vol: str = "garch", dist: str = "t", mean: str = "Constant", va
     if dist not in ("normal", "t") and variance_dummies is not None:
         raise ValueError("with variance_dummies, dist must be 'normal' or 't'")
     warn = []
-    if s.abs().median() < 0.05:
-        warn.append("returns look like decimals (median |r| < 0.05): multiply by 100 so the optimiser works in %")
+    # v2.12.4: the fit runs on c·r with c a power of ten that puts the SD in [1, 10) (see _unit_scale), and every
+    # number is returned in the units of r. Before, returns in decimals only got a warning, and arch's fit with
+    # t errors failed in most series (an exception, or a wrong fit reported as converged)
+    c = _unit_scale(s)
+    sc = s * c
+    lnc_n = 0.0          # n·ln c, set below: the density of r is c times that of c·r, so llf(r) = llf(c·r) + n·ln c
+    if c != 1.0:
+        warn.append(f"the returns were multiplied by {c:g} for the optimiser, which fails far from unit scale (e.g. "
+                    "returns in decimals); every number reported here is in the units of r")
     if variance_dummies is None:
         from arch import arch_model
         spec = {"garch": dict(vol="GARCH", p=1, o=0, q=1), "gjr": dict(vol="GARCH", p=1, o=1, q=1),
                 "egarch": dict(vol="EGARCH", p=1, o=1, q=1)}[vol]
-        am = arch_model(s, mean=mean, dist=dist, **spec)
+        am = arch_model(sc, mean=mean, dist=dist, **spec)
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             res = am.fit(disp="off", show_warning=False)   # arch's own filter would override "ignore"
-        params, se = res.params, res.std_err
+        params_s = res.params
+        try:
+            cov_s = np.asarray(res.param_cov, float)
+        except np.linalg.LinAlgError:
+            # v2.12.4: arch inverts the Hessian for the covariance and raised when it was singular
+            cov_s = np.full((len(params_s), len(params_s)), np.nan)
+            warn.append("the parameter covariance could not be computed (singular Hessian): standard errors, the "
+                        "persistence CI and every test that uses them are not available; do not report this fit")
+        params, param_cov = _from_scaled(params_s, cov_s, vol, c)
+        se = pd.Series(np.sqrt(np.clip(np.diag(param_cov), 0, None)), index=params.index)
+        se[~np.isfinite(np.diag(param_cov))] = np.nan
         z = res.std_resid.dropna().to_numpy()
-        llf, k_par = float(res.loglikelihood), len(params)
+        lnc_n = float(res.nobs) * np.log(c)
+        llf_s = float(res.loglikelihood)
+        llf, k_par = llf_s + lnc_n, len(params)
         conv = int(res.convergence_flag) == 0
         pers = _persistence(vol, dist, params)
-        param_cov = res.param_cov
         omega = params.get("omega", np.nan)
-        cond_var = res.conditional_volatility ** 2
+        cond_var = res.conditional_volatility ** 2 / c ** 2
         dummies = None
     else:
         if vol == "egarch":
@@ -607,17 +718,21 @@ def garch_fit(r, vol: str = "garch", dist: str = "t", mean: str = "Constant", va
             raise ValueError("variance_dummies must cover every date of r")
         if mean != "Constant":
             raise ValueError("with variance_dummies the mean is a constant (mean='Constant')")
-        th, se_, llf, s2, names, conv_flag, param_cov = _garch_mle(s.to_numpy(), Dd.to_numpy(), vol == "gjr", dist,
-                                                                   return_cov=True)
-        names = names + [f"delta[{c}]" for c in Dd.columns] + (["nu"] if dist == "t" else [])
-        params, se = pd.Series(th, index=names), pd.Series(se_, index=names)
-        z = (s.to_numpy() - th[0]) / np.sqrt(s2)
+        th, se_, llf_s, s2, names, conv_flag, cov_s = _garch_mle(sc.to_numpy(), Dd.to_numpy(), vol == "gjr", dist,
+                                                                 return_cov=True)
+        dn = [f"delta[{col}]" for col in Dd.columns]
+        names = names + dn + (["nu"] if dist == "t" else [])
+        params, param_cov = _from_scaled(pd.Series(th, index=names), cov_s, vol, c)
+        se = pd.Series(np.sqrt(np.clip(np.diag(param_cov), 0, None)), index=names)
+        se[~np.isfinite(np.diag(param_cov))] = np.nan
+        z = (sc.to_numpy() - th[0]) / np.sqrt(s2)
+        lnc_n = len(s) * np.log(c)
+        llf = llf_s + lnc_n
         k_par, conv = len(th), bool(conv_flag)
         pers = _persistence(vol, dist, params)   # normal or t here: κ = 1/2
-        omega = params["omega"] + float(Dd.mean().to_numpy() @ params[[f"delta[{c}]" for c in Dd.columns]].to_numpy())
-        cond_var = pd.Series(s2, index=s.index)
-        dummies = pd.DataFrame({"coef": params[[f"delta[{c}]" for c in Dd.columns]],
-                                "se": se[[f"delta[{c}]" for c in Dd.columns]]})
+        omega = params["omega"] + float(Dd.mean().to_numpy() @ params[dn].to_numpy())
+        cond_var = pd.Series(s2 / c ** 2, index=s.index)
+        dummies = pd.DataFrame({"coef": params[dn], "se": se[dn]})
         dummies["z"] = dummies["coef"] / dummies["se"]
         dummies["p"] = 2 * stats.norm.sf(np.abs(dummies["z"]))
     n = len(s)
@@ -635,7 +750,7 @@ def garch_fit(r, vol: str = "garch", dist: str = "t", mean: str = "Constant", va
         # power with fat tails (v2.4.7.1: Ibovespa 2010-2026, sign bias p = 0.77, LR p = 2e-8)
         from arch import arch_model
         try:
-            am_g = arch_model(s, mean=mean, dist=dist, vol="GARCH", p=1, o=1, q=1)
+            am_g = arch_model(sc, mean=mean, dist=dist, vol="GARCH", p=1, o=1, q=1)
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore")
                 rg = am_g.fit(disp="off", show_warning=False)
@@ -644,38 +759,42 @@ def garch_fit(r, vol: str = "garch", dist: str = "t", mean: str = "Constant", va
                 # stopped below the GARCH's likelihood and the LR was reported as not available (7% to 17% of
                 # GARCH samples with normal innovations, n = 500 to 5000)
                 try:
-                    start = [float(params[nm]) if nm in params.index else 0.0 for nm in rg.params.index]
+                    start = [float(params_s[nm]) if nm in params_s.index else 0.0 for nm in rg.params.index]
                     rg2 = am_g.fit(disp="off", show_warning=False, starting_values=np.array(start))
                     if rg2.convergence_flag == 0 and (rg.convergence_flag != 0
                                                       or float(rg2.loglikelihood) > float(rg.loglikelihood)):
                         rg = rg2
                 except Exception:  # noqa: BLE001 — the first search stands
                     pass
-            ok_fit = rg.convergence_flag == 0 and float(rg.loglikelihood) >= llf - 1e-4
+            ok_fit = rg.convergence_flag == 0 and float(rg.loglikelihood) >= llf_s - 1e-4
         except Exception:  # noqa: BLE001 — the asymmetry check must never break the main fit
             rg, ok_fit = None, False
         if ok_fit:
-            lr = max(0.0, 2 * (float(rg.loglikelihood) - llf))
+            lr = max(0.0, 2 * (float(rg.loglikelihood) - llf_s))
             p_lr = float(stats.chi2.sf(lr, 1))
+            try:
+                g_se = float(rg.std_err["gamma[1]"])
+            except np.linalg.LinAlgError:      # v2.12.4: a singular covariance of the GJR went through garch_fit
+                g_se = float("nan")
             asym = {"lr": lr, "p": p_lr, "gamma": float(rg.params["gamma[1]"]),
-                    "gamma_se": float(rg.std_err["gamma[1]"]), "gjr_bic": float(rg.bic)}
+                    "gamma_se": g_se, "gjr_bic": float(rg.bic) - 2 * lnc_n}
         else:
             asym = {"lr": np.nan, "p": np.nan, "gamma": np.nan, "gamma_se": np.nan, "gjr_bic": np.nan}
             warn.append("asymmetry LR not available: the GJR fit did not converge or did not reach the likelihood "
-                        "of this GARCH (rescale the returns, e.g. to percent); fit 'gjr' directly and read its γ")
+                        "of this GARCH (look at the extreme returns and the convergence of the fit); fit 'gjr' directly and read its γ")
         if ok_fit and p_lr < alpha:
             # v2.12.3: one extreme return can make the LR reject in a symmetric GARCH (see the docstring). The LR is
             # computed again with the observation of the largest |z| set to the sample mean; when it no longer
             # rejects, a warning qualifies the rejection (it does not replace the LR). The check is of ONE
             # observation: with two or three extreme returns it does not protect
-            asym["without_largest"] = _lr_without_largest(s, res.std_resid, mean, dist)
+            asym["without_largest"] = _lr_without_largest(sc, res.std_resid, mean, dist)
             wl = asym["without_largest"]
+            if wl is not None:
+                wl["value"] = wl["value"] / c          # the fit ran on c·r; the return is reported in r's units
             if wl is None:
-                scale = any("look like decimals" in w for w in warn)
                 warn.append("the check of whether the asymmetry LR rests on one observation could not be run (a fit "
-                            "without the return of the largest |z| failed): "
-                            + ("the returns look like decimals, which makes the fits fail: multiply by 100 and run "
-                               "it again" if scale else "look at the extreme returns") + " before reading the LR")
+                            "without the return of the largest |z| failed): look at the extreme returns before "
+                            "reading the LR")
             elif np.isfinite(wl["p"]) and wl["p"] >= alpha:
                 warn.append(f"the asymmetry LR rests on one observation: with the return of the largest |z| "
                             f"({wl['label']}: {wl['value']:.4g}, z = {wl['z']:.1f}) set to the sample mean, LR = "
@@ -705,11 +824,11 @@ def garch_fit(r, vol: str = "garch", dist: str = "t", mean: str = "Constant", va
         warn.append(f"the {100 * (1 - alpha):g}% CI of the persistence reaches 1 ({pers_ci[0]:.4f} to {pers_ci[1]:.4f}): an "
                     "integrated variance (IGARCH) is not ruled out, and the half-life is imprecise")
     if pers >= 1:
-        warn.append(f"persistence {pers:.4f} ≥ 1: integrated (IGARCH-like); unconditional variance undefined. Check "
-                    "for breaks, which inflate persistence")
+        warn.append(f"persistence {pers:.4f} ≥ 1: integrated (IGARCH-like); unconditional variance undefined. "
+                    + _BREAK_NOTE)
     elif pers > 0.99:
-        warn.append(f"persistence {pers:.4f}: shocks last for months (half-life {half_life:.0f} periods); breaks "
-                    "or regime changes can inflate it: estimate on subsamples")
+        warn.append(f"persistence {pers:.4f}: shocks last for months (half-life {half_life:.0f} periods). "
+                    + _BREAK_NOTE)
     if lb_z2["lb_pvalue"] < alpha:
         warn.append("Ljung-Box rejects on z²: volatility dynamics not captured")
     if lb_z["lb_pvalue"] < alpha:
@@ -731,6 +850,7 @@ def garch_fit(r, vol: str = "garch", dist: str = "t", mean: str = "Constant", va
            "sign_bias": sb, "std_resid": pd.Series(z, index=s.index[-len(z):]), "conditional_variance": cond_var,
            "variance_dummies": dummies, "asymmetry_lr": asym, "warnings": warn,
            "vol": vol, "dist": dist, "converged": bool(conv), "std_resid_skew": {"t": skew_t, "p": skew_p},
+           "scale": float(c),
            "param_cov": pd.DataFrame(np.asarray(param_cov, float), index=params.index, columns=params.index),
            "method": {"garch": "GARCH(1,1)", "gjr": "GJR-GARCH(1,1) (threshold in the variance)",
                       "egarch": "EGARCH(1,1) (log-variance; not a threshold GARCH)"}[vol]
@@ -738,20 +858,20 @@ def garch_fit(r, vol: str = "garch", dist: str = "t", mean: str = "Constant", va
                                    if variance_dummies is not None else ", arch")}
     if show:
         print(f"\n{out['method']} (n = {n})")
-        print(tab.to_string(float_format=_fmt))
+        print(tab.to_string(float_format=_fmt_sig))
         print(f"Persistence {pers:.4f} (SE {pers_se:.4f}; {100 * (1 - alpha):g}% CI {pers_ci[0]:.4f} to {pers_ci[1]:.4f})"
               + (f" [κ = E[z²·1(z<0)] = {kappa:.4f}]" if vol == "gjr" and dist in _SKEWT else "")
               + f"; half-life {half_life:.1f} periods ({100 * (1 - alpha):g}% CI {half_life_ci[0]:.1f} to "
               + f"{half_life_ci[1]:.1f})"
               + (" [log-variance: not comparable with a GARCH/GJR half-life]" if vol == "egarch" else "")
-              + (f"; unconditional variance {uncond:.4f}" if np.isfinite(uncond) else ""))
+              + (f"; unconditional variance {uncond:.4g}" if np.isfinite(uncond) else ""))
         print(f"Ljung-Box({lags}) z: p = {lb_z['lb_pvalue']:.4f}; z²: p = {lb_z2['lb_pvalue']:.4f}; sign bias joint "
               f"p = {sb['joint_p']:.4f}; AIC {out['aic']:.2f}, BIC {out['bic']:.2f}")
         if asym is not None:
             print(f"Asymmetry (LR, GJR vs this GARCH): LR = {asym['lr']:.2f}, p = {asym['p']:.4g}; γ = {asym['gamma']:.4f} "
                   f"(SE {asym['gamma_se']:.4f})")
         if dummies is not None:
-            print("Regressors in the variance:\n" + dummies.to_string(float_format=_fmt))
+            print("Regressors in the variance:\n" + dummies.to_string(float_format=_fmt_sig))
         for w in warn:
             print("Warning:", w)
     return out
@@ -828,7 +948,8 @@ def news_impact(fit: dict, shocks=(1.0, 2.0, 3.0), at="unconditional", alpha: fl
     in 6% to 16% of samples of 300 to 1000), so decide on asymmetry by the asymmetry_lr of a 'garch' fit of the
     same returns; the rows say how large the effect is. With t or skewed-t errors the unconditional variance of
     an EGARCH may not be finite; the EGARCH start does not use it. A ratio without its interval is not evidence
-    of asymmetry."""
+    of asymmetry. The computation runs in the unit garch_fit fitted in (its "scale"); the variances are reported
+    in the units of r (v2.12.4: on a fit in decimals the SE was NaN)."""
     from reporting import SKILL_VERSION, _finding, _print_findings
     need = ("params", "vol", "dist", "param_cov", "conditional_variance", "n")
     if not isinstance(fit, dict) or any(k_ not in fit for k_ in need):
@@ -856,12 +977,21 @@ def news_impact(fit: dict, shocks=(1.0, 2.0, 3.0), at="unconditional", alpha: fl
         if not pers < 1:
             raise ValueError(f"persistence {pers:.4f} >= 1: there is no unconditional variance to start from; "
                              "use at='last' or a number")
-    a0 = _nic_start(vol, dist, par, at, last)
+    # v2.12.4: the computation runs in the unit garch_fit fitted in (c·r, fit["scale"]); the derivative steps of the
+    # SE are relative to max(1, |θ|), so with ω ~ 1e-5 (returns in decimals) a step left the parameter space and the
+    # SE came out NaN. The ratio does not depend on the unit; the variances are reported in the units of r
+    c = float(fit.get("scale", 1.0))
+    if c != 1.0:
+        par, cov = _from_scaled(par, cov, vol, 1.0 / c)
+        par = par.astype(float)
+        last = last * c ** 2
+    at_c = at if isinstance(at, str) else float(at) * c ** 2
+    a0 = _nic_start(vol, dist, par, at_c, last)
     if not np.isfinite(a0) or a0 <= 0:
         raise ValueError("the starting variance is not a positive number at these estimates; use at='last' or a number")
 
     def log_ratio(pv: pd.Series, k: float) -> float:
-        a = _nic_start(vol, dist, pv, at, last)
+        a = _nic_start(vol, dist, pv, at_c, last)
         if not np.isfinite(a) or a <= 0:
             return np.nan
         d = pv.to_dict()
@@ -873,7 +1003,7 @@ def news_impact(fit: dict, shocks=(1.0, 2.0, 3.0), at="unconditional", alpha: fl
     rows = []
     for k in ks:
         d = par.to_dict()
-        vf, vr = _nic_var(vol, d, a0, k, -1), _nic_var(vol, d, a0, k, +1)
+        vf, vr = _nic_var(vol, d, a0, k, -1) / c ** 2, _nic_var(vol, d, a0, k, +1) / c ** 2
         lr = log_ratio(par, k)
         grad = np.zeros(len(par))
         ok = cov_ok and np.isfinite(lr)
@@ -899,6 +1029,7 @@ def news_impact(fit: dict, shocks=(1.0, 2.0, 3.0), at="unconditional", alpha: fl
                      "ci_high": float(np.exp(lr + zq * se)) if np.isfinite(se) else np.nan,
                      "z": z, "p": float(2 * stats.norm.sf(abs(z))) if np.isfinite(z) else np.nan})
     tab = pd.DataFrame(rows).set_index("shock_sd")
+    a0 = a0 / c ** 2                     # the starting variance in the units of r
     if vol == "garch":
         warns.append(_finding("notice", "a symmetric GARCH gives the same variance after a fall and after a rise: "
                               "the ratio is 1 by construction, not an estimate",
@@ -912,10 +1043,10 @@ def news_impact(fit: dict, shocks=(1.0, 2.0, 3.0), at="unconditional", alpha: fl
         warns.append(_finding("warning", "the standard error of the ratio could not be computed (the fit's "
                               "parameter covariance is not finite or is zero, or a step left the parameter space)",
                               "report the ratio as a point estimate without evidence of asymmetry, or refit "
-                              "(rescale the returns to percent)"))
+                              "(check its convergence and the extreme returns)"))
     if not fit.get("converged", True):
         warns.append(_finding("warning", "the fit did not report convergence",
-                              "do not report these numbers: refit (returns in percent, another distribution)"))
+                              "do not report these numbers: refit (another distribution; check the extreme returns)"))
     if at == "last" and vol != "egarch":
         warns.append(_finding("notice", f"the shocks start from the last fitted variance ({a0:.4g}), so the ratio "
                               "describes that day, not the model in general",
@@ -932,8 +1063,8 @@ def news_impact(fit: dict, shocks=(1.0, 2.0, 3.0), at="unconditional", alpha: fl
                     "skill_version": SKILL_VERSION},
            "warnings": warns}
     if show:
-        print(f"\n{out['method']} (n = {out['n']}; start variance {a0:.4f})")
-        print(tab.to_string(float_format=_fmt))
+        print(f"\n{out['method']} (n = {out['n']}; start variance {a0:.4g})")
+        print(tab.to_string(float_format=_fmt_sig))
         print(f"estimate = variance after a fall / after a rise; {100 * (1 - alpha):g}% CI; p two-sided for ratio = 1")
         if vol == "gjr":
             print("the rows test the same hypothesis (γ = 0) at different sizes, and their p-values differ: to "
