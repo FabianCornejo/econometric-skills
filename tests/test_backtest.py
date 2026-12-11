@@ -458,9 +458,11 @@ f_new = float(np.mean(starts_new))
 check(f"stationary bootstrap, mean block 4: a new block starts in {f_new:.4f} of the steps, within 0.005 of 1/4",
       abs(f_new - 0.25) < 0.005 and len(ix) == 400 and ix.min() >= 0 and ix.max() < 400)
 _, out = quiet(bt.bootstrap_sharpe_ci, pd.Series(0.01 * ar5), n_boot=200)
-check("bootstrap_sharpe_ci show: the two intervals, the block and the notice with its action",
-      "bootstrap 95% interval (stationary blocks, mean length" in out and "delta-method 95% interval under serial dependence"
-      in out and "NOTICE: lag-1 autocorrelation" in out and "action: read the wider of the two intervals" in out, out)
+check("bootstrap_sharpe_ci show: the delta-method interval first (quote this one), the bootstrap for comparison, "
+      "the notice with its action",
+      out.find("delta-method 95% interval under serial dependence (quote this one)")
+      < out.find("bootstrap 95% interval, for comparison (stationary blocks, mean length") and "NOTICE: lag-1 autocorrelation"
+      in out and "action: quote the delta-method interval" in out, out)
 
 print(f"\n{sum(results)}/{len(results)} checks passed")
 sys.exit(0 if all(results) else 1)

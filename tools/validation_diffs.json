@@ -12,6 +12,22 @@
   "csdid": "0.4.5"
  },
  "functions": {
+  "backtest.bootstrap_sharpe_ci": {
+   "comparisons": 6,
+   "worst_diff": 1.9005655060647674e-15,
+   "tolerance": 1e-09,
+   "kind": "rel",
+   "what": "test_backtest.py: S4: Politis-White block equals R np::b.star (rel 1e-9)",
+   "all_within_tolerance": true
+  },
+  "backtest.performance": {
+   "comparisons": 15,
+   "worst_diff": 2.885553195362614e-15,
+   "tolerance": 1e-12,
+   "kind": "rel",
+   "what": "test_backtest.py: S3: Sharpe_t_HAC and Sharpe_SE_HAC equal the R formulas (rel 1e-9)",
+   "all_within_tolerance": true
+  },
   "bayes.beta_binomial": {
    "comparisons": 24,
    "worst_diff": 2.589764075365361e-13,
@@ -66,6 +82,14 @@
    "tolerance": 1e-09,
    "kind": "abs",
    "what": "dose: sum_positive",
+   "all_within_tolerance": true
+  },
+  "dependence.rank_correlations": {
+   "comparisons": 13,
+   "worst_diff": 2.1487085485094378e-14,
+   "tolerance": 1e-09,
+   "kind": "rel",
+   "what": "test_dependence.py: K3: tau-b, i.i.d. p, LRV ratio and kendall_p_hac equal R (rel 1e-9)",
    "all_within_tolerance": true
   },
   "diagnostics.count_diagnostics": {

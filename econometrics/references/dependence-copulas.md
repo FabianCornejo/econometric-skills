@@ -9,7 +9,7 @@ Use when the question is "how do these variables move together?", especially in 
 - It says nothing about the **tails**: two assets with correlation 0.5 can have very different probabilities of crashing together.
 - It is not robust: a few extreme days dominate it.
 
-`dependence.rank_correlations(df)` shows Pearson, Spearman ρ and Kendall τ side by side. Rank correlations are invariant to monotone transformations, so they measure the dependence structure itself (the copula). Its `kendall_p_hac` (v2.12.6) is the p-value of τ under serial dependence, rows read in time order: the i.i.d. p of `scipy.stats.kendalltau` rejected 12% at 5% for two independent AR(1) series of 0.5 and about a third of the time with 0.8. Correlate returns or changes, not levels: two independent random walks show a rank correlation with a small p, and the function warns when both series look like levels.
+`dependence.rank_correlations(df)` shows Pearson, Spearman ρ and Kendall τ side by side. Rank correlations are invariant to monotone transformations, so they measure the dependence structure itself (the copula). Its `kendall_p_hac` (v2.12.6) is the p-value of τ under serial dependence, rows read in time order: the i.i.d. p of `scipy.stats.kendalltau` rejected 10% to 15% at 5% for two independent AR(1) series of 0.5 and 23% to 35% with 0.8. Correlate returns or changes, not levels: two independent random walks show a rank correlation with a small p, and the function warns when both series look like levels.
 
 ## 2. Copulas in one paragraph
 
@@ -63,7 +63,7 @@ Compare the portfolio VaR/ES from the best copula against the Gaussian copula: t
 - **Mutual information (MI)** I(X;Y) ≥ 0, zero only under independence; captures any functional form. `dependence._mi` uses the Kraskov kNN estimator (scikit-learn), in nats.
 - MI is not on a 0–1 scale, and MI(X,X) is infinite for continuous data. **Do not set the diagonal of an MI matrix to 1** and compare it with off-diagonal values in nats. Use the **Linfoot information coefficient** √(1 − e^(−2·MI)), which equals |ρ| for a bivariate normal, so it can be read next to |Pearson|. `mutual_information_matrix` returns that scale with a NaN diagonal.
 - `dependence_table(df)` lists, per pair, Pearson, Spearman, Linfoot-normalized MI, distance correlation (Székely-Rizzo, zero iff independent) and the **nonlinear gap** = normalized MI − |Pearson|. Large gaps flag dependence that a correlation matrix misses (volatility co-movement, nonlinearity, tail dependence).
-- Significance: `mi_permutation_test(x, y)`. Since v2.12.6 it shifts y circularly by default (`scheme="circular"`), which keeps each series' own autocorrelation; the old shuffle (`scheme="iid"`) is valid only when one series is i.i.d. (with two independent AR(1) series of 0.8 it rejected 12% to 15% at 5%).
+- Significance: `mi_permutation_test(x, y)`. Since v2.12.6 it shifts y circularly by default (`scheme="circular"`), which keeps each series' own autocorrelation; the old shuffle (`scheme="iid"`) is valid only when one series is i.i.d. (with two independent AR(1) series of 0.8 it rejected 10% to 16% at 5%).
 - kNN MI has a bias of about ±0.02 nats in samples of a few thousand; treat gaps below ~0.05 on the Linfoot scale as noise.
 
 For daily stock returns, a positive nonlinear gap usually reflects shared volatility regimes rather than an exploitable nonlinear relationship in the mean. Check by recomputing on GARCH standardized residuals: if the gap disappears, it was volatility.

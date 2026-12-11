@@ -147,9 +147,9 @@ def performance(strategy_returns: pd.Series, freq: str = "D", rf: float = 0.0,
     which was Sharpe * sqrt(years), the i.i.d. t) tests a Sharpe ratio of 0 against t(n - 1) critical values
     (about 2 from n = 60), with the variance of the mean inflated by the serial dependence of the returns (Lo 2002;
     Andrews-Monahan prewhitened long-run variance, floored at the i.i.d. one): with AR(1) returns of 0.2 the i.i.d.
-    t rejected 11% to 12% at 5%, this one 5% to 7%. Sharpe_SE_HAC is the standard error of the annualized Sharpe
-    (delta method, any return distribution). Both are NaN with fewer than 10 returns. Without finite fourth
-    moments (GARCH with heavy tails) the SE is unreliable and intervals undercover (90% to 93% at 95% with an
+    t rejected 10% to 13% at 5%, this one 4% to 7% (n 20 to 2500, v2.12.6). Sharpe_SE_HAC is the standard error of the
+    annualized Sharpe (delta method, any return distribution). Both are NaN with fewer than 10 returns. Without finite fourth
+    moments (GARCH with heavy tails) the SE is unreliable and intervals undercover (91% to 94% at 95% with an
     annual Sharpe of 1.5, v2.12.6). These numbers are about one strategy: a Sharpe chosen as the best of several
     variants needs a deflated Sharpe ratio (references/forecasting-backtesting.md, section 9)."""
     from reporting import SKILL_VERSION
@@ -488,12 +488,15 @@ def bootstrap_sharpe_ci(strategy_returns: pd.Series, freq: str = "D", n_boot: in
       "warnings"      list of dicts with keys ["level", "message", "action"]
     Example (r = the result): r["ci_low"], r["ci_high"]; r["hac_ci_low"]; r["warnings"]
 
-    block=None (default since v2.12.6) takes the block length from the data (Politis and White 2004, with the
-    correction of Patton, Politis and White 2009; as R's np::b.star) and draws a stationary bootstrap.
-    The fixed block of 20 used before covered 90% to 91% at 95% with one year of daily returns without serial
-    dependence (the data ask for blocks of about 1); the rule covered 92% to 95%. With strong dependence (AR(1)
-    of 0.5 or more) both intervals undercover (85% to 92% at 95% with n = 250 to 756, v2.12.6). Needs at least 20
-    returns, and a given block of at most n / 2."""
+    Quote the delta-method interval (hac_ci_low, hac_ci_high) and show the bootstrap one for comparison (v2.12.6):
+    with the function as delivered, 1000 samples per cell, n 30 to 250, the delta-method interval covered more than
+    the bootstrap in every cell (i.i.d. n 30: 94% against 92%; AR(1) 0.5, n 50: 93% against 84%; AR(1) 0.8, n 100:
+    87% against 76%; GARCH-t n 250: 94% against 92%). block=None (default since v2.12.6) takes the block length from
+    the data (Politis and White 2004, with the correction of Patton, Politis and White 2009; as R's np::b.star) and
+    draws a stationary bootstrap; the fixed block of 20 used before covered 90% to 91% at 95% with one year of daily
+    returns without serial dependence (the data ask for blocks of about 1). With strong dependence (lag-1
+    autocorrelation 0.5 or more) both intervals undercover and a NOTICE says so. Needs at least 20 returns, and a
+    given block of at most n / 2."""
     from estimation import LEVELS_LAG1
     from reporting import SKILL_VERSION, _finding, _print_findings
     r = strategy_returns.dropna().to_numpy(float) if isinstance(strategy_returns, pd.Series) else \
@@ -544,8 +547,9 @@ def bootstrap_sharpe_ci(strategy_returns: pd.Series, freq: str = "D", n_boot: in
     if inf["rho"] >= 0.5 and not inf["lag1"] > LEVELS_LAG1:
         warns.append(_finding(
             "notice", f"lag-1 autocorrelation {inf['rho']:.2f}: with dependence this strong both intervals cover "
-            "less than their level (85% to 92% at 95% in simulations of AR(1) returns of 0.5 to 0.8, v2.12.6)",
-            "read the wider of the two intervals, and treat it as too narrow"))
+            "less than their level (at 95%, the delta-method one 78% to 95% and the bootstrap 59% to 91% in "
+            "simulations of AR(1) returns of 0.5 to 0.8 with 30 to 250 returns, v2.12.6)",
+            "quote the delta-method interval, say that it is too narrow, and prefer a longer sample"))
     out = {"sharpe": float(sharpe), "ci_low": float(lo), "ci_high": float(hi), "block": L, "block_rule": rule,
            "method": method, "n_boot": n_boot, "hac_se": float(se), "hac_ci_low": float(sharpe - zq * se),
            "hac_ci_high": float(sharpe + zq * se),
@@ -554,9 +558,9 @@ def bootstrap_sharpe_ci(strategy_returns: pd.Series, freq: str = "D", n_boot: in
            "warnings": warns}
     if show:
         print(f"\nSharpe ratio (annualized, {n} returns): {sharpe:.3f}")
-        print(f"  bootstrap {1 - alpha:.0%} interval ({method} blocks, mean length {L:.1f}, {rule}): "
-              f"[{lo:.3f}, {hi:.3f}]")
-        print(f"  delta-method {1 - alpha:.0%} interval under serial dependence: "
+        print(f"  delta-method {1 - alpha:.0%} interval under serial dependence (quote this one): "
               f"[{out['hac_ci_low']:.3f}, {out['hac_ci_high']:.3f}] (SE {se:.3f})")
+        print(f"  bootstrap {1 - alpha:.0%} interval, for comparison ({method} blocks, mean length {L:.1f}, {rule}; "
+              f"it covered less in simulations): [{lo:.3f}, {hi:.3f}]")
         _print_findings(warns)
     return out

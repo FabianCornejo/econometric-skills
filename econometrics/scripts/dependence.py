@@ -65,7 +65,7 @@ def _kendall_hac(x: np.ndarray, y: np.ndarray) -> dict:
     is gamma0(a) and the variance the classical 4 / (9n). The p-value is scipy's (exact for small samples without
     ties up to n = 50, as R's cor.test; scipy's "auto" stops at 33) with its z divided by sqrt(max(1, LRV(a) / gamma0(a))), LRV by Andrews and Monahan (1992) prewhitening:
     the same p as scipy's when the ranks show no positive dependence, larger when they do. The plain HAC p
-    over-rejected in short samples (17% at 5% with n = 20 and independent rows, measured in v2.12.6); with
+    over-rejected in short samples (16.5% at 5% with n = 20 and independent rows, measured in v2.12.6); with
     negative dependence the floor is conservative.
     "levels" is True when the ranks of both series have a lag-1 autocorrelation above estimation.LEVELS_LAG1 (0.93):
     both behave like levels or trends (pairs of random walks: flagged in 91% at n 250 and all at n 1000, 33% at
@@ -106,8 +106,8 @@ def rank_correlations(df: pd.DataFrame, show: bool = True) -> pd.DataFrame:
 
     kendall_p_hac (v2.12.6, replaces kendall_p, the i.i.d. p of scipy.stats.kendalltau) is the p-value of Kendall's
     tau under serial dependence: equal to the i.i.d. p when the rows show no positive dependence, larger when both
-    series are persistent. With two independent AR(1) series of 0.5 the i.i.d. p rejected 12% at 5%, with 0.8 about
-    33%; this one 5% to 7% from n = 250. NaN with fewer than 10 rows. With rows that are not in time order (a
+    series are persistent. With two independent AR(1) series of 0.5 the i.i.d. p rejected 10% to 15% at 5%, with 0.8
+    23% to 35%; this one 4.9% to 6.4% from n = 250 (v2.12.6). NaN with fewer than 10 rows. With rows that are not in time order (a
     cross-section) the correction reads the order of the rows: sort them by time, or do not read it."""
     from reporting import SKILL_VERSION, _finding, _print_findings
     out, warns = [], []
@@ -438,8 +438,11 @@ def mi_permutation_test(x, y, n_perm: int = 200, k: int = 3, seed: int = 0, sche
 
     scheme="circular" (default since v2.12.6) shifts y circularly by a random lag (all n - 1 lags when there are
     no more than n_perm): each series keeps its own serial dependence, so the test holds for autocorrelated
-    stationary series. scheme="iid" shuffles y, as before v2.12.6: valid only when one of the series is i.i.d.;
-    with two independent AR(1) series of 0.8 it rejected 12% to 15% at 5% (v2.12.6). Rows are taken in time order."""
+    stationary series: with 49 shifts (exact level 4% at 5%) it rejected 4.6% with independent i.i.d. series (n 250,
+    3000 samples), 4.3% with two independent AR(1) series of 0.8 (n 250), 2.8% with 0.5 and 4.0% with GARCH-t series
+    (n 756; 1000 samples each, v2.12.6). scheme="iid" shuffles y, as before v2.12.6: valid only when one of the
+    series is i.i.d.; with two independent AR(1) series of 0.8 it rejected 16% (n 250) and 10% (n 756). Rows are
+    taken in time order."""
     from reporting import SKILL_VERSION, _finding, _print_findings
     if scheme not in MI_SCHEMES:
         raise ValueError(f"scheme must be one of {MI_SCHEMES}")
@@ -466,8 +469,9 @@ def mi_permutation_test(x, y, n_perm: int = 200, k: int = 3, seed: int = 0, sche
     if scheme == "iid" and min(abs(l1x), abs(l1y)) > 1.96 / np.sqrt(n):
         warns.append(_finding(
             "warning", f"both series are autocorrelated (lag-1 {l1x:.2f} and {l1y:.2f}): shuffling y destroys its "
-            "serial dependence, and the i.i.d. permutation p-value is too small (12% to 15% rejections at 5% with "
-            "two independent AR(1) series of 0.8, v2.12.6)", "use scheme='circular' (the default)"))
+            "serial dependence, and the i.i.d. permutation p-value can be too small (rejections at 5% of 16% with "
+            "two independent AR(1) series of 0.8 and n 250, 10% with n 756, 5% with 0.5; v2.12.6)",
+            "use scheme='circular' (the default)"))
     out = {"MI": float(obs), "p": float((1 + np.sum(null >= obs)) / (len(null) + 1)), "scheme": scheme,
            "n_perm": int(len(null)),
            "used": {"n": n, "k": k, "seed": seed, "lag1_x": l1x, "lag1_y": l1y, "skill_version": SKILL_VERSION},
