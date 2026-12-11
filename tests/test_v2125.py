@@ -279,7 +279,7 @@ dk = pd.DataFrame({"d": (rg.random(20000) < pk).astype(int), "x1": Xk[:, 0], "x2
 psk, _ = shown(causal.propensity_score, dk, "d", ["x1", "x2"], show=False)
 # bound from the true parameters, not from the fit: |p_hat - p| <= 0.25·|x_i|·|b_hat - b|, and |b_hat - b|^2 is at
 # most the 0.999 quantile of chi2(3) times the largest eigenvalue of V = (X'WX)^-1 at the true b (v2.12.5 review r2,
-# B5: the first bound, "about 0.04", was a guess; this one is about 0.057 here)
+# B5: the first bound, "about 0.04", was a guess; this one is 0.0955 here, for a largest error of 0.037; review r3, C4)
 Xk1 = np.column_stack([np.ones(20000), Xk])
 Vk = np.linalg.inv(Xk1.T @ (Xk1 * (pk * (1 - pk))[:, None]))
 bound_k = 0.25 * float(np.max(np.linalg.norm(Xk1, axis=1))) * float(np.sqrt(stats.chi2.ppf(0.999, 3) * np.linalg.eigvalsh(Vk).max()))
@@ -300,7 +300,7 @@ for sd_ in range(60):
             sat = (D, ps_)
             break
 check("slope 15, no separation, some scores exactly 0 or 1: a WARNING with the action (trim=, or drop those units)",
-      sat is not None and any(w["level"] == "warning" and "within 1.1e-16 of 0 or 1" in w["message"]
+      sat is not None and any(w["level"] == "warning" and "within about 1.1e-16 of 0 or 1" in w["message"]
                               and "trim=(0.01, 0.99)" in w["action"] for w in sat[1].attrs["warnings"]))
 m_sat = refusal(causal.ipw, sat[0], "y", "d", sat[1]) if sat else None
 check("... ipw refuses them without claiming separation and points to trim=; with trim=(0.01, 0.99) it runs",
@@ -320,9 +320,24 @@ for sd_ in range(60):
             low = (D, ps_)
             break
 check("scores within 1.1e-16 of 0 (none exactly 0 or 1): the same WARNING; ipw accepts them (it refuses only 0 and 1)",
-      low is not None and any(w["level"] == "warning" and "within 1.1e-16 of 0 or 1" in w["message"]
+      low is not None and any(w["level"] == "warning" and "within about 1.1e-16 of 0 or 1" in w["message"]
                               for w in low[1].attrs["warnings"])
       and refusal(causal.ipw, low[0], "y", "d", low[1]) is None)
+# and no WARNING short of the edge: a largest |x'b| between 31 and 36.5 (scores about 1e-14 from an edge, which ipw
+# handles) passes silently (review r3, C7: a cut at 30 survived the suite)
+quiet = None
+for sd_ in range(200):
+    rg = np.random.default_rng(1000 + sd_)
+    xx = rg.normal(size=200)
+    D = pd.DataFrame({"d": (rg.random(200) < 1 / (1 + np.exp(-12 * xx))).astype(int), "x": xx})
+    if refusal(causal.propensity_score, D, "d", ["x"], show=False) is None:
+        ps_, _ = shown(causal.propensity_score, D, "d", ["x"], show=False)
+        top = float(np.max(np.abs(np.log(ps_) - np.log1p(-ps_))))
+        if 31 < top < 36.5:
+            quiet = (top, ps_.attrs["warnings"])
+            break
+check("a largest |x'b| between 31 and 36.5 without separation: no WARNING about the edges",
+      quiet is not None and not any("1.1e-16" in w["message"] for w in quiet[1]), quiet)
 
 # the constant in the span without a constant column ("-1 + C(g)") and an offset of 1e9 to 1e12 (review r2, B1)
 rg = np.random.default_rng(7)
@@ -386,6 +401,59 @@ for eps in (1e-6, 1e-9):
 check("columns 1e-6 and 1e-9 apart without separation are fitted (review r2, E3), the scores those of x and z within "
       "1e-13/eps (the rounding of storing w, times 1000)",
       all(m_ is None and d_ is not None and d_ <= 1e-13 / e_ for e_, (m_, d_) in near.items()), near)
+
+
+# review r3: models without a constant. C1: x + c with c far from zero is nearly constant; with the projection cut at
+# 1e-8·sqrt(n) the function took the constant as in the span and fitted another model (scores 0.46 off, and with
+# 1e9 a refusal for a separation that does not exist). Reference: the one-parameter MLE by Newton on a = b·c, with
+# z = xs/c (same model, a well-scaled parameter); statsmodels' own logit stops early here and is not the reference.
+def mle_one(z, dd):
+    a = 0.0
+    for _ in range(100):
+        p_ = 1 / (1 + np.exp(-a * z))
+        step = float(np.sum(z * (dd - p_)) / np.sum(z * z * p_ * (1 - p_)))
+        a += step
+        if abs(step) < 1e-15 * max(1.0, abs(a)):
+            break
+    return 1 / (1 + np.exp(-a * z))
+
+
+rg = np.random.default_rng(31)
+x1c = rg.normal(size=400)
+d1c = (rg.random(400) < 1 / (1 + np.exp(-(0.8 * x1c - 0.3)))).astype(int)
+c1 = {}
+for c_ in (1e8, 1e9, 1e12):
+    D1 = pd.DataFrame({"d": d1c, "xs": x1c + c_})
+    m1 = refusal(causal.propensity_score, D1, "d", formula="-1 + xs", show=False)
+    p1 = None if m1 else shown(causal.propensity_score, D1, "d", formula="-1 + xs", show=False)[0].to_numpy()
+    c1[c_] = (m1, None if p1 is None else float(np.max(np.abs(p1 - mle_one(D1["xs"].to_numpy() / c_, d1c)))))
+check("'-1 + xs' with xs = x + 1e8, 1e9 and 1e12 (no constant in the model): no refusal, the scores those of the "
+      "one-parameter MLE within 1e-6 (review r3, C1: 0.46 off, and a false 'complete separation' with 1e9)",
+      all(m_ is None and d_ is not None and d_ < 1e-6 for m_, d_ in c1.values()), c1)
+# the tighter cut still finds the constant in the span with many rows and a large offset
+rg = np.random.default_rng(32)
+gL = rg.choice(["a", "b", "c"], 100000)
+xL = rg.normal(size=100000)
+DL = pd.DataFrame({"d": (rg.random(100000) < 1 / (1 + np.exp(-(0.6 * xL + 0.4 * (gL == "b"))))).astype(int),
+                   "g": gL, "xc": xL, "xs": xL + 1e9})
+with warnings.catch_warnings():
+    warnings.simplefilter("ignore")
+    rL = smf.logit("d ~ C(g) + xc", DL).fit(disp=False).predict(DL).to_numpy()
+pL, _ = shown(causal.propensity_score, DL, "d", formula="-1 + C(g) + xs", show=False)
+dL = float(np.max(np.abs(pL.to_numpy() - rL) / np.minimum(rL, 1 - rL)))
+check("'-1 + C(g) + xs' with n 100000 and xs = x + 1e9: the constant is still found in the span (no column left "
+      "out) and the scores are those of C(g) + x within 1e-6, relative", pL.attrs["warnings"] == [] and dL < 1e-6,
+      (dL, pL.attrs["warnings"]))
+# C2: a column of zeros without a constant in the model is not a constant column
+rg = np.random.default_rng(33)
+xpz = np.abs(rg.normal(size=300)) + 0.5
+dpz = (rg.random(300) < 1 / (1 + np.exp(-(0.4 * xpz - 0.3)))).astype(int)
+p2z, _ = shown(causal.propensity_score, pd.DataFrame({"d": dpz, "xp": xpz, "zero": 0.0}), "d",
+               formula="-1 + xp + zero", show=False)
+d2z = float(np.max(np.abs(p2z.to_numpy() - mle_one(xpz, dpz))))
+check("'-1 + xp + zero': zero named in the NOTICE and the scores those of the one-parameter logit in xp (1e-10; "
+      "review r3, C2: the zero column centred xp and the scores were 0.06 off)",
+      p2z.attrs["warnings"][0]["message"].startswith("zero left out") and d2z < 1e-10, (d2z, p2z.attrs["warnings"]))
 
 # ================================================================ 5. ipw and nn_match refuse scores at 0 or 1
 dfi = pd.DataFrame({"y": rng.normal(size=50), "t": np.r_[np.ones(25), np.zeros(25)].astype(int)})
@@ -566,7 +634,9 @@ check("CHANGELOG: a v2.12.5 entry before v2.12.4 with the measured failures, the
           "1.000", "0.763", "LinAlgError", "detectseparation 0.4.0", "84%", "0.75 to 2.4 SD", "89% to 96%",
           "learned_on", "show=True", "**`SKILL.md`** unchanged", "Levels in `VALIDATION.md` after this release",
           "C → A", "D → B", "2.12.4 or later", "**Independent review r1**", "9.1 s with 1e6", "dummy trap",
-          "within 1.1e-16 of 0 or 1", "**Independent review r2**", "Gram-Schmidt", "(E3)")) and "2.77" not in e and "7.8 s" not in e, e[:200])
+          "within about 1.1e-16 of 0 or 1", "**Independent review r2**", "**Independent review r3**",
+          "Gram-Schmidt", "(E3)", "1e-13")) and all(t not in e for t in ("2.77", "7.8 s", "about 0.057", "2.8%", "25% off")),
+      e[:200])
 vt = lambda v: tuple(int(x_) for x_ in v.split("."))  # noqa: E731
 mk = json.loads(read(".claude-plugin/marketplace.json"))["plugins"][0]
 check("version 2.12.5 or later in reporting.SKILL_VERSION, equal to the marketplace's",

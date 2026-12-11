@@ -117,13 +117,17 @@ _SEP_ACTION = ("estimate on the region of common support only (drop, or analyse 
 def _normalized_columns(X):
     """Columns centred when the constant is in their span, and scaled to unit norm; zero columns dropped.
     With a constant column, the others are centred. Without one, the constant may still be in the span (dummies
-    of every category, as in "-1 + C(g)"; decided by projection, residual below 1e-8·sqrt(n)): then every column is
+    of every category, as in "-1 + C(g)"; decided by projection, residual below 1e-13·sqrt(n)): then every column is
     centred and a column of ones is appended, which keeps the span and takes out offsets such as x + 1e12 (v2.12.5
-    review r2, B1). Returns (matrix, positions in X of the columns kept; -1 marks the appended constant)."""
+    review r2, B1). The cut is tight because a column far from zero is nearly constant: with 1e-8, x + 1e8 in a
+    formula without a constant passed for one, and another model was fitted (review r3, C1). Without a constant in
+    the formula, an offset above about 1e13 standard deviations is still taken for one; x has then lost almost all
+    its digits. A column of zeros is not a constant column (review r3, C2: it centred the others in "-1 + x + zero").
+    Returns (matrix, positions in X of the columns kept; -1 marks the appended constant)."""
     X = np.asarray(X, float)
     n = X.shape[0]
     cols = np.arange(X.shape[1])
-    const = np.ptp(X, axis=0) == 0
+    const = (np.ptp(X, axis=0) == 0) & (X[0] != 0) if n else np.zeros(X.shape[1], bool)
     if const.any():
         X = X.copy()
         X[:, ~const] -= X[:, ~const].mean(0)
@@ -132,7 +136,7 @@ def _normalized_columns(X):
         Xs = X[:, nrm0 > 0] / nrm0[nrm0 > 0]
         one = np.ones(n)
         resid = one - Xs @ np.linalg.lstsq(Xs, one, rcond=None)[0] if Xs.shape[1] else one
-        if np.linalg.norm(resid) < 1e-8 * np.sqrt(n):
+        if np.linalg.norm(resid) < 1e-13 * np.sqrt(n):
             X = np.column_stack([X - X.mean(0), one])
             cols = np.r_[cols, -1]
     nrm = np.linalg.norm(X, axis=0)
@@ -151,7 +155,8 @@ def _column_basis(X):
     # Gram-Schmidt in the columns' order, twice per column: a column is kept when what it adds to the span of the
     # columns kept before it has norm above 1e-10 (all columns have unit norm). A QR without pivoting followed by
     # dropping the dependent columns left the later columns orthogonalized against a column of rounding noise when
-    # the dependent column came first (v2.12.5 review r2: 2.8% of x outside the basis, scores 25% off)
+    # the dependent column came first (found while fixing v2.12.5 review r2: part of x left outside the basis, and the
+    # scores wrong)
     basis, kept = [], []
     for j in range(X.shape[1]):
         v = X[:, j].copy()
@@ -232,13 +237,15 @@ def propensity_score(df: pd.DataFrame, treat: str, covs: list[str] | None = None
     of the covariates do not matter. Columns that add nothing to the space (a covariate constant in the sample, the
     dummy trap, exact collinearity) are named in a NOTICE; columns are kept in the formula's order, after the
     others are centred when a constant column is present, so the column named is not always the one added last:
-    with "-1 + C(g) + one" (a constant column after the dummies) it names the last dummy, C(g)[c]. The scores do
-    not depend on which one is named.
-    A WARNING says when scores come within 1.1e-16 of 0 or 1 without separation (ipw and nn_match refuse exactly 0
-    and 1). With separation the maximum-likelihood estimate does
-    not exist, the scores of the separated units go to 0 or 1, and those units have no comparison units: the
-    overlap problem is in the data, and a trimmed or penalized score only hides it. Before v2.12.5 the function
-    silenced the optimizer's warnings and printed a pseudo-R² of 1 and an overlap verdict from such fits.
+    with "-1 + C(g) + one" (a constant column after the dummies) it names the last dummy, C(g)[c]. Without a
+    constant in the formula but with dummies of every category, the constant takes the place of the last dummy,
+    which is named too: "-1 + C(g) + x + 2x" names C(g)[c] and 2x (v2.12.5 review r3, C3; to be fixed). The scores
+    do not depend on which one is named.
+    A WARNING says when scores come within about 1.1e-16 of 0 or 1 without separation (ipw and nn_match refuse
+    exactly 0 and 1). With separation the maximum-likelihood estimate does not exist, the scores of the separated
+    units go to 0 or 1, and those units have no comparison units: the overlap problem is in the data, and a
+    trimmed or penalized score only hides it. Before v2.12.5 the function silenced the optimizer's warnings and
+    printed a pseudo-R² of 1 and an overlap verdict from such fits.
 
     show=True prints the logit's pseudo-R², the range and 5-95% range of the scores of treated and controls, and
     a verdict from the share of scores outside [0.1, 0.9] (> 5%: weak overlap, after Crump et al. 2009). The
@@ -314,12 +321,13 @@ def propensity_score(df: pd.DataFrame, treat: str, covs: list[str] | None = None
                              "true overlap it can also say 'fine')",
                              "do not lean on the overlap verdict; check balance (balance_table) and the ranges of the "
                              "scores, and use fewer covariates or a coarser model"))
-    # expit(x'b) is exactly 1.0 from x'b = 36.7368 on (measured); the same |x'b| on the other side gives a score
-    # below 1.11e-16: the warning is symmetric (v2.12.5 review r2, B3: only the side of 1 was caught)
+    # expit(x'b) is exactly 1.0 from x'b = 36.73680057 on (measured by bisection); the cut at 36.7368 is a hair below,
+    # where the score is 1 - 1.1102e-16 and its mirror 1.1102e-16, hence "about 1.1e-16" (v2.12.5 review r3, C6); the
+    # warning is symmetric (review r2, B3: only the side of 1 was caught)
     edge = int((np.abs(lin) >= 36.7368).sum())
     if edge:
-        warn.append(_finding("warning", f"{edge} scores are within 1.1e-16 of 0 or 1 (|x'b| of 36.74 or more; on the "
-                             "side of 1 they are exactly 1 in floating point) although the covariates do not separate "
+        warn.append(_finding("warning", f"{edge} scores are within about 1.1e-16 of 0 or 1 (|x'b| of 36.74 or "
+                             "more; on the side of 1 they are exactly 1 in floating point) although the covariates do not separate "
                              "the treatment: those units have practically no comparison units; ipw and nn_match "
                              "refuse scores of exactly 0 or 1 and weight the others by up to 1e16",
                              "restrict to the common support: ipw(..., trim=(0.01, 0.99)), or drop those units "
