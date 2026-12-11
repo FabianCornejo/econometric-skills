@@ -122,7 +122,9 @@ def _normalized_columns(X):
     review r2, B1). The cut is tight because a column far from zero is nearly constant: with 1e-8, x + 1e8 in a
     formula without a constant passed for one, and another model was fitted (review r3, C1). Without a constant in
     the formula, an offset above about 1e13 standard deviations is still taken for one; x has then lost almost all
-    its digits. A column of zeros is not a constant column (review r3, C2: it centred the others in "-1 + x + zero").
+    its digits; so is a pair of large columns that add up to a constant (a = x + c, b = 1 - a) from c of about 1e2
+    to 1e4 (review r4, D2; to be fixed). A column of zeros is not a constant column (review r3, C2: it centred the
+    others in "-1 + x + zero").
     Returns (matrix, positions in X of the columns kept; -1 marks the appended constant)."""
     X = np.asarray(X, float)
     n = X.shape[0]
@@ -135,7 +137,9 @@ def _normalized_columns(X):
         nrm0 = np.linalg.norm(X, axis=0)
         Xs = X[:, nrm0 > 0] / nrm0[nrm0 > 0]
         one = np.ones(n)
-        resid = one - Xs @ np.linalg.lstsq(Xs, one, rcond=None)[0] if Xs.shape[1] else one
+        # rcond fixed: numpy's default, eps·max(n, k), grows with n and cut the direction that tells x + 1e10 from
+        # the constant, which was then lost with n 1e5 (v2.12.5 review r4, D1)
+        resid = one - Xs @ np.linalg.lstsq(Xs, one, rcond=1e-15)[0] if Xs.shape[1] else one
         if np.linalg.norm(resid) < 1e-13 * np.sqrt(n):
             X = np.column_stack([X - X.mean(0), one])
             cols = np.r_[cols, -1]
@@ -241,7 +245,7 @@ def propensity_score(df: pd.DataFrame, treat: str, covs: list[str] | None = None
     constant in the formula but with dummies of every category, the constant takes the place of the last dummy,
     which is named too: "-1 + C(g) + x + 2x" names C(g)[c] and 2x (v2.12.5 review r3, C3; to be fixed). The scores
     do not depend on which one is named.
-    A WARNING says when scores come within about 1.1e-16 of 0 or 1 without separation (ipw and nn_match refuse
+    A WARNING says when scores come within about 2e-16 of 0 or 1 without separation (ipw and nn_match refuse
     exactly 0 and 1). With separation the maximum-likelihood estimate does not exist, the scores of the separated
     units go to 0 or 1, and those units have no comparison units: the overlap problem is in the data, and a
     trimmed or penalized score only hides it. Before v2.12.5 the function silenced the optimizer's warnings and
@@ -321,12 +325,12 @@ def propensity_score(df: pd.DataFrame, treat: str, covs: list[str] | None = None
                              "true overlap it can also say 'fine')",
                              "do not lean on the overlap verdict; check balance (balance_table) and the ranges of the "
                              "scores, and use fewer covariates or a coarser model"))
-    # expit(x'b) is exactly 1.0 from x'b = 36.73680057 on (measured by bisection); the cut at 36.7368 is a hair below,
-    # where the score is 1 - 1.1102e-16 and its mirror 1.1102e-16, hence "about 1.1e-16" (v2.12.5 review r3, C6); the
-    # warning is symmetric (review r2, B3: only the side of 1 was caught)
+    # expit(x'b) is exactly 1.0 from x'b = 36.73680057 on (measured by bisection); at the cut, 36.7368, the score is
+    # 1 - 2.22e-16 and its mirror 1.11e-16, hence "about 2e-16" (v2.12.5 reviews r3, C6, and r4, D4); the warning
+    # is symmetric (review r2, B3: only the side of 1 was caught)
     edge = int((np.abs(lin) >= 36.7368).sum())
     if edge:
-        warn.append(_finding("warning", f"{edge} scores are within about 1.1e-16 of 0 or 1 (|x'b| of 36.74 or "
+        warn.append(_finding("warning", f"{edge} scores are within about 2e-16 of 0 or 1 (|x'b| of 36.74 or "
                              "more; on the side of 1 they are exactly 1 in floating point) although the covariates do not separate "
                              "the treatment: those units have practically no comparison units; ipw and nn_match "
                              "refuse scores of exactly 0 or 1 and weight the others by up to 1e16",

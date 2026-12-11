@@ -300,7 +300,7 @@ for sd_ in range(60):
             sat = (D, ps_)
             break
 check("slope 15, no separation, some scores exactly 0 or 1: a WARNING with the action (trim=, or drop those units)",
-      sat is not None and any(w["level"] == "warning" and "within about 1.1e-16 of 0 or 1" in w["message"]
+      sat is not None and any(w["level"] == "warning" and "within about 2e-16 of 0 or 1" in w["message"]
                               and "trim=(0.01, 0.99)" in w["action"] for w in sat[1].attrs["warnings"]))
 m_sat = refusal(causal.ipw, sat[0], "y", "d", sat[1]) if sat else None
 check("... ipw refuses them without claiming separation and points to trim=; with trim=(0.01, 0.99) it runs",
@@ -320,24 +320,24 @@ for sd_ in range(60):
             low = (D, ps_)
             break
 check("scores within 1.1e-16 of 0 (none exactly 0 or 1): the same WARNING; ipw accepts them (it refuses only 0 and 1)",
-      low is not None and any(w["level"] == "warning" and "within about 1.1e-16 of 0 or 1" in w["message"]
+      low is not None and any(w["level"] == "warning" and "within about 2e-16 of 0 or 1" in w["message"]
                               for w in low[1].attrs["warnings"])
       and refusal(causal.ipw, low[0], "y", "d", low[1]) is None)
-# and no WARNING short of the edge: a largest |x'b| between 31 and 36.5 (scores about 1e-14 from an edge, which ipw
-# handles) passes silently (review r3, C7: a cut at 30 survived the suite)
-quiet = None
-for sd_ in range(200):
-    rg = np.random.default_rng(1000 + sd_)
+# and no WARNING short of the edge (review r3, C7; r4, D3: the first check saw only 33, and cuts at 34 and 36
+# survived): three samples found once by search, with a largest |x'b| near 33, 34.7 and 36.5, pass silently
+quiet = []
+for slope_, sd_, lo_, hi_ in ((12, 1007, 31, 34), (12, 2014, 34.2, 36), (13, 2044, 36.05, 36.7)):
+    rg = np.random.default_rng(sd_)
     xx = rg.normal(size=200)
-    D = pd.DataFrame({"d": (rg.random(200) < 1 / (1 + np.exp(-12 * xx))).astype(int), "x": xx})
-    if refusal(causal.propensity_score, D, "d", ["x"], show=False) is None:
-        ps_, _ = shown(causal.propensity_score, D, "d", ["x"], show=False)
-        top = float(np.max(np.abs(np.log(ps_) - np.log1p(-ps_))))
-        if 31 < top < 36.5:
-            quiet = (top, ps_.attrs["warnings"])
-            break
-check("a largest |x'b| between 31 and 36.5 without separation: no WARNING about the edges",
-      quiet is not None and not any("1.1e-16" in w["message"] for w in quiet[1]), quiet)
+    D = pd.DataFrame({"d": (rg.random(200) < 1 / (1 + np.exp(-slope_ * xx))).astype(int), "x": xx})
+    m_ = refusal(causal.propensity_score, D, "d", ["x"], show=False)
+    ps_ = None if m_ else shown(causal.propensity_score, D, "d", ["x"], show=False)[0]
+    with np.errstate(divide="ignore"):
+        top = None if ps_ is None else float(np.max(np.abs(np.log(ps_) - np.log1p(-ps_))))
+    quiet.append((top, lo_, hi_, None if ps_ is None else ps_.attrs["warnings"]))
+check("largest |x'b| of about 33, 34.7 and 36.5 without separation: no WARNING about the edges",
+      all(t_ is not None and lo_ < t_ < hi_ and not any("of 0 or 1 (|x'b|" in w["message"] for w in w_)
+          for t_, lo_, hi_, w_ in quiet), quiet)
 
 # the constant in the span without a constant column ("-1 + C(g)") and an offset of 1e9 to 1e12 (review r2, B1)
 rg = np.random.default_rng(7)
@@ -430,20 +430,35 @@ for c_ in (1e8, 1e9, 1e12):
 check("'-1 + xs' with xs = x + 1e8, 1e9 and 1e12 (no constant in the model): no refusal, the scores those of the "
       "one-parameter MLE within 1e-6 (review r3, C1: 0.46 off, and a false 'complete separation' with 1e9)",
       all(m_ is None and d_ is not None and d_ < 1e-6 for m_, d_ in c1.values()), c1)
-# the tighter cut still finds the constant in the span with many rows and a large offset
+# the tighter cut still finds the constant in the span with many rows and large offsets (review r4, D1: with
+# lstsq's default rcond, which grows with n, the constant was lost from an offset of 3e10 and xs dropped, scores
+# 7.34 off); tolerance as in the B1 check: 1000 times what storing x at that offset lost
 rg = np.random.default_rng(32)
 gL = rg.choice(["a", "b", "c"], 100000)
 xL = rg.normal(size=100000)
 DL = pd.DataFrame({"d": (rg.random(100000) < 1 / (1 + np.exp(-(0.6 * xL + 0.4 * (gL == "b"))))).astype(int),
-                   "g": gL, "xc": xL, "xs": xL + 1e9})
+                   "g": gL, "xc": xL})
 with warnings.catch_warnings():
     warnings.simplefilter("ignore")
     rL = smf.logit("d ~ C(g) + xc", DL).fit(disp=False).predict(DL).to_numpy()
-pL, _ = shown(causal.propensity_score, DL, "d", formula="-1 + C(g) + xs", show=False)
-dL = float(np.max(np.abs(pL.to_numpy() - rL) / np.minimum(rL, 1 - rL)))
-check("'-1 + C(g) + xs' with n 100000 and xs = x + 1e9: the constant is still found in the span (no column left "
-      "out) and the scores are those of C(g) + x within 1e-6, relative", pL.attrs["warnings"] == [] and dL < 1e-6,
-      (dL, pL.attrs["warnings"]))
+bigL = {}
+for off in (1e9, 1e11, 1e12):
+    pL, _ = shown(causal.propensity_score, DL.assign(xs=xL + off), "d", formula="-1 + C(g) + xs", show=False)
+    lostL = float(np.max(np.abs((xL + off) - off - xL)))
+    bigL[off] = (float(np.max(np.abs(pL.to_numpy() - rL) / np.minimum(rL, 1 - rL))), lostL, pL.attrs["warnings"])
+check("'-1 + C(g) + xs' with n 100000 and xs = x + 1e9, 1e11 and 1e12: the constant is found in the span (no "
+      "column left out) and the scores are those of C(g) + x within 1000 times what storing x lost",
+      all(w == [] and dif <= 1e3 * max(lo, 1e-13) for dif, lo, w in bigL.values()), bigL)
+# a negative constant column is a constant column (review r4, D3: "X[0] > 0" survived)
+rg = np.random.default_rng(34)
+xn = rg.normal(size=300)
+Dneg = pd.DataFrame({"d": (rg.random(300) < 1 / (1 + np.exp(-(0.7 * xn - 0.2)))).astype(int), "x": xn, "neg": -2.0})
+with warnings.catch_warnings():
+    warnings.simplefilter("ignore")
+    rneg = smf.logit("d ~ x", Dneg).fit(disp=False).predict(Dneg).to_numpy()
+pneg, _ = shown(causal.propensity_score, Dneg, "d", formula="-1 + x + neg", show=False)
+check("'-1 + x + neg' with neg = -2: no column left out, the scores those of d ~ x with a constant (1e-12)",
+      pneg.attrs["warnings"] == [] and float(np.max(np.abs(pneg.to_numpy() - rneg))) < 1e-12, pneg.attrs["warnings"])
 # C2: a column of zeros without a constant in the model is not a constant column
 rg = np.random.default_rng(33)
 xpz = np.abs(rg.normal(size=300)) + 0.5
@@ -634,8 +649,9 @@ check("CHANGELOG: a v2.12.5 entry before v2.12.4 with the measured failures, the
           "1.000", "0.763", "LinAlgError", "detectseparation 0.4.0", "84%", "0.75 to 2.4 SD", "89% to 96%",
           "learned_on", "show=True", "**`SKILL.md`** unchanged", "Levels in `VALIDATION.md` after this release",
           "C → A", "D → B", "2.12.4 or later", "**Independent review r1**", "9.1 s with 1e6", "dummy trap",
-          "within about 1.1e-16 of 0 or 1", "**Independent review r2**", "**Independent review r3**",
-          "Gram-Schmidt", "(E3)", "1e-13")) and all(t not in e for t in ("2.77", "7.8 s", "about 0.057", "2.8%", "25% off")),
+          "within about 2e-16 of 0 or 1", "**Independent review r2**", "**Independent review r3**",
+          "**Independent review r4**", "rcond", "Gram-Schmidt", "(E3)", "1e-13"))
+      and all(t not in e for t in ("2.77", "7.8 s", "about 0.057", "2.8%", "25% off", "about 1.1e-16")),
       e[:200])
 vt = lambda v: tuple(int(x_) for x_ in v.split("."))  # noqa: E731
 mk = json.loads(read(".claude-plugin/marketplace.json"))["plugins"][0]
