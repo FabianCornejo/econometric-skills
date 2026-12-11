@@ -143,10 +143,15 @@ check("a single treated unit set apart by z is quasi-complete separation (the li
       and "quasi-complete separation: z predict(s) d perfectly for about 1 of 300 units" in m_one
       and sp1["n_predicted"] == 1, m_one)
 x2 = rng.normal(size=n)
-both = refusal(causal.propensity_score, pd.DataFrame({"d": (x + x2 > 0).astype(int), "x": x, "x2": x2}), "d",
+both = refusal(causal.propensity_score, pd.DataFrame({"d": (x + 0.3 * x2 > 0).astype(int), "x": x, "x2": x2}), "d",
                ["x", "x2"], show=False)
-check("separation by a combination (d = 1{x + x2 > 0}) names both covariates and all units",
+check("separation by an uneven combination (d = 1{x + 0.3·x2 > 0}) names both covariates and all units",
       both is not None and "complete separation: x, x2 predict(s) d perfectly for all 300 units" in both, both)
+xt = np.r_[x[:298], 0.0, 0.0]                # two units tied at the threshold, one treated and one not
+tie = refusal(causal.propensity_score, pd.DataFrame({"d": np.r_[(x[:298] > 0).astype(int), 1, 0], "x": xt}), "d",
+              ["x"], show=False)
+check("quasi-complete separation with margins of every size (d = 1{x > 0} and two units tied at 0): the count is "
+      "the 298 units off the threshold", tie is not None and "for about 298 of 300 units" in tie, tie)
 nB = int(sub["B"]["z"].sum())
 check(f"set B: the count is the {nB} units with z = 1 (R's infinite coefficient is z's)",
       f"about {nB} of 60 units" in (msgs["B"] or ""), msgs["B"])
@@ -234,6 +239,9 @@ check("10 units of the smaller group per parameter: no notice; 9.67: a NOTICE wi
       and "action: do not lean on the overlap verdict" in t29, (p20.attrs["warnings"], t29[-400:]))
 check("per_parameter is the smaller group over the parameters, counted by hand: 30/3 = 10 and 29/3 (60 units, "
       "intercept, x, w)", p20.attrs["used"]["per_parameter"] == 10.0 and p29.attrs["used"]["per_parameter"] == 29 / 3)
+p31, _ = shown(causal.propensity_score, epv_case(31), "d", ["x", "w"], show=False)   # 31 treated: controls are 29
+check("... the smaller group may be the controls: 31 treated of 60 gives 29/3 and the NOTICE",
+      p31.attrs["used"]["per_parameter"] == 29 / 3 and [w["level"] for w in p31.attrs["warnings"]] == ["notice"])
 
 # missing values: NaN where the row was dropped, the other rows aligned with df's (unsorted, repeated) index
 rg = np.random.default_rng(77)
