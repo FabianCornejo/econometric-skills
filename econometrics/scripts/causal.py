@@ -160,10 +160,14 @@ def _normalized_columns(X):
         # projection by the same Gram-Schmidt as the basis, not lstsq: lstsq's default rcond, eps·max(n, k), grows
         # with n and cut the direction that tells x + 1e10 from the constant (v2.12.5 review r4, D1), and with a
         # fixed rcond the decision still changed with the platform's linear algebra (Windows CI, d9c1e2e: lost at
-        # 1e11 with n 1e5); Gram-Schmidt uses only inner products
+        # 1e11 with n 1e5); Gram-Schmidt uses only inner products. The columns go in by |mean|, smallest first, so
+        # the ones most like the constant come last and are the ones cut at 1e-10: in "-1 + xs + m + f" (f = 1 - m)
+        # with xs = x + 1e11, the formula's order cut f and lost the constant (review r6, G1: scores 4 to 13 times
+        # off). The basis of the fit keeps the formula's order.
+        proj = _gram_schmidt(Xs[:, np.argsort(np.abs(Xs.mean(0)), kind="stable")])[0]
         resid = one.copy()
         for _ in range(2):
-            for q in _gram_schmidt(Xs)[0]:
+            for q in proj:
                 resid -= (q @ resid) * q
         if np.linalg.norm(resid) < 1e-13 * np.sqrt(n):
             X = np.column_stack([X - X.mean(0), one])

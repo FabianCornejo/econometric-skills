@@ -465,6 +465,24 @@ for off in (1e9, 1e11, 1e12):
 check("'-1 + C(g) + xs' with n 100000 and xs = x + 1e9, 1e11 and 1e12: the constant is found in the span (no "
       "column left out) and the scores are those of C(g) + x within 1000 times what storing x lost",
       all(w == [] and dif <= 1e3 * max(lo, 1e-13) for dif, lo, w in bigL.values()), bigL)
+# the column far from zero before the columns that make up the constant (review r6, G1: the projection's Gram-
+# Schmidt in the formula's order cut f, the constant was lost and the scores were 4 to 13 times off)
+rg = np.random.default_rng(35)
+xm = rg.normal(size=300)
+mm = (rg.random(300) < 0.4) * 1.0
+Dmf = pd.DataFrame({"d": (rg.random(300) < 1 / (1 + np.exp(-(0.7 * xm + 0.5 * mm - 0.2)))).astype(int), "xc": xm,
+                    "m": mm, "f": 1 - mm})
+with warnings.catch_warnings():
+    warnings.simplefilter("ignore")
+    rmf = smf.logit("d ~ xc + m", Dmf).fit(disp=False).predict(Dmf).to_numpy()
+mfo = {}
+for off in (1e11, 1e12):
+    pmf, _ = shown(causal.propensity_score, Dmf.assign(xs=xm + off), "d", formula="-1 + xs + m + f", show=False)
+    lost_mf = float(np.max(np.abs((xm + off) - off - xm)))
+    mfo[off] = (float(np.max(np.abs(pmf.to_numpy() - rmf) / np.minimum(rmf, 1 - rmf))), lost_mf, pmf.attrs["warnings"])
+check("'-1 + xs + m + f' (f = 1 - m) with xs = x + 1e11 and 1e12: the constant is found (no column left out) and the "
+      "scores are those of d ~ x + m within 1000 times what storing x lost",
+      all(w == [] and dif <= 1e3 * max(lo, 1e-13) for dif, lo, w in mfo.values()), mfo)
 # a negative constant column is a constant column (review r4, D3: "X[0] > 0" survived)
 rg = np.random.default_rng(34)
 xn = rg.normal(size=300)
@@ -671,7 +689,7 @@ check("CHANGELOG: a v2.12.5 entry before v2.12.4 with the measured failures, the
           "learned_on", "show=True", "**`SKILL.md`** unchanged", "Levels in `VALIDATION.md` after this release",
           "C → A", "D → B", "2.12.4 or later", "**Independent review r1**", "9.1 s with 1e6", "dummy trap",
           "within about 2e-16 of 0 or 1", "**Independent review r2**", "**Independent review r3**",
-          "**Independent review r4**", "**Independent review r5**", "Gram-Schmidt basis the fit uses", "rcond", "Gram-Schmidt", "(E3)", "1e-13"))
+          "**Independent review r4**", "**Independent review r5**", "**Independent review r6**", "by |mean|, smallest first", "rcond", "Gram-Schmidt", "(E3)", "1e-13"))
       and all(t not in e for t in ("2.77", "7.8 s", "about 0.057", "2.8%", "25% off", "about 1.1e-16")),
       e[:200])
 vt = lambda v: tuple(int(x_) for x_ in v.split("."))  # noqa: E731
