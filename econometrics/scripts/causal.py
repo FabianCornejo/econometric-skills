@@ -147,12 +147,14 @@ def _separation(X, d, names=None) -> dict:
     by a linear program as in R's detectseparation (Konis 2007): is there b with s_i x_i'b >= 0 for every unit
     (s = 2d - 1) and > 0 for some? Solved on an orthonormal basis of the column space of X (QR), so the answer
     does not depend on the units, location or collinearity of the columns. Returns {"separated", "kind"
-    ("complete", "quasi-complete" or None), "n_predicted" (units on the strict side, a lower bound with quasi-
-    complete separation), "covariates" (columns with weight in the separating combination), "lp_status"}."""
+    ("complete", "quasi-complete" or None), "n_predicted" (all units with complete separation; with quasi-complete,
+    the units on the strict side of the solution found, approximate with nearly collinear columns), "covariates"
+    (columns with weight in the separating combination), "lp_status", "lp_optimum"}. With separation the optimum
+    is at least about 1 (one unit on the strict side), without it 0; the cut is 1e-6·sqrt(n)."""
     X = np.asarray(X, float)
     s = 2.0 * np.asarray(d, float) - 1.0
     n = len(s)
-    out = {"separated": False, "kind": None, "n_predicted": 0, "covariates": [], "lp_status": None}
+    out = {"separated": False, "kind": None, "n_predicted": 0, "covariates": [], "lp_status": None, "lp_optimum": None}
     if n == 0 or X.shape[1] == 0 or not np.isfinite(X).all():
         return out
     # the answer depends only on the column space (see _column_basis); with separation the optimum is at least 1
@@ -166,6 +168,7 @@ def _separation(X, d, names=None) -> dict:
     out["lp_status"] = int(res.status)
     if res.status != 0:
         return out
+    out["lp_optimum"] = float(-res.fun)
     margin = A @ res.x
     tol = 1e-6 * np.sqrt(n)
     if -res.fun <= tol:
@@ -258,12 +261,15 @@ def propensity_score(df: pd.DataFrame, treat: str, covs: list[str] | None = None
         try:
             m = sm.Logit(dv, (X0 - mu) / sd).fit(disp=False)
         except np.linalg.LinAlgError as e:
-            raise ValueError(f"propensity_score: the logit's information matrix is singular ({e}) although its "
-                             "columns are independent. Action: rescale or drop nearly collinear covariates.") from None
+            raise ValueError(f"propensity_score: the logit's information matrix is singular ({e}) although no column "
+                             "is an exact combination of the others: nearly collinear covariates. Action: drop or "
+                             "combine the nearly collinear covariates (check their correlations).") from None
     if not m.mle_retvals.get("converged", True):
         extra = "; ".join(sorted({str(w.message)[:80] for w in caught}))
         raise ValueError(f"propensity_score: the logit did not converge ({extra or 'iteration limit'}), so there is no "
-                         f"score to report (quasi-separation or a near-singular design). Action: {_SEP_ACTION}.")
+                         f"score to report (quasi-separation or nearly collinear covariates). Action: {_SEP_ACTION}; "
+                         "if no covariate separates, drop or combine nearly collinear covariates (check their "
+                         "correlations).")
     pf = expit(((X0 - mu) / sd) @ np.asarray(m.params, float))      # scores of the rows the model used
     # in df's order, by position (labels may repeat); NaN on rows dropped for a missing covariate or treatment
     dropped_rows = np.asarray(getattr(mod.data, "missing_row_idx", None) or [], int)

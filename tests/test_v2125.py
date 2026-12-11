@@ -187,8 +187,23 @@ try:
         pass
 finally:
     sdm.Logit.fit = _orig_fit
-check("a logit that stops before converging (maxiter 1, no separation) is refused with the action, and nothing "
-      "is printed first", m is not None and "did not converge" in m and "Action:" in m and shown_txt is None, m)
+check("a logit that stops before converging (maxiter 1, no separation) is refused with both actions (separation, "
+      "nearly collinear covariates), and nothing is printed", m is not None and "did not converge" in m
+      and "common support" in m and "nearly collinear covariates" in m and shown_txt is None, m)
+
+
+def _raise_linalg(self, *a, **kw):
+    raise np.linalg.LinAlgError("Singular matrix")
+
+
+sdm.Logit.fit = _raise_linalg
+try:
+    m_la = refusal(causal.propensity_score, sub["C"], "d", FORM["C"], show=False)
+finally:
+    sdm.Logit.fit = _orig_fit
+check("a singular information matrix in the fit (mock; nearly collinear columns reach it at random, 1e-8 apart) "
+      "gives the skill's ValueError with the action, not numpy's", m_la is not None
+      and "information matrix is singular" in m_la and "drop or combine the nearly collinear" in m_la, m_la)
 check("a binary treatment with both values is required",
       "binary" in (refusal(causal.propensity_score, sub["C"].assign(d=1), "d", FORM["C"]) or ""))
 
@@ -450,7 +465,8 @@ check("CHANGELOG: a v2.12.5 entry before v2.12.4 with the measured failures, the
       "levels line", 0 <= i < ch.find("## v2.12.4 — ") and all(t in e for t in (
           "1.000", "0.763", "LinAlgError", "detectseparation 0.4.0", "84%", "0.75 to 2.4 SD", "89% to 96%",
           "learned_on", "show=True", "**`SKILL.md`** unchanged", "Levels in `VALIDATION.md` after this release",
-          "C → A", "D → B", "2.12.4 or later")), e[:200])
+          "C → A", "D → B", "2.12.4 or later", "**Independent review r1**", "9.2 s with 1e6", "dummy trap",
+          "exactly 0 or 1 in floating point")) and "2.77" not in e and "7.8 s" not in e, e[:200])
 vt = lambda v: tuple(int(x_) for x_ in v.split("."))  # noqa: E731
 mk = json.loads(read(".claude-plugin/marketplace.json"))["plugins"][0]
 check("version 2.12.5 or later in reporting.SKILL_VERSION, equal to the marketplace's",
@@ -472,10 +488,11 @@ check("interpretation-rules.md: a v2.12.5 section (no score from a separating or
       and ir.find("## Rules added in v2.12.4") < ir.find("## Rules added in v2.12.5")
       and "`hte.policy_value` leaves out the units in `learned_on`" in ir, sec[:200])
 check("causal-inference.md (step 2) and heterogeneous-effects.md say what the functions now do",
-      "It refuses (v2.12.5) when a covariate separates the treatment" in read("econometrics/references/causal-inference.md")
+      "the units those covariates predict perfectly have no counterpart" in read("econometrics/references/causal-inference.md")
       and "policy_value(res, pt)" in read("econometrics/references/heterogeneous-effects.md"))
 check("the docstrings carry the measured numbers the warnings quote",
       "84% of samples of 30 with 8 covariates" in causal.propensity_score.__doc__
+      and "the nuisances saw" not in read("econometrics/references/interpretation-rules.md") + hte.policy_value.__doc__
       and "0.75 to 2.4 SD at depth 2" in hte.policy_value.__doc__ and "ATE was 0.76 for a true 1" in causal.aipw.__doc__)
 
 print(f"\n{sum(ok)}/{len(ok)} checks passed")
