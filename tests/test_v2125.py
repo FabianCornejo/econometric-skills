@@ -221,6 +221,11 @@ check("attrs: used with n, formula, converged, separation, per_parameter, versio
       and u.get("skill_version") and psC.attrs.get("warnings") == [] and psC.name == "pscore", u)
 check("stdout keeps the overlap summary and the verdict", all(t in txt for t in (
     "Propensity score (logit, pseudo-R²", "treated  range/5-95%", "share with ps outside [0.1, 0.9]")), txt)
+dC = sub["C"]["d"].to_numpy() == 1
+rng_t = f"treated  range/5-95%: [{psC[dC].min():.3f}, "
+rng_c = f"controls range/5-95%: [{psC[~dC].min():.3f}, "
+check("the printed ranges are those of the treated and of the controls (minimum of each group, set C)",
+      rng_t in txt and rng_c in txt and psC[dC].min() != psC[~dC].min(), txt)
 
 
 def epv_case(n1, n_all=60):
