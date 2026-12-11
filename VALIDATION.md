@@ -30,13 +30,13 @@ For the level-A rows whose reference is outside the Python scientific stack the 
 
 ## Summary
 
-315 public functions: level A 120, level B 145, level C 22, level D 28.
+315 public functions: level A 121, level B 146, level C 21, level D 27.
 
 | module | A | B | C | D |
 |---|---|---|---|---|
 | `backtest` | 3 | 2 | 1 | 6 |
 | `bayes` | 2 | 0 | 0 | 0 |
-| `causal` | 8 | 19 | 2 | 0 |
+| `causal` | 9 | 19 | 1 | 0 |
 | `dag` | 1 | 7 | 0 | 0 |
 | `data_prep` | 0 | 7 | 1 | 3 |
 | `dependence` | 0 | 5 | 1 | 5 |
@@ -46,7 +46,7 @@ For the level-A rows whose reference is outside the Python scientific stack the 
 | `estimation` | 8 | 2 | 0 | 0 |
 | `finance_empirics` | 9 | 4 | 1 | 0 |
 | `forecasting` | 1 | 7 | 2 | 0 |
-| `hte` | 0 | 10 | 0 | 1 |
+| `hte` | 0 | 11 | 0 | 0 |
 | `inference` | 15 | 0 | 0 | 0 |
 | `linear_models` | 1 | 11 | 0 | 0 |
 | `multivariate` | 4 | 4 | 0 | 0 |
@@ -103,10 +103,10 @@ For the level-A rows whose reference is outside the Python scientific stack the 
 | function | level | reference | tolerance | largest observed difference | test | note |
 |---|---|---|---|---|---|---|
 | `causal.balance_table` | B | simulated confounding with known imbalance | max \|SMD\| > 0.3 before, < 0.1 after weighting | — | test_causal_text_survival.py: IPW weights balance covariates |  |
-| `causal.propensity_score` | C | — | — | — | test_causal_text_survival.py: IPW recovers ATE≈2 | exercised through ipw/aipw; its own output is not compared |
-| `causal.ipw` | B | simulated ATE = 2 | \|estimate - 2\| < 0.2 | — | test_causal_text_survival.py: IPW recovers ATE≈2 |  |
-| `causal.aipw` | B | simulated ATE = 2 | CI covers 2 | — | test_causal_text_survival.py: AIPW recovers ATE≈2 |  |
-| `causal.nn_match` | B | simulated ATT = 2 (homogeneous effect) | \|estimate - 2\| < 0.25 | — | test_causal_text_survival.py: NN matching ATT≈2 |  |
+| `causal.propensity_score` | A | R detectseparation 0.4.0 (separation verdicts) and glm(family = binomial) fitted values, `tools/r_reference/output/separation_v2125_reference.json` on `tests/data/separation_v2125.csv` | verdicts equal; p and 1 - p relative 1e-8 | 1e-11 (relative) of 1e-08 | test_v2125.py: propensity_score refuses exactly the sets R calls separated; test_v2125.py: without separation the scores equal R's glm | equivariance to the units and offsets of each covariate (1e-8 to 1e8, offsets to 1e12); a fit stopped by maxiter is refused (mock); the 10-per-parameter notice on both sides of 10; constant covariate, dummy trap, zero column and a redundant column in the middle left out with a NOTICE; '-1 + C(g)' with offsets to 1e12; columns 1e-6 and 1e-9 apart fitted; missing values with a repeated index; known parameters, n 20000 |
+| `causal.ipw` | B | simulated ATE = 2 | \|estimate - 2\| < 0.2 | — | test_causal_text_survival.py: IPW recovers ATE≈2; test_v2125.py: ipw: a score of 0, 1 or above 1 is refused | refuses scores at 0 or 1 or NaN, with separate messages (v2.12.5) |
+| `causal.aipw` | B | simulated ATE = 2 | CI covers 2 | — | test_causal_text_survival.py: AIPW recovers ATE≈2; test_v2125.py: aipw with complete separation; test_v2125.py: aipw clipping: 5% clipped gives no warning; test_v2125.py: aipw with unfitted random forests | warnings for separation and > 5% clipped; unfitted ensembles as learners (v2.12.5) |
+| `causal.nn_match` | B | simulated ATT = 2 (homogeneous effect) | \|estimate - 2\| < 0.25 | — | test_causal_text_survival.py: NN matching ATT≈2; test_v2125.py: nn_match: a score of 0, 1 or above 1 is refused | refuses scores at 0 or 1 or NaN, with separate messages (v2.12.5) |
 | `causal.dml_plr` | B | simulated theta = 2; omitted-confounder bias by covariance algebra | \|theta - 2\| < 0.2; bias bound within 5% of the actual bias | — | test_causal_text_survival.py: DML-PLR theta≈2; test_dml_sensitivity.py: bound with the true cf_y, cf_d | numbers also frozen against v2.5.2.1 (tests/data/v253_refs_7c25644.json, a regression anchor, not an external reference) |
 | `causal.dml_sensitivity` | A | closed form S·sqrt(cf_y·cf_d/(1−cf_d)) (Chernozhukov, Cinelli, Newey, Sharma & Syrgkanis 2022); Cinelli-Hazlett OLS RV for linear learners | relative 1e-12 (closed form); 0.005 absolute against the OLS RV | not measured (software run in the test) | test_v261.py: rho = 1: bias bound = S·sqrt(cf_y·cf_d/(1 - cf_d)); test_dml_sensitivity.py: linear learners: RV equals Cinelli-Hazlett OLS RV | the ρ = 1 closed form uses the S the function returns; the independent route is the Cinelli-Hazlett OLS RV |
 | `causal.dml_benchmark` | A | DoubleML 0.11.4 sensitivity_benchmark (tests/data/doubleml_benchmark_v262.json) | cf_y, cf_d within 2% relative (3% for x3), rho equal, delta_theta within 0.01 | 0.00022 of 0.01 | test_v262.py: DoubleML 0.11.4 | wider than the D2 rule (1e-6) because the two runs use different sample splits |
@@ -280,9 +280,9 @@ For the level-A rows whose reference is outside the Python scientific stack the 
 | `hte.toc` | B | TOC at q = 1 is zero by construction; simulated heterogeneity | 1e-12 (q = 1); p < 0.001 | — | test_hte.py: TOC |  |
 | `hte.rscore` | B | simulated heterogeneous and homogeneous effects | > 0.02 and < 0.01 | — | test_hte.py: R-score |  |
 | `hte.compare_cate_models` | B | simulated symmetric heterogeneity | forest R-score above the linear learner's by 0.03 | — | test_hte.py: compare_cate_models |  |
-| `hte.policy_tree` | B | simulated rule 'treat if x1 > 0'; value E[max(x1, 0)] = 0.399 | agreement > 90%; value within 0.1 | — | test_hte.py: policy tree recovers 'treat if x1 > 0' |  |
+| `hte.policy_tree` | B | simulated rule 'treat if x1 > 0'; value E[max(x1, 0)] = 0.399 | agreement > 90%; value within 0.1 | — | test_hte.py: policy tree recovers 'treat if x1 > 0'; test_v2125.py: policy_tree's value_test records that it left out its training half |  |
 | `hte.policy_predict` | B | simulated rule 'treat if x1 > 0' | agreement > 90% | — | test_hte.py: policy tree recovers 'treat if x1 > 0' |  |
-| `hte.policy_value` | D | — | — | — | — |  |
+| `hte.policy_value` | B | simulated rule 'treat if x1 > 0' fixed before the data; value 0.5·φ(0) = 0.1995 | within 3 SE (n 20000) | — | test_v2125.py: a rule fixed before the data (treat if x1 > 0) is valued near its known value; test_v2125.py: learned_on with idx=None | training units left out (learned_on, policy_tree's result); CI coverage of learned rules measured in v2.12.5 development notes, not in the test |
 
 ## `inference`
 

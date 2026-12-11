@@ -109,25 +109,320 @@ def balance_table(df: pd.DataFrame, treat: str, covs: list[str], weights=None) -
     return tab
 
 
+_SEP_ACTION = ("estimate on the region of common support only (drop, or analyse apart, the units whose treatment is "
+               "perfectly predicted), merge sparse categories, or drop the separating covariate if it is not a "
+               "confounder; a penalized logit (Firth) gives finite scores, but then the penalty, not the data, sets them")
+
+
+def _gram_schmidt(X):
+    """Gram-Schmidt on the unit-norm columns of X in their order, twice per column: a column is kept when what it
+    adds to the span of the columns kept before it has norm above 1e-10. Returns (list of orthonormal vectors,
+    positions of the columns kept)."""
+    basis, kept = [], []
+    for j in range(X.shape[1]):
+        v = X[:, j].copy()
+        for _ in range(2):
+            for q in basis:
+                v -= (q @ v) * q
+        nv = np.linalg.norm(v)
+        if nv > 1e-10:
+            basis.append(v / nv)
+            kept.append(j)
+    return basis, kept
+
+
+def _normalized_columns(X):
+    """Columns centred when the constant is in their span, and scaled to unit norm; zero columns dropped.
+    With a constant column, the others are centred. Without one, the constant may still be in the span (dummies
+    of every category, as in "-1 + C(g)"; decided by projecting 1 on the Gram-Schmidt basis of the columns, residual
+    below 1e-13·sqrt(n); for this projection the columns go in by |mean|, smallest first, and columns within about
+    1e-6 of the constant keep the formula's order): then every column is centred and a column of ones is appended,
+    which keeps the span and takes out offsets such as x + 1e12 (v2.12.5 review r2, B1; reviews r6, G1, and r7, H1).
+    With two columns within about 1e-10 of the constant, the later one in the formula is cut, and if it was the one
+    needed the constant is lost ("-1 + xs + N + m" with N = m + 1e11), as with the pair a, b below; propensity_score
+    warns, without a constant column, from |mean| of 1e4 times the SD. The cut is tight because a column far from
+    zero is nearly constant: with 1e-8, x + 1e8 in a formula without a constant passed for one, and another model
+    was fitted (review r3, C1). Without a constant in the formula, a column or a combination of the columns kept by
+    Gram-Schmidt that comes within about 1e-13·sqrt(n) of the constant is taken for it: x + c from c of about 1e13
+    standard deviations, where x has lost almost all its digits (review r5, E1). The other way round, a pair of
+    large columns that add up to a constant (a = x + c, b = 1 - a) is not seen to bring it from c of about 1e4
+    (the scores still right), and from about 1e5 b is left out and the scores are several times off, under the
+    NOTICE (7 times in a measured case with n 100; reviews r4, D2, and r5, E3; to be fixed). A column of zeros is
+    not a constant column (review r3, C2: it centred the others in "-1 + x + zero").
+    Returns (matrix, positions in X of the columns kept; -1 marks the appended constant)."""
+    X = np.asarray(X, float)
+    n = X.shape[0]
+    cols = np.arange(X.shape[1])
+    const = (np.ptp(X, axis=0) == 0) & (X[0] != 0) if n else np.zeros(X.shape[1], bool)
+    if const.any():
+        X = X.copy()
+        X[:, ~const] -= X[:, ~const].mean(0)
+    elif X.shape[1] and n:
+        nrm0 = np.linalg.norm(X, axis=0)
+        Xs = X[:, nrm0 > 0] / nrm0[nrm0 > 0]
+        one = np.ones(n)
+        # projection by the same Gram-Schmidt as the basis, not lstsq: lstsq's default rcond, eps·max(n, k), grows
+        # with n and cut the direction that tells x + 1e10 from the constant (v2.12.5 review r4, D1), and with a
+        # fixed rcond the decision still changed with the platform's linear algebra (Windows CI, d9c1e2e: lost at
+        # 1e11 with n 1e5); Gram-Schmidt uses only inner products. The columns go in by |mean|, smallest first, so
+        # the ones most like the constant come last and are the ones cut at 1e-10: in "-1 + xs + m + f" (f = 1 - m)
+        # with xs = x + 1e11, the formula's order cut f and lost the constant (review r6, G1: scores 4 to 13 times
+        # off). The basis of the fit keeps the formula's order. The key is |mean|·sqrt(n) rounded to 12 places:
+        # columns within about 1e-6 of the constant all give 1.0 and keep the formula's order, so which of two of
+        # them comes first is not decided by rounding (review r7, H1: with N = m + 1e11 and xs = x + 1e11 the
+        # constant was lost or found with the order of the rows).
+        key = np.round(np.abs(Xs.mean(0)) * np.sqrt(n), 12)
+        proj = _gram_schmidt(Xs[:, np.argsort(key, kind="stable")])[0]
+        resid = one.copy()
+        for _ in range(2):
+            for q in proj:
+                resid -= (q @ resid) * q
+        if np.linalg.norm(resid) < 1e-13 * np.sqrt(n):
+            X = np.column_stack([X - X.mean(0), one])
+            cols = np.r_[cols, -1]
+    nrm = np.linalg.norm(X, axis=0)
+    return X[:, nrm > 0] / nrm[nrm > 0], cols[nrm > 0]
+
+
+def _column_basis(X):
+    """Orthonormal basis of the column space of X that does not depend on the units, offsets or collinearity of
+    the columns: with a constant column the others are centred (same space, offsets such as 1e9 + x taken out),
+    every column gets unit norm (a column in 1e-6 units is not cut next to one in 1e6 units), then Gram-Schmidt in
+    the columns' order. Returns (Q, independent): `independent` lists, in X's order, the columns kept (what each
+    adds to the earlier ones has norm above 1e-10); the others are constant, zero or in the span of earlier ones.""" 
+    X, cols = _normalized_columns(X)
+    if X.shape[1] == 0:
+        return np.zeros((X.shape[0], 0)), []
+    # Gram-Schmidt in the columns' order, twice per column: a column is kept when what it adds to the span of the
+    # columns kept before it has norm above 1e-10 (all columns have unit norm). A QR without pivoting followed by
+    # dropping the dependent columns left the later columns orthogonalized against a column of rounding noise when
+    # the dependent column came first (found while fixing v2.12.5 review r2: part of x left outside the basis, and the
+    # scores wrong)
+    basis, kept = _gram_schmidt(X)
+    Q = np.column_stack(basis) if basis else np.zeros((X.shape[0], 0))
+    return Q, [int(cols[j]) for j in kept if cols[j] >= 0]
+
+
+def _separation(X, d, names=None) -> dict:
+    """Complete or quasi-complete separation of a binary d by the columns of X (Albert & Anderson 1984), decided
+    by a linear program as in R's detectseparation (Konis 2007): is there b with s_i x_i'b >= 0 for every unit
+    (s = 2d - 1) and > 0 for some? Solved on an orthonormal basis of the column space of X (_column_basis), so the answer
+    does not depend on the units, location or collinearity of the columns. Returns {"separated", "kind"
+    ("complete", "quasi-complete" or None), "n_predicted" (all units with complete separation; with quasi-complete,
+    the units on the strict side of the solution found, approximate with nearly collinear columns), "covariates"
+    (columns with weight in the separating combination), "lp_status", "lp_optimum"}. With separation the optimum
+    is at least about 1 (one unit on the strict side), without it 0; the cut is 1e-6·sqrt(n)."""
+    X = np.asarray(X, float)
+    s = 2.0 * np.asarray(d, float) - 1.0
+    n = len(s)
+    out = {"separated": False, "kind": None, "n_predicted": 0, "covariates": [], "lp_status": None, "lp_optimum": None}
+    if n == 0 or X.shape[1] == 0 or not np.isfinite(X).all():
+        return out
+    # the answer depends only on the column space (see _column_basis); with separation the optimum is at least 1
+    # (one unit on the strict side, |b| <= 1 on an orthonormal basis can reach margin 1), without it exactly 0
+    Qk, indep = _column_basis(X)
+    if not indep:
+        return out
+    A = s[:, None] * Qk
+    k = Qk.shape[1]
+    res = optimize.linprog(-A.sum(0), A_ub=-A, b_ub=np.zeros(n), bounds=[(-1, 1)] * k, method="highs")
+    out["lp_status"] = int(res.status)
+    if res.status != 0:
+        return out
+    out["lp_optimum"] = float(-res.fun)
+    margin = A @ res.x
+    tol = 1e-6 * np.sqrt(n)
+    if -res.fun <= tol:
+        return out
+    pos = margin > 1e-9 * np.abs(margin).max()
+    # complete separation: some b gives every unit a strictly positive margin (max t with A b >= t, |b| <= 1)
+    res2 = optimize.linprog(np.r_[np.zeros(k), -1.0], A_ub=np.column_stack([-A, np.ones(n)]), b_ub=np.zeros(n),
+                            bounds=[(-1, 1)] * k + [(None, 1)], method="highs")
+    complete = bool(res2.status == 0 and -res2.fun > 1e-9)
+    out.update(separated=True, kind="complete" if complete else "quasi-complete",
+               n_predicted=n if complete else int(pos.sum()))
+    if names is not None:
+        # weights of the separating combination on the (centred, unit-norm) columns; constant columns carry none
+        Xn, cols = _normalized_columns(X)
+        c = np.linalg.lstsq(Xn, Qk @ res.x, rcond=None)[0]
+        w = np.abs(c) * (np.ptp(Xn, axis=0) > 0)
+        if w.max() > 0:
+            out["covariates"] = [str(names[j]) for j, wj in zip(cols, w) if j >= 0 and wj > 1e-6 * w.max()]
+    return out
+
+
 def propensity_score(df: pd.DataFrame, treat: str, covs: list[str] | None = None, formula: str | None = None,
                      show: bool = True) -> pd.Series:
-    """Logit propensity score. Pass `formula` (right-hand side) for interactions/polynomials."""
+    """Logit propensity score. Pass `formula` (right-hand side) for interactions/polynomials.
+
+    Returns a pd.Series named "pscore" (the fitted P(treat = 1 | covariates)) with df's index (NaN on rows dropped
+    for a missing covariate and, since v2.12.5, also for a missing treatment), and
+      .attrs["used"]      dict, keys ["n", "formula", "converged", "separation", "per_parameter", "skill_version"]
+                          (per_parameter: units of the smaller group per logit parameter)
+      .attrs["warnings"]  list of dicts with keys ["level", "message", "action"]
+    Example: ps = propensity_score(df, "t", ["x1", "x2"]); ps.attrs["warnings"]
+
+    Refuses (ValueError with the action to take, v2.12.5) when the logit has no estimate to report: separation
+    (some covariate or combination predicts the treatment perfectly, complete or quasi-complete; decided before
+    the fit by a linear program, see _separation) or a fit that does not converge. The logit is fitted on an
+    orthonormal basis of the column space (the scores depend only on it), so the units, offsets and near-collinearity
+    of the covariates do not matter. Columns that add nothing to the space (a covariate constant in the sample, the
+    dummy trap, exact collinearity) are named in a NOTICE; columns are kept in the formula's order, after the
+    others are centred when a constant column is present, so the column named is not always the one added last:
+    with "-1 + C(g) + one" (a constant column after the dummies) it names the last dummy, C(g)[c]. Without a
+    constant in the formula but with dummies of every category, the constant takes the place of the last dummy,
+    which is named too: "-1 + C(g) + x + 2x" names C(g)[c] and 2x (v2.12.5 review r3, C3; to be fixed). The scores
+    do not depend on which one is named.
+    Without a constant column in the formula, a WARNING names the columns whose |mean| is above 1e4 times their SD:
+    whether the constant is in the model, and the centring of such columns, are then at the limit of the data's
+    precision (scores wrong from 1e5 in the cases measured, with no other warning or under a NOTICE that says they
+    do not change; v2.12.5, decision E8 of review r7). It reads each column, not combinations of them (review r8,
+    J1: four columns that add up to 1, each near its SD, can still give wrong scores; to be fixed).
+    A WARNING says when scores come within about 2e-16 of 0 or 1 without separation (ipw and nn_match refuse
+    exactly 0 and 1). With separation the maximum-likelihood estimate does not exist, the scores of the separated
+    units go to 0 or 1, and those units have no comparison units: the overlap problem is in the data, and a
+    trimmed or penalized score only hides it. Before v2.12.5 the function silenced the optimizer's warnings and
+    printed a pseudo-R² of 1 and an overlap verdict from such fits.
+
+    show=True prints the logit's pseudo-R², the range and 5-95% range of the scores of treated and controls, and
+    a verdict from the share of scores outside [0.1, 0.9] (> 5%: weak overlap, after Crump et al. 2009). The
+    verdict reads the estimated scores, which spread out with few observations per parameter (overfit): measured
+    with no true score outside [0.1, 0.9], it said "weak" in 84% of samples of 30 with 8 covariates, 32% with 3,
+    and in 0-3% once the smaller group had 10 or more units per parameter; below that a NOTICE says so."""
     import statsmodels.formula.api as smf
+    from reporting import SKILL_VERSION, _finding, _print_findings
+    if formula is None and not covs:
+        raise ValueError("propensity_score needs covs or formula")
     rhs = formula or " + ".join(covs)
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        m = smf.logit(f"{treat} ~ {rhs}", df).fit(disp=False)
-    ps = m.predict(df).rename("pscore")
+    f = f"{treat} ~ {rhs}"
+    mod = smf.logit(f, df)
+    dv = np.asarray(mod.endog, float)
+    if not np.isin(dv, (0.0, 1.0)).all() or dv.min() == dv.max():
+        raise ValueError(f"propensity_score needs a binary {treat} (0/1) with both values in the sample")
+    sep = _separation(mod.exog, dv, mod.exog_names)
+    if sep["separated"]:
+        who = ", ".join(c for c in sep["covariates"] if c != "Intercept") or "the covariates"
+        how_many = f"all {len(dv)}" if sep["kind"] == "complete" else f"about {sep['n_predicted']} of {len(dv)}"
+        raise ValueError(
+            f"propensity_score: {sep['kind']} separation: {who} predict(s) {treat} perfectly for {how_many} "
+            f"units, so the logit has no maximum-likelihood estimate and those units have no comparison units "
+            f"(no overlap). Action: {_SEP_ACTION}.")
+    import statsmodels.api as sm
+    from scipy.special import expit
+    warn = []
+    X0 = np.asarray(mod.exog, float)
+    names = list(mod.exog_names)
+    # the scores depend only on the column space, so the logit is fitted on an orthonormal basis of it (the Gram-Schmidt basis of
+    # _column_basis, scaled by sqrt(n)): Newton's steps no longer depend on the units, offsets or near-collinearity
+    # of the covariates (v2.12.5 reviews: x·1e6 + 1e9 stopped it before convergence, and columns 1e-5 apart were
+    # refused). Columns that add nothing to the space (a covariate constant in the sample, the dummy trap, exact
+    # collinearity) are named in a NOTICE; the first column of each collinear group, in the formula's order, is kept.
+    Qk, indep = _column_basis(X0)
+    if Qk.shape[1] < X0.shape[1]:
+        dropped = [names[j] for j in range(X0.shape[1]) if j not in indep]
+        warn.append(_finding("notice", f"{', '.join(dropped)} left out of the logit: constant in the sample or "
+                             "collinear with the other columns (the scores do not change; the coefficients of the "
+                             "collinear columns are not identified)",
+                             "drop the constant covariate or one dummy per category if this was not intended"))
+    # without a constant column, columns far from zero put two decisions at the limit of the data's precision:
+    # whether the constant is in the span (which decides the model fitted) and the centring of those columns.
+    # Measured (claude/guarda-v2.12.5.md of the development repository): scores wrong from |mean|/SD of 1e5
+    # ("-1 + a + b", b = 1 - a, under a NOTICE that says they do not change) and 1e7 ("-1 + xs + N + m", N = m + c,
+    # with no other warning); nothing up to 1e10 with a constant column. The guard reads each column, not
+    # combinations: four columns that add up to 1, each with |mean|/SD of about 1, can still give wrong scores
+    # (review r8, J1; to be fixed). |mean|/SD does not change with the scale, so rescaling does not help (J2).
+    # Plausible covariates stay below 1e4 (a year 280, a timestamp over a year 190); a timestamp
+    # over a day or less goes above (v2.12.5, decision E8 of review r7).
+    sd0 = X0.std(0)
+    if not ((np.ptp(X0, axis=0) == 0) & (X0[0] != 0)).any():
+        with np.errstate(divide="ignore", invalid="ignore"):
+            far = np.where(sd0 > 0, np.abs(X0.mean(0)) / sd0, 0.0)
+        big = [names[j] for j in np.flatnonzero(far > 1e4)]
+        if big:
+            warn.append(_finding("warning", f"{', '.join(big)} far from zero ({float(far.max()):.0e} times their SD) "
+                                 "in a formula without a constant: whether the constant is in the model, and the "
+                                 "centring of these columns, are at the limit of the data's precision, and the "
+                                 "scores can be wrong with no other warning, or under a NOTICE that says they do "
+                                 "not change",
+                                 "add the constant to the formula (drop -1); or, if the model has dummies of every "
+                                 "category, centre these columns (x - x.mean()), which leaves the model unchanged; "
+                                 "without a constant on purpose, centring changes the model, and the scores rest on "
+                                 "digits the data do not have: reconsider the specification"))
+    Qs = Qk * np.sqrt(len(dv))
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        try:
+            m = sm.Logit(dv, Qs).fit(disp=False)
+        except np.linalg.LinAlgError as e:
+            raise ValueError(f"propensity_score: the logit's information matrix is singular ({e}) on an orthonormal "
+                             "basis of the covariates. Action: drop or combine nearly collinear covariates (check "
+                             "their correlations), and check for quasi-separation.") from None
+    if not m.mle_retvals.get("converged", True):
+        extra = "; ".join(sorted({str(w.message)[:80] for w in caught}))
+        raise ValueError(f"propensity_score: the logit did not converge ({extra or 'iteration limit'}), so there is no "
+                         f"score to report (quasi-separation or nearly collinear covariates). Action: {_SEP_ACTION}; "
+                         "if no covariate separates, drop or combine nearly collinear covariates (check their "
+                         "correlations).")
+    lin = Qs @ np.asarray(m.params, float)
+    pf = expit(lin)                                                  # scores of the rows the model used
+    # in df's order, by position (labels may repeat); NaN on rows dropped for a missing covariate or treatment
+    dropped_rows = np.asarray(getattr(mod.data, "missing_row_idx", None) or [], int)
+    used_rows = np.setdiff1d(np.arange(len(df)), dropped_rows)
+    if len(used_rows) != len(pf):
+        raise RuntimeError("propensity_score: could not align the scores with the rows of df")
+    full = np.full(len(df), np.nan)
+    full[used_rows] = pf
+    ps = pd.Series(full, index=df.index, name="pscore")
+    k_par = int(Qk.shape[1])
+    epv = float(min(dv.sum(), len(dv) - dv.sum()) / k_par)
+    if epv < 10:
+        warn.append(_finding("notice", f"{epv:.1f} units of the smaller group per logit parameter (fewer than 10): the "
+                             "share of scores outside [0.1, 0.9] is noisy (v2.12.5: with no true score outside, the "
+                             "verdict said 'weak overlap' in up to 84% of samples of 30 with 8 covariates; with weak "
+                             "true overlap it can also say 'fine')",
+                             "do not lean on the overlap verdict; check balance (balance_table) and the ranges of the "
+                             "scores, and use fewer covariates or a coarser model"))
+    # expit(x'b) is exactly 1.0 from x'b = 36.73680057 on (measured by bisection); at the cut, 36.7368, the score is
+    # 1 - 2.22e-16 and its mirror 1.11e-16, hence "about 2e-16" (v2.12.5 reviews r3, C6, and r4, D4); the warning
+    # is symmetric (review r2, B3: only the side of 1 was caught)
+    edge = int((np.abs(lin) >= 36.7368).sum())
+    if edge:
+        warn.append(_finding("warning", f"{edge} scores are within about 2e-16 of 0 or 1 (|x'b| of 36.74 or "
+                             "more; on the side of 1 they are exactly 1 in floating point) although the covariates do not separate "
+                             "the treatment: those units have practically no comparison units; ipw and nn_match "
+                             "refuse scores of exactly 0 or 1 and weight the others by up to 1e16",
+                             "restrict to the common support: ipw(..., trim=(0.01, 0.99)), or drop those units "
+                             "(ps.between(0, 1, inclusive='neither'))"))
+    ps.attrs["used"] = {"n": int(m.nobs), "formula": f, "converged": True, "separation": False,
+                        "per_parameter": epv, "skill_version": SKILL_VERSION}
+    ps.attrs["warnings"] = warn
     if show:
-        t = df[treat].astype(bool)
-        q = lambda s: f"[{s.min():.3f}, {s.quantile(.05):.3f} … {s.quantile(.95):.3f}, {s.max():.3f}]"
+        t = dv == 1
+        q = lambda s: f"[{s.min():.3f}, {np.quantile(s, .05):.3f} … {np.quantile(s, .95):.3f}, {s.max():.3f}]"
         print(f"\nPropensity score (logit, pseudo-R² {m.prsquared:.3f})")
-        print(f"  treated  range/5-95%: {q(ps[t])}")
-        print(f"  controls range/5-95%: {q(ps[~t])}")
-        extreme = ((ps < 0.1) | (ps > 0.9)).mean()
+        print(f"  treated  range/5-95%: {q(pf[t])}")
+        print(f"  controls range/5-95%: {q(pf[~t])}")
+        extreme = float(((pf < 0.1) | (pf > 0.9)).mean())
         print(f"  share with ps outside [0.1, 0.9]: {extreme:.1%} "
               + ("→ weak overlap: trim (Crump et al., 2009) or estimate the ATT only" if extreme > 0.05 else "→ overlap looks fine"))
+        _print_findings(warn)
     return ps
+
+
+def _check_ps(ps, who: str) -> None:
+    """ipw and nn_match need scores strictly between 0 and 1 (v2.12.5)."""
+    e = np.asarray(ps, float)
+    n_nan, n_edge = int((~np.isfinite(e)).sum()), int((np.isfinite(e) & ((e <= 0) | (e >= 1))).sum())
+    msg = []
+    if n_nan:
+        msg.append(f"{n_nan} scores are missing (propensity_score gives NaN on rows with a missing covariate or "
+                   "treatment). Action: drop those rows from df and from the scores (keep ps.notna())")
+    if n_edge:
+        how = "ipw(..., trim=(0.01, 0.99)) or drop those units" if who == "ipw" else "drop those units"
+        msg.append(f"{n_edge} scores are 0 or 1 (or outside (0, 1)): those units have no comparison units. Action: "
+                   f"restrict to the common support: {how}")
+    if msg:
+        raise ValueError(f"{who}: the propensity score must lie strictly between 0 and 1: " + "; ".join(msg) + ".")
 
 
 def ipw(df: pd.DataFrame, y: str, treat: str, ps, estimand: str = "ATE", trim: tuple | None = None,
@@ -137,8 +432,11 @@ def ipw(df: pd.DataFrame, y: str, treat: str, ps, estimand: str = "ATE", trim: t
     import statsmodels.api as sm
     d = df.copy()
     d["_ps"] = np.asarray(ps, float)
+    if d["_ps"].isna().any():
+        _check_ps(d["_ps"], "ipw")
     if trim:
         d = d[(d["_ps"] >= trim[0]) & (d["_ps"] <= trim[1])]
+    _check_ps(d["_ps"], "ipw")
     t = d[treat].astype(float)
     e = d["_ps"]
     w = t / e + (1 - t) / (1 - e) if estimand == "ATE" else t + (1 - t) * e / (1 - e)
@@ -155,14 +453,19 @@ def aipw(df: pd.DataFrame, y: str, treat: str, covs: list[str], ps_learner=None,
          n_folds: int = 0, clip: float = 0.01, seed: int = 0) -> dict:
     """Augmented IPW (doubly robust): consistent if EITHER the propensity or the outcome
     model is right. Default learners: logit and OLS. Pass scikit-learn learners and
-    n_folds>=2 for cross-fitting (needed when learners are flexible ML models)."""
+    n_folds>=2 for cross-fitting (needed when learners are flexible ML models).
+    Overlap (v2.12.5): "warnings" (list of dicts with keys ["level", "message", "action"]) carries a WARNING when
+    the covariates separate the treatment (linear program, as in propensity_score: units with no comparison
+    units, whose clipped scores make the ATE an extrapolation; with d = 1{x > 0} the ATE was 0.76 for a true 1,
+    with an SE of 0.06) and when more than 5% of the scores are clipped at clip or 1 - clip."""
     from sklearn.linear_model import LinearRegression, LogisticRegression
     X = df[covs].astype(float).to_numpy()
     T = df[treat].astype(int).to_numpy()
     Y = df[y].astype(float).to_numpy()
     n = len(Y)
-    psl = ps_learner or LogisticRegression(max_iter=2000, C=1e6)
-    ol = outcome_learner or LinearRegression()
+    # "learner or default" calls len() on an unfitted sklearn ensemble (v2.12.5 review A4; dml_plr since v2.6.2)
+    psl = ps_learner if ps_learner is not None else LogisticRegression(max_iter=2000, C=1e6)
+    ol = outcome_learner if outcome_learner is not None else LinearRegression()
     e, m1, m0 = np.zeros(n), np.zeros(n), np.zeros(n)
     folds = [(np.arange(n), np.arange(n))]
     if n_folds and n_folds >= 2:
@@ -173,12 +476,27 @@ def aipw(df: pd.DataFrame, y: str, treat: str, covs: list[str], ps_learner=None,
         e[te] = clone(psl).fit(X[tr], T[tr]).predict_proba(X[te])[:, 1]
         m1[te] = clone(ol).fit(X[tr][T[tr] == 1], Y[tr][T[tr] == 1]).predict(X[te])
         m0[te] = clone(ol).fit(X[tr][T[tr] == 0], Y[tr][T[tr] == 0]).predict(X[te])
+    from reporting import _finding
+    warn = []
+    sep = _separation(np.column_stack([np.ones(n), X]), T, ["Intercept"] + list(covs))
+    if sep["separated"]:
+        who = ", ".join(c for c in sep["covariates"] if c != "Intercept") or "the covariates"
+        how_many = f"all {n}" if sep["kind"] == "complete" else f"about {sep['n_predicted']} of {n}"
+        warn.append(_finding("warning", f"{sep['kind']} separation: {who} predict(s) the treatment perfectly for "
+                             f"{how_many} units, which have no comparison units; their scores "
+                             f"are clipped at {clip} or {1 - clip} and the ATE extrapolates the outcome models to them",
+                             _SEP_ACTION))
+    share = float(np.mean((e <= clip) | (e >= 1 - clip)))
+    if share > 0.05:
+        warn.append(_finding("warning", f"{share:.0%} of propensity scores at or beyond [{clip}, {1 - clip}] were "
+                             "clipped: weak overlap, the effects for those units are extrapolated",
+                             "trim the sample to the region of common support or redefine the population (ATT)"))
     e = np.clip(e, clip, 1 - clip)
     psi = m1 - m0 + T * (Y - m1) / e - (1 - T) * (Y - m0) / (1 - e)
     ate = psi.mean()
     se = psi.std(ddof=1) / np.sqrt(n)
     return _out("ATE (AIPW)", ate, se, n, cross_fitting=bool(n_folds and n_folds >= 2),
-                share_ps_clipped=float(np.mean((e <= clip) | (e >= 1 - clip))))
+                share_ps_clipped=share, separation=sep["separated"], warnings=warn)
 
 
 def nn_match(df: pd.DataFrame, y: str, treat: str, ps, k: int = 1, caliper: float | None = 0.2,
@@ -186,6 +504,7 @@ def nn_match(df: pd.DataFrame, y: str, treat: str, ps, k: int = 1, caliper: floa
     """ATT by k-nearest-neighbour matching on the logit of the propensity score.
     caliper in SDs of logit(ps) (Austin, 2011: 0.2). SE is conditional on the matches
     (Abadie-Imbens-type corrections are not implemented): use it as a check next to AIPW."""
+    _check_ps(ps, "nn_match")
     d = df[[y, treat]].copy()
     lp = np.log(np.asarray(ps) / (1 - np.asarray(ps)))
     d["_lp"] = lp
