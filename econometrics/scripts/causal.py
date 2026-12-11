@@ -109,17 +109,123 @@ def balance_table(df: pd.DataFrame, treat: str, covs: list[str], weights=None) -
     return tab
 
 
+_SEP_ACTION = ("estimate on the region of common support only (drop, or analyse apart, the units whose treatment is "
+               "perfectly predicted), merge sparse categories, or drop the separating covariate if it is not a "
+               "confounder; a penalized logit (Firth) gives finite scores, but then the penalty, not the data, sets them")
+
+
+def _separation(X, d, names=None) -> dict:
+    """Complete or quasi-complete separation of a binary d by the columns of X (Albert & Anderson 1984), decided
+    by a linear program as in R's detectseparation (Konis 2007): is there b with s_i x_i'b >= 0 for every unit
+    (s = 2d - 1) and > 0 for some? Solved on an orthonormal basis of the column space of X (QR), so the answer
+    does not depend on the units, location or collinearity of the columns. Returns {"separated", "kind"
+    ("complete", "quasi-complete" or None), "n_predicted" (units on the strict side, a lower bound with quasi-
+    complete separation), "covariates" (columns with weight in the separating combination), "lp_status"}."""
+    X = np.asarray(X, float)
+    s = 2.0 * np.asarray(d, float) - 1.0
+    n = len(s)
+    out = {"separated": False, "kind": None, "n_predicted": 0, "covariates": [], "lp_status": None}
+    if n == 0 or X.shape[1] == 0 or not np.isfinite(X).all():
+        return out
+    Q, R = np.linalg.qr(X)
+    rd = np.abs(np.diag(R))
+    keep = rd > 1e-10 * rd.max() if rd.max() > 0 else np.zeros(len(rd), bool)
+    if not keep.any():
+        return out
+    A = s[:, None] * Q[:, keep]
+    res = optimize.linprog(-A.sum(0), A_ub=-A, b_ub=np.zeros(n), bounds=[(-1, 1)] * int(keep.sum()), method="highs")
+    out["lp_status"] = int(res.status)
+    if res.status != 0:
+        return out
+    margin = A @ res.x
+    tol = 1e-6 * np.sqrt(n)
+    if -res.fun <= tol:
+        return out
+    pos = margin > 1e-9 * np.abs(margin).max()
+    # complete separation: some b gives every unit a strictly positive margin (max t with A b >= t, |b| <= 1)
+    k = int(keep.sum())
+    res2 = optimize.linprog(np.r_[np.zeros(k), -1.0], A_ub=np.column_stack([-A, np.ones(n)]), b_ub=np.zeros(n),
+                            bounds=[(-1, 1)] * k + [(None, 1)], method="highs")
+    complete = bool(res2.status == 0 and -res2.fun > 1e-9)
+    out.update(separated=True, kind="complete" if complete else "quasi-complete",
+               n_predicted=n if complete else int(pos.sum()))
+    if names is not None:
+        c = np.linalg.lstsq(X, Q[:, keep] @ res.x, rcond=None)[0]
+        sd = X.std(0)
+        w = np.abs(c) * sd
+        if w.max() > 0:
+            out["covariates"] = [str(nm) for nm, wj, sj in zip(names, w, sd) if sj > 0 and wj > 1e-6 * w.max()]
+    return out
+
+
 def propensity_score(df: pd.DataFrame, treat: str, covs: list[str] | None = None, formula: str | None = None,
                      show: bool = True) -> pd.Series:
-    """Logit propensity score. Pass `formula` (right-hand side) for interactions/polynomials."""
+    """Logit propensity score. Pass `formula` (right-hand side) for interactions/polynomials.
+
+    Returns a pd.Series named "pscore" (the fitted P(treat = 1 | covariates), index of the rows used), with
+      .attrs["used"]      dict, keys ["n", "formula", "converged", "separation", "per_parameter", "skill_version"]
+                          (per_parameter: units of the smaller group per logit parameter)
+      .attrs["warnings"]  list of dicts with keys ["level", "message", "action"]
+    Example: ps = propensity_score(df, "t", ["x1", "x2"]); ps.attrs["warnings"]
+
+    Refuses (ValueError with the action to take, v2.12.5) when the logit has no estimate to report: separation
+    (some covariate or combination predicts the treatment perfectly, complete or quasi-complete; decided before
+    the fit by a linear program, see _separation), a fit that does not converge, or a singular information matrix
+    (a covariate constant in the sample, collinear columns). With separation the maximum-likelihood estimate does
+    not exist, the scores of the separated units go to 0 or 1, and those units have no comparison units: the
+    overlap problem is in the data, and a trimmed or penalized score only hides it. Before v2.12.5 the function
+    silenced the optimizer's warnings and printed a pseudo-R² of 1 and an overlap verdict from such fits.
+
+    show=True prints the logit's pseudo-R², the range and 5-95% range of the scores of treated and controls, and
+    a verdict from the share of scores outside [0.1, 0.9] (> 5%: weak overlap, after Crump et al. 2009). The
+    verdict reads the estimated scores, which spread out with few observations per parameter (overfit): measured
+    with no true score outside [0.1, 0.9], it said "weak" in 84% of samples of 30 with 8 covariates, 32% with 3,
+    and in 0-3% once the smaller group had 10 or more units per parameter; below that a NOTICE says so."""
     import statsmodels.formula.api as smf
+    from reporting import SKILL_VERSION, _finding, _print_findings
+    if formula is None and not covs:
+        raise ValueError("propensity_score needs covs or formula")
     rhs = formula or " + ".join(covs)
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        m = smf.logit(f"{treat} ~ {rhs}", df).fit(disp=False)
+    f = f"{treat} ~ {rhs}"
+    mod = smf.logit(f, df)
+    dv = np.asarray(mod.endog, float)
+    if not np.isin(dv, (0.0, 1.0)).all() or dv.min() == dv.max():
+        raise ValueError(f"propensity_score needs a binary {treat} (0/1) with both values in the sample")
+    sep = _separation(mod.exog, dv, mod.exog_names)
+    if sep["separated"]:
+        who = ", ".join(c for c in sep["covariates"] if c != "Intercept") or "the covariates"
+        raise ValueError(
+            f"propensity_score: {sep['kind']} separation: {who} predict(s) {treat} perfectly for at least "
+            f"{sep['n_predicted']} of {len(dv)} units, so the logit has no maximum-likelihood estimate and those units "
+            f"have no comparison units (no overlap). Action: {_SEP_ACTION}.")
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        try:
+            m = mod.fit(disp=False)
+        except np.linalg.LinAlgError as e:
+            raise ValueError(f"propensity_score: the logit's information matrix is singular ({e}): a covariate is "
+                             "constant in the sample, or columns are collinear. Action: drop or merge the constant or "
+                             "collinear covariates (check df[covs].nunique() and the dummies of each category).") from None
+    if not m.mle_retvals.get("converged", True):
+        extra = "; ".join(sorted({str(w.message)[:80] for w in caught}))
+        raise ValueError(f"propensity_score: the logit did not converge ({extra or 'iteration limit'}), so there is no "
+                         f"score to report (quasi-separation or a near-singular design). Action: {_SEP_ACTION}.")
     ps = m.predict(df).rename("pscore")
+    warn = []
+    k_par = int(mod.exog.shape[1])
+    epv = float(min(dv.sum(), len(dv) - dv.sum()) / k_par)
+    if epv < 10:
+        warn.append(_finding("notice", f"{epv:.1f} units of the smaller group per logit parameter (fewer than 10): the "
+                             "estimated scores spread out more than the true ones, so the share outside [0.1, 0.9] "
+                             "overstates the lack of overlap (v2.12.5: with no true score outside, the verdict said "
+                             "'weak overlap' in up to 84% of samples of 30 with 8 covariates)",
+                             "read the overlap verdict as an upper bound; check balance (balance_table) and the "
+                             "ranges of the scores, and use fewer covariates or a coarser model"))
+    ps.attrs["used"] = {"n": int(m.nobs), "formula": f, "converged": True, "separation": False,
+                        "per_parameter": epv, "skill_version": SKILL_VERSION}
+    ps.attrs["warnings"] = warn
     if show:
-        t = df[treat].astype(bool)
+        t = df.loc[ps.index, treat].astype(bool)
         q = lambda s: f"[{s.min():.3f}, {s.quantile(.05):.3f} … {s.quantile(.95):.3f}, {s.max():.3f}]"
         print(f"\nPropensity score (logit, pseudo-R² {m.prsquared:.3f})")
         print(f"  treated  range/5-95%: {q(ps[t])}")
@@ -127,7 +233,19 @@ def propensity_score(df: pd.DataFrame, treat: str, covs: list[str] | None = None
         extreme = ((ps < 0.1) | (ps > 0.9)).mean()
         print(f"  share with ps outside [0.1, 0.9]: {extreme:.1%} "
               + ("→ weak overlap: trim (Crump et al., 2009) or estimate the ATT only" if extreme > 0.05 else "→ overlap looks fine"))
+        _print_findings(warn)
     return ps
+
+
+def _check_ps(ps, who: str) -> None:
+    """ipw and nn_match need scores strictly between 0 and 1 (v2.12.5)."""
+    e = np.asarray(ps, float)
+    bad_nan, bad_edge = int((~np.isfinite(e)).sum()), int(((e <= 0) | (e >= 1)).sum())
+    if bad_nan or bad_edge:
+        raise ValueError(f"{who}: the propensity score must lie strictly between 0 and 1 (here {bad_edge} values at 0 or "
+                         f"1 or outside, {bad_nan} missing): a score of 0 or 1 means a unit with no comparison units "
+                         "(separation in the propensity model). Action: re-estimate with causal.propensity_score, which "
+                         "says which covariates separate, and keep only the region of common support.")
 
 
 def ipw(df: pd.DataFrame, y: str, treat: str, ps, estimand: str = "ATE", trim: tuple | None = None,
@@ -137,8 +255,11 @@ def ipw(df: pd.DataFrame, y: str, treat: str, ps, estimand: str = "ATE", trim: t
     import statsmodels.api as sm
     d = df.copy()
     d["_ps"] = np.asarray(ps, float)
+    if d["_ps"].isna().any():
+        _check_ps(d["_ps"], "ipw")
     if trim:
         d = d[(d["_ps"] >= trim[0]) & (d["_ps"] <= trim[1])]
+    _check_ps(d["_ps"], "ipw")
     t = d[treat].astype(float)
     e = d["_ps"]
     w = t / e + (1 - t) / (1 - e) if estimand == "ATE" else t + (1 - t) * e / (1 - e)
@@ -155,7 +276,11 @@ def aipw(df: pd.DataFrame, y: str, treat: str, covs: list[str], ps_learner=None,
          n_folds: int = 0, clip: float = 0.01, seed: int = 0) -> dict:
     """Augmented IPW (doubly robust): consistent if EITHER the propensity or the outcome
     model is right. Default learners: logit and OLS. Pass scikit-learn learners and
-    n_folds>=2 for cross-fitting (needed when learners are flexible ML models)."""
+    n_folds>=2 for cross-fitting (needed when learners are flexible ML models).
+    Overlap (v2.12.5): "warnings" (list of dicts with keys ["level", "message", "action"]) carries a WARNING when
+    the covariates separate the treatment (linear program, as in propensity_score: units with no comparison
+    units, whose clipped scores make the ATE an extrapolation; with d = 1{x > 0} the ATE was 0.76 for a true 1,
+    with an SE of 0.06) and when more than 5% of the scores are clipped at clip or 1 - clip."""
     from sklearn.linear_model import LinearRegression, LogisticRegression
     X = df[covs].astype(float).to_numpy()
     T = df[treat].astype(int).to_numpy()
@@ -173,12 +298,26 @@ def aipw(df: pd.DataFrame, y: str, treat: str, covs: list[str], ps_learner=None,
         e[te] = clone(psl).fit(X[tr], T[tr]).predict_proba(X[te])[:, 1]
         m1[te] = clone(ol).fit(X[tr][T[tr] == 1], Y[tr][T[tr] == 1]).predict(X[te])
         m0[te] = clone(ol).fit(X[tr][T[tr] == 0], Y[tr][T[tr] == 0]).predict(X[te])
+    from reporting import _finding
+    warn = []
+    sep = _separation(np.column_stack([np.ones(n), X]), T, ["Intercept"] + list(covs))
+    if sep["separated"]:
+        who = ", ".join(c for c in sep["covariates"] if c != "Intercept") or "the covariates"
+        warn.append(_finding("warning", f"{sep['kind']} separation: {who} predict(s) the treatment perfectly for at "
+                             f"least {sep['n_predicted']} of {n} units, which have no comparison units; their scores "
+                             f"are clipped at {clip} or {1 - clip} and the ATE extrapolates the outcome models to them",
+                             _SEP_ACTION))
+    share = float(np.mean((e <= clip) | (e >= 1 - clip)))
+    if share > 0.05:
+        warn.append(_finding("warning", f"{share:.0%} of propensity scores at or beyond [{clip}, {1 - clip}] were "
+                             "clipped: weak overlap, the effects for those units are extrapolated",
+                             "trim the sample to the region of common support or redefine the population (ATT)"))
     e = np.clip(e, clip, 1 - clip)
     psi = m1 - m0 + T * (Y - m1) / e - (1 - T) * (Y - m0) / (1 - e)
     ate = psi.mean()
     se = psi.std(ddof=1) / np.sqrt(n)
     return _out("ATE (AIPW)", ate, se, n, cross_fitting=bool(n_folds and n_folds >= 2),
-                share_ps_clipped=float(np.mean((e <= clip) | (e >= 1 - clip))))
+                share_ps_clipped=share, separation=sep["separated"], warnings=warn)
 
 
 def nn_match(df: pd.DataFrame, y: str, treat: str, ps, k: int = 1, caliper: float | None = 0.2,
@@ -186,6 +325,7 @@ def nn_match(df: pd.DataFrame, y: str, treat: str, ps, k: int = 1, caliper: floa
     """ATT by k-nearest-neighbour matching on the logit of the propensity score.
     caliper in SDs of logit(ps) (Austin, 2011: 0.2). SE is conditional on the matches
     (Abadie-Imbens-type corrections are not implemented): use it as a check next to AIPW."""
+    _check_ps(ps, "nn_match")
     d = df[[y, treat]].copy()
     lp = np.log(np.asarray(ps) / (1 - np.asarray(ps)))
     d["_lp"] = lp
