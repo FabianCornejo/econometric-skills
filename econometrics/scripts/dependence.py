@@ -50,6 +50,13 @@ def pseudo_obs(x, y=None):
 SHORT_N = 100   # v2.12.6: below this many rows the correction for serial dependence is imprecise
 
 
+def _lag1(v: np.ndarray) -> float:
+    """Lag-1 autocorrelation of v (NaN when v does not vary)."""
+    c = np.asarray(v, float) - np.mean(v)
+    d = float(c[:-1] @ c[:-1])
+    return float(c[1:] @ c[:-1]) / d if d > 0 else float("nan")
+
+
 def _kendall_hac(x: np.ndarray, y: np.ndarray) -> dict:
     """Kendall's tau-b and its p-value under serial dependence (v2.12.6).
 
@@ -60,16 +67,22 @@ def _kendall_hac(x: np.ndarray, y: np.ndarray) -> dict:
     the same p as scipy's when the ranks show no positive dependence, larger when they do. The plain HAC p
     over-rejected in short samples (17% at 5% with n = 20 and independent rows, measured in v2.12.6); with
     negative dependence the floor is conservative.
-    Returns {"tau", "p_iid", "p", "ratio", "rho", "rho_capped"}; p is NaN with fewer than 10 pairs."""
-    from estimation import _lrv_prewhitened
+    "levels" is True when the ranks of both series have a lag-1 autocorrelation above estimation.LEVELS_LAG1 (0.93):
+    both behave like levels or trends (pairs of random walks: flagged in 91% at n 250 and all at n 1000, 33% at
+    n 100; AR(1) 0.9: never; the rank product's own autocorrelation is lower, 0.90 to 0.97 for random walks of 400
+    steps, so it does not separate them).
+    Returns {"tau", "p_iid", "p", "ratio", "rho", "rho_capped", "levels"}; p is NaN with fewer than 10 pairs."""
+    from estimation import LEVELS_LAG1, _lrv_prewhitened
     n = len(x)
     exact = n <= 50 and len(np.unique(x)) == n and len(np.unique(y)) == n
     tau, p0 = stats.kendalltau(x, y, method="exact" if exact else "asymptotic")
     out = {"tau": float(tau), "p_iid": float(p0), "p": np.nan, "ratio": np.nan, "rho": np.nan,
-           "rho_capped": False}
+           "rho_capped": False, "levels": False}
     if n < 10 or not np.isfinite(tau):
         return out
-    a = (2 * stats.rankdata(x) / (n + 1) - 1) * (2 * stats.rankdata(y) / (n + 1) - 1)
+    rx, ry = 2 * stats.rankdata(x) / (n + 1) - 1, 2 * stats.rankdata(y) / (n + 1) - 1
+    a = rx * ry
+    out["levels"] = bool(min(_lag1(rx), _lag1(ry)) > LEVELS_LAG1)
     lrv, info = _lrv_prewhitened(a)
     g0 = float(np.mean((a - a.mean()) ** 2))
     if not np.isfinite(lrv) or not g0 > 0:
@@ -108,11 +121,11 @@ def rank_correlations(df: pd.DataFrame, show: bool = True) -> pd.DataFrame:
         if n < 10:
             warns.append(_finding("notice", f"{a} ~ {b}: only {n} complete rows, fewer than 10: no p-value",
                                   "collect more data"))
-        elif k["rho_capped"]:
+        elif k["levels"] or k["rho_capped"]:
             warns.append(_finding(
-                "warning", f"{a} ~ {b}: the product of the two series' ranks has a lag-1 autocorrelation beyond "
-                f"{k['rho']:.2f}: both look like levels or trends, and two trending series show a rank correlation "
-                "even when unrelated", "correlate changes or returns, not levels"))
+                "warning", f"{a} ~ {b}: both series have a lag-1 autocorrelation of their ranks above 0.93: they look "
+                "like levels or trends, and two trending series show a rank correlation, with small p-values, even "
+                "when unrelated", "correlate changes or returns, not levels"))
         elif n < SHORT_N:
             warns.append(_finding(
                 "notice", f"{a} ~ {b}: {n} rows, fewer than {SHORT_N}: the correction for serial dependence is "
@@ -448,11 +461,6 @@ def mi_permutation_test(x, y, n_perm: int = 200, k: int = 3, seed: int = 0, sche
         null = np.array([_mi(x, np.roll(y, int(s_)), k) for s_ in shifts])
     else:
         null = np.array([_mi(x, rng.permutation(y), k) for _ in range(n_perm)])
-
-    def _lag1(v):
-        c = v - v.mean()
-        d = float(c[:-1] @ c[:-1])
-        return float(c[1:] @ c[:-1]) / d if d > 0 else float("nan")
     l1x, l1y = _lag1(x), _lag1(y)
     warns = []
     if scheme == "iid" and min(abs(l1x), abs(l1y)) > 1.96 / np.sqrt(n):

@@ -75,15 +75,18 @@ def _sharpe_inference(r: np.ndarray, rf_per: float = 0.0) -> dict:
     The floor at 1 keeps the exact i.i.d. answer when the data show no positive autocorrelation: the plain HAC
     variance over-rejects in short samples without dependence (11% at 5% with n = 20, measured in v2.12.6), and with
     negative autocorrelation the floor makes the test conservative.
-    Returns {"t", "se", "ratio" (of the returns), "ratio_psi", "rho", "rho_capped", "bandwidth"}; t and se
+    Returns {"t", "se", "ratio" (of the returns), "ratio_psi", "rho", "rho_capped", "bandwidth", "lag1"}; t and se
     are NaN with fewer than 10 returns or returns that do not vary."""
     from estimation import _lrv_prewhitened
     r = np.asarray(r, float)
     n = len(r)
     out = {"t": np.nan, "se": np.nan, "ratio": np.nan, "ratio_psi": np.nan, "rho": np.nan, "rho_capped": False,
-           "bandwidth": np.nan}
+           "bandwidth": np.nan, "lag1": np.nan}
     if n < 10:
         return out
+    c0 = r - r.mean()
+    d0 = float(c0[:-1] @ c0[:-1])
+    out["lag1"] = float(c0[1:] @ c0[:-1]) / d0 if d0 > 0 else np.nan
     lrv, info = _lrv_prewhitened(r)
     sd0 = r.std(ddof=0)
     if not np.isfinite(lrv) or not sd0 > 0:
@@ -106,16 +109,17 @@ def _sharpe_inference(r: np.ndarray, rf_per: float = 0.0) -> dict:
 
 def _dependence_findings(inf: dict, n: int, what: str) -> list:
     """Findings shared by performance and bootstrap_sharpe_ci (v2.12.6)."""
+    from estimation import LEVELS_LAG1
     from reporting import _finding
     out = []
     if n < 10:
         out.append(_finding("notice", f"only {n} returns: the {what} needs at least 10 to estimate the serial "
                             "dependence, so it is NaN", "use a longer sample"))
         return out
-    if inf["rho_capped"]:
+    if inf["lag1"] > LEVELS_LAG1:
         out.append(_finding(
-            "warning", f"the returns have a lag-1 autocorrelation beyond {inf['rho']:.2f}: they behave like a level "
-            f"or a cumulated series, not like returns, and the {what} under serial dependence is not reliable",
+            "warning", f"the returns have a lag-1 autocorrelation of {inf['lag1']:.2f}, above {LEVELS_LAG1}: they "
+            f"behave like a level or a cumulated series, not like returns, and the {what} under serial dependence is not reliable",
             "check that the series is of returns (not prices or cumulated P&L) and not overlapping"))
     elif n < SHORT_N:
         out.append(_finding(
@@ -490,6 +494,7 @@ def bootstrap_sharpe_ci(strategy_returns: pd.Series, freq: str = "D", n_boot: in
     dependence (the data ask for blocks of about 1); the rule covered 92% to 95%. With strong dependence (AR(1)
     of 0.5 or more) both intervals undercover (85% to 92% at 95% with n = 250 to 756, v2.12.6). Needs at least 20
     returns, and a given block of at most n / 2."""
+    from estimation import LEVELS_LAG1
     from reporting import SKILL_VERSION, _finding, _print_findings
     r = strategy_returns.dropna().to_numpy(float) if isinstance(strategy_returns, pd.Series) else \
         np.asarray(strategy_returns, float)[np.isfinite(np.asarray(strategy_returns, float))]
@@ -536,7 +541,7 @@ def bootstrap_sharpe_ci(strategy_returns: pd.Series, freq: str = "D", n_boot: in
     from scipy import stats as _st
     zq = float(_st.norm.ppf(1 - alpha / 2))
     warns = _dependence_findings(inf, n, "interval")
-    if inf["rho"] >= 0.5 and not inf["rho_capped"]:
+    if inf["rho"] >= 0.5 and not inf["lag1"] > LEVELS_LAG1:
         warns.append(_finding(
             "notice", f"lag-1 autocorrelation {inf['rho']:.2f}: with dependence this strong both intervals cover "
             "less than their level (85% to 92% at 95% in simulations of AR(1) returns of 0.5 to 0.8, v2.12.6)",

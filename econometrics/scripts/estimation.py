@@ -1990,6 +1990,9 @@ def _andrews_bandwidth(X, kernel):
 
 
 PREWHITEN_RHO_MAX = 0.97   # Andrews and Monahan (1992): the prewhitening AR(1) coefficient is capped in absolute value
+LEVELS_LAG1 = 0.93         # v2.12.6: a lag-1 autocorrelation above this reads as a level or trend, not returns or changes
+                           # (rank lag-1 of independent random walks: above it in 91% at n 250, 100% at n 1000; of
+                           # AR(1) 0.9: never; of AR(1) 0.95: 20% at n 250, 64% at n 1000; claude/scripts/v2126)
 
 
 def _lrv_prewhitened(u):
