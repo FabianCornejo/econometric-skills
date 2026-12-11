@@ -127,11 +127,22 @@ def _separation(X, d, names=None) -> dict:
     out = {"separated": False, "kind": None, "n_predicted": 0, "covariates": [], "lp_status": None}
     if n == 0 or X.shape[1] == 0 or not np.isfinite(X).all():
         return out
+    # the answer depends only on the column space: with a constant column, centring the others keeps the space
+    # (and takes out offsets such as 1e9 + x); each column then gets unit norm, so a column in 1e-6 units is not
+    # cut by the rank tolerance next to one in 1e6 units
+    cols = np.arange(X.shape[1])
+    const = np.ptp(X, axis=0) == 0
+    if const.any():
+        X = X.copy()
+        X[:, ~const] -= X[:, ~const].mean(0)
+    nrm = np.linalg.norm(X, axis=0)
+    cols = cols[nrm > 0]
+    X = X[:, nrm > 0] / nrm[nrm > 0]
+    if X.shape[1] == 0:
+        return out
     Q, R = np.linalg.qr(X)
     rd = np.abs(np.diag(R))
-    keep = rd > 1e-10 * rd.max() if rd.max() > 0 else np.zeros(len(rd), bool)
-    if not keep.any():
-        return out
+    keep = rd > 1e-10 * rd.max()
     A = s[:, None] * Q[:, keep]
     res = optimize.linprog(-A.sum(0), A_ub=-A, b_ub=np.zeros(n), bounds=[(-1, 1)] * int(keep.sum()), method="highs")
     out["lp_status"] = int(res.status)
@@ -150,11 +161,11 @@ def _separation(X, d, names=None) -> dict:
     out.update(separated=True, kind="complete" if complete else "quasi-complete",
                n_predicted=n if complete else int(pos.sum()))
     if names is not None:
+        # weights of the separating combination on the (centred, unit-norm) columns; constant columns carry none
         c = np.linalg.lstsq(X, Q[:, keep] @ res.x, rcond=None)[0]
-        sd = X.std(0)
-        w = np.abs(c) * sd
+        w = np.abs(c) * (np.ptp(X, axis=0) > 0)
         if w.max() > 0:
-            out["covariates"] = [str(nm) for nm, wj, sj in zip(names, w, sd) if sj > 0 and wj > 1e-6 * w.max()]
+            out["covariates"] = [str(names[j]) for j, wj in zip(cols, w) if wj > 1e-6 * w.max()]
     return out
 
 
