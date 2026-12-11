@@ -347,12 +347,16 @@ rmid, _ = shown(causal.propensity_score, Dm, "d", ["x", "ga", "gb", "x2"], show=
 check("a redundant column in the middle of the formula (gc before x2): gc left out, the scores those without it "
       "(1e-12; dropping it after a plain QR left x2 partly outside the basis)",
       pmid.attrs["warnings"][0]["message"].startswith("gc left out") and float(np.max(np.abs(pmid - rmid))) < 1e-12)
-Dz = Dm.assign(zero=0.0, w12=Dm["x"] + 1e-12 * Dm["x2"])
+zz = np.random.default_rng(99).normal(size=300)     # a direction outside the model's columns
+Dz = Dm.assign(zero=0.0, w11=Dm["x"] + 1e-11 * zz, w9=Dm["x"] + 1e-9 * zz)
 pz, _ = shown(causal.propensity_score, Dz, "d", ["x", "zero", "x2"], show=False)
-pw, _ = shown(causal.propensity_score, Dz, "d", ["x", "x2", "w12"], show=False)
-check("a column of zeros and a column 1e-12 from another are named in the NOTICE (zero; w12)",
-      pz.attrs["warnings"][0]["message"].startswith("zero left out")
-      and pw.attrs["warnings"][0]["message"].startswith("w12 left out"), (pz.attrs["warnings"], pw.attrs["warnings"]))
+pw, _ = shown(causal.propensity_score, Dz, "d", ["x", "x2", "w11"], show=False)
+p9, _ = shown(causal.propensity_score, Dz, "d", ["x", "x2", "w9"], show=False)
+check("the rank cut (1e-10 on unit-norm columns): a column of zeros and one 1e-11 from x along a new direction are "
+      "named in the NOTICE; one 1e-9 from x is kept", pz.attrs["warnings"][0]["message"].startswith("zero left out")
+      and pw.attrs["warnings"][0]["message"].startswith("w11 left out")
+      and not any("left out" in w["message"] for w in p9.attrs["warnings"]),
+      (pz.attrs["warnings"], pw.attrs["warnings"], p9.attrs["warnings"]))
 with warnings.catch_warnings():
     warnings.simplefilter("ignore")
     rnc = smf.logit("d ~ -1 + x + x2", Dm).fit(disp=False).predict(Dm).to_numpy()
