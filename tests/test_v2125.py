@@ -208,7 +208,7 @@ finally:
     sdm.Logit.fit = _orig_fit
 check("a singular information matrix in the fit (mock; nearly collinear columns reach it at random, 1e-8 apart) "
       "gives the skill's ValueError with the action, not numpy's", m_la is not None
-      and "information matrix is singular" in m_la and "drop or combine the nearly collinear" in m_la, m_la)
+      and "information matrix is singular" in m_la and "drop or combine nearly collinear covariates" in m_la, m_la)
 check("a binary treatment with both values is required",
       "binary" in (refusal(causal.propensity_score, sub["C"].assign(d=1), "d", FORM["C"]) or ""))
 
@@ -277,11 +277,15 @@ Xk = rg.normal(size=(20000, 2))
 pk = 1 / (1 + np.exp(-(-0.4 + 0.8 * Xk[:, 0] - 0.5 * Xk[:, 1])))
 dk = pd.DataFrame({"d": (rg.random(20000) < pk).astype(int), "x1": Xk[:, 0], "x2": Xk[:, 1]})
 psk, _ = shown(causal.propensity_score, dk, "d", ["x1", "x2"], show=False)
-# bound: |p_hat - p| <= 0.25·|x|·|b_hat - b|; |b_hat - b| is about 0.035 here (3 coefficients, SE about 0.02 each)
-# and |x| reaches about 4.5 in 20000 draws, so the largest error is near 0.04; 0.06 leaves room, the mean is far below
-check("known parameters (n 20000): the scores are within 0.06 of the true probabilities, mean absolute error below "
-      "0.01", float(np.max(np.abs(psk - pk))) < 0.06 and float(np.mean(np.abs(psk - pk))) < 0.01,
-      (float(np.max(np.abs(psk - pk))), float(np.mean(np.abs(psk - pk)))))
+# bound from the true parameters, not from the fit: |p_hat - p| <= 0.25·|x_i|·|b_hat - b|, and |b_hat - b|^2 is at
+# most the 0.999 quantile of chi2(3) times the largest eigenvalue of V = (X'WX)^-1 at the true b (v2.12.5 review r2,
+# B5: the first bound, "about 0.04", was a guess; this one is about 0.057 here)
+Xk1 = np.column_stack([np.ones(20000), Xk])
+Vk = np.linalg.inv(Xk1.T @ (Xk1 * (pk * (1 - pk))[:, None]))
+bound_k = 0.25 * float(np.max(np.linalg.norm(Xk1, axis=1))) * float(np.sqrt(stats.chi2.ppf(0.999, 3) * np.linalg.eigvalsh(Vk).max()))
+check("known parameters (n 20000): every score within the bound from the true information matrix, mean absolute "
+      "error below 0.01", float(np.max(np.abs(psk - pk))) < bound_k and float(np.mean(np.abs(psk - pk))) < 0.01,
+      (float(np.max(np.abs(psk - pk))), bound_k))
 
 # scores at 0 or 1 in floating point without separation (review A2): a WARNING where the score is born
 sat = None
@@ -296,13 +300,88 @@ for sd_ in range(60):
             sat = (D, ps_)
             break
 check("slope 15, no separation, some scores exactly 0 or 1: a WARNING with the action (trim=, or drop those units)",
-      sat is not None and any(w["level"] == "warning" and "exactly 0 or 1 in floating point" in w["message"]
+      sat is not None and any(w["level"] == "warning" and "within 1.1e-16 of 0 or 1" in w["message"]
                               and "trim=(0.01, 0.99)" in w["action"] for w in sat[1].attrs["warnings"]))
 m_sat = refusal(causal.ipw, sat[0], "y", "d", sat[1]) if sat else None
 check("... ipw refuses them without claiming separation and points to trim=; with trim=(0.01, 0.99) it runs",
       m_sat is not None and "no comparison units" in m_sat and "trim=(0.01, 0.99)" in m_sat
       and "separation" not in m_sat and refusal(causal.ipw, sat[0], "y", "d", sat[1], trim=(0.01, 0.99)) is None,
       m_sat)
+
+# the same |x'b| on the side of 0: scores below 1.1e-16 but not 0, the WARNING too (review r2, B3), and ipw runs
+low = None
+for sd_ in range(60):
+    rg = np.random.default_rng(sd_)
+    xx = rg.normal(size=200)
+    D = pd.DataFrame({"d": (rg.random(200) < 1 / (1 + np.exp(15 * xx))).astype(int), "x": xx, "y": rg.normal(size=200)})
+    if refusal(causal.propensity_score, D, "d", ["x"], show=False) is None:
+        ps_, _ = shown(causal.propensity_score, D, "d", ["x"], show=False)
+        if (ps_ < 1.1e-16).any() and not (ps_ == 1).any() and not (ps_ == 0).any():
+            low = (D, ps_)
+            break
+check("scores within 1.1e-16 of 0 (none exactly 0 or 1): the same WARNING; ipw accepts them (it refuses only 0 and 1)",
+      low is not None and any(w["level"] == "warning" and "within 1.1e-16 of 0 or 1" in w["message"]
+                              for w in low[1].attrs["warnings"])
+      and refusal(causal.ipw, low[0], "y", "d", low[1]) is None)
+
+# the constant in the span without a constant column ("-1 + C(g)") and an offset of 1e9 to 1e12 (review r2, B1)
+rg = np.random.default_rng(7)
+xg, gg = rg.normal(size=300), rg.choice(list("abc"), 300)
+dg = (rg.random(300) < 1 / (1 + np.exp(-(0.9 * xg + 0.5 * (gg == "b"))))).astype(int)
+Dg = pd.DataFrame({"d": dg, "g": gg, "xc": xg})
+with warnings.catch_warnings():
+    warnings.simplefilter("ignore")
+    refg = smf.logit("d ~ C(g) + xc", Dg).fit(disp=False).predict(Dg).to_numpy()
+offs = {}
+for off in (1e9, 1e12):
+    pg_, _ = shown(causal.propensity_score, Dg.assign(xs=xg + off), "d", formula="-1 + C(g) + xs", show=False)
+    lost_g = float(np.max(np.abs((xg + off) - off - xg)))
+    offs[off] = (float(np.max(np.abs(pg_.to_numpy() - refg) / np.minimum(refg, 1 - refg))), lost_g, pg_.attrs["warnings"])
+check("'-1 + C(g) + xs' with xs = x + 1e9 and + 1e12: no column left out, the scores those of C(g) + x within 1000 "
+      "times what storing x at that offset lost (before: xs dropped and the scores 3.24 off, relative)",
+      all(w == [] and dif <= 1e3 * max(lo, 1e-13) for dif, lo, w in offs.values()), offs)
+Dm = pd.DataFrame({"d": dg, "x": xg, "x2": rg.normal(size=300), "ga": (gg == "a") * 1.0, "gb": (gg == "b") * 1.0,
+                   "gc": (gg == "c") * 1.0})
+pmid, _ = shown(causal.propensity_score, Dm, "d", ["x", "ga", "gb", "gc", "x2"], show=False)
+rmid, _ = shown(causal.propensity_score, Dm, "d", ["x", "ga", "gb", "x2"], show=False)
+check("a redundant column in the middle of the formula (gc before x2): gc left out, the scores those without it "
+      "(1e-12; dropping it after a plain QR left x2 partly outside the basis)",
+      pmid.attrs["warnings"][0]["message"].startswith("gc left out") and float(np.max(np.abs(pmid - rmid))) < 1e-12)
+Dz = Dm.assign(zero=0.0, w12=Dm["x"] + 1e-12 * Dm["x2"])
+pz, _ = shown(causal.propensity_score, Dz, "d", ["x", "zero", "x2"], show=False)
+pw, _ = shown(causal.propensity_score, Dz, "d", ["x", "x2", "w12"], show=False)
+check("a column of zeros and a column 1e-12 from another are named in the NOTICE (zero; w12)",
+      pz.attrs["warnings"][0]["message"].startswith("zero left out")
+      and pw.attrs["warnings"][0]["message"].startswith("w12 left out"), (pz.attrs["warnings"], pw.attrs["warnings"]))
+with warnings.catch_warnings():
+    warnings.simplefilter("ignore")
+    rnc = smf.logit("d ~ -1 + x + x2", Dm).fit(disp=False).predict(Dm).to_numpy()
+pnc, _ = shown(causal.propensity_score, Dm, "d", formula="-1 + x + x2", show=False)
+Done = pd.DataFrame({"d": dg, "g": gg, "one": 1.0})
+pone, _ = shown(causal.propensity_score, Done, "d", formula="-1 + C(g) + one", show=False)
+with warnings.catch_warnings():
+    warnings.simplefilter("ignore")
+    rone = smf.logit("d ~ C(g)", Done).fit(disp=False).predict(Done).to_numpy()
+check("'-1 + C(g) + one': the NOTICE names the last dummy, as the docstring says, and the scores are those of C(g)",
+      pone.attrs["warnings"][0]["message"].startswith("C(g)[c] left out")
+      and float(np.max(np.abs(pone.to_numpy() - rone))) < 1e-12, pone.attrs["warnings"])
+check("a model without a constant (-1 + x + x2) is fitted as such: the scores equal statsmodels' (1e-12)",
+      float(np.max(np.abs(pnc.to_numpy() - rnc))) < 1e-12)
+near = {}
+for eps in (1e-6, 1e-9):
+    rg = np.random.default_rng(11)
+    xa, za = rg.normal(size=300), rg.normal(size=300)
+    Dn = pd.DataFrame({"d": (rg.random(300) < 1 / (1 + np.exp(-(0.5 * xa + 0.7 * za)))).astype(int), "x": xa,
+                       "w": xa + eps * za, "z": za})
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        rn = smf.logit("d ~ x + z", Dn).fit(disp=False).predict(Dn).to_numpy()
+    mn = refusal(causal.propensity_score, Dn, "d", ["x", "w"], show=False)
+    pn = shown(causal.propensity_score, Dn, "d", ["x", "w"], show=False)[0].to_numpy() if mn is None else None
+    near[eps] = (mn, None if pn is None else float(np.max(np.abs(pn - rn) / np.minimum(rn, 1 - rn))))
+check("columns 1e-6 and 1e-9 apart without separation are fitted (review r2, E3), the scores those of x and z within "
+      "1e-13/eps (the rounding of storing w, times 1000)",
+      all(m_ is None and d_ is not None and d_ <= 1e-13 / e_ for e_, (m_, d_) in near.items()), near)
 
 # ================================================================ 5. ipw and nn_match refuse scores at 0 or 1
 dfi = pd.DataFrame({"y": rng.normal(size=50), "t": np.r_[np.ones(25), np.zeros(25)].astype(int)})
@@ -319,6 +398,9 @@ for f, nm in ((causal.ipw, "ipw"), (causal.nn_match, "nn_match")):
           refusal(f, dfi, "y", "t", np.r_[e_ok[:-2], 1e-12, 1 - 1e-12]) is None)
 check("ipw: trim= that removes the units at 0 or 1 is legitimate and runs",
       refusal(causal.ipw, dfi, "y", "t", np.r_[e_ok[:-2], 0.0, 1.0], trim=(0.05, 0.95)) is None)
+both_ = refusal(causal.ipw, dfi, "y", "t", np.r_[e_ok[:-2], np.nan, 0.0])
+check("ipw: a NaN and a 0 together: both messages, joined", both_ is not None and "1 scores are missing" in both_
+      and "1 scores are 0 or 1" in both_, both_)
 check("ipw: a NaN score is refused even when trim= would have dropped it silently",
       "strictly between 0 and 1" in (refusal(causal.ipw, dfi, "y", "t", np.r_[e_ok[:-1], np.nan], trim=(0.05, 0.95))
                                      or ""))
@@ -331,7 +413,8 @@ ra, _ = shown(causal.aipw, dfa, "y", "d", ["x"])
 lv = [(w["level"], w["message"][:40]) for w in ra["warnings"]]
 check("aipw with complete separation: a WARNING naming x, with the action, plus the clipping warning; "
       "separation True", ra["separation"] is True and ra["warnings"][0]["level"] == "warning"
-      and ra["warnings"][0]["message"].startswith("complete separation: x predict")
+      and ra["warnings"][0]["message"].startswith("complete separation: x predict(s) the treatment perfectly for "
+                                                  "all 300 units")
       and "common support" in ra["warnings"][0]["action"] and len(ra["warnings"]) == 2
       and "were clipped" in ra["warnings"][1]["message"], lv)
 dfb = pd.DataFrame({"x": xs, "d": (rng.random(300) < 1 / (1 + np.exp(-0.5 * xs))).astype(int)})
@@ -478,8 +561,8 @@ check("CHANGELOG: a v2.12.5 entry before v2.12.4 with the measured failures, the
       "levels line", 0 <= i < ch.find("## v2.12.4 — ") and all(t in e for t in (
           "1.000", "0.763", "LinAlgError", "detectseparation 0.4.0", "84%", "0.75 to 2.4 SD", "89% to 96%",
           "learned_on", "show=True", "**`SKILL.md`** unchanged", "Levels in `VALIDATION.md` after this release",
-          "C → A", "D → B", "2.12.4 or later", "**Independent review r1**", "9.2 s with 1e6", "dummy trap",
-          "exactly 0 or 1 in floating point")) and "2.77" not in e and "7.8 s" not in e, e[:200])
+          "C → A", "D → B", "2.12.4 or later", "**Independent review r1**", "9.1 s with 1e6", "dummy trap",
+          "within 1.1e-16 of 0 or 1", "**Independent review r2**", "Gram-Schmidt", "(E3)")) and "2.77" not in e and "7.8 s" not in e, e[:200])
 vt = lambda v: tuple(int(x_) for x_ in v.split("."))  # noqa: E731
 mk = json.loads(read(".claude-plugin/marketplace.json"))["plugins"][0]
 check("version 2.12.5 or later in reporting.SKILL_VERSION, equal to the marketplace's",
