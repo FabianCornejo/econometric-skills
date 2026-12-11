@@ -125,6 +125,11 @@ check("... and the scores do not move with the units: 1e-10 relative where the d
       "than 10 times what storing x at that scale already lost (6e-5 with x + 1e12)",
       max(drift[:3]) < 1e-10 and all(dr <= 10 * max(lo, 1e-13) for dr, lo in zip(drift, lost)), (drift, lost))
 
+w_near = x + 1e-6 * z                       # the separating direction z lives in span(x, w) only at the 1e-6 scale
+m_near = refusal(causal.propensity_score, pd.DataFrame({"d": d_sep, "x": x, "w": w_near}), "d", ["x", "w"], show=False)
+check("a separating direction carried by two nearly collinear columns (w = x + 1e-6·z) is still found",
+      m_near is not None and "quasi-complete separation" in m_near, m_near)
+
 # ================================================================ 3. no score from a fit that failed
 dfc = pd.DataFrame({"d": [0, 1] * 15, "x": rng.normal(size=30), "c": [2.0] * 30})
 m = refusal(causal.propensity_score, dfc, "d", ["x", "c"], show=False)
