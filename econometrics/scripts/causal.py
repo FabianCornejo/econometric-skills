@@ -173,7 +173,8 @@ def propensity_score(df: pd.DataFrame, treat: str, covs: list[str] | None = None
                      show: bool = True) -> pd.Series:
     """Logit propensity score. Pass `formula` (right-hand side) for interactions/polynomials.
 
-    Returns a pd.Series named "pscore" (the fitted P(treat = 1 | covariates), index of the rows used), with
+    Returns a pd.Series named "pscore" (the fitted P(treat = 1 | covariates)) with df's index (NaN on rows dropped
+    for missing values), and
       .attrs["used"]      dict, keys ["n", "formula", "converged", "separation", "per_parameter", "skill_version"]
                           (per_parameter: units of the smaller group per logit parameter)
       .attrs["warnings"]  list of dicts with keys ["level", "message", "action"]
@@ -209,10 +210,19 @@ def propensity_score(df: pd.DataFrame, treat: str, covs: list[str] | None = None
             f"propensity_score: {sep['kind']} separation: {who} predict(s) {treat} perfectly for at least "
             f"{sep['n_predicted']} of {len(dv)} units, so the logit has no maximum-likelihood estimate and those units "
             f"have no comparison units (no overlap). Action: {_SEP_ACTION}.")
+    # fit on standardized columns (centred when the model has a constant): the logit's fitted probabilities do not
+    # depend on the units of the covariates, but Newton's steps do (x·1e6 + 1e9 stopped it before convergence)
+    import statsmodels.api as sm
+    from scipy.special import expit
+    X0 = np.asarray(mod.exog, float)
+    const = np.ptp(X0, axis=0) == 0
+    mu = np.where(~const & const.any(), X0.mean(0), 0.0)
+    sd = np.where(const, 1.0, (X0 - mu).std(0))
+    sd[sd == 0] = 1.0
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         try:
-            m = mod.fit(disp=False)
+            m = sm.Logit(dv, (X0 - mu) / sd).fit(disp=False)
         except np.linalg.LinAlgError as e:
             raise ValueError(f"propensity_score: the logit's information matrix is singular ({e}): a covariate is "
                              "constant in the sample, or columns are collinear. Action: drop or merge the constant or "
@@ -221,7 +231,9 @@ def propensity_score(df: pd.DataFrame, treat: str, covs: list[str] | None = None
         extra = "; ".join(sorted({str(w.message)[:80] for w in caught}))
         raise ValueError(f"propensity_score: the logit did not converge ({extra or 'iteration limit'}), so there is no "
                          f"score to report (quasi-separation or a near-singular design). Action: {_SEP_ACTION}.")
-    ps = m.predict(df).rename("pscore")
+    # scores of the rows the model used, in df's order; rows dropped for missing values get NaN
+    ps = pd.Series(expit(((X0 - mu) / sd) @ np.asarray(m.params, float)), index=mod.data.row_labels)
+    ps = ps.reindex(df.index).rename("pscore")
     warn = []
     k_par = int(mod.exog.shape[1])
     epv = float(min(dv.sum(), len(dv) - dv.sum()) / k_par)

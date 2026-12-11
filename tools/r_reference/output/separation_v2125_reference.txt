@@ -1,0 +1,47 @@
+R: R version 4.6.2 (2026-10-29 ucrt) 
+detectseparation: 0.4.0 
+jsonlite: 2.0.0 
+
+set A n 40 separation: TRUE 
+(Intercept)          x1 
+       -Inf         Inf 
+
+set B n 60 separation: TRUE 
+(Intercept)          x1           z 
+          0           0         Inf 
+
+set C n 80 separation: FALSE 
+(Intercept)          x1          x2 
+          0           0           0 
+glm converged: TRUE 
+        (Intercept)                  x1                  x2 
+ 0.0969786367162671  0.5477428859077225 -0.3539597896465951 
+
+set D n 200 separation: FALSE 
+(Intercept)          x1 
+          0           0 
+glm converged: TRUE 
+      (Intercept)                x1 
+0.147031652979269 3.880739961349537 
+
+set E n 200 separation: FALSE 
+(Intercept)          x1          x2          x3 
+          0           0           0           0 
+glm converged: TRUE 
+        (Intercept)                  x1                  x2                  x3 
+-10.248721473154749   4.175878961161824  -1.695648146689316   0.828248378790075 
+
+set F n 30 separation: TRUE 
+(Intercept)          b1          b2          b3 
+          0         Inf           0           0 
+
+set H n 30 separation: FALSE 
+(Intercept)          b1          b2          b3 
+          0           0           0           0 
+glm converged: TRUE 
+       (Intercept)                 b1                 b2                 b3 
+-0.455390817768554  0.368602752936103  1.367230689358249  0.972136802293881 
+
+set G n 60 separation: TRUE 
+(Intercept)          x1           z 
+          0           0         Inf 
