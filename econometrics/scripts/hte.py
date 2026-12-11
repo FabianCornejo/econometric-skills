@@ -513,15 +513,15 @@ def policy_value(res: dict, treat, cost: float = 0.0, idx=None, learned_on=None,
     to learn the rule (policy_tree does this for you).
 
     treat: 0/1 or boolean, one value per unit of res (positions as in res["psi"]), or the result of policy_tree
-    (then learned_on defaults to its train_idx and idx to its test_idx). idx, learned_on: positions 0..n-1 or
-    boolean masks. Units in learned_on are always left out of the evaluation (v2.12.5): with idx=None the value
+    (then learned_on defaults to its train_idx and idx to its test_idx). idx, learned_on: positions 0..n-1 of the
+    units of res (as in res["psi"] and policy_tree's train_idx; not labels of df) or boolean masks; a position
+    repeated in idx counts once. learned_on=[] declares a rule fixed before seeing the data. Units in learned_on are always left out of the evaluation (v2.12.5): with idx=None the value
     is computed on the other units (NOTICE), and units of idx that are in learned_on are dropped (WARNING).
     Without learned_on the function cannot know where the rule came from, and a NOTICE says that the value is
     honest only if the rule was not learned from the evaluated units' scores. Measured in v2.12.5 (tau = 0.5·x1,
     n 250 to 4000, 400 to 1000 samples per cell): a policy_tree valued on all units, its training half included,
     was 0.3 to 0.9 SD too high at depth 1 (95% CI coverage 90% to 95%) and 0.75 to 2.4 SD at depth 2 (45% to
-    93%); a rule read from res["psi"] itself covered 0%; a rule from res["tau"] (out-of-fold, but the nuisances
-    saw the other folds) 89% to 96%; a rule fixed before seeing the data, or the tree valued on its test half,
+    93%); a rule read from res["psi"] itself covered 0%; a rule from res["tau"] (out-of-fold) 89% to 96%; a rule fixed before seeing the data, or the tree valued on its test half,
     93% to 98%.
 
     Returns a DataFrame indexed by estimand ("policy vs treat no one", "treat everyone vs no one", "policy vs
@@ -567,9 +567,10 @@ def policy_value(res: dict, treat, cost: float = 0.0, idx=None, learned_on=None,
     if learned_on is None:
         warn.append(_finding("notice", "where the rule came from is unknown: the value is honest only if the rule "
                              "was not learned from the scores of the units valued here (in v2.12.5's measurements a "
-                             "policy_tree valued on its own training units was up to 2.4 SD too high, a rule read from "
-                             "res['psi'] had 0% CI coverage and one from res['tau'] 89% to 96%)", "pass learned_on (the units that chose the rule), "
-                             "or the result of policy_tree as treat"))
+                             "policy_tree valued on all units, its training half included, was up to 2.4 SD too high, a "
+                             "rule read from res['psi'] had 0% CI coverage and one from res['tau'] 89% to 96%)",
+                             "pass learned_on (the units that chose the rule; learned_on=[] for a rule fixed before "
+                             "seeing the data), or the result of policy_tree as treat"))
     if ev.size < 2:
         raise ValueError(f"policy_value needs at least 2 units to value the rule on, {ev.size} left after leaving "
                          "out the units that learned it")

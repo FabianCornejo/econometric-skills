@@ -129,16 +129,52 @@ check("... and the scores do not move with the units: 1e-10 relative where the d
       "than 10 times what storing x at that scale already lost (6e-5 with x + 1e12)",
       max(drift[:3]) < 1e-10 and all(dr <= 10 * max(lo, 1e-13) for dr, lo in zip(drift, lost)), (drift, lost))
 
-w_near = x + 1e-6 * z                       # the separating direction z lives in span(x, w) only at the 1e-6 scale
+w_near = x + 1e-8 * z    # z lives in span(x, w) only at the 1e-8 scale: 50 times the QR cut of 1e-10, below 1e-7
 m_near = refusal(causal.propensity_score, pd.DataFrame({"d": d_sep, "x": x, "w": w_near}), "d", ["x", "w"], show=False)
-check("a separating direction carried by two nearly collinear columns (w = x + 1e-6·z) is still found",
+check("a separating direction carried by two nearly collinear columns (w = x + 1e-8·z) is still found",
       m_near is not None and "quasi-complete separation" in m_near, m_near)
+one = pd.DataFrame({"d": d_ok, "x": x, "z": 0})
+k1 = int(np.flatnonzero(d_ok == 1)[0])
+one.loc[k1, "z"] = 1                         # z = 1 for a single treated unit: the smallest separation there is
+m_one = refusal(causal.propensity_score, one, "d", ["x", "z"], show=False)
+sp1 = causal._separation(np.column_stack([np.ones(n), x, one["z"]]), d_ok)
+check("a single treated unit set apart by z is quasi-complete separation (the linear program's optimum is 1, the "
+      "smallest possible) and is refused, naming z and 'about 1 of 300'", m_one is not None
+      and "quasi-complete separation: z predict(s) d perfectly for about 1 of 300 units" in m_one
+      and sp1["n_predicted"] == 1, m_one)
+x2 = rng.normal(size=n)
+both = refusal(causal.propensity_score, pd.DataFrame({"d": (x + x2 > 0).astype(int), "x": x, "x2": x2}), "d",
+               ["x", "x2"], show=False)
+check("separation by a combination (d = 1{x + x2 > 0}) names both covariates and all units",
+      both is not None and "complete separation: x, x2 predict(s) d perfectly for all 300 units" in both, both)
+nB = int(sub["B"]["z"].sum())
+check(f"set B: the count is the {nB} units with z = 1 (R's infinite coefficient is z's)",
+      f"about {nB} of 60 units" in (msgs["B"] or ""), msgs["B"])
 
 # ================================================================ 3. no score from a fit that failed
-dfc = pd.DataFrame({"d": [0, 1] * 15, "x": rng.normal(size=30), "c": [2.0] * 30})
-m = refusal(causal.propensity_score, dfc, "d", ["x", "c"], show=False)
-check("a covariate constant in the sample gives the skill's ValueError (singular information matrix), not numpy's",
-      m is not None and "information matrix is singular" in m and "Action:" in m, m)
+# columns that add nothing to the column space: left out with a NOTICE, the scores those of the model without them
+# (before the review's E2 the refusal depended on rounding: 24 of 40 such samples refused, 16 fitted, in 0.15)
+ok_c, ok_g, ref_c, ref_g = [], [], [], []
+for sd_ in range(12):
+    rg = np.random.default_rng(500 + sd_)
+    xx = rg.normal(size=80)
+    dd = (rg.random(80) < 1 / (1 + np.exp(-0.7 * xx))).astype(int)
+    gg = rg.choice(list("abc"), 80)
+    D = pd.DataFrame({"d": dd, "x": xx, "c": 3.0, "ga": (gg == "a") * 1.0, "gb": (gg == "b") * 1.0,
+                      "gc": (gg == "c") * 1.0})
+    pc, _ = shown(causal.propensity_score, D, "d", ["x", "c"], show=False)
+    pg, _ = shown(causal.propensity_score, D, "d", ["x", "ga", "gb", "gc"], show=False)
+    rc, _ = shown(causal.propensity_score, D, "d", ["x"], show=False)
+    rgf, _ = shown(causal.propensity_score, D, "d", ["x", "ga", "gb"], show=False)
+    ok_c.append(pc.attrs["warnings"]); ok_g.append(pg.attrs["warnings"])
+    ref_c.append(float(np.max(np.abs(pc - rc)))); ref_g.append(float(np.max(np.abs(pg - rgf))))
+check("a covariate constant in the sample (c = 3) is left out with a NOTICE naming c, in every one of 12 samples, "
+      "and the scores equal those without c (1e-12)", all(len(w) == 1 and w[0]["level"] == "notice"
+      and w[0]["message"].startswith("c left out of the logit") for w in ok_c) and max(ref_c) < 1e-12, (ok_c[:1], ref_c))
+check("the dummy trap (x + ga + gb + gc with a constant) leaves out gc with a NOTICE; the scores equal x + ga + gb",
+      all(w[0]["level"] == "notice" and w[0]["message"].startswith("gc left out of the logit") for w in ok_g)
+      and max(ref_g) < 1e-12,
+      (ok_g[:1], ref_g))
 import statsmodels.discrete.discrete_model as sdm  # noqa: E402
 _orig_fit = sdm.Logit.fit
 sdm.Logit.fit = lambda self, *a, **kw: _orig_fit(self, *a, **{**kw, "maxiter": 1})
@@ -159,11 +195,9 @@ check("a binary treatment with both values is required",
 # ================================================================ 4. what a successful fit prints and records
 psC, txt = shown(causal.propensity_score, sub["C"], "d", FORM["C"])
 u = psC.attrs.get("used", {})
-k_par = 3
-epvC = min(sub["C"]["d"].sum(), 80 - sub["C"]["d"].sum()) / k_par
-check("attrs: used with n, formula, converged, separation, per_parameter (smaller group per parameter), version",
+check("attrs: used with n, formula, converged, separation, per_parameter, version",
       u.get("n") == 80 and u.get("formula") == "d ~ x1 + x2" and u.get("converged") is True
-      and u.get("separation") is False and abs(u.get("per_parameter", 0) - epvC) < 1e-12
+      and u.get("separation") is False and u.get("per_parameter", 0) > 10
       and u.get("skill_version") and psC.attrs.get("warnings") == [] and psC.name == "pscore", u)
 check("stdout keeps the overlap summary and the verdict", all(t in txt for t in (
     "Propensity score (logit, pseudo-R²", "treated  range/5-95%", "share with ps outside [0.1, 0.9]")), txt)
@@ -181,16 +215,78 @@ p29, t29 = shown(causal.propensity_score, epv_case(29), "d", ["x", "w"])     # 2
 check("10 units of the smaller group per parameter: no notice; 9.67: a NOTICE with its action, printed",
       p20.attrs["warnings"] == [] and "NOTICE" not in t20
       and len(p29.attrs["warnings"]) == 1 and p29.attrs["warnings"][0]["level"] == "notice"
-      and "9.7 units of the smaller group per logit parameter" in t29 and "action: read the overlap verdict as an "
-      "upper bound" in t29, (p20.attrs["warnings"], t29[-400:]))
+      and "9.7 units of the smaller group per logit parameter" in t29 and "it can also say 'fine'" in t29
+      and "action: do not lean on the overlap verdict" in t29, (p20.attrs["warnings"], t29[-400:]))
+check("per_parameter is the smaller group over the parameters, counted by hand: 30/3 = 10 and 29/3 (60 units, "
+      "intercept, x, w)", p20.attrs["used"]["per_parameter"] == 10.0 and p29.attrs["used"]["per_parameter"] == 29 / 3)
+
+# missing values: NaN where the row was dropped, the other rows aligned with df's (unsorted, repeated) index
+rg = np.random.default_rng(77)
+dm = pd.DataFrame({"d": (rg.random(40) < 0.5).astype(int), "x": rg.normal(size=40), "w": rg.normal(size=40)},
+                  index=rg.permutation(np.r_[np.arange(38), 5, 5]))
+dm.iloc[[3, 17], dm.columns.get_loc("x")] = np.nan
+dm["d"] = dm["d"].astype(float)
+dm.iloc[25, dm.columns.get_loc("d")] = np.nan
+pm, tm = shown(causal.propensity_score, dm, "d", ["x", "w"])
+import statsmodels.formula.api as smf  # noqa: E402
+with warnings.catch_warnings():
+    warnings.simplefilter("ignore")
+    dz = dm.reset_index(drop=True)          # statsmodels' predict itself fails on repeated labels with NaN rows
+    old = smf.logit("d ~ x + w", dz).fit(disp=False).predict(dz)
+keep_rows = dm[["d", "x"]].notna().all(axis=1).to_numpy()
+check("with missing values and an unsorted index with a repeated label: NaN exactly on the rows with a missing "
+      "covariate or treatment, the other scores equal statsmodels' predict row by row (1e-12), and show=True runs",
+      pm.index.equals(dm.index) and np.array_equal(np.flatnonzero(pm.isna().to_numpy()), [3, 17, 25])
+      and np.allclose(pm.to_numpy()[keep_rows], old.to_numpy()[keep_rows], rtol=1e-12, atol=0)
+      and "share with ps outside" in tm, (np.flatnonzero(pm.isna().to_numpy()), tm[:80]))
+dd_ = pd.DataFrame({"d": rg.integers(0, 2, 60), "x": rg.normal(size=60)}, index=[i // 2 for i in range(60)])
+check("a repeated index with show=True (the default) runs (v2.12.5 review A1: IndexError)",
+      refusal(causal.propensity_score, dd_, "d", ["x"]) is None)
+
+# a logit with known parameters: n 20000, P(d = 1) = expit(-0.4 + 0.8 x1 - 0.5 x2)
+rg = np.random.default_rng(2125)
+Xk = rg.normal(size=(20000, 2))
+pk = 1 / (1 + np.exp(-(-0.4 + 0.8 * Xk[:, 0] - 0.5 * Xk[:, 1])))
+dk = pd.DataFrame({"d": (rg.random(20000) < pk).astype(int), "x1": Xk[:, 0], "x2": Xk[:, 1]})
+psk, _ = shown(causal.propensity_score, dk, "d", ["x1", "x2"], show=False)
+# bound: |p_hat - p| <= 0.25·|x|·|b_hat - b|; |b_hat - b| is about 0.035 here (3 coefficients, SE about 0.02 each)
+# and |x| reaches about 4.5 in 20000 draws, so the largest error is near 0.04; 0.06 leaves room, the mean is far below
+check("known parameters (n 20000): the scores are within 0.06 of the true probabilities, mean absolute error below "
+      "0.01", float(np.max(np.abs(psk - pk))) < 0.06 and float(np.mean(np.abs(psk - pk))) < 0.01,
+      (float(np.max(np.abs(psk - pk))), float(np.mean(np.abs(psk - pk)))))
+
+# scores at 0 or 1 in floating point without separation (review A2): a WARNING where the score is born
+sat = None
+for sd_ in range(60):
+    rg = np.random.default_rng(sd_)
+    xx = rg.normal(size=200)
+    D = pd.DataFrame({"d": (rg.random(200) < 1 / (1 + np.exp(-15 * xx))).astype(int), "x": xx,
+                      "y": rg.normal(size=200)})
+    if refusal(causal.propensity_score, D, "d", ["x"], show=False) is None:
+        ps_, _ = shown(causal.propensity_score, D, "d", ["x"], show=False)
+        if ((ps_ == 0) | (ps_ == 1)).any():
+            sat = (D, ps_)
+            break
+check("slope 15, no separation, some scores exactly 0 or 1: a WARNING with the action (trim=, or drop those units)",
+      sat is not None and any(w["level"] == "warning" and "exactly 0 or 1 in floating point" in w["message"]
+                              and "trim=(0.01, 0.99)" in w["action"] for w in sat[1].attrs["warnings"]))
+m_sat = refusal(causal.ipw, sat[0], "y", "d", sat[1]) if sat else None
+check("... ipw refuses them without claiming separation and points to trim=; with trim=(0.01, 0.99) it runs",
+      m_sat is not None and "no comparison units" in m_sat and "trim=(0.01, 0.99)" in m_sat
+      and "separation" not in m_sat and refusal(causal.ipw, sat[0], "y", "d", sat[1], trim=(0.01, 0.99)) is None,
+      m_sat)
 
 # ================================================================ 5. ipw and nn_match refuse scores at 0 or 1
 dfi = pd.DataFrame({"y": rng.normal(size=50), "t": np.r_[np.ones(25), np.zeros(25)].astype(int)})
 e_ok = np.full(50, 0.5)
 for f, nm in ((causal.ipw, "ipw"), (causal.nn_match, "nn_match")):
     bad = [refusal(f, dfi, "y", "t", np.r_[e_ok[:-1], v]) for v in (0.0, 1.0, np.nan, 1.2)]
-    check(f"{nm}: a score of 0, 1, NaN or above 1 is refused with the skill's message and the action",
-          all(b and "strictly between 0 and 1" in b and "propensity_score" in b and b.startswith(nm) for b in bad), bad)
+    edge_ok = all(b and b.startswith(nm) and "1 scores are 0 or 1" in b and "no comparison units" in b
+                  and "separation" not in b for b in bad[:2] + bad[3:])
+    nan_ok = bool(bad[2]) and "1 scores are missing" in bad[2] and "ps.notna()" in bad[2] and "separation" not in bad[2]
+    trim_said = all(("trim=" in b) == (nm == "ipw") for b in bad[:2] + bad[3:])
+    check(f"{nm}: a score of 0, 1 or above 1 is refused as 'no comparison units', a NaN as a missing row, each with "
+          "its action and none claiming separation; only ipw offers trim=", edge_ok and nan_ok and trim_said, bad)
     check(f"{nm}: scores strictly inside (0, 1), even 1e-12 from an edge, are accepted",
           refusal(f, dfi, "y", "t", np.r_[e_ok[:-2], 1e-12, 1 - 1e-12]) is None)
 check("ipw: trim= that removes the units at 0 or 1 is legitimate and runs",
@@ -237,6 +333,19 @@ def clip_case(k):
     return pd.DataFrame({"e": e, "z": rg.normal(size=100), "d": tt[rg.permutation(100)], "y": rg.normal(size=100)})
 
 
+def at_clip(k):
+    d_ = clip_case(0)
+    d_.loc[:k - 1, "e"] = 0.01              # exactly at clip: not moved by clipping, but counted (at or beyond)
+    return d_
+
+
+r6c, _ = shown(causal.aipw, at_clip(6), "y", "d", ["e", "z"], ps_learner=FixedScore())
+check("aipw: scores exactly at clip count as clipped (6 of 100 at 0.01 give the warning)",
+      abs(r6c["share_ps_clipped"] - 0.06) < 1e-12 and len(r6c["warnings"]) == 1, r6c["warnings"])
+from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor  # noqa: E402
+rf = refusal(causal.aipw, dfb, "y", "d", ["x"], ps_learner=RandomForestClassifier(n_estimators=30, random_state=0),
+             outcome_learner=RandomForestRegressor(n_estimators=30, random_state=0), n_folds=2)
+check("aipw with unfitted random forests as learners runs (v2.12.5 review A4: AttributeError)", rf is None, rf)
 r5, _ = shown(causal.aipw, clip_case(5), "y", "d", ["e", "z"], ps_learner=FixedScore())
 r6, _ = shown(causal.aipw, clip_case(6), "y", "d", ["e", "z"], ps_learner=FixedScore())
 check("aipw clipping: 5% clipped gives no warning, 6% gives one (> 5%)",
@@ -309,8 +418,17 @@ check("no learned_on: all units are valued, with a NOTICE that the origin is unk
       "printed with its action", vu.attrs["used"]["n_evaluated"] == 600 and vu.attrs["used"]["rule_origin"] == "unknown"
       and [w["level"] for w in vu.attrs["warnings"]] == ["notice"]
       and all(t in utxt for t in ("Policy value (doubly robust; cost 0 per treated unit", "policy vs treat no one",
-                                  "NOTICE: where the rule came from is unknown", "up to 2.4 SD too high",
-                                  "action: pass learned_on")), utxt)
+                                  "NOTICE: where the rule came from is unknown", "its training half included, was up to 2.4 SD too high",
+                                  "action: pass learned_on", "learned_on=[] for a rule fixed before")), utxt)
+part = tree["test_idx"][:100]
+vp, _ = shown(hte.policy_value, res, tree["assignment"], idx=part, learned_on=tree["train_idx"], show=False)
+check("idx with 100 test units: share_treated is the rule's share among those 100, n_left_out 500",
+      vp.attrs["share_treated"] == float(np.mean(tree["assignment"][part]))
+      and vp.attrs["used"]["n_left_out"] == 500 and vp.attrs["used"]["n_evaluated"] == 100, vp.attrs)
+vr, _ = shown(hte.policy_value, res, tree["assignment"], idx=np.r_[part, part[:20]], learned_on=tree["train_idx"],
+              show=False)
+check("a position repeated in idx counts once (the documented rule)",
+      np.allclose(vr.to_numpy(float), vp.to_numpy(float), rtol=0, atol=0))
 _, qtxt = shown(hte.policy_value, res, tree["assignment"], show=False)
 check("show=False prints nothing", qtxt == "")
 errs = [refusal(hte.policy_value, res, tree["assignment"][:-1]),
