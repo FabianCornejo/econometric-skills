@@ -268,6 +268,9 @@ res = fit_cate(pdf)
 tree, ttxt = shown(hte.policy_tree, res, pdf, ["x1", "x2"], depth=1, seed=3)
 check("policy_tree prints nothing and returns the assignment of every unit",
       ttxt == "" and len(tree["assignment"]) == 600 and set(np.unique(tree["assignment"])) <= {False, True})
+check("policy_tree's value_test records that it left out its training half (no 'origin unknown' notice)",
+      tree["value_test"].attrs["warnings"] == [] and tree["value_test"].attrs["used"]["rule_origin"] == "learned_on given"
+      and tree["value_test"].attrs["used"]["n_left_out"] == 300, tree["value_test"].attrs)
 vd, _ = shown(hte.policy_value, res, tree, show=False)
 check("the result of policy_tree as treat: valued on its test half, the same numbers as its value_test",
       np.allclose(vd.to_numpy(float), tree["value_test"].to_numpy(float), rtol=0, atol=0)
