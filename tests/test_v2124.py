@@ -595,9 +595,11 @@ check("CHANGELOG: an entry v2.12.4 that gives the measured failure, the rule, th
                            "**`SKILL.md`** unchanged", "Levels in `VALIDATION.md` after this release")), e[:300])
 import reporting  # noqa: E402
 mk = json.loads(read(".claude-plugin/marketplace.json"))
-check("version 2.12.4 in SKILL_VERSION, the marketplace and the top of the CHANGELOG",
-      reporting.SKILL_VERSION == "2.12.4" and mk["plugins"][0]["version"] == "2.12.4"
-      and cl.lstrip().startswith("# ") and re.search(r"^## v(\S+)", cl, flags=re.M).group(1) == "2.12.4")
+vt = lambda v: tuple(int(x_) for x_ in v.split("."))  # noqa: E731
+# v2.12.5: this check pinned 2.12.4 and the top entry of the CHANGELOG; it now reads "2.12.4 or later", as test_v2123
+check("version 2.12.4 or later in SKILL_VERSION, equal to the marketplace's; the v2.12.4 entry comes before v2.12.3",
+      vt(reporting.SKILL_VERSION) >= (2, 12, 4) and mk["plugins"][0]["version"] == reporting.SKILL_VERSION
+      and cl.lstrip().startswith("# ") and 0 < cl.find("## v2.12.4 — ") < cl.find("## v2.12.3 — "))
 ir = read("econometrics/references/interpretation-rules.md")
 m2 = re.search(r"^## Rules added in v2\.12\.4.*?(?=^## |\Z)", ir, flags=re.S | re.M)
 sec = m2.group(0) if m2 else ""

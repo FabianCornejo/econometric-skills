@@ -88,13 +88,17 @@ sp = {k: causal._separation(np.column_stack([np.ones(len(sub[k]))] + [sub[k][c] 
 check("complete separation (A, d = 1{x1 > 0.1}) is labelled complete with every unit predicted; B quasi-complete "
       "with fewer than all; C none", sp["A"]["kind"] == "complete" and sp["A"]["n_predicted"] == 40
       and sp["B"]["kind"] == "quasi-complete" and 0 < sp["B"]["n_predicted"] < 60 and sp["C"]["kind"] is None, sp)
-rel = {}
+def same(mine, theirs, tol):
+    """Relative difference against R's value (the helper tools/validation_diffs.py measures)."""
+    return abs(float(mine) - float(theirs)) <= tol * abs(float(theirs))
+
+
+pairs = []
 for k in ("C", "D", "E", "H"):
     ps, _ = shown(causal.propensity_score, sub[k], "d", FORM[k], show=False)
-    fr = np.array(ref[k]["fitted"])
-    rel[k] = float(np.max(np.abs(ps.to_numpy() - fr) / np.minimum(fr, 1 - fr)))
-check("without separation the scores equal R's glm fitted values to 1e-8 relative to min(p, 1 - p)",
-      max(rel.values()) < 1e-8, rel)
+    pairs += list(zip(ps.to_numpy(), np.array(ref[k]["fitted"])))
+check("without separation the scores equal R's glm fitted values, p and 1 - p each to 1e-8 relative (sets C, D, E, H)",
+      len(pairs) == 510 and all([same(a, b, 1e-8) and same(1 - a, 1 - b, 1e-8) for a, b in pairs]))
 psE, _ = shown(causal.propensity_score, sub["E"], "d", FORM["E"], show=False)
 check("the other side of the boundary: set E (rare treatment) has a converged score within 1e-8 of 0 and is not "
       "refused (an extreme score alone is not separation)", float(psE.min()) < 1e-8 and msgs["E"] is None,
@@ -319,7 +323,42 @@ check("wrong length, values other than 0/1, positions out of range or not intege
       "dict that is not a policy_tree result are refused with a message", all(errs), errs)
 
 # ================================================================ 8. documentation and version
-# (filled in when the CHANGELOG, VALIDATION.md and interpretation-rules.md are written)
+import reporting  # noqa: E402
+ch = read("CHANGELOG.md")
+title = "## v2.12.5 — "
+i = ch.find(title)
+e = ch[i:ch.index("\n## v", i + 4)] if i >= 0 else ""
+check("CHANGELOG: a v2.12.5 entry before v2.12.4 with the measured failures, the R reference, the decisions and the "
+      "levels line", 0 <= i < ch.find("## v2.12.4 — ") and all(t in e for t in (
+          "1.000", "0.763", "LinAlgError", "detectseparation 0.4.0", "84%", "0.75 to 2.4 SD", "89% to 96%",
+          "learned_on", "show=True", "**`SKILL.md`** unchanged", "Levels in `VALIDATION.md` after this release",
+          "C → A", "D → B", "2.12.4 or later")), e[:200])
+vt = lambda v: tuple(int(x_) for x_ in v.split("."))  # noqa: E731
+mk = json.loads(read(".claude-plugin/marketplace.json"))["plugins"][0]
+check("version 2.12.5 or later in reporting.SKILL_VERSION, equal to the marketplace's",
+      vt(reporting.SKILL_VERSION) >= (2, 12, 5) and mk["version"] == reporting.SKILL_VERSION, reporting.SKILL_VERSION)
+n_mk = re.search(r"(\d+) tested checks", mk["description"])
+n_rd = re.search(r"\*\*(\d+) checks\*\*", read("README.md"))
+n_ch = re.search(r"\*\*Checks:\*\* (\d+) in (\d+) files", e)
+check("the entry gives its count of checks and files; README and marketplace give the same number, at least it",
+      bool(n_mk and n_rd and n_ch) and "PLACEHOLDER" not in e and int(n_mk.group(1)) == int(n_rd.group(1))
+      and int(n_rd.group(1)) >= int(n_ch.group(1)) > 5461
+      and len(list((ROOT / "tests").glob("test_*.py"))) >= int(n_ch.group(2)) >= 101 and "`test_v2125.py`" in e)
+ir = read("econometrics/references/interpretation-rules.md")
+m2 = re.search(r"^## Rules added in v2\.12\.5.*?(?=^## |\Z)", ir, flags=re.S | re.M)
+sec = m2.group(0) if m2 else ""
+check("interpretation-rules.md: a v2.12.5 section (no score from a separating or non-converged logit; the verdict "
+      "reads estimated scores; a learned rule valued on held-out units), after v2.12.4; the v2.0 rule cites learned_on",
+      all(t in sec for t in ("No propensity score from a logit that separates or does not converge",
+                             "The overlap verdict reads estimated scores", "learned_on", "res[\"tau\"]"))
+      and ir.find("## Rules added in v2.12.4") < ir.find("## Rules added in v2.12.5")
+      and "`hte.policy_value` leaves out the units in `learned_on`" in ir, sec[:200])
+check("causal-inference.md (step 2) and heterogeneous-effects.md say what the functions now do",
+      "It refuses (v2.12.5) when a covariate separates the treatment" in read("econometrics/references/causal-inference.md")
+      and "policy_value(res, pt)" in read("econometrics/references/heterogeneous-effects.md"))
+check("the docstrings carry the measured numbers the warnings quote",
+      "84% of samples of 30 with 8 covariates" in causal.propensity_score.__doc__
+      and "0.75 to 2.4 SD at depth 2" in hte.policy_value.__doc__ and "ATE was 0.76 for a true 1" in causal.aipw.__doc__)
 
 print(f"\n{sum(ok)}/{len(ok)} checks passed")
 sys.exit(0 if all(ok) else 1)

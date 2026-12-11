@@ -133,6 +133,8 @@ GENERIC = {
                                        "conditional test (ARP, relative magnitudes) equals",
                                        "C-LF (relative magnitudes, the package's default)"],
         "did_sensitivity.identified_set": ["identified sets (relative magnitudes) equal", "identified sets (smoothness)"]}),
+    "test_v2125.py": ("same", {                              # v2.12.5
+        "causal.propensity_score": ["without separation the scores equal R's glm"]}),
     "test_bayes.py": ("same", {                              # v2.11.0
         "bayes.beta_binomial": ["beta_binomial k=", "beta_binomial predictive against R", "beta_binomial one-sided bound (k = 0, n = 30, uniform) against R"],
         "bayes.normal_mean": ["normal_mean reference prior against R t.test"]}),

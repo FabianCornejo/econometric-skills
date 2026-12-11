@@ -52,6 +52,14 @@
    "what": "x1 delta_theta",
    "all_within_tolerance": true
   },
+  "causal.propensity_score": {
+   "comparisons": 1020,
+   "worst_diff": 1.042284675880672e-11,
+   "tolerance": 1e-08,
+   "kind": "rel",
+   "what": "test_v2125.py: without separation the scores equal R's glm fitted values, p and 1 - p each to 1e-8 relative (sets C, D, E, H)",
+   "all_within_tolerance": true
+  },
   "causal.twfe_weights": {
    "comparisons": 10,
    "worst_diff": 3.3306690738754696e-15,

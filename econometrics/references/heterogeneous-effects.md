@@ -127,7 +127,7 @@ print(hte.blp_test(res, tau=tau_oof)); print(hte.gates(res, tau=tau_oof)["table"
 - **Confusing prediction of Y with effect of T**: a variable that predicts churn strongly need not modify the effect of the discount.
 - **Bad controls**: post-treatment variables in X or W bias the CATE as they bias the ATE.
 - **Weak overlap within groups**: effects for groups that are almost always (or never) treated are extrapolations.
-- **Policy valued on training data**: optimistic by construction; use the held-out value.
+- **Policy valued on training data**: optimistic by construction; use the held-out value. `policy_value(res, pt)` with the result of `policy_tree` values it on the test half; for a rule learned elsewhere pass `learned_on=` (the units that chose it) and those units are left out. A rule from `res["tau"]` is not fully honest on all units either (CI coverage 89% to 96% in v2.12.5's measurements).
 - **Small samples**: with a few hundred units, flexible CATE models are noise; prefer pre-specified interactions in a linear model.
 
 ## 10. Reporting checklist
