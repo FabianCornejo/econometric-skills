@@ -553,8 +553,10 @@ try:
     safe(risk.var_garch, x_la, 0.01, window=1000, refit_every=50, scale=1.0)
 finally:
     _arch_pkg.arch_model = _orig_am_pkg
-check("var_garch with an explicit scale=1 fits the window as it is (SD 0.089), not rescaled",
-      len(seen_sd2) > 0 and abs(seen_sd2[0] / x_la.iloc[:1000].std() - 1) < 1e-9, seen_sd2[:2])
+check("var_garch with an explicit scale=1 fits every window as it is (SD under 1 in all the arch calls, the first "
+      "SD 0.089), not rescaled at any refit",
+      len(seen_sd2) > 50 and max(seen_sd2) < 1 and abs(seen_sd2[0] / x_la.iloc[:1000].std() - 1) < 1e-9,
+      (len(seen_sd2), max(seen_sd2) if seen_sd2 else None))
 _, txt_dum = shown(vol.garch_fit, x0 / 100, "garch", variance_dummies=D)
 dum_line = [ln for ln in txt_dum.splitlines() if ln.strip().startswith("delta[mon]")]
 check("printed in decimals with variance regressors: the δ rows (parameter table and regressor table) in significant "
@@ -579,7 +581,8 @@ check("rules and references: the range [1, 10) in both; the older rules on persi
       and "deserves a break check" not in irules and "test subsamples." not in vmd
       and "without reading a difference between them as a test of a break" in irules
       and "a difference between them is not a test of a break" in vmd
-      and "a break was not tested" in irules)
+      and "a break was not tested" in irules and "inflate the estimated persistence" not in vmd
+      and all("[0.3, 10)" not in t_ for t_ in (vsrc, read("econometrics/scripts/risk.py"), read("VALIDATION.md"), irules, vmd)))
 
 # ================================================================ 8. documentation and version
 cl = read("CHANGELOG.md")
@@ -587,7 +590,8 @@ m = re.search(r"^## v2\.12\.4 — .*?(?=^## v)", cl, flags=re.S | re.M)
 e = m.group(0) if m else ""
 check("CHANGELOG: an entry v2.12.4 that gives the measured failure, the rule, the units of the output, the tests "
       "rewritten, what was not fixed, SKILL.md unchanged and the levels line",
-      all(t in e for t in ("2% to 42%", "[1, 10)", "Second, focused review", "a difference between subsample", "data error", "units of r", "test_v2472", "test_v2123", "k largest |z|",
+      "Hence [1, 10)." in e and "the power of ten that puts the SD in [1, 10)" in e and "[0.3, 10)" not in e
+      and all(t in e for t in ("2% to 42%", "Second, focused review", "Third, focused review", "469 series", "a difference between subsample", "data error", "units of r", "test_v2472", "test_v2123", "k largest |z|",
                            "**`SKILL.md`** unchanged", "Levels in `VALIDATION.md` after this release")), e[:300])
 import reporting  # noqa: E402
 mk = json.loads(read(".claude-plugin/marketplace.json"))

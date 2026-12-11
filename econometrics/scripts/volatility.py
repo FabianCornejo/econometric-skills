@@ -492,9 +492,9 @@ def _unit_scale(x) -> float:
     positive and finite). arch's optimiser works with returns near unit scale and fails far from it. Measured with
     the same series in several units (non-round factors), a fit counted wrong when its log-likelihood is more than
     0.05 below the best over the units: GJR-t(6) data with persistence 0.82 (n = 500 and 1000, three models, t,
-    normal and skewed t errors): wrong in up to 13% of series at SD 0.08 and up to 3% at 0.12 to 0.15; persistence
-    0.98 to 0.999 (6600 series, n = 1000 to 5000): up to 18% at SD 0.3 and 10% at 0.5, and from SD 0.8 to 30 at
-    most 2% in a cell (0.05% to 0.12% of all fits), with no scale better than another there (failures of the
+    normal and skewed t errors): wrong in up to 13% of series at SD 0.08 and up to 3% at 0.12 to 0.15; up to 18% at SD 0.3 (GJR-t, persistence
+    0.999, n = 2000, 60 series); persistence 0.98 to 0.999 (6600 series, n = 1000 to 5000): up to 10% at SD 0.5, and
+    from SD 0.8 to 30 at most 2% in a cell (0.05% to 0.12% of all fits), with no scale better than another there (failures of the
     optimiser that the scale does not remove). With returns in decimals (SD ~0.01) the fit matched the one in
     percent in 2% to 42% of series, often with converged=True. Limit: a data error (one huge return) inflates the
     SD; in the case measured (a pair ±ln 10 in a series in decimals) the fit was wrong in most series whatever the
