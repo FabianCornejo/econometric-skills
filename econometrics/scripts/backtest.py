@@ -12,13 +12,14 @@ Functions
 ---------
 simple_returns / log_returns     price -> returns
 run_backtest(position, returns)   strategy returns with one-bar lag and costs
-performance(strategy_returns)     CAGR, vol, Sharpe, Sortino, max drawdown, Calmar, hit rate, turnover
+performance(strategy_returns)     CAGR, vol, Sharpe (t and SE under serial dependence), Sortino, max drawdown, Calmar, hit rate, turnover
 walk_forward_splits(n, ...)       expanding or rolling train/test index windows (horizon= purges look-ahead labels)
 purged_kfold_splits(n, ...)       K-fold CV with purging and embargo for labels that look ahead
 label_overlap(horizon, n)         how much overlapping labels shrink the information and the naive SE
 tsmom_position(prices, ...)       time-series momentum (sign of past return, optional vol targeting)
 forecast_position(forecast, ...)  turn a one-step-ahead forecast into a long/short/flat position
 buy_and_hold(returns)             benchmark
+bootstrap_sharpe_ci(returns)      Sharpe interval: stationary bootstrap (block from the data) and delta method under dependence
 """
 from __future__ import annotations
 
@@ -58,9 +59,96 @@ def _drawdown(equity: pd.Series) -> pd.Series:
     return equity / equity.cummax() - 1.0
 
 
+SHORT_N = 100   # v2.12.6: below this many returns the correction for serial dependence is imprecise
+
+
+def _sharpe_inference(r: np.ndarray, rf_per: float = 0.0) -> dict:
+    """t of the mean excess return and SE of the Sharpe ratio (per period) under serial dependence (v2.12.6).
+
+    Both are the i.i.d. variance inflated by max(1, LRV / gamma0), LRV being the long-run variance by Andrews and
+    Monahan (1992) prewhitening (estimation._lrv_prewhitened) and gamma0 the plain variance of the same series:
+    - t: of the mean excess return, i.i.d. variance s^2 / n (s with ddof 1), compared with t(n - 1); this is Lo's
+      (2002) test of a Sharpe ratio of 0 with the autocorrelation of the returns taken into account;
+    - SE: delta method with the influence function psi_t = [(r_t - m) - (SR / 2)((r_t - m)^2 / sd - sd)] / sd of the
+      Sharpe ratio SR = (m - rf) / sd (sd with ddof 0), i.i.d. variance mean(psi^2) / n (Mertens 2002, any
+      distribution), so SE^2 = max(gamma0(psi), LRV(psi)) / n.
+    The floor at 1 keeps the exact i.i.d. answer when the data show no positive autocorrelation: the plain HAC
+    variance over-rejects in short samples without dependence (11% at 5% with n = 20, measured in v2.12.6), and with
+    negative autocorrelation the floor makes the test conservative.
+    Returns {"t", "se", "ratio" (of the returns), "ratio_psi", "rho", "rho_capped", "bandwidth"}; t and se
+    are NaN with fewer than 10 returns or returns that do not vary."""
+    from estimation import _lrv_prewhitened
+    r = np.asarray(r, float)
+    n = len(r)
+    out = {"t": np.nan, "se": np.nan, "ratio": np.nan, "ratio_psi": np.nan, "rho": np.nan, "rho_capped": False,
+           "bandwidth": np.nan}
+    if n < 10:
+        return out
+    lrv, info = _lrv_prewhitened(r)
+    sd0 = r.std(ddof=0)
+    if not np.isfinite(lrv) or not sd0 > 0:
+        return out
+    c = r - r.mean()
+    ratio = lrv / float(c @ c / n)
+    m = r.mean() - rf_per
+    s2 = r.var(ddof=1)
+    sr = m / sd0
+    psi = (c - sr / 2 * (c ** 2 / sd0 - sd0)) / sd0
+    g0 = float(np.mean((psi - psi.mean()) ** 2))
+    lrv_psi, _ = _lrv_prewhitened(psi)
+    rho = info["rho"]
+    out.update(t=m / np.sqrt(s2 * max(1.0, ratio) / n), ratio=ratio, rho=rho, rho_capped=info["rho_capped"],
+               bandwidth=info["bandwidth"])
+    if np.isfinite(lrv_psi) and g0 > 0:
+        out.update(se=np.sqrt(max(g0, lrv_psi) / n), ratio_psi=lrv_psi / g0)
+    return out
+
+
+def _dependence_findings(inf: dict, n: int, what: str) -> list:
+    """Findings shared by performance and bootstrap_sharpe_ci (v2.12.6)."""
+    from reporting import _finding
+    out = []
+    if n < 10:
+        out.append(_finding("notice", f"only {n} returns: the {what} needs at least 10 to estimate the serial "
+                            "dependence, so it is NaN", "use a longer sample"))
+        return out
+    if inf["rho_capped"]:
+        out.append(_finding(
+            "warning", f"the returns have a lag-1 autocorrelation beyond {inf['rho']:.2f}: they behave like a level "
+            f"or a cumulated series, not like returns, and the {what} under serial dependence is not reliable",
+            "check that the series is of returns (not prices or cumulated P&L) and not overlapping"))
+    elif n < SHORT_N:
+        out.append(_finding(
+            "notice", f"{n} returns, fewer than {SHORT_N}: the correction for serial dependence is imprecise, so if "
+            f"the returns are autocorrelated the {what} can still err on the optimistic side (rejections of 8% to 24% "
+            "at 5% with AR(1) returns of 0.5 to 0.8 and 20 to 50 returns, in simulations, v2.12.6; with i.i.d. "
+            "returns it holds its level)", "treat a significant result as weak evidence; use a longer sample"))
+    return out
+
+
 def performance(strategy_returns: pd.Series, freq: str = "D", rf: float = 0.0,
                 turnover: pd.Series | None = None) -> pd.Series:
-    """Standard performance table. rf is the annual risk-free rate (decimal)."""
+    """Standard performance table. rf is the annual risk-free rate (decimal).
+
+    Returns a pd.Series with this index (v2.12.6: index exact; empty without returns):
+      ["observations", "total_return", "CAGR", "ann_volatility", "Sharpe", "Sharpe_t_HAC", "Sharpe_SE_HAC",
+       "Sortino", "max_drawdown", "Calmar", "hit_rate_active_days", "exposure_share", "skewness",
+       "excess_kurtosis"], plus "ann_turnover" only with turnover=
+      attrs["used"]      dict, keys ["n", "periods_per_year", "lag1_rho", "variance_ratio", "bandwidth",
+                         "skill_version"]
+      attrs["warnings"]  list of dicts with keys ["level", "message", "action"]
+    Example (r = the result): r["Sharpe"]; r["Sharpe_t_HAC"]; r.attrs["warnings"]
+
+    Sharpe is (mean - rf/k) / sd * sqrt(k), k periods per year. Sharpe_t_HAC (v2.12.6, replaces Sharpe_t_stat,
+    which was Sharpe * sqrt(years), the i.i.d. t) tests a Sharpe ratio of 0 against t(n - 1) critical values
+    (about 2 from n = 60), with the variance of the mean inflated by the serial dependence of the returns (Lo 2002;
+    Andrews-Monahan prewhitened long-run variance, floored at the i.i.d. one): with AR(1) returns of 0.2 the i.i.d.
+    t rejected 11% to 12% at 5%, this one 5% to 7%. Sharpe_SE_HAC is the standard error of the annualized Sharpe
+    (delta method, any return distribution). Both are NaN with fewer than 10 returns. Without finite fourth
+    moments (GARCH with heavy tails) the SE is unreliable and intervals undercover (90% to 93% at 95% with an
+    annual Sharpe of 1.5, v2.12.6). These numbers are about one strategy: a Sharpe chosen as the best of several
+    variants needs a deflated Sharpe ratio (references/forecasting-backtesting.md, section 9)."""
+    from reporting import SKILL_VERSION
     r = strategy_returns.dropna()
     k = PERIODS.get(freq, freq) if isinstance(freq, str) else freq
     n = len(r)
@@ -72,6 +160,7 @@ def performance(strategy_returns: pd.Series, freq: str = "D", rf: float = 0.0,
     excess = r - rf / k
     vol = r.std(ddof=1) * np.sqrt(k)
     sharpe = excess.mean() / r.std(ddof=1) * np.sqrt(k) if r.std(ddof=1) > 0 else np.nan
+    inf = _sharpe_inference(r.to_numpy(float), rf / k)
     downside = np.sqrt((np.minimum(excess, 0) ** 2).mean()) * np.sqrt(k)
     sortino = excess.mean() * k / downside if downside > 0 else np.nan
     dd = _drawdown(equity)
@@ -83,7 +172,8 @@ def performance(strategy_returns: pd.Series, freq: str = "D", rf: float = 0.0,
         "CAGR": cagr,
         "ann_volatility": vol,
         "Sharpe": sharpe,
-        "Sharpe_t_stat": sharpe * np.sqrt(years) if pd.notna(sharpe) else np.nan,
+        "Sharpe_t_HAC": inf["t"] if pd.notna(sharpe) else np.nan,
+        "Sharpe_SE_HAC": inf["se"] * np.sqrt(k) if pd.notna(sharpe) else np.nan,
         "Sortino": sortino,
         "max_drawdown": mdd,
         "Calmar": cagr / abs(mdd) if mdd < 0 and pd.notna(cagr) else np.nan,
@@ -94,12 +184,21 @@ def performance(strategy_returns: pd.Series, freq: str = "D", rf: float = 0.0,
     }
     if turnover is not None:
         out["ann_turnover"] = turnover.reindex(r.index).sum() / years
-    return pd.Series(out)
+    res = pd.Series(out)
+    res.attrs["used"] = {"n": n, "periods_per_year": k, "lag1_rho": inf["rho"], "variance_ratio": inf["ratio"],
+                         "bandwidth": inf["bandwidth"], "skill_version": SKILL_VERSION}
+    res.attrs["warnings"] = _dependence_findings(inf, n, "t of the Sharpe ratio") if pd.notna(sharpe) else []
+    return res
 
 
 def compare(results: dict[str, pd.Series], freq: str = "D") -> pd.DataFrame:
-    """Side-by-side performance of several return streams {name: returns}."""
-    return pd.DataFrame({k: performance(v, freq) for k, v in results.items()})
+    """Side-by-side performance of several return streams {name: returns}: one column per stream, the index of
+    `performance`. attrs["warnings"] (v2.12.6) gathers each stream's findings, the stream's name in front."""
+    perfs = {k: performance(v, freq) for k, v in results.items()}
+    tab = pd.DataFrame(perfs)
+    tab.attrs = {"warnings": [dict(w, message=f"{k}: {w['message']}") for k, p in perfs.items()
+                              for w in p.attrs.get("warnings", [])]}
+    return tab
 
 
 def _whole(x, name: str) -> int:
@@ -314,20 +413,145 @@ def buy_and_hold(returns: pd.Series) -> pd.Series:
     return returns.copy()
 
 
-def bootstrap_sharpe_ci(strategy_returns: pd.Series, freq: str = "D", n_boot: int = 2000,
-                        block: int = 20, alpha: float = 0.05, seed: int = 0):
-    """Stationary-ish moving-block bootstrap CI for the annualized Sharpe ratio."""
-    r = strategy_returns.dropna().to_numpy()
-    k = PERIODS.get(freq, 252)
+def _stationary_indices(n: int, L: float, rng) -> np.ndarray:
+    """One draw of the stationary bootstrap (Politis and Romano 1994): blocks of geometric length with mean L,
+    starting at uniform positions, wrapped around the end of the sample."""
+    p = 1.0 / L
+    lens = rng.geometric(p, size=int(np.ceil(1.5 * n * p)) + 2)
+    while lens.sum() < n:
+        lens = np.concatenate([lens, rng.geometric(p, size=int(np.ceil(n * p)) + 2)])
+    starts = rng.integers(0, n, len(lens))
+    bid = np.repeat(np.arange(len(lens)), lens)[:n]
+    off = np.arange(n) - np.repeat(np.cumsum(lens) - lens, lens)[:n]
+    return (starts[bid] + off) % n
+
+
+BOOT_MIN_N = 20
+
+
+def _politis_white_block(r: np.ndarray) -> float:
+    """Expected block length of the stationary bootstrap by Politis and White (2004), with the correction of Patton,
+    Politis and White (2009), written from the papers (v2.12.6; checked against R np::b.star, round = FALSE):
+    K = max(5, ceil(log10 n)), m_max = ceil(sqrt n) + K, the bound c sqrt(log10(n) / n) with c = 1.96 on the sample
+    autocorrelations rho(1..m_max); m = the first lag starting K consecutive insignificant ones, else the largest
+    significant lag, else 1; M = min(2m, m_max); with the flat-top weights lam(s) = 1 for |s| < 1/2 and 2(1 - |s|)
+    up to 1, G = sum_{|k|<=M} lam(k/M) |k| gamma(k) and sigma2 = sum_{|k|<=M} lam(k/M) gamma(k) (autocovariances
+    divided by n); b = (G / sigma2)^(2/3) n^(1/3), at most ceil(min(3 sqrt n, n / 3)).
+    arch's optimal_block_length differs when no run of K insignificant lags exists (it takes M = m_max): with an
+    AR(1) of 0.6 and n = 60 it returned the cap, 20, where the formula's optimum is about 6 and np::b.star 3.5."""
     n = len(r)
+    c = r - r.mean()
+    K = max(5, int(np.ceil(np.log10(n))))
+    m_max = int(np.ceil(np.sqrt(n))) + K
+    b_max = np.ceil(min(3 * np.sqrt(n), n / 3))
+    gam = np.array([float(c[k:] @ c[:n - k]) / n for k in range(m_max + 1)])
+    rho = gam[1:] / gam[0]
+    crit = 1.96 * np.sqrt(np.log10(n) / n)
+    insig = np.abs(rho) < crit
+    m = None
+    for j in range(m_max - K + 1):
+        if insig[j:j + K].all():
+            m = j + 1
+            break
+    if m is None:
+        sig = np.flatnonzero(~insig)
+        m = int(sig.max()) + 1 if len(sig) else 1
+    M = min(2 * m, m_max)
+    k = np.arange(1, M + 1)
+    s_ = k / M
+    lam = np.where(s_ < 0.5, 1.0, 2 * (1 - s_))
+    G = 2 * float(np.sum(lam * k * gam[1:M + 1]))
+    sig2 = gam[0] + 2 * float(np.sum(lam * gam[1:M + 1]))
+    if not sig2 > 0:
+        return 1.0
+    return float(min(abs(G / sig2) ** (2 / 3) * n ** (1 / 3), b_max))
+
+
+def bootstrap_sharpe_ci(strategy_returns: pd.Series, freq: str = "D", n_boot: int = 2000,
+                        block: int | None = None, alpha: float = 0.05, seed: int = 0, show: bool = True) -> dict:
+    """Bootstrap interval for the annualized Sharpe ratio, next to a delta-method interval under serial dependence.
+
+    Returns a dict (v2.12.6: keys exact):
+      "sharpe"        float, annualized (mean / sd * sqrt(k), no risk-free rate)
+      "ci_low", "ci_high"  float, percentile bootstrap interval at level 1 - alpha
+      "block"         float, the mean block length used
+      "block_rule"    str, "politis-white" (block=None) or "user"
+      "method"        str, "stationary" (block=None) or "moving" (block given: moving blocks, as before v2.12.6)
+      "n_boot"        int
+      "hac_se"        float, SE of the annualized Sharpe (as performance's Sharpe_SE_HAC); NaN with n < 10
+      "hac_ci_low", "hac_ci_high"  float, sharpe -+ normal quantile * hac_se
+      "used"          dict, keys ["n", "periods_per_year", "lag1_rho", "seed", "skill_version"]
+      "warnings"      list of dicts with keys ["level", "message", "action"]
+    Example (r = the result): r["ci_low"], r["ci_high"]; r["hac_ci_low"]; r["warnings"]
+
+    block=None (default since v2.12.6) takes the block length from the data (Politis and White 2004, with the
+    correction of Patton, Politis and White 2009; as R's np::b.star) and draws a stationary bootstrap.
+    The fixed block of 20 used before covered 90% to 91% at 95% with one year of daily returns without serial
+    dependence (the data ask for blocks of about 1); the rule covered 92% to 95%. With strong dependence (AR(1)
+    of 0.5 or more) both intervals undercover (85% to 92% at 95% with n = 250 to 756, v2.12.6). Needs at least 20
+    returns, and a given block of at most n / 2."""
+    from reporting import SKILL_VERSION, _finding, _print_findings
+    r = strategy_returns.dropna().to_numpy(float) if isinstance(strategy_returns, pd.Series) else \
+        np.asarray(strategy_returns, float)[np.isfinite(np.asarray(strategy_returns, float))]
+    k = PERIODS.get(freq, freq) if isinstance(freq, str) else freq
+    if isinstance(k, str) or not np.isscalar(k) or not k > 0:
+        raise ValueError(f"freq must be one of {sorted(PERIODS)} or a positive number of periods per year")
+    n = len(r)
+    if n < BOOT_MIN_N:
+        raise ValueError(f"{n} returns: the bootstrap interval of the Sharpe ratio needs at least {BOOT_MIN_N}; "
+                         "with fewer, report the Sharpe ratio without an interval")
+    if not r.std(ddof=1) > 0:
+        raise ValueError("the returns do not vary: the Sharpe ratio is not defined")
+    if not (isinstance(alpha, (float, int)) and 0 < alpha < 1):
+        raise ValueError("alpha must be between 0 and 1")
+    n_boot = _whole(n_boot, "n_boot")
+    if n_boot < 100:
+        raise ValueError("n_boot must be at least 100")
     rng = np.random.default_rng(seed)
-    nb = int(np.ceil(n / block))
-    stats = []
-    for _ in range(n_boot):
-        starts = rng.integers(0, n - block + 1, nb)
-        s = np.concatenate([r[i:i + block] for i in starts])[:n]
-        sd = s.std(ddof=1)
-        stats.append(s.mean() / sd * np.sqrt(k) if sd > 0 else np.nan)
-    lo, hi = np.nanpercentile(stats, [100 * alpha / 2, 100 * (1 - alpha / 2)])
-    return {"sharpe": r.mean() / r.std(ddof=1) * np.sqrt(k), "ci_low": lo, "ci_high": hi,
-            "block": block, "n_boot": n_boot}
+    stats_ = np.empty(n_boot)
+    if block is not None:
+        block = _whole(block, "block")
+        if not 1 <= block <= n // 2:
+            raise ValueError(f"block must be between 1 and n/2 = {n // 2}: with a block as long as the sample every "
+                             "draw is the sample itself and the interval has no width")
+        nb = int(np.ceil(n / block))
+        for b in range(n_boot):
+            starts = rng.integers(0, n - block + 1, nb)
+            s_ = np.concatenate([r[i:i + block] for i in starts])[:n]
+            sd = s_.std(ddof=1)
+            stats_[b] = s_.mean() / sd * np.sqrt(k) if sd > 0 else np.nan
+        L, rule, method = float(block), "user", "moving"
+    else:
+        L = _politis_white_block(r)
+        L = float(min(max(L, 1.0), n / 2)) if np.isfinite(L) else 1.0
+        for b in range(n_boot):
+            s_ = r[_stationary_indices(n, L, rng)]
+            sd = s_.std(ddof=1)
+            stats_[b] = s_.mean() / sd * np.sqrt(k) if sd > 0 else np.nan
+        rule, method = "politis-white", "stationary"
+    lo, hi = np.nanpercentile(stats_, [100 * alpha / 2, 100 * (1 - alpha / 2)])
+    sharpe = r.mean() / r.std(ddof=1) * np.sqrt(k)
+    inf = _sharpe_inference(r)
+    se = inf["se"] * np.sqrt(k)
+    from scipy import stats as _st
+    zq = float(_st.norm.ppf(1 - alpha / 2))
+    warns = _dependence_findings(inf, n, "interval")
+    if inf["rho"] >= 0.5 and not inf["rho_capped"]:
+        warns.append(_finding(
+            "notice", f"lag-1 autocorrelation {inf['rho']:.2f}: with dependence this strong both intervals cover "
+            "less than their level (85% to 92% at 95% in simulations of AR(1) returns of 0.5 to 0.8, v2.12.6)",
+            "read the wider of the two intervals, and treat it as too narrow"))
+    out = {"sharpe": float(sharpe), "ci_low": float(lo), "ci_high": float(hi), "block": L, "block_rule": rule,
+           "method": method, "n_boot": n_boot, "hac_se": float(se), "hac_ci_low": float(sharpe - zq * se),
+           "hac_ci_high": float(sharpe + zq * se),
+           "used": {"n": n, "periods_per_year": k, "lag1_rho": inf["rho"], "seed": seed,
+                    "skill_version": SKILL_VERSION},
+           "warnings": warns}
+    if show:
+        print(f"\nSharpe ratio (annualized, {n} returns): {sharpe:.3f}")
+        print(f"  bootstrap {1 - alpha:.0%} interval ({method} blocks, mean length {L:.1f}, {rule}): "
+              f"[{lo:.3f}, {hi:.3f}]")
+        print(f"  delta-method {1 - alpha:.0%} interval under serial dependence: "
+              f"[{out['hac_ci_low']:.3f}, {out['hac_ci_high']:.3f}] (SE {se:.3f})")
+        _print_findings(warns)
+    return out

@@ -1989,6 +1989,45 @@ def _andrews_bandwidth(X, kernel):
     return S_T, int(min(raw, n // 4)), rho, raw
 
 
+PREWHITEN_RHO_MAX = 0.97   # Andrews and Monahan (1992): the prewhitening AR(1) coefficient is capped in absolute value
+
+
+def _lrv_prewhitened(u):
+    """Long-run variance of a series u (sum of all its autocovariances) by Andrews and Monahan (1992): prewhitening
+    by an AR(1) without intercept on the centred series, Andrews' (1991) AR(1) plug-in Bartlett bandwidth S_T on the
+    residuals (real-valued, not rounded: weight 1 - j/S_T for j < S_T), and recolouring by 1/(1 - rho)^2. The sum
+    of residual cross-products is divided by the original n. This is sandwich::lrvar(u, type = "Andrews",
+    prewhite = TRUE, adjust = FALSE, kernel = "Bartlett") times n (v2.12.6, checked against R), except that rho is
+    capped at +-PREWHITEN_RHO_MAX (sandwich does not cap; near a unit root the recolouring blows up).
+    Returns (lrv, info) with info = {"rho", "rho_capped", "bandwidth"}; lrv is NaN when u has fewer than 10 values,
+    a non-finite value or no variance."""
+    u = np.asarray(u, float).ravel()
+    n = len(u)
+    nan = (float("nan"), {"rho": float("nan"), "rho_capped": False, "bandwidth": float("nan")})
+    if n < 10 or not np.all(np.isfinite(u)):
+        return nan
+    c = u - u.mean()
+    den = float(c[:-1] @ c[:-1])
+    if not den > 1e-300 or not float(c @ c) > (1e-14 * max(np.max(np.abs(u)), 1e-300)) ** 2 * n:
+        return nan
+    rho = float(c[1:] @ c[:-1]) / den
+    capped = abs(rho) > PREWHITEN_RHO_MAX
+    rho = float(np.clip(rho, -PREWHITEN_RHO_MAX, PREWHITEN_RHO_MAX))
+    e = c[1:] - rho * c[:-1]
+    try:
+        S_T = float(_andrews_bandwidth(e[:, None], "bartlett")[0])
+    except ValueError:
+        return nan
+    m = len(e)
+    s = float(e @ e)
+    j = 1
+    while j < S_T and j < m:
+        s += 2.0 * (1.0 - j / S_T) * float(e[j:] @ e[:-j])
+        j += 1
+    lrv = s / n / (1.0 - rho) ** 2
+    return lrv, {"rho": rho, "rho_capped": bool(capped), "bandwidth": S_T}
+
+
 def _andrews_capped(names, rho, raw, cap, used_it, kernel, _finding):
     """The finding when Andrews' rule asks for more than n/4 lags (reviews r1 and r2 of v2.12.1): a warning when
     those lags were used, a notice otherwise. It names the column that weighs most in the rule: its term of
