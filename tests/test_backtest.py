@@ -304,22 +304,27 @@ def rel(a, b):
     return abs(a - b) / max(abs(b), 1e-300)
 
 
+def same(mine, theirs, tol):
+    """Relative difference against R's value (the helper tools/validation_diffs.py measures)."""
+    return abs(float(mine) - float(theirs)) <= tol * abs(float(theirs))
+
+
 for s_ in ("S1", "S2", "S3", "S4", "S5"):
     x = DAT.loc[DAT.set == s_, "x"].to_numpy()
     R_ = REF[s_]
     lrv, info = _lrv_prewhitened(x)
     check(f"{s_}: long-run variance, prewhitening rho and Andrews bandwidth equal R sandwich (rel 1e-9)",
-          rel(lrv, R_["lrv"]) < 1e-9 and rel(info["rho"], R_["rho"]) < 1e-9 and rel(info["bandwidth"], R_["bandwidth"]) < 1e-9,
+          same(lrv, R_["lrv"], 1e-9) and same(info["rho"], R_["rho"], 1e-9) and same(info["bandwidth"], R_["bandwidth"], 1e-9),
           (lrv, R_["lrv"], info, R_["rho"], R_["bandwidth"]))
     perf = bt.performance(pd.Series(x))
     check(f"{s_}: Sharpe_t_HAC and Sharpe_SE_HAC equal the R formulas (rel 1e-9)",
-          rel(perf["Sharpe_t_HAC"], R_["t"]) < 1e-9 and rel(perf["Sharpe_SE_HAC"], R_["se_ann"]) < 1e-9
-          and rel(perf["Sharpe"], R_["sharpe_ann"]) < 1e-12, (perf["Sharpe_t_HAC"], R_["t"], perf["Sharpe_SE_HAC"], R_["se_ann"]))
+          same(perf["Sharpe_t_HAC"], R_["t"], 1e-9) and same(perf["Sharpe_SE_HAC"], R_["se_ann"], 1e-9)
+          and same(perf["Sharpe"], R_["sharpe_ann"], 1e-12), (perf["Sharpe_t_HAC"], R_["t"], perf["Sharpe_SE_HAC"], R_["se_ann"]))
     check(f"{s_}: Politis-White block equals R np::b.star (rel 1e-9)",
-          rel(bt._politis_white_block(x), R_["bstar_sb"]) < 1e-9, (bt._politis_white_block(x), R_["bstar_sb"]))
+          same(bt._politis_white_block(x), R_["bstar_sb"], 1e-9), (bt._politis_white_block(x), R_["bstar_sb"]))
 o = bt.bootstrap_sharpe_ci(pd.Series(DAT.loc[DAT.set == "S5", "x"].to_numpy()), n_boot=200, show=False)
 check("bootstrap_sharpe_ci(block=None) uses the b.star block (S5: 3.475, where arch's rule returned its cap 20)",
-      rel(o["block"], REF["S5"]["bstar_sb"]) < 1e-9 and o["block_rule"] == "politis-white" and o["method"] == "stationary", o)
+      same(o["block"], REF["S5"]["bstar_sb"], 1e-9) and o["block_rule"] == "politis-white" and o["method"] == "stationary", o)
 
 # closed form: AR(1) with unit innovations, LRV 1 / (1 - phi)^2 (band fixed before running: 5% at n = 200000)
 g = np.random.default_rng(26)

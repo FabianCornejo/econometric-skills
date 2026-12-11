@@ -58,6 +58,11 @@ def rel(a, b):
     return abs(a - b) / max(abs(b), 1e-300)
 
 
+def same(mine, theirs, tol):
+    """Relative difference against R's value (the helper tools/validation_diffs.py measures)."""
+    return abs(float(mine) - float(theirs)) <= tol * abs(float(theirs))
+
+
 def ar1(phi, n, g, burn=300):
     e = g.normal(size=n + burn)
     x = np.zeros(n + burn)
@@ -76,12 +81,12 @@ for s_ in ("K1", "K2", "K3"):
     k = dp._kendall_hac(d.x.to_numpy(), d.y.to_numpy())
     R_ = REF[s_]
     check(f"{s_}: tau-b, i.i.d. p, LRV ratio and kendall_p_hac equal R (rel 1e-9)",
-          rel(tab["kendall_tau"].iloc[0], R_["tau"]) < 1e-9 and rel(k["p_iid"], R_["p_iid"]) < 1e-9
-          and rel(k["ratio"], R_["ratio"]) < 1e-9 and rel(tab["kendall_p_hac"].iloc[0], R_["p"]) < 1e-9,
+          same(tab["kendall_tau"].iloc[0], R_["tau"], 1e-9) and same(k["p_iid"], R_["p_iid"], 1e-9)
+          and same(k["ratio"], R_["ratio"], 1e-9) and same(tab["kendall_p_hac"].iloc[0], R_["p"], 1e-9),
           (tab.iloc[0].to_dict(), k, R_))
 check("K2 (n 40, no ties): the exact i.i.d. p of R's cor.test (scipy's 'auto' gave the normal one, 0.8888)",
-      rel(dp._kendall_hac(DAT.loc[DAT.set == "K2", "x"].to_numpy(), DAT.loc[DAT.set == "K2", "y"].to_numpy())["p_iid"],
-          0.898701868149326) < 1e-9)
+      same(dp._kendall_hac(DAT.loc[DAT.set == "K2", "x"].to_numpy(), DAT.loc[DAT.set == "K2", "y"].to_numpy())["p_iid"],
+           REF["K2"]["p_iid"], 1e-9))
 
 # ============================================================ 2. closed form of the long-run variance of a
 g = np.random.default_rng(2126)

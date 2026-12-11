@@ -2,12 +2,10 @@
 # classes, as module.Class.method) that do not yet have a "Returns … (v<major>.<minor>…" block within 12 lines of
 # their def. Frozen: this list only shrinks. A new public function needs a block (tests/test_api_docs.py fails
 # otherwise); when a function gets one, remove its line here. One name per line, sorted.
-backtest.bootstrap_sharpe_ci
 backtest.buy_and_hold
 backtest.compare
 backtest.forecast_position
 backtest.log_returns
-backtest.performance
 backtest.purged_kfold_splits
 backtest.run_backtest
 backtest.simple_returns
@@ -73,10 +71,8 @@ dependence.empirical_tail_dependence
 dependence.fit_copula
 dependence.fit_copulas
 dependence.linfoot
-dependence.mi_permutation_test
 dependence.mutual_information_matrix
 dependence.pseudo_obs
-dependence.rank_correlations
 dependence.simulate_copula
 diagnostics.compare_standard_errors
 diagnostics.comparison_table

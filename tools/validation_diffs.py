@@ -135,6 +135,13 @@ GENERIC = {
         "did_sensitivity.identified_set": ["identified sets (relative magnitudes) equal", "identified sets (smoothness)"]}),
     "test_v2125.py": ("same", {                              # v2.12.5
         "causal.propensity_score": ["without separation the scores equal R's glm"]}),
+    "test_backtest.py": ("same", {                           # v2.12.6
+        "backtest.performance": ["S1: Sharpe_t_HAC", "S2: Sharpe_t_HAC", "S3: Sharpe_t_HAC", "S4: Sharpe_t_HAC",
+                                 "S5: Sharpe_t_HAC"],
+        "backtest.bootstrap_sharpe_ci": ["S1: Politis-White", "S2: Politis-White", "S3: Politis-White",
+                                         "S4: Politis-White", "S5: Politis-White", "bootstrap_sharpe_ci(block=None) uses"]}),
+    "test_dependence.py": ("same", {                         # v2.12.6
+        "dependence.rank_correlations": ["K1: tau-b", "K2: tau-b", "K3: tau-b", "K2 (n 40"]}),
     "test_bayes.py": ("same", {                              # v2.11.0
         "bayes.beta_binomial": ["beta_binomial k=", "beta_binomial predictive against R", "beta_binomial one-sided bound (k = 0, n = 30, uniform) against R"],
         "bayes.normal_mean": ["normal_mean reference prior against R t.test"]}),
