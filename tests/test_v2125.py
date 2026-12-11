@@ -522,6 +522,21 @@ for k_ in range(10):
 check("'-1 + N + m + xs' (N = m + 1e11, xs = x + 1e11) in 10 orders of the rows: the constant is found every time "
       "(only the WARNING of a column far from zero) and the scores are those of d ~ x + m within 1e-3 (review r7, H1)",
       all(only_guard(w) and e_ < 1e-3 for e_, w in h1_), [e_ for e_, _ in h1_])
+# the precision of the key (review r8, J3: rounded to 6 places, xs = x + 1e11 and N = m + 1e3 tied and the
+# constant was lost in 20 of 20 orders)
+h1k = []
+for k_ in range(5):
+    o_ = np.random.default_rng(600 + k_).permutation(300)
+    Dk = pd.DataFrame({"d": Dmf["d"].to_numpy()[o_], "xc": xm[o_], "m": mm[o_]})
+    Dk["xs"], Dk["N"] = Dk["xc"] + 1e11, Dk["m"] + 1e3
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        rk = smf.logit("d ~ xc + m", Dk).fit(disp=False).predict(Dk).to_numpy()
+    pk_, _ = shown(causal.propensity_score, Dk, "d", formula="-1 + xs + m + N", show=False)
+    h1k.append((float(np.max(np.abs(pk_.to_numpy() - rk) / np.minimum(rk, 1 - rk))), pk_.attrs["warnings"]))
+check("'-1 + xs + m + N' (xs = x + 1e11, N = m + 1e3) in 5 orders of the rows: the constant is found every time "
+      "(only the WARNING of a column far from zero) and the scores are those of d ~ x + m within 1e-3",
+      all(only_guard(w) and e_ < 1e-3 for e_, w in h1k), [e_ for e_, _ in h1k])
 # the guard WARNING (decision E8 of review r7): without a constant column, from |mean| of 1e4 times the SD; measured
 # failures start at 1e5 ("-1 + a + b", b = 1 - a) and 1e7 ("-1 + xs + N + m"); nothing with a constant column
 gw = {}
@@ -529,14 +544,21 @@ for tag, f_, D_ in (("-1 + C(g) + xs, 1e5", "-1 + C(g) + xs", Dg.assign(xs=xg + 
                     ("-1 + C(g) + xs, 1e3", "-1 + C(g) + xs", Dg.assign(xs=xg + 1e3)),
                     ("-1 + C(g) + year", "-1 + C(g) + xs", Dg.assign(xs=np.round(2012 + 7 * xg))),
                     ("xs + m with a constant, 1e10", "xs + m", Dmf.assign(xs=xm + 1e10)),
-                    ("-1 + xs + N + m, 1e7", "-1 + xs + N + m", Dmf.assign(xs=xm + 1e7, N=mm + 1e7))):
+                    ("-1 + xs + N + m, 1e7", "-1 + xs + N + m", Dmf.assign(xs=xm + 1e7, N=mm + 1e7)),
+                    # review r8, J3: the threshold, a negative constant column, and a column of zeros
+                    ("-1 + C(g) + xs, 2e4", "-1 + C(g) + xs", Dg.assign(xs=xg + 2e4)),
+                    ("-1 + C(g) + xs, 5e3", "-1 + C(g) + xs", Dg.assign(xs=xg + 5e3)),
+                    ("-1 + neg + xs, 1e5", "-1 + neg + xs", Dg.assign(xs=xg + 1e5, neg=-2.0)),
+                    ("-1 + z0 + C(g) + xs, 1e5", "-1 + z0 + C(g) + xs", Dg.assign(xs=xg + 1e5, z0=0.0))):
     pw_, _ = shown(causal.propensity_score, D_, "d", formula=f_, show=False)
     gw[tag] = [(w["level"], w["message"][:40]) for w in pw_.attrs["warnings"]]
 gfar = {t: any(lv == "warning" and "far from zero" in m_ for lv, m_ in w) for t, w in gw.items()}
-check("the WARNING of a column far from zero: '-1 + C(g) + xs' with 1e5 names xs; not with 1e3, a year, or a "
-      "constant column with 1e10; and '-1 + xs + N + m' with 1e7 (scores wrong there, measured) gets it",
+check("the WARNING of a column far from zero: '-1 + C(g) + xs' with 1e5 and 2e4 names xs; not with 5e3, 1e3, a "
+      "year, a constant column with 1e10 or a negative constant column; a column of zeros is not a constant column; "
+      "and '-1 + xs + N + m' with 1e7 (scores wrong there, measured) gets it",
       gfar == {"-1 + C(g) + xs, 1e5": True, "-1 + C(g) + xs, 1e3": False, "-1 + C(g) + year": False,
-               "xs + m with a constant, 1e10": False, "-1 + xs + N + m, 1e7": True}
+               "xs + m with a constant, 1e10": False, "-1 + xs + N + m, 1e7": True, "-1 + C(g) + xs, 2e4": True,
+               "-1 + C(g) + xs, 5e3": False, "-1 + neg + xs, 1e5": False, "-1 + z0 + C(g) + xs, 1e5": True}
       and gw["-1 + C(g) + xs, 1e5"][0][1].startswith("xs far from zero (1e+05"), gw)
 # C2: a column of zeros without a constant in the model is not a constant column
 rg = np.random.default_rng(33)
@@ -729,7 +751,7 @@ check("CHANGELOG: a v2.12.5 entry before v2.12.4 with the measured failures, the
           "learned_on", "show=True", "**`SKILL.md`** unchanged", "Levels in `VALIDATION.md` after this release",
           "C → A", "D → B", "2.12.4 or later", "**Independent review r1**", "9.1 s with 1e6", "dummy trap",
           "within about 2e-16 of 0 or 1", "**Independent review r2**", "**Independent review r3**",
-          "**Independent review r4**", "**Independent review r5**", "**Independent review r6**", "by |mean|, smallest first", "**Independent review r7**", "far from zero", "rcond", "Gram-Schmidt", "(E3)", "1e-13"))
+          "**Independent review r4**", "**Independent review r5**", "**Independent review r6**", "by |mean|, smallest first", "**Independent review r7**", "far from zero", "**Independent review r8**", "rcond", "Gram-Schmidt", "(E3)", "1e-13"))
       and all(t not in e for t in ("2.77", "7.8 s", "about 0.057", "2.8%", "25% off", "about 1.1e-16")),
       e[:200])
 vt = lambda v: tuple(int(x_) for x_ in v.split("."))  # noqa: E731

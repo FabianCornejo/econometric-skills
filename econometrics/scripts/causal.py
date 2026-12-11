@@ -275,7 +275,9 @@ def propensity_score(df: pd.DataFrame, treat: str, covs: list[str] | None = None
     do not depend on which one is named.
     Without a constant column in the formula, a WARNING names the columns whose |mean| is above 1e4 times their SD:
     whether the constant is in the model, and the centring of such columns, are then at the limit of the data's
-    precision (scores wrong with no other warning from 1e5 in the cases measured; v2.12.5, decision E8 of review r7).
+    precision (scores wrong from 1e5 in the cases measured, with no other warning or under a NOTICE that says they
+    do not change; v2.12.5, decision E8 of review r7). It reads each column, not combinations of them (review r8,
+    J1: four columns that add up to 1, each near its SD, can still give wrong scores; to be fixed).
     A WARNING says when scores come within about 2e-16 of 0 or 1 without separation (ipw and nn_match refuse
     exactly 0 and 1). With separation the maximum-likelihood estimate does not exist, the scores of the separated
     units go to 0 or 1, and those units have no comparison units: the overlap problem is in the data, and a
@@ -324,9 +326,12 @@ def propensity_score(df: pd.DataFrame, treat: str, covs: list[str] | None = None
                              "drop the constant covariate or one dummy per category if this was not intended"))
     # without a constant column, columns far from zero put two decisions at the limit of the data's precision:
     # whether the constant is in the span (which decides the model fitted) and the centring of those columns.
-    # Measured (claude/guarda-v2.12.5.md of the development repository): scores wrong without other warning from
-    # |mean|/SD of 1e5 ("-1 + a + b", b = 1 - a) and 1e7 ("-1 + xs + N + m", N = m + c); nothing up to 1e10 with a
-    # constant column. Plausible covariates stay below 1e4 (a year 280, a timestamp over a year 190); a timestamp
+    # Measured (claude/guarda-v2.12.5.md of the development repository): scores wrong from |mean|/SD of 1e5
+    # ("-1 + a + b", b = 1 - a, under a NOTICE that says they do not change) and 1e7 ("-1 + xs + N + m", N = m + c,
+    # with no other warning); nothing up to 1e10 with a constant column. The guard reads each column, not
+    # combinations: four columns that add up to 1, each with |mean|/SD of about 1, can still give wrong scores
+    # (review r8, J1; to be fixed). |mean|/SD does not change with the scale, so rescaling does not help (J2).
+    # Plausible covariates stay below 1e4 (a year 280, a timestamp over a year 190); a timestamp
     # over a day or less goes above (v2.12.5, decision E8 of review r7).
     sd0 = X0.std(0)
     if not ((np.ptp(X0, axis=0) == 0) & (X0[0] != 0)).any():
@@ -337,10 +342,12 @@ def propensity_score(df: pd.DataFrame, treat: str, covs: list[str] | None = None
             warn.append(_finding("warning", f"{', '.join(big)} far from zero ({float(far.max()):.0e} times their SD) "
                                  "in a formula without a constant: whether the constant is in the model, and the "
                                  "centring of these columns, are at the limit of the data's precision, and the "
-                                 "scores can be wrong with no other warning",
-                                 "add the constant to the formula (drop -1), or centre these columns (x - x.mean()) "
-                                 "if the model has dummies of every category; without a constant on purpose, "
-                                 "rescale them"))
+                                 "scores can be wrong with no other warning, or under a NOTICE that says they do "
+                                 "not change",
+                                 "add the constant to the formula (drop -1); or, if the model has dummies of every "
+                                 "category, centre these columns (x - x.mean()), which leaves the model unchanged; "
+                                 "without a constant on purpose, centring changes the model, and the scores rest on "
+                                 "digits the data do not have: reconsider the specification"))
     Qs = Qk * np.sqrt(len(dv))
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
