@@ -471,10 +471,10 @@ def policy_tree(res: dict, df: pd.DataFrame, features: list[str], cost: float = 
         return rules(node["left"], path + [f"{f} <= {c:.4g}"]) + rules(node["right"], path + [f"{f} > {c:.4g}"])
 
     assign = policy_predict(tree, df.loc[res["_index"]])
-    val = policy_value(res, assign, cost=cost, idx=te)
+    val = policy_value(res, assign, cost=cost, idx=te, learned_on=tr, show=False)
     return {"method": f"policy tree (depth {depth}, exhaustive search)", "tree": tree,
             "rules": rules(tree, []), "value_test": val, "share_treated": float(assign.mean()),
-            "train_idx": tr, "test_idx": te, "cost": cost}
+            "assignment": assign, "train_idx": tr, "test_idx": te, "cost": cost}
 
 
 def policy_predict(tree: dict, df: pd.DataFrame) -> np.ndarray:
@@ -491,21 +491,102 @@ def policy_predict(tree: dict, df: pd.DataFrame) -> np.ndarray:
     return go(tree, df)
 
 
-def policy_value(res: dict, treat, cost: float = 0.0, idx=None) -> pd.DataFrame:
+def _positions(a, n: int, what: str) -> np.ndarray:
+    """Unit positions 0..n-1 from an array of positions or a boolean mask of length n."""
+    a = np.asarray(a)
+    if a.dtype == bool:
+        if a.shape != (n,):
+            raise ValueError(f"{what} as a boolean mask must have one value per unit of res ({n})")
+        return np.flatnonzero(a)
+    if a.size and (not np.issubdtype(a.dtype, np.number) or not np.all(np.isfinite(a.astype(float)))
+                   or not np.all(a.astype(float) == np.round(a.astype(float)))):
+        raise ValueError(f"{what} must hold integer positions 0..{n - 1} (like policy_tree's train_idx) or a mask")
+    a = a.astype(int).ravel()
+    if a.size and (a.min() < 0 or a.max() >= n):
+        raise ValueError(f"{what} holds positions outside 0..{n - 1}")
+    return np.unique(a)
+
+
+def policy_value(res: dict, treat, cost: float = 0.0, idx=None, learned_on=None, show: bool = True) -> pd.DataFrame:
     """Doubly robust value of a treatment rule, per unit and relative to treating no one:
     mean(pi_i * (psi_i - cost)). Also the gain over treating everyone. Evaluate on units not used
-    to learn the rule (policy_tree does this for you)."""
+    to learn the rule (policy_tree does this for you).
+
+    treat: 0/1 or boolean, one value per unit of res (positions as in res["psi"]), or the result of policy_tree
+    (then learned_on defaults to its train_idx and idx to its test_idx). idx, learned_on: positions 0..n-1 or
+    boolean masks. Units in learned_on are always left out of the evaluation (v2.12.5): with idx=None the value
+    is computed on the other units (NOTICE), and units of idx that are in learned_on are dropped (WARNING).
+    Without learned_on the function cannot know where the rule came from, and a NOTICE says that the value is
+    honest only if the rule was not learned from the evaluated units' scores. Measured in v2.12.5 (tau = 0.5·x1,
+    n 250 to 4000, 400 to 1000 samples per cell): a policy_tree valued on all units, its training half included,
+    was 0.3 to 0.9 SD too high at depth 1 (95% CI coverage 90% to 95%) and 0.75 to 2.4 SD at depth 2 (45% to
+    93%); a rule read from res["psi"] itself covered 0%; a rule from res["tau"] (out-of-fold, but the nuisances
+    saw the other folds) 89% to 96%; a rule fixed before seeing the data, or the tree valued on its test half,
+    93% to 98%.
+
+    Returns a DataFrame indexed by estimand ("policy vs treat no one", "treat everyone vs no one", "policy vs
+    treat everyone") with columns ["estimate", "se", "ci_low", "ci_high", "p", "n"] (normal CI), and
+      .attrs["share_treated"]  share of evaluated units the rule treats
+      .attrs["used"]           dict, keys ["n_evaluated", "n_left_out", "rule_origin", "cost", "skill_version"]
+      .attrs["warnings"]       list of dicts with keys ["level", "message", "action"]
+    show=True prints the table, the share treated and the findings."""
+    from reporting import SKILL_VERSION, _finding, _print_findings
     if not res["binary_treatment"]:
         raise ValueError("policy_value needs a binary treatment")
-    pi = np.asarray(treat, float)
-    g = res["psi"] - cost
-    idx = np.arange(len(g)) if idx is None else np.asarray(idx)
-    pi, g = pi[idx], g[idx]
+    n = len(res["psi"])
+    origin = "learned_on given" if learned_on is not None else "unknown"
+    if isinstance(treat, dict):
+        if not {"assignment", "train_idx", "test_idx"} <= set(treat):
+            raise ValueError("treat as a dict must be the result of policy_tree (v2.12.5 or later); otherwise pass "
+                             "the 0/1 assignment of every unit")
+        if learned_on is None:
+            learned_on, origin = treat["train_idx"], "policy_tree"
+        if idx is None:
+            idx = treat["test_idx"]
+        treat = treat["assignment"]
+    pi = np.asarray(treat, float).ravel()
+    if pi.shape != (n,):
+        raise ValueError(f"treat must hold one value per unit of res ({n}), got {pi.size}")
+    if not np.isin(pi, (0.0, 1.0)).all():
+        raise ValueError("treat must be 0/1 or boolean (1 = treat)")
+    warn = []
+    learned = _positions(learned_on, n, "learned_on") if learned_on is not None else np.array([], int)
+    if idx is None:
+        ev = np.setdiff1d(np.arange(n), learned)
+        if learned.size:
+            warn.append(_finding("notice", f"valued on the {ev.size} units not used to learn the rule "
+                                 f"({learned.size} left out)", "none needed; pass idx to value on a subset"))
+    else:
+        ev = _positions(idx, n, "idx")
+        both = np.intersect1d(ev, learned)
+        if both.size:
+            warn.append(_finding("warning", f"{both.size} of the {ev.size} units in idx were used to learn the rule "
+                                 "(learned_on) and were left out: valued on the units that learned it, the value is "
+                                 "too high and its CI too narrow", "value the rule on held-out units only"))
+            ev = np.setdiff1d(ev, both)
+    if learned_on is None:
+        warn.append(_finding("notice", "where the rule came from is unknown: the value is honest only if the rule "
+                             "was not learned from the scores of the units valued here (in v2.12.5's measurements a "
+                             "policy_tree valued on its own training units was up to 2.4 SD too high, a rule read from "
+                             "res['psi'] had 0% CI coverage and one from res['tau'] 89% to 96%)", "pass learned_on (the units that chose the rule), "
+                             "or the result of policy_tree as treat"))
+    if ev.size < 2:
+        raise ValueError(f"policy_value needs at least 2 units to value the rule on, {ev.size} left after leaving "
+                         "out the units that learned it")
+    p_, g = pi[ev], res["psi"][ev] - cost
     rows = []
-    for name, v in [("policy vs treat no one", pi * g), ("treat everyone vs no one", g),
-                    ("policy vs treat everyone", (pi - 1) * g)]:
+    for name, v in [("policy vs treat no one", p_ * g), ("treat everyone vs no one", g),
+                    ("policy vs treat everyone", (p_ - 1) * g)]:
         o = _out(name, v.mean(), v.std(ddof=1) / np.sqrt(len(v)), len(v))
         rows.append({k: o[k] for k in ("estimand", "estimate", "se", "ci_low", "ci_high", "p", "n")})
     out = pd.DataFrame(rows).set_index("estimand")
-    out.attrs["share_treated"] = float(pi.mean())
+    out.attrs["share_treated"] = float(p_.mean())
+    out.attrs["used"] = {"n_evaluated": int(ev.size), "n_left_out": int(n - ev.size), "rule_origin": origin,
+                         "cost": float(cost), "skill_version": SKILL_VERSION}
+    out.attrs["warnings"] = warn
+    if show:
+        print(f"\nPolicy value (doubly robust; cost {cost:g} per treated unit, in units of y; {ev.size} units, "
+              f"rule treats {p_.mean():.1%})")
+        print(out[["estimate", "se", "ci_low", "ci_high", "p"]].to_string(float_format=lambda v: f"{v:.4g}"))
+        _print_findings(warn)
     return out
