@@ -46,7 +46,7 @@ prew_rho <- function(u) {
 }
 bw <- function(u) as.numeric(bwAndrews(lm(u ~ 1), kernel = "Bartlett", prewhite = 1))
 out <- list()
-for (s in c("S1", "S2", "S3", "S4", "S5")) {
+for (s in c("S1", "S2", "S3", "S4", "S5", "S6", "S7")) {
   x <- dat$x[dat$set == s]
   n <- length(x)
   m <- mean(x)
@@ -65,7 +65,7 @@ for (s in c("S1", "S2", "S3", "S4", "S5")) {
   cat(sprintf("\n%s n %d  LRV %.12g  rho %.12g  bw %.12g  t %.12g  LRV(psi) %.12g  SE %.12g  b* SB %.12g\n",
               s, n, L, out[[s]]$rho, out[[s]]$bandwidth, t_stat, Lp, se_ann, out[[s]]$bstar_sb))
 }
-for (s in c("K1", "K2", "K3")) {
+for (s in c("K1", "K2", "K3", "K4")) {
   x <- dat$x[dat$set == s]
   y <- dat$y[dat$set == s]
   n <- length(x)

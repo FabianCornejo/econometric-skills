@@ -1991,8 +1991,9 @@ def _andrews_bandwidth(X, kernel):
 
 PREWHITEN_RHO_MAX = 0.97   # Andrews and Monahan (1992): the prewhitening AR(1) coefficient is capped in absolute value
 LEVELS_LAG1 = 0.93         # v2.12.6: a lag-1 autocorrelation above this reads as a level or trend, not returns or changes
-                           # (rank lag-1 of independent random walks: above it in 91% at n 250, 100% at n 1000; of
-                           # AR(1) 0.9: never; of AR(1) 0.95: 20% at n 250, 64% at n 1000; claude/scripts/v2126)
+                           # (pairs of independent series, both ranks above it: random walks 91% at n 250, 100% at
+                           # n 1000; AR(1) 0.9 never; AR(1) 0.95 20% at n 250, 64% at n 1000. Per series the shares
+                           # are higher: random walk 95%, AR(1) 0.95 46% at n 250; claude/scripts/v2126 and review r1)
 
 
 def _lrv_prewhitened(u):
@@ -2010,8 +2011,12 @@ def _lrv_prewhitened(u):
     if n < 10 or not np.all(np.isfinite(u)):
         return nan
     c = u - u.mean()
+    scale = float(np.max(np.abs(c)))
+    if not scale > 0:
+        return nan
+    c = c / scale                       # v2.12.6 (review r1, S3-5): the checks and the AR(1) do not depend on units
     den = float(c[:-1] @ c[:-1])
-    if not den > 1e-300 or not float(c @ c) > (1e-14 * max(np.max(np.abs(u)), 1e-300)) ** 2 * n:
+    if not den > 0 or not float(c @ c) > (1e-14 * float(np.max(np.abs(u))) / scale) ** 2 * n:
         return nan
     rho = float(c[1:] @ c[:-1]) / den
     capped = abs(rho) > PREWHITEN_RHO_MAX
@@ -2027,7 +2032,7 @@ def _lrv_prewhitened(u):
     while j < S_T and j < m:
         s += 2.0 * (1.0 - j / S_T) * float(e[j:] @ e[:-j])
         j += 1
-    lrv = s / n / (1.0 - rho) ** 2
+    lrv = s / n / (1.0 - rho) ** 2 * scale ** 2
     return lrv, {"rho": rho, "rho_capped": bool(capped), "bandwidth": S_T}
 
 

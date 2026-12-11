@@ -379,11 +379,80 @@ lev = pd.Series(np.cumsum(g.normal(size=500)) * 0.01 + 5)
 wl = bt.performance(lev).attrs["warnings"]
 check("a cumulated series (a level) passed as returns: the warning names it, level warning",
       len(wl) == 1 and wl[0]["level"] == "warning" and "not like returns" in wl[0]["message"], wl)
-ar9 = np.zeros(2000)
-e9 = g.normal(size=2000)
-for t_ in range(1, 2000):
-    ar9[t_] = 0.9 * ar9[t_ - 1] + e9[t_]
-check("an AR(1) of 0.9 (below the 0.97 cap): no level warning", bt.performance(pd.Series(0.01 * ar9)).attrs["warnings"] == [])
+# both sides of LEVELS_LAG1 (0.93): a persistent AR(1) mixed with noise, tuned by bisection to a lag-1 of 0.93 -+ 0.01
+from estimation import LEVELS_LAG1, PREWHITEN_RHO_MAX  # noqa: E402
+base9 = np.zeros(4000)
+e9 = g.normal(size=4000)
+for t_ in range(1, 4000):
+    base9[t_] = 0.985 * base9[t_ - 1] + e9[t_]
+base9 = base9[500:]
+noise9 = g.normal(size=len(base9))
+
+
+def lag1_(v):
+    c_ = v - v.mean()
+    return float(c_[1:] @ c_[:-1]) / float(c_[:-1] @ c_[:-1])
+
+
+def tuned9(target):
+    lo_, hi_ = 0.0, 50.0
+    for _ in range(80):
+        mid = (lo_ + hi_) / 2
+        lo_, hi_ = (mid, hi_) if lag1_(base9 + mid * noise9) > target else (lo_, mid)
+    return base9 + lo_ * noise9
+
+
+for target, want in ((LEVELS_LAG1 + 0.01, True), (LEVELS_LAG1 - 0.01, False)):
+    sr_ = 0.001 * tuned9(target)
+    w_ = bt.performance(pd.Series(sr_)).attrs["warnings"]
+    got = any("not like returns" in x_["message"] for x_ in w_)
+    check(f"lag-1 autocorrelation {lag1_(sr_):.3f}: level warning {got} (expected {want}; threshold LEVELS_LAG1 = 0.93)",
+          got == want and abs(lag1_(sr_) - target) < 1e-3 and LEVELS_LAG1 == 0.93, w_)
+# the prewhitening cap: an AR(1) of 0.995 is prewhitened with 0.97 exactly
+ar995 = np.zeros(6000)
+e995 = g.normal(size=6000)
+for t_ in range(1, 6000):
+    ar995[t_] = 0.995 * ar995[t_ - 1] + e995[t_]
+lrv995, info995 = _lrv_prewhitened(ar995[1000:])
+check("AR(1) 0.995: the prewhitening coefficient is capped at PREWHITEN_RHO_MAX = 0.97, flagged as capped",
+      info995["rho"] == PREWHITEN_RHO_MAX == 0.97 and info995["rho_capped"] and np.isfinite(lrv995), info995)
+
+# review r1, S2-1: a constant series in floating point (SD about 2e-19) does not vary; both sides of VAR_REL
+const = pd.Series(np.full(300, 0.001))
+pc = bt.performance(const)
+check("constant 0.001: Sharpe, t and SE NaN, one WARNING that the returns do not vary, no level warning",
+      np.isnan(pc["Sharpe"]) and np.isnan(pc["Sharpe_t_HAC"]) and np.isnan(pc["Sharpe_SE_HAC"])
+      and len(pc.attrs["warnings"]) == 1 and "do not vary" in pc.attrs["warnings"][0]["message"], pc.attrs["warnings"])
+try:
+    bt.bootstrap_sharpe_ci(const, show=False)
+    msg = ""
+except ValueError as e:
+    msg = str(e)
+check("bootstrap_sharpe_ci refuses the constant 0.001 (it printed a Sharpe of 7e16 before the fix)", "do not vary" in msg, msg)
+jit = np.full(300, 0.001)
+jit[::2] += 0.001 * 1e-11
+jit_lo = np.full(300, 0.001)
+jit_lo[::2] += 0.001 * 1e-13
+check("VAR_REL both sides: SD 5e-15 of the level varies, SD 5e-17 does not",
+      bt._varies(jit) and not bt._varies(jit_lo) and bt.VAR_REL == 1e-12)
+
+# review r1, S3-5: units of 1e-150 and 1e150 give the same t; a deterministic trend gives a notice, not a silent NaN
+for c_ in (1e-150, 1e150):
+    pa, pb = bt.performance(pd.Series(y)), bt.performance(pd.Series(y * c_))
+    check(f"returns times {c_:g}: same Sharpe_t_HAC (the checks of the long-run variance are relative)",
+          rel(pb["Sharpe_t_HAC"], pa["Sharpe_t_HAC"]) < 1e-9)
+ramp = bt.performance(pd.Series(np.linspace(-0.01, 0.01, 200)))
+check("a ramp (a trend, not returns): never silent, the level warning says the series is not of returns",
+      len(ramp.attrs["warnings"]) == 1 and ramp.attrs["warnings"][0]["level"] == "warning"
+      and "not like returns" in ramp.attrs["warnings"][0]["message"], ramp.attrs["warnings"])
+
+# review r1, S3-7 and S3-8: both autocorrelations in used; the same freq validation in both functions
+check("performance used: lag1 (not capped) and prewhite_rho (capped) both reported",
+      {"lag1", "prewhite_rho"} <= set(bt.performance(pd.Series(y)).attrs["used"])
+      and bt.performance(lev).attrs["used"]["prewhite_rho"] == 0.97 and bt.performance(lev).attrs["used"]["lag1"] > 0.97)
+check("freq='X' refused by both functions with the same message (performance raised a TypeError before)",
+      raises(bt.performance, pd.Series(y), freq="X") and raises(bt.bootstrap_sharpe_ci, pd.Series(y), freq="X", show=False)
+      and np.isfinite(bt.performance(pd.Series(y), freq=365)["Sharpe"]))
 cmp_ = bt.compare({"long": pd.Series(y), "short": pd.Series(y[:40])})
 check("compare: the short stream's notice, with its name in front, in attrs['warnings']",
       len(cmp_.attrs["warnings"]) == 1 and cmp_.attrs["warnings"][0]["message"].startswith("short: 40 returns"),
@@ -449,6 +518,20 @@ o5 = bt.bootstrap_sharpe_ci(pd.Series(0.01 * ar5), n_boot=200, show=False)
 check("strong dependence (AR 0.6): the notice that both intervals undercover",
       any("both intervals cover less" in w_["message"] for w_ in o5["warnings"]), o5["warnings"])
 check("i.i.d. returns: no notice", bt.bootstrap_sharpe_ci(y300, n_boot=200, show=False)["warnings"] == [])
+ob40 = bt.bootstrap_sharpe_ci(y300.iloc[:40], n_boot=200, show=False)
+check("bootstrap_sharpe_ci with 40 returns: the interval's own notice (coverages), not the t's rejections",
+      len(ob40["warnings"]) == 1 and "both intervals are imprecise" in ob40["warnings"][0]["message"]
+      and "rejections" not in ob40["warnings"][0]["message"], ob40["warnings"])
+check("bootstrap_sharpe_ci: a one-column DataFrame accepted, two columns refused, alpha as numpy float32 accepted",
+      np.isfinite(bt.bootstrap_sharpe_ci(y300.to_frame(), n_boot=200, show=False)["ci_low"])
+      and raises(bt.bootstrap_sharpe_ci, pd.DataFrame({"a": y300, "b": y300}), show=False)
+      and np.isfinite(bt.bootstrap_sharpe_ci(y300, n_boot=200, alpha=np.float32(0.1), show=False)["ci_low"]))
+# E2: with sigma2 <= 0 (MA(1) of -0.97) the block follows np::b.star, |G/sigma2|^(2/3) n^(1/3), not 1
+e6_ = np.random.default_rng(1).normal(size=251)
+x6_ = 0.01 * (e6_[1:] - 0.97 * e6_[:-1])
+b6 = bt._politis_white_block(x6_)
+check(f"MA(1) -0.97, sigma2 <= 0: the block is {b6:.2f} (np::b.star's formula), not 1, and at most the cap 48",
+      5 < b6 <= 48, b6)
 starts_new = []
 g2 = np.random.default_rng(5)
 for _ in range(300):

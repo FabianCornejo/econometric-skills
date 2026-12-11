@@ -120,8 +120,8 @@ check("two AR(1) 0.8: ratio > 1 and kendall_p_hac larger than the i.i.d. p", k["
 # ============================================================ 4. rank_correlations: columns, limits, findings
 df = pd.DataFrame({"a": ar1(0.8, 300, g), "b": ar1(0.8, 300, g), "c": g.normal(size=300)})
 tab = dp.rank_correlations(df, show=False)
-check("rank_correlations: columns exact (kendall_p gone, D3), one row per pair, attrs used and warnings",
-      list(tab.columns) == ["pearson", "spearman", "kendall_tau", "kendall_p_hac", "n"] and len(tab) == 3
+check("rank_correlations: columns exact (kendall_p gone, D3; kendall_p_iid by name, E1), one row per pair",
+      list(tab.columns) == ["pearson", "spearman", "kendall_tau", "kendall_p_hac", "kendall_p_iid", "n"] and len(tab) == 3
       and set(tab.attrs) == {"used", "warnings"} and tab.attrs["warnings"] == [], (tab, tab.attrs))
 t99 = dp.rank_correlations(df.iloc[:99], show=False)
 t100 = dp.rank_correlations(df.iloc[:100], show=False)
@@ -137,18 +137,74 @@ lv = pd.DataFrame({"p": np.cumsum(g.normal(size=400)), "q": np.cumsum(g.normal(s
 wl = dp.rank_correlations(lv, show=False).attrs["warnings"]
 check("two random walks (levels): the warning that trending series correlate when unrelated",
       len(wl) == 1 and wl[0]["level"] == "warning" and "correlate changes or returns" in wl[0]["action"], wl)
+check("the level warning quotes estimation.LEVELS_LAG1 (0.93)", "above 0.93" in wl[0]["message"])
+# review r1, S3-4: a capped rank product without levels (x alternating, y a slow wave) gets no level warning
+tt_ = np.arange(300)
+xa = np.where(tt_ % 2 == 0, 1.0, -1.0) * (1 + tt_ / 300)          # the reviewer's case (capped_warning.py)
+ya = 1 + np.sin(tt_ / 40) + 0.001 * np.random.default_rng(5).normal(size=300)
+ka = dp._kendall_hac(xa, ya)
+ta = dp.rank_correlations(pd.DataFrame({"xa": xa, "ya": ya}), show=False)
+check("rank product capped at -0.97 but x is not a level: no level warning (it fired before the fix)",
+      ka["rho_capped"] and not ka["levels"] and not any("levels or trends" in w["message"] for w in ta.attrs["warnings"]),
+      (ka, ta.attrs["warnings"]))
+# E1: kendall_p_iid and the notice of sorted rows
+xs_ = np.sort(g.normal(size=80))
+ys_ = 0.5 * xs_ + g.normal(size=80)
+ts_ = dp.rank_correlations(pd.DataFrame({"x": xs_, "y": ys_}), show=False)
+check("a cross-section saved sorted by x: the notice names x and points to kendall_p_iid; kendall_p_iid is scipy's p",
+      len(ts_.attrs["warnings"]) == 1 and "look sorted by x" in ts_.attrs["warnings"][0]["message"]
+      and "kendall_p_iid" in ts_.attrs["warnings"][0]["action"]
+      and ts_["kendall_p_iid"].iloc[0] == stats.kendalltau(xs_, ys_, method="asymptotic")[1], ts_.attrs["warnings"])
+t88 = dp.rank_correlations(pd.DataFrame({"a": ar1(0.8, 300, g), "b": ar1(0.8, 300, g)}), show=False)
+check("two AR(1) 0.8 series in time order: no sorted notice", t88.attrs["warnings"] == [], t88.attrs["warnings"])
+# review r1, S2-4: exact p below n = 50 (R's cor.test: exact <- (n < 50)), normal at 50
+for n_, meth in ((49, "exact"), (50, "asymptotic")):
+    xx, yy = g.normal(size=n_), g.normal(size=n_)
+    check(f"n = {n_} without ties: the i.i.d. p is scipy's {meth} one",
+          dp._kendall_hac(xx, yy)["p_iid"] == stats.kendalltau(xx, yy, method=meth)[1])
+# review r1, S3-10 and S3-5: a constant column and a long-run variance that cannot be estimated are said, not silent
+tc_ = dp.rank_correlations(pd.DataFrame({"x": np.ones(50), "y": g.normal(size=50)}), show=False)
+check("a constant column: the notice says it does not vary (not the short-sample one)",
+      len(tc_.attrs["warnings"]) == 1 and "does not vary" in tc_.attrs["warnings"][0]["message"], tc_.attrs["warnings"])
+tp_ = dp.rank_correlations(pd.DataFrame({"x": np.arange(30.0), "y": np.arange(30.0)}), show=False)
+check("x = y = 0..29: kendall_p_hac NaN, and a finding says why",
+      np.isnan(tp_["kendall_p_hac"].iloc[0]) and len(tp_.attrs["warnings"]) >= 1, tp_.attrs["warnings"])
 _, out = quiet(dp.rank_correlations, df.iloc[:60])
 check("rank_correlations show: the table with kendall_p_hac and the notice with its action",
       "kendall_p_hac" in out and "NOTICE: a ~ b: 60 rows, fewer than 100" in out and "action: treat a significant" in out, out)
 
 # ============================================================ 5. mi_permutation_test
-x, y = g.normal(size=20), g.normal(size=20)
+# review r1, S2-2: a pair with MI > 0 whose null lies on both sides of it, so the set of shifts matters
+x = g.normal(size=30)
+y = x + 1.5 * g.normal(size=30)
 o = dp.mi_permutation_test(x, y, n_perm=200, show=False)
 obs = dp._mi(x, y)
-null = [dp._mi(x, np.roll(y, s)) for s in range(1, 20)]
-check("circular with n - 1 <= n_perm: all 19 shifts, p recounted from the definition",
-      o["n_perm"] == 19 and o["scheme"] == "circular"
-      and abs(o["p"] - (1 + sum(v >= obs for v in null)) / 20) < 1e-15, (o, null))
+null = np.array([dp._mi(x, np.roll(y, s)) for s in range(1, 30)])
+null0 = np.array([dp._mi(x, np.roll(y, s)) for s in range(0, 29)])
+p_def, p_with0 = (1 + np.sum(null >= obs)) / 30, (1 + np.sum(null0 >= obs)) / 30
+check(f"circular with n - 1 <= n_perm: all 29 shifts (never 0), p {o['p']:.4f} recounted from the definition; "
+      f"with shift 0 in the set it would be {p_with0:.4f}",
+      o["n_perm"] == 29 and o["scheme"] == "circular" and obs > 0 and 0 < np.sum(null >= obs) < 29
+      and abs(o["p"] - p_def) < 1e-15 and p_with0 != p_def, (o, obs))
+seen_y = []
+real_mi = dp._mi
+
+
+def spy(a_, b_, k=3, seed=0):
+    seen_y.append(np.asarray(b_).copy())
+    return real_mi(a_, b_, k, seed)
+
+
+dp._mi = spy
+try:
+    x2, y2 = g.normal(size=200), g.normal(size=200)
+    dp.mi_permutation_test(x2, y2, n_perm=60, show=False)
+finally:
+    dp._mi = real_mi
+check("circular with sampled shifts: the observed pairing is used once and no draw is shift 0",
+      len(seen_y) == 61 and np.array_equal(seen_y[0], y2) and not any(np.array_equal(v, y2) for v in seen_y[1:]))
+check("mi_permutation_test refuses n_perm that is not a whole number (it truncated 49.5 to 49)",
+      bool(raises(dp.mi_permutation_test, x, y, n_perm=49.5)))
 x8, y8 = ar1(0.8, 300, g), ar1(0.8, 300, g)
 oi = dp.mi_permutation_test(x8, y8, n_perm=49, scheme="iid", show=False)
 oc = dp.mi_permutation_test(x8, y8, n_perm=49, show=False)
@@ -161,7 +217,7 @@ check("mi_permutation_test refuses a bad scheme, fewer than 10 pairs, n_perm bel
       bool(raises(dp.mi_permutation_test, x, y, scheme="blocks")) and bool(raises(dp.mi_permutation_test, x[:9], y[:9]))
       and bool(raises(dp.mi_permutation_test, x, y, n_perm=18)))
 check("mi_permutation_test: NaN pairs dropped (n in used)",
-      dp.mi_permutation_test(np.r_[x, np.nan], np.r_[y, 1.0], show=False)["used"]["n"] == 20)
+      dp.mi_permutation_test(np.r_[x, np.nan], np.r_[y, 1.0], show=False)["used"]["n"] == len(x))
 _, out = quiet(dp.mi_permutation_test, x8, y8, n_perm=19, scheme="iid")
 check("mi_permutation_test show: MI, p, scheme and the warning with its action",
       "Mutual information" in out and "(iid, 19 draws, n = 300)" in out and "WARNING: both series are autocorrelated" in out

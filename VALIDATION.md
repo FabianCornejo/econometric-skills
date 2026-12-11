@@ -30,11 +30,11 @@ For the level-A rows whose reference is outside the Python scientific stack the 
 
 ## Summary
 
-315 public functions: level A 124, level B 147, level C 21, level D 23.
+315 public functions: level A 123, level B 148, level C 21, level D 23.
 
 | module | A | B | C | D |
 |---|---|---|---|---|
-| `backtest` | 5 | 2 | 1 | 4 |
+| `backtest` | 4 | 3 | 1 | 4 |
 | `bayes` | 2 | 0 | 0 | 0 |
 | `causal` | 9 | 19 | 1 | 0 |
 | `dag` | 1 | 7 | 0 | 0 |
@@ -87,7 +87,7 @@ For the level-A rows whose reference is outside the Python scientific stack the 
 | `backtest.tsmom_position` | B | trending simulated series | cumulative strategy return > 0.2 | — | test_financial_modules.py: TSMOM profits on a trending series | sign check, not a value |
 | `backtest.forecast_position` | D | — | — | — | — |  |
 | `backtest.buy_and_hold` | D | — | — | — | — |  |
-| `backtest.bootstrap_sharpe_ci` | A | R np::b.star (Politis-White block with the Patton-Politis-White correction), five series; the v2.12.5 moving-block draws rewritten in the test | relative 1e-9; the old draws exact | 1.9e-15 (relative) of 1e-09 | test_backtest.py: <s>: Politis-White block equals R np::b.star; test_backtest.py: bootstrap_sharpe_ci(block=None) uses the b.star block; test_backtest.py: block=20 keeps the v2.12.5 draws; test_backtest.py: stationary bootstrap, mean block 4 | v2.12.6: the interval's coverage is measured outside the suite (development repository, claude/scripts/v2126); the delta-method interval is performance's SE |
+| `backtest.bootstrap_sharpe_ci` | B | known truth: the stationary bootstrap's blocks are geometric with mean L (a new block starts in 1/L of the steps); the block length itself replicated against R np::b.star (tools/r_reference/dependence_v2126_reference.R); the v2.12.5 moving-block draws rewritten in the test | mean block within 0.005 of 1/L over 300 draws; the block relative 1e-9; the old draws exact | — | test_backtest.py: stationary bootstrap, mean block 4; test_backtest.py: <s>: Politis-White block equals R np::b.star; test_backtest.py: block=20 keeps the v2.12.5 draws; test_backtest.py: bootstrap_sharpe_ci(block=None) uses the b.star block | v2.12.6: level B, not A (review r1, E3): the interval's draws have no external reference; its coverage is measured outside the suite (development repository, claude/scripts/v2126); the delta-method interval is performance's SE |
 | `backtest.purged_kfold_splits` | A | purge and embargo written row by row in the test; sklearn KFold(shuffle=False) for horizon 1 | exact | not measured (closed form in the test) | test_backtest.py: purged_kfold_splits: equal to the row-by-row reference; test_backtest.py: purged_kfold_splits: horizon 1 and no embargo is sklearn's unshuffled KFold; test_backtest.py: no skill: purged K-fold accuracy | v2.7.0; known truth too: a classifier with no skill scores 0.5 (band fixed from 200 replications) |
 | `backtest.label_overlap` | A | autocovariance of overlapping sums, max(h − \|k\|, 0), summed over pairs; a hand-worked case | relative 1e-10 | not measured (closed form in the test) | test_backtest.py: label_overlap: SE ratio equal to the autocovariance formula; test_backtest.py: label_overlap: hand-worked uniqueness | v2.7.0; simulation within 4 MC SEs |
 

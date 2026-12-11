@@ -12,14 +12,6 @@
   "csdid": "0.4.5"
  },
  "functions": {
-  "backtest.bootstrap_sharpe_ci": {
-   "comparisons": 6,
-   "worst_diff": 1.9005655060647674e-15,
-   "tolerance": 1e-09,
-   "kind": "rel",
-   "what": "test_backtest.py: S4: Politis-White block equals R np::b.star (rel 1e-9)",
-   "all_within_tolerance": true
-  },
   "backtest.performance": {
    "comparisons": 15,
    "worst_diff": 2.885553195362614e-15,

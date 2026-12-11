@@ -137,9 +137,7 @@ GENERIC = {
         "causal.propensity_score": ["without separation the scores equal R's glm"]}),
     "test_backtest.py": ("same", {                           # v2.12.6
         "backtest.performance": ["S1: Sharpe_t_HAC", "S2: Sharpe_t_HAC", "S3: Sharpe_t_HAC", "S4: Sharpe_t_HAC",
-                                 "S5: Sharpe_t_HAC"],
-        "backtest.bootstrap_sharpe_ci": ["S1: Politis-White", "S2: Politis-White", "S3: Politis-White",
-                                         "S4: Politis-White", "S5: Politis-White", "bootstrap_sharpe_ci(block=None) uses"]}),
+                                 "S5: Sharpe_t_HAC"]}),
     "test_dependence.py": ("same", {                         # v2.12.6
         "dependence.rank_correlations": ["K1: tau-b", "K2: tau-b", "K3: tau-b", "K2 (n 40"]}),
     "test_bayes.py": ("same", {                              # v2.11.0

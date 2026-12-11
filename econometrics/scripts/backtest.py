@@ -60,6 +60,25 @@ def _drawdown(equity: pd.Series) -> pd.Series:
 
 
 SHORT_N = 100   # v2.12.6: below this many returns the correction for serial dependence is imprecise
+VAR_REL = 1e-12  # v2.12.6 (review r1, S2-1): returns whose SD is below this times max|r| do not vary
+
+
+def _varies(r: np.ndarray) -> bool:
+    """True when the returns vary beyond rounding: SD (ddof 1) above VAR_REL times the largest |r|. A constant
+    0.001 has an SD of about 2e-19 in floating point, which a test "SD > 0" lets through (review r1 of v2.12.6)."""
+    r = np.asarray(r, float)
+    if len(r) < 2:
+        return False
+    sd = r.std(ddof=1)
+    return bool(np.isfinite(sd) and sd > VAR_REL * float(np.max(np.abs(r))))
+
+
+def _periods(freq) -> float:
+    """Periods per year from freq: one of PERIODS' keys or a positive number."""
+    k = PERIODS.get(freq) if isinstance(freq, str) else freq
+    if k is None or isinstance(k, (bool, np.bool_)) or not np.isscalar(k) or not np.isfinite(k) or not k > 0:
+        raise ValueError(f"freq must be one of {sorted(PERIODS)} or a positive number of periods per year")
+    return k
 
 
 def _sharpe_inference(r: np.ndarray, rf_per: float = 0.0) -> dict:
@@ -75,23 +94,25 @@ def _sharpe_inference(r: np.ndarray, rf_per: float = 0.0) -> dict:
     The floor at 1 keeps the exact i.i.d. answer when the data show no positive autocorrelation: the plain HAC
     variance over-rejects in short samples without dependence (11% at 5% with n = 20, measured in v2.12.6), and with
     negative autocorrelation the floor makes the test conservative.
-    Returns {"t", "se", "ratio" (of the returns), "ratio_psi", "rho", "rho_capped", "bandwidth", "lag1"}; t and se
-    are NaN with fewer than 10 returns or returns that do not vary."""
+    Returns {"t", "se", "ratio" (of the returns), "ratio_psi", "rho" (prewhitening AR(1), capped), "rho_capped",
+    "bandwidth", "lag1" (lag-1 autocorrelation, not capped), "varies", "lrv_failed"}; t and se are NaN with fewer than
+    10 returns, returns that do not vary (varies False) or a long-run variance that cannot be estimated (lrv_failed
+    True: a trend or a deterministic pattern, for which Andrews' rule has no stationary AR(1))."""
     from estimation import _lrv_prewhitened
     r = np.asarray(r, float)
     n = len(r)
     out = {"t": np.nan, "se": np.nan, "ratio": np.nan, "ratio_psi": np.nan, "rho": np.nan, "rho_capped": False,
-           "bandwidth": np.nan, "lag1": np.nan}
-    if n < 10:
-        return out
-    c0 = r - r.mean()
-    d0 = float(c0[:-1] @ c0[:-1])
-    out["lag1"] = float(c0[1:] @ c0[:-1]) / d0 if d0 > 0 else np.nan
-    lrv, info = _lrv_prewhitened(r)
-    sd0 = r.std(ddof=0)
-    if not np.isfinite(lrv) or not sd0 > 0:
+           "bandwidth": np.nan, "lag1": np.nan, "varies": _varies(r), "lrv_failed": False}
+    if n < 10 or not out["varies"]:
         return out
     c = r - r.mean()
+    d0 = float(c[:-1] @ c[:-1])
+    out["lag1"] = float(c[1:] @ c[:-1]) / d0 if d0 > 0 else np.nan
+    lrv, info = _lrv_prewhitened(r)
+    if not np.isfinite(lrv):
+        out["lrv_failed"] = True
+        return out
+    sd0 = r.std(ddof=0)
     ratio = lrv / float(c @ c / n)
     m = r.mean() - rf_per
     s2 = r.var(ddof=1)
@@ -99,34 +120,54 @@ def _sharpe_inference(r: np.ndarray, rf_per: float = 0.0) -> dict:
     psi = (c - sr / 2 * (c ** 2 / sd0 - sd0)) / sd0
     g0 = float(np.mean((psi - psi.mean()) ** 2))
     lrv_psi, _ = _lrv_prewhitened(psi)
-    rho = info["rho"]
-    out.update(t=m / np.sqrt(s2 * max(1.0, ratio) / n), ratio=ratio, rho=rho, rho_capped=info["rho_capped"],
+    out.update(t=m / np.sqrt(s2 * max(1.0, ratio) / n), ratio=ratio, rho=info["rho"], rho_capped=info["rho_capped"],
                bandwidth=info["bandwidth"])
     if np.isfinite(lrv_psi) and g0 > 0:
         out.update(se=np.sqrt(max(g0, lrv_psi) / n), ratio_psi=lrv_psi / g0)
+    else:
+        out["lrv_failed"] = True
     return out
 
 
-def _dependence_findings(inf: dict, n: int, what: str) -> list:
-    """Findings shared by performance and bootstrap_sharpe_ci (v2.12.6)."""
+def _dependence_findings(inf: dict, n: int, kind: str) -> list:
+    """Findings shared by performance (kind "test") and bootstrap_sharpe_ci (kind "interval"), v2.12.6."""
     from estimation import LEVELS_LAG1
     from reporting import _finding
+    what = "t of the Sharpe ratio" if kind == "test" else "interval"
     out = []
     if n < 10:
         out.append(_finding("notice", f"only {n} returns: the {what} needs at least 10 to estimate the serial "
                             "dependence, so it is NaN", "use a longer sample"))
         return out
+    if not inf["varies"]:
+        out.append(_finding("warning", "the returns do not vary (a constant series up to rounding): the Sharpe ratio, "
+                            f"its t and its SE are not defined", "check the series; a constant return has no risk to "
+                            "measure"))
+        return out
     if inf["lag1"] > LEVELS_LAG1:
         out.append(_finding(
             "warning", f"the returns have a lag-1 autocorrelation of {inf['lag1']:.2f}, above {LEVELS_LAG1}: they "
-            f"behave like a level or a cumulated series, not like returns, and the {what} under serial dependence is not reliable",
-            "check that the series is of returns (not prices or cumulated P&L) and not overlapping"))
-    elif n < SHORT_N:
+            f"behave like a level or a cumulated series, not like returns, and the {what} under serial dependence is "
+            "not reliable", "check that the series is of returns (not prices or cumulated P&L) and not overlapping"))
+    elif inf["lrv_failed"]:
         out.append(_finding(
-            "notice", f"{n} returns, fewer than {SHORT_N}: the correction for serial dependence is imprecise, so if "
-            f"the returns are autocorrelated the {what} can still err on the optimistic side (rejections of 8% to 24% "
-            "at 5% with AR(1) returns of 0.5 to 0.8 and 20 to 50 returns, in simulations, v2.12.6; with i.i.d. "
-            "returns it holds its level)", "treat a significant result as weak evidence; use a longer sample"))
+            "notice", f"the long-run variance of the returns could not be estimated (a trend or a deterministic "
+            f"pattern), so the {what} under serial dependence is NaN", "look at the series; detrend it or use "
+            "non-overlapping returns"))
+    elif n < SHORT_N:
+        if kind == "test":
+            out.append(_finding(
+                "notice", f"{n} returns, fewer than {SHORT_N}: the correction for serial dependence is imprecise, so "
+                "if the returns are autocorrelated the t can still err on the optimistic side (rejections of 8% to "
+                "24% at 5% with AR(1) returns of 0.5 to 0.8 and 20 to 50 returns, in simulations, v2.12.6; with "
+                "i.i.d. returns it holds its level)", "treat a significant result as weak evidence; use a longer "
+                "sample"))
+        else:
+            out.append(_finding(
+                "notice", f"{n} returns, fewer than {SHORT_N}: both intervals are imprecise; in simulations with 30 "
+                "to 50 returns (v2.12.6) the delta-method interval covered 89% to 96% at 95% with i.i.d. to AR(1) "
+                "0.5 returns and 78% to 84% with 0.8, the bootstrap 78% to 93% and 59% to 69%",
+                "quote the delta-method interval and say it may be too narrow; use a longer sample"))
     return out
 
 
@@ -138,8 +179,9 @@ def performance(strategy_returns: pd.Series, freq: str = "D", rf: float = 0.0,
       ["observations", "total_return", "CAGR", "ann_volatility", "Sharpe", "Sharpe_t_HAC", "Sharpe_SE_HAC",
        "Sortino", "max_drawdown", "Calmar", "hit_rate_active_days", "exposure_share", "skewness",
        "excess_kurtosis"], plus "ann_turnover" only with turnover=
-      attrs["used"]      dict, keys ["n", "periods_per_year", "lag1_rho", "variance_ratio", "bandwidth",
-                         "skill_version"]
+      attrs["used"]      dict, keys ["n", "periods_per_year", "lag1", "prewhite_rho", "variance_ratio",
+                         "bandwidth", "skill_version"] (lag1: lag-1 autocorrelation; prewhite_rho: its value
+                         capped at 0.97, used to prewhiten)
       attrs["warnings"]  list of dicts with keys ["level", "message", "action"]
     Example (r = the result): r["Sharpe"]; r["Sharpe_t_HAC"]; r.attrs["warnings"]
 
@@ -150,11 +192,14 @@ def performance(strategy_returns: pd.Series, freq: str = "D", rf: float = 0.0,
     t rejected 10% to 13% at 5%, this one 4% to 7% (n 20 to 2500, v2.12.6). Sharpe_SE_HAC is the standard error of the
     annualized Sharpe (delta method, any return distribution). Both are NaN with fewer than 10 returns. Without finite fourth
     moments (GARCH with heavy tails) the SE is unreliable and intervals undercover (91% to 94% at 95% with an
-    annual Sharpe of 1.5, v2.12.6). These numbers are about one strategy: a Sharpe chosen as the best of several
+    annual Sharpe of 1.5, v2.12.6). With negative autocorrelation (mean-reverting returns) or overlapping returns
+    the test is conservative and loses power: with MA(1) returns of -0.5 it rejected 0.0% at 5% and with sums of 5
+    overlapping periods 0.8% to 1.3% (n 250 and 1000), the interval covering 99% to 100%; for overlapping returns
+    see label_overlap. These numbers are about one strategy: a Sharpe chosen as the best of several
     variants needs a deflated Sharpe ratio (references/forecasting-backtesting.md, section 9)."""
     from reporting import SKILL_VERSION
     r = strategy_returns.dropna()
-    k = PERIODS.get(freq, freq) if isinstance(freq, str) else freq
+    k = _periods(freq)
     n = len(r)
     if n == 0:
         return pd.Series(dtype=float)
@@ -163,7 +208,7 @@ def performance(strategy_returns: pd.Series, freq: str = "D", rf: float = 0.0,
     cagr = equity.iloc[-1] ** (1 / years) - 1 if equity.iloc[-1] > 0 else np.nan
     excess = r - rf / k
     vol = r.std(ddof=1) * np.sqrt(k)
-    sharpe = excess.mean() / r.std(ddof=1) * np.sqrt(k) if r.std(ddof=1) > 0 else np.nan
+    sharpe = excess.mean() / r.std(ddof=1) * np.sqrt(k) if _varies(r.to_numpy(float)) else np.nan
     inf = _sharpe_inference(r.to_numpy(float), rf / k)
     downside = np.sqrt((np.minimum(excess, 0) ** 2).mean()) * np.sqrt(k)
     sortino = excess.mean() * k / downside if downside > 0 else np.nan
@@ -189,9 +234,9 @@ def performance(strategy_returns: pd.Series, freq: str = "D", rf: float = 0.0,
     if turnover is not None:
         out["ann_turnover"] = turnover.reindex(r.index).sum() / years
     res = pd.Series(out)
-    res.attrs["used"] = {"n": n, "periods_per_year": k, "lag1_rho": inf["rho"], "variance_ratio": inf["ratio"],
-                         "bandwidth": inf["bandwidth"], "skill_version": SKILL_VERSION}
-    res.attrs["warnings"] = _dependence_findings(inf, n, "t of the Sharpe ratio") if pd.notna(sharpe) else []
+    res.attrs["used"] = {"n": n, "periods_per_year": k, "lag1": inf["lag1"], "prewhite_rho": inf["rho"],
+                         "variance_ratio": inf["ratio"], "bandwidth": inf["bandwidth"], "skill_version": SKILL_VERSION}
+    res.attrs["warnings"] = _dependence_findings(inf, n, "test")
     return res
 
 
@@ -440,7 +485,9 @@ def _politis_white_block(r: np.ndarray) -> float:
     autocorrelations rho(1..m_max); m = the first lag starting K consecutive insignificant ones, else the largest
     significant lag, else 1; M = min(2m, m_max); with the flat-top weights lam(s) = 1 for |s| < 1/2 and 2(1 - |s|)
     up to 1, G = sum_{|k|<=M} lam(k/M) |k| gamma(k) and sigma2 = sum_{|k|<=M} lam(k/M) gamma(k) (autocovariances
-    divided by n); b = (G / sigma2)^(2/3) n^(1/3), at most ceil(min(3 sqrt n, n / 3)).
+    divided by n); b = (2 G^2 / D)^(1/3) n^(1/3) with D = 2 sigma2^2, that is |G / sigma2|^(2/3) n^(1/3), at most
+    ceil(min(3 sqrt n, n / 3)). As in np::b.star, sigma2 enters squared: a sigma2 at or below 0 (strong negative
+    autocorrelation, e.g. MA(1) of -0.97) does not reset the block to 1 (review r1 of v2.12.6, E2).
     arch's optimal_block_length differs when no run of K insignificant lags exists (it takes M = m_max): with an
     AR(1) of 0.6 and n = 60 it returned the cap, 20, where the formula's optimum is about 6 and np::b.star 3.5."""
     n = len(r)
@@ -466,8 +513,8 @@ def _politis_white_block(r: np.ndarray) -> float:
     lam = np.where(s_ < 0.5, 1.0, 2 * (1 - s_))
     G = 2 * float(np.sum(lam * k * gam[1:M + 1]))
     sig2 = gam[0] + 2 * float(np.sum(lam * gam[1:M + 1]))
-    if not sig2 > 0:
-        return 1.0
+    if sig2 == 0:                       # np::b.star: D = 2 sigma2^2 = 0, the block goes to the cap (1 if G = 0 too)
+        return float(b_max) if G != 0 else 1.0
     return float(min(abs(G / sig2) ** (2 / 3) * n ** (1 / 3), b_max))
 
 
@@ -482,9 +529,10 @@ def bootstrap_sharpe_ci(strategy_returns: pd.Series, freq: str = "D", n_boot: in
       "block_rule"    str, "politis-white" (block=None) or "user"
       "method"        str, "stationary" (block=None) or "moving" (block given: moving blocks, as before v2.12.6)
       "n_boot"        int
-      "hac_se"        float, SE of the annualized Sharpe (as performance's Sharpe_SE_HAC); NaN with n < 10
+      "hac_se"        float, SE of the annualized Sharpe (as performance's Sharpe_SE_HAC); NaN when the long-run
+                      variance cannot be estimated (a trend), with a notice
       "hac_ci_low", "hac_ci_high"  float, sharpe -+ normal quantile * hac_se
-      "used"          dict, keys ["n", "periods_per_year", "lag1_rho", "seed", "skill_version"]
+      "used"          dict, keys ["n", "periods_per_year", "lag1", "prewhite_rho", "seed", "skill_version"]
       "warnings"      list of dicts with keys ["level", "message", "action"]
     Example (r = the result): r["ci_low"], r["ci_high"]; r["hac_ci_low"]; r["warnings"]
 
@@ -495,23 +543,30 @@ def bootstrap_sharpe_ci(strategy_returns: pd.Series, freq: str = "D", n_boot: in
     the data (Politis and White 2004, with the correction of Patton, Politis and White 2009; as R's np::b.star) and
     draws a stationary bootstrap; the fixed block of 20 used before covered 90% to 91% at 95% with one year of daily
     returns without serial dependence (the data ask for blocks of about 1). With strong dependence (lag-1
-    autocorrelation 0.5 or more) both intervals undercover and a NOTICE says so. Needs at least 20 returns, and a
-    given block of at most n / 2."""
+    autocorrelation 0.5 or more) both intervals undercover and a NOTICE says so. Needs at least 20 returns that vary,
+    and a given block of at most n / 2; one series (a Series or a one-column DataFrame)."""
     from estimation import LEVELS_LAG1
     from reporting import SKILL_VERSION, _finding, _print_findings
-    r = strategy_returns.dropna().to_numpy(float) if isinstance(strategy_returns, pd.Series) else \
-        np.asarray(strategy_returns, float)[np.isfinite(np.asarray(strategy_returns, float))]
-    k = PERIODS.get(freq, freq) if isinstance(freq, str) else freq
-    if isinstance(k, str) or not np.isscalar(k) or not k > 0:
-        raise ValueError(f"freq must be one of {sorted(PERIODS)} or a positive number of periods per year")
+    if isinstance(strategy_returns, pd.DataFrame):
+        if strategy_returns.shape[1] != 1:
+            raise ValueError("pass one return series (a Series or a one-column DataFrame), not "
+                             f"{strategy_returns.shape[1]} columns: call the function once per strategy")
+        strategy_returns = strategy_returns.iloc[:, 0]
+    arr = np.asarray(strategy_returns, float)
+    if arr.ndim != 1:
+        raise ValueError("pass one return series (1-D)")
+    r = arr[np.isfinite(arr)]
+    k = _periods(freq)
     n = len(r)
     if n < BOOT_MIN_N:
         raise ValueError(f"{n} returns: the bootstrap interval of the Sharpe ratio needs at least {BOOT_MIN_N}; "
                          "with fewer, report the Sharpe ratio without an interval")
-    if not r.std(ddof=1) > 0:
-        raise ValueError("the returns do not vary: the Sharpe ratio is not defined")
-    if not (isinstance(alpha, (float, int)) and 0 < alpha < 1):
+    if not _varies(r):
+        raise ValueError("the returns do not vary (a constant series up to rounding): the Sharpe ratio is not defined")
+    if isinstance(alpha, (bool, np.bool_)) or not isinstance(alpha, (int, float, np.integer, np.floating)) \
+            or not 0 < float(alpha) < 1:
         raise ValueError("alpha must be between 0 and 1")
+    alpha = float(alpha)
     n_boot = _whole(n_boot, "n_boot")
     if n_boot < 100:
         raise ValueError("n_boot must be at least 100")
@@ -544,16 +599,16 @@ def bootstrap_sharpe_ci(strategy_returns: pd.Series, freq: str = "D", n_boot: in
     from scipy import stats as _st
     zq = float(_st.norm.ppf(1 - alpha / 2))
     warns = _dependence_findings(inf, n, "interval")
-    if inf["rho"] >= 0.5 and not inf["lag1"] > LEVELS_LAG1:
+    if inf["lag1"] >= 0.5 and not inf["lag1"] > LEVELS_LAG1:
         warns.append(_finding(
-            "notice", f"lag-1 autocorrelation {inf['rho']:.2f}: with dependence this strong both intervals cover "
+            "notice", f"lag-1 autocorrelation {inf['lag1']:.2f}: with dependence this strong both intervals cover "
             "less than their level (at 95%, the delta-method one 78% to 95% and the bootstrap 59% to 91% in "
             "simulations of AR(1) returns of 0.5 to 0.8 with 30 to 250 returns, v2.12.6)",
             "quote the delta-method interval, say that it is too narrow, and prefer a longer sample"))
     out = {"sharpe": float(sharpe), "ci_low": float(lo), "ci_high": float(hi), "block": L, "block_rule": rule,
            "method": method, "n_boot": n_boot, "hac_se": float(se), "hac_ci_low": float(sharpe - zq * se),
            "hac_ci_high": float(sharpe + zq * se),
-           "used": {"n": n, "periods_per_year": k, "lag1_rho": inf["rho"], "seed": seed,
+           "used": {"n": n, "periods_per_year": k, "lag1": inf["lag1"], "prewhite_rho": inf["rho"], "seed": seed,
                     "skill_version": SKILL_VERSION},
            "warnings": warns}
     if show:

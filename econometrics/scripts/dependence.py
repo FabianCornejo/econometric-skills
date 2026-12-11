@@ -62,36 +62,40 @@ def _kendall_hac(x: np.ndarray, y: np.ndarray) -> dict:
 
     Under independence the Hoeffding projection of tau is a_t = (2U_t - 1)(2V_t - 1), U and V the ranks / (n + 1),
     and the variance of tau is 4 LRV(a) / n (Dehling, Vogel, Wendler and Wied 2017); with independent rows LRV(a)
-    is gamma0(a) and the variance the classical 4 / (9n). The p-value is scipy's (exact for small samples without
-    ties up to n = 50, as R's cor.test; scipy's "auto" stops at 33) with its z divided by sqrt(max(1, LRV(a) / gamma0(a))), LRV by Andrews and Monahan (1992) prewhitening:
-    the same p as scipy's when the ranks show no positive dependence, larger when they do. The plain HAC p
-    over-rejected in short samples (16.5% at 5% with n = 20 and independent rows, measured in v2.12.6); with
-    negative dependence the floor is conservative.
+    is gamma0(a) and the variance the classical 4 / (9n). The p-value is scipy's (exact below n = 50 without ties,
+    as R's cor.test, whose rule is exact <- (n < 50); scipy's "auto" stops at 33) with its z divided by
+    sqrt(max(1, LRV(a) / gamma0(a))), LRV by Andrews and Monahan (1992) prewhitening: the same p as scipy's when the
+    ranks show no positive dependence, larger when they do. The plain HAC p over-rejected in short samples (16.5% at
+    5% with n = 20 and independent rows, measured in v2.12.6); with negative dependence the floor is conservative.
     "levels" is True when the ranks of both series have a lag-1 autocorrelation above estimation.LEVELS_LAG1 (0.93):
     both behave like levels or trends (pairs of random walks: flagged in 91% at n 250 and all at n 1000, 33% at
     n 100; AR(1) 0.9: never; the rank product's own autocorrelation is lower, 0.90 to 0.97 for random walks of 400
-    steps, so it does not separate them).
-    Returns {"tau", "p_iid", "p", "ratio", "rho", "rho_capped", "levels"}; p is NaN with fewer than 10 pairs."""
+    steps, so it does not separate them). "sorted" names "x" or "y" when only that series' ranks are above it: the
+    rows look sorted by it (a cross-section saved in that order) or it is a level next to a series that is not.
+    Returns {"tau", "p_iid", "p", "ratio", "rho", "rho_capped", "levels", "sorted", "lrv_failed"}; p is NaN with
+    fewer than 10 pairs, a column that does not vary, or a long-run variance that cannot be estimated (lrv_failed)."""
     from estimation import LEVELS_LAG1, _lrv_prewhitened
     n = len(x)
-    exact = n <= 50 and len(np.unique(x)) == n and len(np.unique(y)) == n
+    exact = n < 50 and len(np.unique(x)) == n and len(np.unique(y)) == n
     tau, p0 = stats.kendalltau(x, y, method="exact" if exact else "asymptotic")
     out = {"tau": float(tau), "p_iid": float(p0), "p": np.nan, "ratio": np.nan, "rho": np.nan,
-           "rho_capped": False, "levels": False}
+           "rho_capped": False, "levels": False, "sorted": None, "lrv_failed": False}
     if n < 10 or not np.isfinite(tau):
         return out
     rx, ry = 2 * stats.rankdata(x) / (n + 1) - 1, 2 * stats.rankdata(y) / (n + 1) - 1
     a = rx * ry
-    out["levels"] = bool(min(_lag1(rx), _lag1(ry)) > LEVELS_LAG1)
+    hx, hy = _lag1(rx) > LEVELS_LAG1, _lag1(ry) > LEVELS_LAG1
+    out["levels"] = bool(hx and hy)
+    out["sorted"] = "x" if hx and not hy else ("y" if hy and not hx else None)
     lrv, info = _lrv_prewhitened(a)
     g0 = float(np.mean((a - a.mean()) ** 2))
     if not np.isfinite(lrv) or not g0 > 0:
+        out["lrv_failed"] = True
         return out
     ratio = lrv / g0
     z = stats.norm.isf(p0 / 2)
     p = float(2 * stats.norm.sf(z / np.sqrt(max(1.0, ratio)))) if ratio > 1 else float(p0)
-    rho = info["rho"]
-    out.update(p=p, ratio=ratio, rho=rho, rho_capped=info["rho_capped"])
+    out.update(p=p, ratio=ratio, rho=info["rho"], rho_capped=info["rho_capped"])
     return out
 
 
@@ -99,33 +103,53 @@ def rank_correlations(df: pd.DataFrame, show: bool = True) -> pd.DataFrame:
     """Pearson, Spearman and Kendall correlations for every pair of columns, rows taken in their order as time.
 
     Returns a DataFrame indexed by "x ~ y" (v2.12.6: columns exact),
-      columns ["pearson", "spearman", "kendall_tau", "kendall_p_hac", "n"]
+      columns ["pearson", "spearman", "kendall_tau", "kendall_p_hac", "kendall_p_iid", "n"]
       attrs["used"]      dict, keys ["pairs", "rows_as_time", "skill_version"]
       attrs["warnings"]  list of dicts with keys ["level", "message", "action"]
     Example (r = the result): r.loc["a ~ b", "kendall_p_hac"]; r.attrs["warnings"]
 
-    kendall_p_hac (v2.12.6, replaces kendall_p, the i.i.d. p of scipy.stats.kendalltau) is the p-value of Kendall's
-    tau under serial dependence: equal to the i.i.d. p when the rows show no positive dependence, larger when both
-    series are persistent. With two independent AR(1) series of 0.5 the i.i.d. p rejected 10% to 15% at 5%, with 0.8
-    23% to 35%; this one 4.9% to 6.4% from n = 250 (v2.12.6). NaN with fewer than 10 rows. With rows that are not in time order (a
-    cross-section) the correction reads the order of the rows: sort them by time, or do not read it."""
+    kendall_p_hac (v2.12.6, replaces kendall_p) is the p-value of Kendall's tau under serial dependence: equal to the
+    i.i.d. p when the rows show no positive dependence, larger when both series are persistent. With two independent
+    AR(1) series of 0.5 the i.i.d. p rejected 10% to 15% at 5%, with 0.8 23% to 35%; this one about 5% to 7% from
+    n = 250 (2000 to 4000 samples per cell, v2.12.6). NaN with fewer than 10 rows. kendall_p_iid is the p of
+    scipy.stats.kendalltau (exact below n = 50 without ties), which assumes independent rows: read it for a
+    cross-section, whose row order carries no time (sorted by x, the correction reads the dependence as serial and
+    loses power: 88% against 93% with n 60 and y = 0.5x + noise, 58% against 61% with n 250 and 0.15x, 1000 samples
+    each, v2.12.6). A notice says when a column looks sorted; in pairs of ordinary time series (i.i.d., AR(1) 0.5 and
+    0.8, GARCH-t, n 250) it never came."""
+    from estimation import LEVELS_LAG1
     from reporting import SKILL_VERSION, _finding, _print_findings
     out, warns = [], []
     for a, b in itertools.combinations(df.columns, 2):
         d = df[[a, b]].dropna()
-        k = _kendall_hac(d[a].to_numpy(float), d[b].to_numpy(float))
         n = len(d)
+        k = _kendall_hac(d[a].to_numpy(float), d[b].to_numpy(float))
         out.append({"pair": f"{a} ~ {b}", "pearson": d[a].corr(d[b]),
                     "spearman": d[a].corr(d[b], method="spearman"), "kendall_tau": k["tau"],
-                    "kendall_p_hac": k["p"], "n": n})
+                    "kendall_p_hac": k["p"], "kendall_p_iid": k["p_iid"], "n": n})
         if n < 10:
             warns.append(_finding("notice", f"{a} ~ {b}: only {n} complete rows, fewer than 10: no p-value",
                                   "collect more data"))
-        elif k["levels"] or k["rho_capped"]:
+        elif not np.isfinite(k["tau"]):
+            warns.append(_finding("notice", f"{a} ~ {b}: a column does not vary, so there is no rank correlation",
+                                  "drop the constant column"))
+        elif k["levels"]:
             warns.append(_finding(
-                "warning", f"{a} ~ {b}: both series have a lag-1 autocorrelation of their ranks above 0.93: they look "
-                "like levels or trends, and two trending series show a rank correlation, with small p-values, even "
-                "when unrelated", "correlate changes or returns, not levels"))
+                "warning", f"{a} ~ {b}: both series have a lag-1 autocorrelation of their ranks above {LEVELS_LAG1}: "
+                "they look like levels or trends, and two trending series show a rank correlation, with small "
+                "p-values, even when unrelated", "correlate changes or returns, not levels"))
+        elif k["sorted"] is not None:
+            col = a if k["sorted"] == "x" else b
+            warns.append(_finding(
+                "notice", f"{a} ~ {b}: the rows look sorted by {col} (lag-1 autocorrelation of its ranks above "
+                f"{LEVELS_LAG1}), or {col} is a level: if this is a cross-section, the order carries no time and "
+                "kendall_p_hac loses power", "for a cross-section read kendall_p_iid; for time series correlate "
+                "changes, not a level"))
+        elif k["lrv_failed"]:
+            warns.append(_finding(
+                "notice", f"{a} ~ {b}: the long-run variance of the rank product could not be estimated (a "
+                "deterministic pattern), so kendall_p_hac is NaN", "look at the two series; read kendall_p_iid only "
+                "if the rows are independent"))
         elif n < SHORT_N:
             warns.append(_finding(
                 "notice", f"{a} ~ {b}: {n} rows, fewer than {SHORT_N}: the correction for serial dependence is "
@@ -133,11 +157,13 @@ def rank_correlations(df: pd.DataFrame, show: bool = True) -> pd.DataFrame:
                 "rejections at 5% with two independent AR(1) series of 0.8 and 20 to 50 rows, in simulations, "
                 "v2.12.6; with independent rows it holds its level)",
                 "treat a significant result as weak evidence; use a longer sample or correlate changes"))
-    tab = pd.DataFrame(out, columns=["pair", "pearson", "spearman", "kendall_tau", "kendall_p_hac", "n"]).set_index("pair")
+    tab = pd.DataFrame(out, columns=["pair", "pearson", "spearman", "kendall_tau", "kendall_p_hac", "kendall_p_iid",
+                                     "n"]).set_index("pair")
     tab.attrs["used"] = {"pairs": len(tab), "rows_as_time": True, "skill_version": SKILL_VERSION}
     tab.attrs["warnings"] = warns
     if show:
-        print("\nRank correlations (kendall_p_hac: p-value under serial dependence, rows read as time)")
+        print("\nRank correlations (kendall_p_hac: p-value under serial dependence, rows read as time; kendall_p_iid: "
+              "rows independent)")
         print(tab.to_string(float_format=lambda v: f"{v:.3f}"))
         _print_findings(warns)
     return tab
@@ -454,6 +480,9 @@ def mi_permutation_test(x, y, n_perm: int = 200, k: int = 3, seed: int = 0, sche
     n = len(x)
     if n < 10:
         raise ValueError(f"{n} complete pairs: the test needs at least 10")
+    if isinstance(n_perm, (bool, np.bool_)) or not isinstance(n_perm, (int, np.integer, float, np.floating)) \
+            or not float(n_perm).is_integer():
+        raise ValueError("n_perm must be a whole number")
     n_perm = int(n_perm)
     if n_perm < 19:
         raise ValueError("n_perm must be at least 19 (the smallest p-value is 1 / (1 + n_perm))")

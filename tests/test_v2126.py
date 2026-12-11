@@ -86,9 +86,10 @@ check("interpretation-rules.md: a v2.12.6 section after v2.12.5, every rule fill
       and all(t in sec for t in ("A Sharpe ratio is tested with the serial dependence", "Kendall's p reads the rows as time",
                                  "Two intervals for a Sharpe ratio", "The mutual-information test keeps"))
       and "_RULE" not in sec, sec[:200])
+flat = lambda t_: " ".join(t_.split())  # noqa: E731
 check("the docstrings carry the measured numbers the rules quote",
-      "10% to 13% at 5%, this one 4% to 7%" in bt.performance.__doc__
-      and "4.9% to 6.4% from n = 250" in dp.rank_correlations.__doc__
+      "10% to 13% at 5%, this one 4% to 7%" in flat(bt.performance.__doc__)
+      and "about 5% to 7% from n = 250" in flat(dp.rank_correlations.__doc__)
       and "SERIAL_PRODUCT_MIN" not in inf.correlation_test.__doc__ and "lag1" in inf.correlation_test.__doc__)
 
 # ================================================================ 4. version and CHANGELOG
