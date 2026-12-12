@@ -76,5 +76,44 @@ except Exception as e:  # noqa: BLE001
 check("the same with hac_lags='andrews': ValueError saying to pass hac_lags as a number",
       "pass hac_lags as a number" in m2 and not m2.startswith("OTHER"), m2)
 
+# ============================================================ documentation, CHANGELOG and version
+import inspect  # noqa: E402
+import json  # noqa: E402
+import re  # noqa: E402
+
+import dependence as dp  # noqa: E402
+import reporting  # noqa: E402
+import risk  # noqa: E402
+import volatility as vo  # noqa: E402
+
+chg = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+heads = re.findall(r"^## (v[\d.]+) — ", chg, re.M)
+entry = chg[chg.index("## v2.12.7 — "):chg.index("## v2.12.6 — ")] if "## v2.12.7 — " in chg else ""
+mk = json.loads((ROOT / ".claude-plugin" / "marketplace.json").read_text(encoding="utf-8"))["plugins"][0]
+check("version 2.12.7 in marketplace.json, reporting.SKILL_VERSION and the CHANGELOG, above v2.12.6",
+      mk["version"] == "2.12.7" == reporting.SKILL_VERSION and heads.index("v2.12.7") < heads.index("v2.12.6"))
+check("the v2.12.7 entry says the fixes of review r2 of v2.12.6 had no review of their own until review r3, and what it "
+      "found", "had no review of their own until this one" in entry and "one S1 and one S2" in entry)
+m_chk = re.search(r"\*\*Checks:\*\* (\d+) in", entry)
+readme = (ROOT / "README.md").read_text(encoding="utf-8")
+check("the check count of the v2.12.7 entry is the README's and the marketplace description's",
+      m_chk is not None and f"**{m_chk.group(1)} checks**" in readme and f"{m_chk.group(1)} tested checks" in mk["description"],
+      m_chk and m_chk.group(1))
+val = (ROOT / "VALIDATION.md").read_text(encoding="utf-8")
+lv = re.search(r"level A (\d+), level B (\d+), level C (\d+), level D (\d+)", val)
+check("the levels of the v2.12.7 entry are those of VALIDATION.md",
+      lv is not None and f"A replicated against a fixed reference: {lv.group(1)}; B known truth: {lv.group(2)}; "
+      f"C execution only: {lv.group(3)}; D no test: {lv.group(4)}" in entry, lv and lv.groups())
+rules = (ROOT / "econometrics" / "references" / "interpretation-rules.md").read_text(encoding="utf-8")
+sec = rules[rules.index("## Rules added in v2.12.7"):rules.index("## Rules added in v2.12.2")]
+src_vol = inspect.getsource(vo)
+check("the rules of v2.12.7 are carried by the functions: the Basel size in kupiec_pof's docstring, the EGARCH warning "
+      "below 500 and the nested-model warning in garch_fit's text",
+      "9.5%" in sec and "9.5% with 250 days at alpha = 1%" in risk.kupiec_pof.__doc__
+      and "fewer than 500 returns" in sec and "EGARCH with {len(sc)} returns, fewer than {EGARCH_MIN_N}" in src_vol
+      and "stopped short" in sec and "stopped short of the" in src_vol)
+check("the docstring of rank_correlations states the rule of the monotone column (review r3, S3-6)",
+      "monotone" in dp.rank_correlations.__doc__ and "price index" in dp.rank_correlations.__doc__)
+
 print(f"\n{sum(results)}/{len(results)} checks passed")
 sys.exit(0 if all(results) else 1)
