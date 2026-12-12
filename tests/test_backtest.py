@@ -447,11 +447,33 @@ check("a ramp (a trend, not returns): never silent, the level warning says the s
       and "not like returns" in ramp.attrs["warnings"][0]["message"], ramp.attrs["warnings"])
 
 # review r2, S2-1: constant but for the first or last value raised ZeroDivisionError in three functions
+# (review r3, S3-4: inside try, so a regression gives a FAIL line, not a traceback that stops the file)
 for case in (np.r_[0.02, np.full(251, 0.001)], np.r_[np.full(251, 0.001), 0.02]):
-    pz = bt.performance(pd.Series(case))
-    bz = bt.bootstrap_sharpe_ci(pd.Series(case), n_boot=200, show=False)
+    try:
+        pz = bt.performance(pd.Series(case))
+        bz = bt.bootstrap_sharpe_ci(pd.Series(case), n_boot=200, show=False)
+        okz, infoz = len(pz.attrs["warnings"]) >= 1 and len(bz["warnings"]) >= 1, (pz.attrs["warnings"], bz["warnings"])
+    except Exception as e_:  # noqa: BLE001
+        okz, infoz = False, repr(e_)
     check("constant but one value: performance and bootstrap_sharpe_ci return (no ZeroDivisionError), each with a finding",
-          len(pz.attrs["warnings"]) >= 1 and len(bz["warnings"]) >= 1, (pz.attrs["warnings"], bz["warnings"]))
+          okz, infoz)
+# review r3 of v2.12.6, S2-1 (G2): with the influence function's long-run variance not estimable the t is defined and
+# reported, the SE is NaN, and the notice says exactly that (it said "the t ... is NaN" next to a t of 14.26)
+c21 = np.r_[0.02, np.full(251, 0.001)]
+inf21 = bt._sharpe_inference(c21)
+p21 = bt.performance(pd.Series(c21))
+m_ = c21.mean()
+t_ref = m_ / np.sqrt(c21.var(ddof=1) / len(c21))         # i.i.d. t (the ratio of this series is below 1: floor)
+w21 = [w_["message"] for w_ in p21.attrs["warnings"]]
+check(f"G2: performance keeps the t ({p21['Sharpe_t_HAC']:.4g} = the i.i.d. t {t_ref:.4g}, the ratio {inf21['ratio']:.3g} "
+      "floored at 1), Sharpe_SE_HAC NaN, and the notice names the SE, not the t",
+      inf21["se_failed"] and not inf21["lrv_failed"] and abs(p21["Sharpe_t_HAC"] - t_ref) < 1e-9 * abs(t_ref)
+      and np.isnan(p21["Sharpe_SE_HAC"]) and any("Sharpe_SE_HAC) is NaN" in w_ and "the t uses only" in w_ for w_ in w21)
+      and not any("t of the Sharpe ratio under serial dependence is NaN" in w_ for w_ in w21), w21)
+b21 = bt.bootstrap_sharpe_ci(pd.Series(c21), n_boot=200, show=False)
+check("G2: bootstrap_sharpe_ci in the same case says the delta-method interval is NaN and to quote the bootstrap one",
+      np.isnan(b21["hac_ci_low"]) and any("delta-method interval is NaN" in w_["message"] for w_ in b21["warnings"]),
+      b21["warnings"])
 # review r2, S2-4: the lrv-failed notice of performance, reached by returns alternating +-0.01
 # (alternating +-0.01 returns reach it with numpy 2.5 and not with the newest one: the residual rho is -1 up to rounding,
 # CI run 48915111239; so the branch is reached by replacing the long-run variance, and the alternating series only
@@ -494,9 +516,18 @@ check("bootstrap_sharpe_ci with negative autocorrelation: the same notice, worde
           for w_ in gotb), gotb)
 # review r2, F3: an infinite return is refused by both functions; NaN rows are still dropped
 inf_r = pd.Series(np.r_[y[:50], np.inf, y[50:100]])
-check("an infinite return: refused by performance and bootstrap_sharpe_ci with the skill's message",
-      "infinite value" in str(raises(bt.performance, inf_r) and (lambda: None) or "")
-      or (raises(bt.performance, inf_r) and raises(bt.bootstrap_sharpe_ci, inf_r, show=False)))
+def _msg(f, *a, **k):
+    try:
+        f(*a, **k)
+    except ValueError as e_:
+        return str(e_)
+    return ""
+
+
+check("an infinite return: refused by performance and by bootstrap_sharpe_ci, both with the skill's message "
+      "(review r3, S3-4: the old check never read the message)",
+      "infinite value" in _msg(bt.performance, inf_r) and "infinite value" in _msg(bt.bootstrap_sharpe_ci, inf_r,
+                                                                                    show=False))
 try:
     bt.performance(inf_r)
     msg = ""
@@ -613,6 +644,55 @@ check("bootstrap_sharpe_ci show: the delta-method interval first (quote this one
       out.find("delta-method 95% interval under serial dependence (quote this one)")
       < out.find("bootstrap 95% interval, for comparison (stationary blocks, mean length") and "NOTICE: lag-1 autocorrelation"
       in out and "action: quote the delta-method interval" in out, out)
+
+# ============================================================ review r3 of v2.12.6 (corrected in v2.12.7)
+# S3-4: more than 5 infinite values: the count is all of them, the positions the first five, plain numbers
+inf13 = np.r_[y[:100]].copy()
+inf13[[3, 7, 11, 20, 30, 40, 50, 60, 61, 62, 70, 80, 90]] = np.inf
+m13 = _msg(bt.performance, inf13)
+check("13 infinite values (an array): the message counts 13 and lists [3, 7, 11, 20, 30] (no np.int64 repr)",
+      "13 infinite value(s)" in m13 and "[3, 7, 11, 20, 30]" in m13 and "np." not in m13, m13)
+# S3-2: performance and bootstrap_sharpe_ci at 1e-200 and 1e200 give the numbers they give at 1 (no exception)
+yy = y[:300]
+p1 = bt.performance(pd.Series(yy))
+b1 = bt.bootstrap_sharpe_ci(pd.Series(yy), n_boot=300, seed=4, show=False)
+for f_ in (1e-200, 1e200):
+    try:
+        pf = bt.performance(pd.Series(yy * f_))
+        bf = bt.bootstrap_sharpe_ci(pd.Series(yy * f_), n_boot=300, seed=4, show=False)
+        okf = all(rel(pf[c_], p1[c_]) < 1e-12 for c_ in ("Sharpe", "Sharpe_t_HAC", "Sharpe_SE_HAC")) \
+            and all(rel(bf[c_], b1[c_]) < 1e-12 for c_ in ("sharpe", "hac_ci_low", "hac_ci_high", "ci_low", "ci_high")) \
+            and [w_["message"] for w_ in pf.attrs["warnings"]] == [w_["message"] for w_ in p1.attrs["warnings"]]
+        infof = (pf[["Sharpe", "Sharpe_t_HAC"]].tolist(), bf["sharpe"])
+    except Exception as e_:  # noqa: BLE001
+        okf, infof = False, repr(e_)
+    check(f"returns times {f_:g}: Sharpe, t, SE and both intervals as at scale 1 (they raised ZeroDivisionError below "
+          "1e-160 and gave a Sharpe of 0 above 1e160 in v2.12.6)", okf, infof)
+check("_pow2_scale is a power of two at or above max|r| (exact division)",
+      all(np.frexp(bt._pow2_scale(v_))[0] == 0.5 and bt._pow2_scale(v_) >= np.max(np.abs(v_))
+          for v_ in (yy, yy * 1e-200, yy * 1e200, np.r_[0.5, -0.25])), [bt._pow2_scale(v_) for v_ in (yy, np.r_[0.5])])
+# _lrv_prewhitened returns NaN, not inf, when the long-run variance overflows (scale above 1e154)
+lbig, _ = _lrv_prewhitened(y * 1e160)
+check("_lrv_prewhitened at 1e160: NaN (it returned inf in v2.12.6)", np.isnan(lbig), lbig)
+# S3-4: notices are cumulative in performance: MA(1) -0.9 with 60 returns gives the negative-lag notice AND the short one
+em = np.random.default_rng(91).normal(size=61)
+ma9 = 0.01 * (em[1:] - 0.9 * em[:-1])
+wm = [w_["message"] for w_ in bt.performance(pd.Series(ma9)).attrs["warnings"]]
+check("performance, MA(1) -0.9, 60 returns: the negative-autocorrelation notice, then the short-sample one",
+      len(wm) == 2 and "negative lag-1" in wm[0] and "fewer than 100" in wm[1], wm)
+# S3-1: the negative-autocorrelation notice no longer calls every negative lag-1 conservative
+check("the negative-autocorrelation notice limits 'conservative' to mean reversion at lag 1 and gives the AR(2) numbers",
+      "with dependence at longer lags it is not" in wm[0] and "AR(2)" in wm[0], wm[0])
+# S3-4: the printed line of the bootstrap says "with positive autocorrelation"
+_, outb = quiet(bt.bootstrap_sharpe_ci, pd.Series(yy), n_boot=200)
+check("bootstrap_sharpe_ci prints that the bootstrap covered less 'with positive autocorrelation'",
+      "with positive autocorrelation it covered less in simulations" in outb, outb)
+# S3-4: the threshold -1.96/sqrt(n) at +-0.001 (a mutant -2/sqrt(n) differs only within 0.002)
+for target, want in ((-1.96 / 20 - 0.001, True), (-1.96 / 20 + 0.001, False)):
+    v_ = ma_tuned(target)
+    got = any("negative lag-1" in w_["message"] for w_ in bt.performance(pd.Series(v_)).attrs["warnings"])
+    check(f"lag-1 {lag1_(v_):.5f} with 400 returns (limit -0.098): negative-autocorrelation notice {got} (expected {want})",
+          got == want and abs(lag1_(v_) - target) < 2e-4)
 
 print(f"\n{sum(results)}/{len(results)} checks passed")
 sys.exit(0 if all(results) else 1)
