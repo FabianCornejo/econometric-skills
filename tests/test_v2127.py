@@ -41,8 +41,16 @@ except Exception as e:  # noqa: BLE001
     msg = "OTHER " + repr(e)
 check("_andrews_bandwidth on a column constant but for its last value: ValueError with the skill's message "
       "(it was ZeroDivisionError)", "constant but for its last value" in msg and not msg.startswith("OTHER"), msg)
-lrv, _ = es._lrv_prewhitened(col)
-check("_lrv_prewhitened on the same column: NaN, no exception", np.isnan(lrv), lrv)
+try:
+    lrv, _ = es._lrv_prewhitened(col)
+    ok_lrv = bool(np.isnan(lrv) or (np.isfinite(lrv) and lrv >= 0))
+except Exception as e:  # noqa: BLE001
+    lrv, ok_lrv = repr(e), False
+# NaN with numpy 2.5.3 (the residual is exactly constant but one value) and a small finite number with the numpy of the
+# CI's "latest" and Windows jobs (CI run 49003467092): the property that holds everywhere is "no exception" (lesson 14
+# of v2.12.6: a degenerate case can depend on the numpy version)
+check("_lrv_prewhitened on the same column: no exception (NaN or a finite non-negative value, by numpy version)",
+      ok_lrv, lrv)
 
 g = np.random.default_rng(55)
 yobs = g.normal(size=100)
