@@ -76,13 +76,24 @@ def _varies(r: np.ndarray) -> bool:
     return bool(np.isfinite(sd) and sd > VAR_REL)
 
 
+def _pow2_scale(r) -> float:
+    """v2.12.7 (review r3 of v2.12.6, S3-2): the power of two nearest above max|r| (1.0 when r is all zeros). Dividing by
+    a power of two is exact in floating point, so Sharpe ratios, t and SE computed on r / scale are the same numbers,
+    bit for bit, as on r, without the underflow below about 1e-160 and the overflow above about 1e154."""
+    m = float(np.max(np.abs(np.asarray(r, float)))) if np.size(r) else 0.0
+    if not (m > 0 and np.isfinite(m)):
+        return 1.0
+    return float(np.ldexp(1.0, int(np.frexp(m)[1])))
+
+
 def _finite_returns(x, name: str = "strategy_returns") -> np.ndarray:
     """The returns without NaN; refuses +-inf (review r2 of v2.12.6, F3): an infinite return is a data error (a price of
     0 in a ratio, a division by zero upstream), and before v2.12.6 it gave NaN in silence or a false "do not vary"."""
     a = np.asarray(x, float)
     bad = np.flatnonzero(np.isinf(a))
     if len(bad):
-        idx = list(x.index[bad][:5]) if isinstance(x, pd.Series) else list(bad[:5])
+        idx = [v.item() if isinstance(v, np.generic) else v for v in
+               (list(x.index[bad][:5]) if isinstance(x, pd.Series) else list(bad[:5]))]   # review r3, S3-6: no np.int64(...)
         raise ValueError(f"{len(bad)} infinite value(s) in {name} (first at {idx}): an infinite return is a data "
                          "error, e.g. a price of 0 in a ratio; fix or drop those rows and call again")
     return a[~np.isnan(a)]
@@ -110,16 +121,22 @@ def _sharpe_inference(r: np.ndarray, rf_per: float = 0.0) -> dict:
     variance over-rejects in short samples without dependence (11% at 5% with n = 20, measured in v2.12.6), and with
     negative autocorrelation the floor makes the test conservative.
     Returns {"t", "se", "ratio" (of the returns), "ratio_psi", "rho" (prewhitening AR(1), capped), "rho_capped",
-    "bandwidth", "lag1" (lag-1 autocorrelation, not capped), "varies", "lrv_failed"}; t and se are NaN with fewer than
-    10 returns, returns that do not vary (varies False) or a long-run variance that cannot be estimated (lrv_failed
-    True: a trend or a deterministic pattern, for which Andrews' rule has no stationary AR(1))."""
+    "bandwidth", "lag1" (lag-1 autocorrelation, not capped), "varies", "lrv_failed", "se_failed"}; t and se are NaN
+    with fewer than 10 returns, returns that do not vary (varies False) or a long-run variance of the returns that
+    cannot be estimated (lrv_failed True: a trend or a deterministic pattern, for which Andrews' rule has no
+    stationary AR(1)); se alone is NaN when that of the influence function psi cannot be (se_failed True, v2.12.7).
+    Computed on r / 2^k (v2.12.7, exact): the same numbers at any scale."""
     from estimation import _lrv_prewhitened
     r = np.asarray(r, float)
     n = len(r)
     out = {"t": np.nan, "se": np.nan, "ratio": np.nan, "ratio_psi": np.nan, "rho": np.nan, "rho_capped": False,
-           "bandwidth": np.nan, "lag1": np.nan, "varies": _varies(r), "lrv_failed": False}
+           "bandwidth": np.nan, "lag1": np.nan, "varies": _varies(r), "lrv_failed": False, "se_failed": False}
     if n < 10 or not out["varies"]:
         return out
+    # v2.12.7 (review r3 of v2.12.6, S3-2): t, SE and the ratios do not depend on the units of r, so they are computed
+    # on r / 2^k (exact; _pow2_scale); on r itself c @ c underflowed below about 1e-160 (ZeroDivisionError) and the SD overflowed above 1e154
+    sc = _pow2_scale(r)
+    r, rf_per = r / sc, rf_per / sc
     c = r - r.mean()
     d0 = float(c[:-1] @ c[:-1])
     out["lag1"] = float(c[1:] @ c[:-1]) / d0 if d0 > 0 else np.nan
@@ -140,7 +157,9 @@ def _sharpe_inference(r: np.ndarray, rf_per: float = 0.0) -> dict:
     if np.isfinite(lrv_psi) and g0 > 0:
         out.update(se=np.sqrt(max(g0, lrv_psi) / n), ratio_psi=lrv_psi / g0)
     else:
-        out["lrv_failed"] = True
+        # v2.12.7 (review r3 of v2.12.6, S2-1): the t is defined here (it uses only the returns' long-run variance);
+        # what fails is the SE, so this is said apart, and it no longer hides the other notices
+        out["se_failed"] = True
     return out
 
 
@@ -170,14 +189,23 @@ def _dependence_findings(inf: dict, n: int, kind: str) -> list:
             "notice", f"the long-run variance of the returns could not be estimated (a trend or a deterministic "
             f"pattern), so the {what} under serial dependence is NaN", "look at the series; detrend it or use "
             "non-overlapping returns"))
-    elif neg:
+    elif inf.get("se_failed"):
+        nan_part = ("the SE of the Sharpe ratio (Sharpe_SE_HAC) is NaN; the t uses only the returns' long-run variance "
+                    "and is reported" if kind == "test" else "the delta-method interval is NaN; quote the bootstrap one")
+        out.append(_finding(
+            "notice", "the long-run variance of the Sharpe ratio's influence function could not be estimated (a "
+            f"deterministic pattern in the squared deviations, e.g. returns constant but for one value): {nan_part}",
+            "look at the series; a return series this degenerate carries little information about risk"))
+    if neg and not inf["lrv_failed"] and not inf["lag1"] > LEVELS_LAG1:
         out.append(_finding(
             "notice", f"the returns have a negative lag-1 autocorrelation ({inf['lag1']:.2f}; mean reversion, or "
-            f"returns built from overlapping or smoothed prices): the {what} under serial dependence is conservative "
-            "here, the i.i.d. variance being kept as a floor (MA(1) returns of -0.5, n 250: 0.0% rejections at 5%, "
-            "intervals covering about 99% to 100%, in simulations, v2.12.6; this notice also comes by chance in about "
-            "3% of i.i.d. samples)", "read a t that does not reject, or a wide interval, as "
-            "weak evidence either way; check how the returns were built"))
+            f"returns built from overlapping or smoothed prices): when the dependence is that mean reversion at lag "
+            f"1 (MA(1) returns of -0.5, n 250: 0.0% rejections at 5%, intervals covering about 99% to 100%, in "
+            f"simulations, v2.12.6) the {what} under serial dependence is conservative, the i.i.d. variance being "
+            "kept as a floor; with dependence at longer lags it is not (AR(2) returns with coefficients -0.2 and "
+            "0.7: 7% to 10% rejections at 5%, intervals covering 89% to 93%, review r3 of v2.12.6); this notice "
+            "also comes by chance in about 3% of i.i.d. samples", "check how the returns were built and their "
+            "autocorrelations beyond lag 1; read a t that does not reject, or a wide interval, as weak evidence"))
     if not inf["lag1"] > LEVELS_LAG1 and not inf["lrv_failed"] and n < SHORT_N:
         if kind == "test":
             out.append(_finding(
@@ -215,13 +243,15 @@ def performance(strategy_returns: pd.Series, freq: str = "D", rf: float = 0.0,
     Andrews-Monahan prewhitened long-run variance, floored at the i.i.d. one): with AR(1) returns of 0.2 the i.i.d.
     t rejected 10% to 13% at 5%, this one 4% to 7% (n 20 to 2500, v2.12.6). Sharpe_SE_HAC is the standard error of the
     annualized Sharpe (delta method, any return distribution). Both are NaN with fewer than 10 returns, with returns
-    that do not vary (Sharpe NaN too; a WARNING) and when the long-run variance cannot be estimated (a NOTICE);
-    infinite returns are refused (a data error). Without finite fourth
+    that do not vary (Sharpe NaN too; a WARNING) and when the long-run variance of the returns cannot be estimated (a
+    NOTICE); Sharpe_SE_HAC alone is NaN, with its own NOTICE, when that of the Sharpe ratio's influence function cannot
+    be (v2.12.7); infinite returns are refused (a data error); the numbers do not depend on the units of the returns. Without finite fourth
     moments (GARCH with heavy tails) the SE is unreliable and intervals undercover (91% to 94% at 95% with an
     annual Sharpe of 1.5, v2.12.6). With negative autocorrelation (mean-reverting returns) or overlapping returns
-    the test is conservative and loses power: with MA(1) returns of -0.5 it rejected 0.0% at 5% and with sums of 5
-    overlapping periods about 0.6% to 1.3% (n 1000 and 250), the interval covering 98.6% to 100%; a NOTICE says when
-    the lag-1 autocorrelation is below -1.96/sqrt(n) (in simulations: 92% to 100% of MA(1) -0.5 samples, n 60 to
+    the test is conservative and loses power when that dependence is at lag 1: with MA(1) returns of -0.5 it rejected
+    0.0% at 5% and with sums of 5 overlapping periods about 0.6% to 1.3% (n 1000 and 250), the interval covering 98.6%
+    to 100%; with dependence at longer lags it is not (AR(2) returns -0.2, 0.7: 7% to 10% at 5%, review r3 of
+    v2.12.6); a NOTICE says when the lag-1 autocorrelation is below -1.96/sqrt(n) (in simulations: 92% to 100% of MA(1) -0.5 samples, n 60 to
     1000; about 3% of i.i.d. ones, by chance); for overlapping returns see label_overlap. These numbers are about one strategy: a Sharpe chosen as the best of several
     variants needs a deflated Sharpe ratio (references/forecasting-backtesting.md, section 9)."""
     from reporting import SKILL_VERSION
@@ -235,8 +265,9 @@ def performance(strategy_returns: pd.Series, freq: str = "D", rf: float = 0.0,
     years = n / k
     cagr = equity.iloc[-1] ** (1 / years) - 1 if equity.iloc[-1] > 0 else np.nan
     excess = r - rf / k
-    vol = r.std(ddof=1) * np.sqrt(k)
-    sharpe = excess.mean() / r.std(ddof=1) * np.sqrt(k) if _varies(r.to_numpy(float)) else np.nan
+    sc = _pow2_scale(r)              # v2.12.7 (review r3, S3-2): the SD on r / 2^k, no overflow beyond 1e154
+    vol = (r / sc).std(ddof=1) * sc * np.sqrt(k)
+    sharpe = (excess / sc).mean() / (r / sc).std(ddof=1) * np.sqrt(k) if _varies(r.to_numpy(float)) else np.nan
     inf = _sharpe_inference(r.to_numpy(float), rf / k)
     downside = np.sqrt((np.minimum(excess, 0) ** 2).mean()) * np.sqrt(k)
     sortino = excess.mean() * k / downside if downside > 0 else np.nan
@@ -594,6 +625,7 @@ def bootstrap_sharpe_ci(strategy_returns: pd.Series, freq: str = "D", n_boot: in
             or not 0 < float(alpha) < 1:
         raise ValueError("alpha must be between 0 and 1")
     alpha = float(alpha)
+    r = r / _pow2_scale(r)              # v2.12.7 (review r3, S3-2): exact rescaling; every output is a Sharpe ratio
     n_boot = _whole(n_boot, "n_boot")
     if n_boot < 100:
         raise ValueError("n_boot must be at least 100")

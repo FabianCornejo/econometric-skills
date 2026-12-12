@@ -883,5 +883,110 @@ check("garch_fit passes its alpha and lags to the sign-bias test",
       f_a01["sign_bias"]["alpha"] == 0.01 and fits_n[0]["sign_bias"]["alpha"] == 0.05
       and abs(f_a01["sign_bias"]["ljung_box_z2_p"] - f_a01["ljung_box_z2"]["p"]) < 1e-12)
 
+# ============================================================ v2.12.7: several starts (H2) and the QML's nested check (H3)
+import pandas as pd  # noqa: E402
+
+
+class _FakeRes:
+    def __init__(self, llf, flag, sv):
+        self.loglikelihood, self.convergence_flag, self.sv = llf, flag, sv
+        self.params = pd.Series([0.0, 0.1, 0.05, 0.0, 0.9, 8.0], index=["mu", "omega", "alpha[1]", "gamma[1]", "beta[1]", "nu"])
+
+
+class _FakeModel:
+    """Records the starting values of each fit; llf by the start's beta (the default start has none)."""
+    def __init__(self, llf_by_beta, default_llf, fail_beta=()):
+        self.calls, self.llf_by_beta, self.default_llf, self.fail_beta = [], llf_by_beta, default_llf, fail_beta
+
+    def fit(self, disp="off", show_warning=False, starting_values=None):
+        self.calls.append(None if starting_values is None else np.asarray(starting_values, float).copy())
+        if starting_values is None:
+            return _FakeRes(self.default_llf, 0, None)
+        b = round(float(starting_values[4]), 2)
+        if b in self.fail_beta:
+            return _FakeRes(1e9, 1, starting_values)           # not converged: never chosen, whatever its llf
+        return _FakeRes(self.llf_by_beta.get(b, -100.0), 0, starting_values)
+
+
+fm = _FakeModel({0.5: -90.0, 0.9: -95.0}, -99.0)
+best_, info_ = vol._multi_start_fit(fm, "gjr", np.arange(10.0))
+check("H2, GJR: arch's default start and the starts with beta 0.5 and 0.9 (alpha 0.05, gamma 0), in that order; the "
+      "converged fit with the highest log-likelihood is kept and the default is said to be below",
+      [c is None for c in fm.calls] == [True, False, False]
+      and [(round(c[2], 2), round(c[3], 2), round(c[4], 2)) for c in fm.calls[1:]] == [(0.05, 0.0, 0.5), (0.05, 0.0, 0.9)]
+      and best_.loglikelihood == -90.0 and info_["chosen"] == 0 and info_["default_below"] and info_["gap"] == 9.0,
+      ([None if c is None else c.tolist() for c in fm.calls], info_))
+fm2 = _FakeModel({0.5: -98.0, 0.9: -50.0}, -99.0, fail_beta=(0.9,))
+best2, info2 = vol._multi_start_fit(fm2, "garch", np.arange(10.0))
+check("H2: a start that does not converge is never chosen, even with a higher llf; GARCH has no gamma to set",
+      best2.loglikelihood == -98.0 and info2["chosen"] == 0 and info2["tried"] == 3, info2)
+fm3 = _FakeModel({}, -99.0)
+best3, info3 = vol._multi_start_fit(fm3, "egarch", np.arange(1.0, 11.0))
+v_ = float(np.var(np.arange(1.0, 11.0)))
+om_ = sorted({round(float(c[1]), 10) for c in fm3.calls[1:]})
+check("H2, EGARCH: the default and 8 starts (beta 0.5, 0.8, 0.9, 0.97 x alpha 0.05, 0.25), omega = (1 - beta) ln var; "
+      "the default kept when no start is higher, and no 'below' flag",
+      len(fm3.calls) == 9 and sorted({(round(c[2], 2), round(c[4], 2)) for c in fm3.calls[1:]})
+      == sorted((a, b) for b in (0.5, 0.8, 0.9, 0.97) for a in (0.05, 0.25))
+      and om_ == sorted({round((1 - b) * np.log(v_), 10) for b in (0.5, 0.8, 0.9, 0.97)})
+      and info3["chosen"] == -1 and not info3["default_below"], info3)
+fm4 = _FakeModel({0.5: -98.97}, -99.0)
+_, info4 = vol._multi_start_fit(fm4, "garch", np.arange(10.0))
+check("H2: a start higher by only 0.03 (within the optimiser's tolerance, 0.05) does not replace the default fit",
+      info4["chosen"] == -1 and not info4["default_below"] and info4["gap"] == 0.0, info4)
+fm5 = _FakeModel({0.5: -80.0, 0.9: -70.0}, 5.0)
+fm5.fit_default_flag = 1
+_orig_fit = fm5.fit
+fm5.fit = lambda disp="off", show_warning=False, starting_values=None: (  # noqa: E731
+    _FakeRes(5.0, 1, None) if starting_values is None else _orig_fit(disp, show_warning, starting_values))
+best5, info5 = vol._multi_start_fit(fm5, "garch", np.arange(10.0))
+check("H2: the default did not converge: the converged start with the highest llf is kept (no 'below' notice: there "
+      "is no default optimum to compare)", best5.loglikelihood == -70.0 and info5["chosen"] == 1
+      and not info5["default_below"], info5)
+# end to end: an EGARCH fit with n < 500 carries the warning; with n = 500 it does not; the result says which start won
+rg_ = np.random.default_rng(2127)
+for n_, want in ((300, True), (500, False)):
+    e_ = rg_.standard_t(6, n_) * np.sqrt(4 / 6)
+    lv_ = np.zeros(n_)
+    for t_ in range(1, n_):
+        lv_[t_] = 0.15 * (abs(e_[t_ - 1]) - np.sqrt(2 / np.pi)) - 0.08 * e_[t_ - 1] + 0.95 * lv_[t_ - 1]
+    fe_ = vol.garch_fit(pd.Series(np.exp(lv_ / 2) * e_), vol="egarch", show=False)
+    got = any(w.startswith("WARNING: EGARCH with") and "fewer than 500" in w for w in fe_["warnings"])
+    check(f"EGARCH with n = {n_}: the several-optima warning {got} (expected {want}); 'starts' says 9 were tried",
+          got == want and fe_["starts"]["tried"] == 9, fe_["warnings"])
+# H3: the QML with persistence near 1 stopped below the nested model without the regressors; now a WARNING says so.
+# The series is the first one of claude/scripts/v2127/mede_vd_aviso.py (seed crc32 'vd-1000-0.999'), a known failure
+import zlib  # noqa: E402
+rq = np.random.default_rng(zlib.crc32(b"vd-1000-0.999"))
+zq = rq.standard_t(6.0, 1500) * np.sqrt(4 / 6)
+s2q, eq = np.empty(1500), np.empty(1500)
+s2q[0] = 1.0
+for t_ in range(1500):
+    if t_:
+        s2q[t_] = 0.001 + 0.06 * eq[t_ - 1] ** 2 + 0.939 * s2q[t_ - 1]
+    eq[t_] = np.sqrt(s2q[t_]) * zq[t_]
+rq_ = pd.Series(eq[500:]).reset_index(drop=True)
+Dq = pd.DataFrame({"mon": (np.arange(1000) % 5 == 0).astype(float)})
+fq = vol.garch_fit(rq_, vol="garch", dist="t", variance_dummies=Dq, show=False)
+an_ = arch_model(rq_ * fq["scale"], vol="GARCH", p=1, q=1, dist="t").fit(disp="off", show_warning=False)
+ref_llf = an_.loglikelihood + 1000 * np.log(fq["scale"])
+check(f"H3: QML at persistence {fq['persistence']:.5f}, log-likelihood {ref_llf - fq['llf']:.3g} below arch's model "
+      "without the regressors: nested_llf is that model's and the WARNING says the optimiser stopped short",
+      abs(fq["nested_llf"] - ref_llf) < 1e-6 * abs(ref_llf) and ref_llf - fq["llf"] > 0.05
+      and any("stopped short of the maximum" in w for w in fq["warnings"]), (fq["llf"], ref_llf, fq["warnings"]))
+ok_rows = []
+for s_ in range(3):
+    rr_ = np.random.default_rng(100 + s_)
+    zz = rr_.standard_t(6.0, 1500) * np.sqrt(4 / 6)
+    ss, ee = np.empty(1500), np.empty(1500)
+    ss[0] = 1.0
+    for t_ in range(1500):
+        if t_:
+            ss[t_] = 0.05 + 0.06 * ee[t_ - 1] ** 2 + 0.89 * ss[t_ - 1]
+        ee[t_] = np.sqrt(ss[t_]) * zz[t_]
+    fo = vol.garch_fit(pd.Series(ee[500:]), vol="garch", dist="t", variance_dummies=Dq, show=False)
+    ok_rows.append(fo["llf"] >= fo["nested_llf"] - 0.05 and not any("stopped short" in w for w in fo["warnings"]))
+check("H3: persistence 0.95, three series: the QML at or above the nested model and no warning", all(ok_rows), ok_rows)
+
 print(f"\n{sum(ok)}/{len(ok)} checks passed")
 sys.exit(0 if all(ok) else 1)

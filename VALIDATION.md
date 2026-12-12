@@ -30,7 +30,7 @@ For the level-A rows whose reference is outside the Python scientific stack the 
 
 ## Summary
 
-315 public functions: level A 123, level B 148, level C 21, level D 23.
+315 public functions: level A 127, level B 147, level C 20, level D 21.
 
 | module | A | B | C | D |
 |---|---|---|---|---|
@@ -52,7 +52,7 @@ For the level-A rows whose reference is outside the Python scientific stack the 
 | `multivariate` | 4 | 4 | 0 | 0 |
 | `regimes` | 0 | 2 | 4 | 2 |
 | `reporting` | 0 | 4 | 1 | 2 |
-| `risk` | 3 | 12 | 1 | 2 |
+| `risk` | 7 | 11 | 0 | 0 |
 | `segments` | 1 | 3 | 1 | 0 |
 | `sequential` | 7 | 0 | 0 | 0 |
 | `simulation` | 2 | 24 | 0 | 1 |
@@ -364,14 +364,14 @@ For the level-A rows whose reference is outside the Python scientific stack the 
 | function | level | reference | tolerance | largest observed difference | test | note |
 |---|---|---|---|---|---|---|
 | `risk.ewma_volatility` | A | EWMA recursion σ²_t = 0.94 σ²_{t−1} + 0.06 r²_{t−1}, computed in the test | numpy isclose defaults | not measured (closed form in the test) | test_financial_modules.py: EWMA uses only past returns | the recursion is checked on the function's own previous value, not against a series built in the test; tolerance looser than the v2.6.7 rule (numpy defaults) |
-| `risk.realized_volatility` | D | — | — | — | — |  |
+| `risk.realized_volatility` | A | values written by hand in the test (window 3 of 1, 2, 3, 5, 8: 1, √(7/3), √(19/3)) | 1e-15 absolute | not measured (closed form in the test) | test_risk.py: realized_volatility, window 3 of 1, 2, 3, 5, 8 | v2.12.7 (D → A): the sample SD with its mean and ddof 1, not √Σr² |
 | `risk.var_historical` | B | simulated GARCH returns | static historical VaR rejected by DQ in > 85% of samples | — | test_evt_es.py: DQ test detects a static historical VaR |  |
-| `risk.expected_shortfall_historical` | D | — | — | — | — |  |
+| `risk.expected_shortfall_historical` | A | values written by hand in the test (−1..−100 shuffled at 5%: 98; −1..−250 at 1%: 249) | 1e-12 absolute | not measured (closed form in the test) | test_risk.py: expected_shortfall_historical, -1..-100 shuffled; test_risk.py: expected_shortfall_historical, -1..-250 | v2.12.7 (D → A): the mean of the window's returns at or below its linearly interpolated quantile, for the next day (shift 1); how many enter depends on the interpolation (3 of 250 at 1%) |
 | `risk.var_parametric` | B | simulated GARCH-t returns | static normal VaR violations cluster (Christoffersen p below the GARCH-t one) | — | test_financial_modules.py: Static normal VaR violations cluster or exceed |  |
 | `risk.var_ewma` | B | simulated heavy-tailed returns | EWMA-normal fails Kupiec (p < 0.05) | — | test_evt_es.py: conditional EVT passes Kupiec and Christoffersen |  |
 | `risk.var_garch` | B | simulated GARCH-t returns | Kupiec p > 0.05; ES >= VaR | — | test_financial_modules.py: GARCH-t VaR has correct coverage; test_v2124.py: var_garch with the default scale (None) | v2.12.4: scale=None chooses the power of ten as garch_fit does, from each window (no look-ahead; was 100, which assumed decimals); decimals and percent give the same VaR (1e-4) |
-| `risk.kupiec_pof` | B | 10 hits in 1000 at 1% (exactly the expected rate) | p > 0.99 | — | test_financial_modules.py: Kupiec: 10 hits in 1000 at 1% |  |
-| `risk.christoffersen` | C | — | — | — | test_evt_es.py: DQ test detects a static historical VaR | used only as the comparison for DQ; its p-value is not checked |
+| `risk.kupiec_pof` | A | brute force over every hit count of Binomial(n, alpha) in the test; the LR rewritten from Kupiec (1995) | 1e-12 absolute | not measured (closed form in the test) | test_financial_modules.py: Kupiec: 10 hits in 1000 at 1%; test_risk.py: p_uc, p_ind and p_cc exact equal brute force; test_risk.py: Kupiec, 250 days at 99% | v2.12.7 (B → A): p_uc exact (the binomial mass of the counts whose LR is at least the observed one); the chi2 p as p_uc_chi2, whose size at 5% is 9.5% with 250 days at 99% (exact sum in the test) |
+| `risk.christoffersen` | A | brute force over all 2^n hit sequences (n 6, 9, 13) in the test, each with its Bernoulli probability; uniform placements of the violations (200000 draws, n 250) | 1e-12 absolute (brute force); 4 Monte Carlo SEs (placements) | not measured (closed form in the test) | test_risk.py: p_uc, p_ind and p_cc exact equal brute force; test_risk.py: LR_uc and LR_ind as in Christoffersen (1998); test_evt_es.py: DQ test detects a static historical VaR | v2.12.7 (C → A): p_ind exact given the number of violations, p_cc exact over Binomial(n, alpha); chi2 p as *_chi2; size of the chi2 p_ind 0.4% to 8.0% at 5%, of the exact p_ind 0.4% to 4.0% and of the exact p_cc 2.4% to 5.2% (n 100 to 2500, alpha 1% to 5%, 4000 samples per cell, claude/scripts/v2127 of the development repository) |
 | `risk.dq_test` | B | true VaR (size) and static VaR on GARCH data (power) | size 2%–9% at 5%; power > 85% | — | test_evt_es.py: DQ test size with the true VaR |  |
 | `risk.basel_traffic_light` | A | Basel Committee (1996) zones for 250 days at 99%: 0–4 green, 5–9 yellow, 10+ red | exact | 0 (exact) | test_financial_modules.py: Basel: 4 viol green, 5 yellow, 10 red |  |
 | `risk.backtest_var` | B | simulated returns with correct and wrong VaR models | verdicts per model | — | test_evt_es.py: conditional EVT passes Kupiec and Christoffersen |  |
