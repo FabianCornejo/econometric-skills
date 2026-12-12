@@ -309,7 +309,7 @@ def same(mine, theirs, tol):
     return abs(float(mine) - float(theirs)) <= tol * abs(float(theirs))
 
 
-for s_ in ("S1", "S2", "S3", "S4", "S5"):
+for s_ in ("S1", "S2", "S3", "S4", "S5", "S6", "S7"):   # S6: sigma2 <= 0 (E2); S7: pins the 1.96 (S3-6)
     x = DAT.loc[DAT.set == s_, "x"].to_numpy()
     R_ = REF[s_]
     lrv, info = _lrv_prewhitened(x)

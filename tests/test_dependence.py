@@ -75,7 +75,7 @@ REF = json.loads((ROOT / "tools/r_reference/output/dependence_v2126_reference.js
 DAT = pd.read_csv(ROOT / "tests/data/dependence_v2126.csv")
 
 # ============================================================ 1. kendall_p_hac against R
-for s_ in ("K1", "K2", "K3"):
+for s_ in ("K1", "K2", "K3", "K4"):   # K4: n = 50, the normal p as R (S2-4)
     d = DAT.loc[DAT.set == s_]
     tab = dp.rank_correlations(d[["x", "y"]], show=False)
     k = dp._kendall_hac(d.x.to_numpy(), d.y.to_numpy())

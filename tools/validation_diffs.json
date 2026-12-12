@@ -13,7 +13,7 @@
  },
  "functions": {
   "backtest.performance": {
-   "comparisons": 15,
+   "comparisons": 21,
    "worst_diff": 2.885553195362614e-15,
    "tolerance": 1e-12,
    "kind": "rel",
@@ -77,8 +77,8 @@
    "all_within_tolerance": true
   },
   "dependence.rank_correlations": {
-   "comparisons": 13,
-   "worst_diff": 2.1487085485094378e-14,
+   "comparisons": 17,
+   "worst_diff": 1.677758729658054e-14,
    "tolerance": 1e-09,
    "kind": "rel",
    "what": "test_dependence.py: K3: tau-b, i.i.d. p, LRV ratio and kendall_p_hac equal R (rel 1e-9)",
