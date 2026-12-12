@@ -1000,12 +1000,18 @@ def nonparametric(x, y=None, paired: bool = False, mu0: float = 0.0, alternative
     return res
 
 
+SERIAL_PRODUCT_MIN = 0.1   # v2.12.6, correlation_test: product of lag-1 autocorrelations from which it warns
+
+
 def correlation_test(x, y, method: str = "pearson", alpha: float = ALPHA, show: bool = True) -> dict:
     """Correlation with a test of H0: rho = 0 and a CI by Fisher's z transform.
 
     pearson: linear association (SE of z: 1/sqrt(n-3)); spearman: monotone association on ranks
     (Bonett-Wright SE sqrt((1 + r^2/2)/(n-3))); kendall: concordance (Fieller SE sqrt(0.437/(n-4))).
-    With Pearson, Spearman is computed too: a large gap signals outliers or curvature (look at the scatter)."""
+    With Pearson, Spearman is computed too: a large gap signals outliers or curvature (look at the scatter).
+    The test assumes independent pairs. Since v2.12.6, when both series have a significant lag-1 autocorrelation
+    (of the values for pearson, of the ranks otherwise) whose product is at least 0.1, a warning says the p-value
+    is too optimistic if the rows are in time order; "lag1" holds the two coefficients."""
     xs, ys = np.asarray(x, float).ravel(), np.asarray(y, float).ravel()
     keep = ~(np.isnan(xs) | np.isnan(ys))
     xs, ys = xs[keep], ys[keep]
@@ -1037,6 +1043,20 @@ def correlation_test(x, y, method: str = "pearson", alpha: float = ALPHA, show: 
         if abs(rs - r) > 0.2:
             res["warnings"].append(f"Pearson {r:.2f} and Spearman {rs:.2f} differ: outliers or a non-linear "
                                    "relation; look at the scatter plot before reading Pearson.")
+    # v2.12.6: rows read as time; two autocorrelated series make the i.i.d. p too small (product of lag-1
+    # autocorrelations >= 0.1: the variance of r is about (1 + ab) / (1 - ab) >= 1.22 times the i.i.d. one)
+    ux, uy = (xs, ys) if method == "pearson" else (stats.rankdata(xs), stats.rankdata(ys))
+    l1 = []
+    for v in (ux, uy):
+        c = v - v.mean()
+        d = float(c[:-1] @ c[:-1])
+        l1.append(float(c[1:] @ c[:-1]) / d if d > 0 else 0.0)
+    if min(abs(l1[0]), abs(l1[1])) > 1.96 / np.sqrt(n) and l1[0] * l1[1] >= SERIAL_PRODUCT_MIN:
+        res["warnings"].append(
+            f"if the rows are in time order: both series are autocorrelated (lag-1 {l1[0]:.2f} and {l1[1]:.2f}), and "
+            "the p-value and interval assume independent pairs, so they are too optimistic; use "
+            "dependence.rank_correlations (kendall_p_hac, p under serial dependence), or correlate changes.")
+    res["lag1"] = (l1[0], l1[1])
     res["warnings"].append("a correlation is not an effect: confounders and reverse causation are not addressed.")
     if show:
         _print(res)

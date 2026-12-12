@@ -53,6 +53,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "econometrics" / "scripts"))
 import _console  # noqa: E402,F401  (non-ASCII text on a Windows console)
 import backtest as bt  # noqa: E402
+import dependence as dep  # noqa: E402
 import estimation as est  # noqa: E402
 import multivariate as mv  # noqa: E402
 import survival as sv  # noqa: E402
@@ -428,6 +429,38 @@ idx = pd.RangeIndex(200)
 act = pd.Series(rng.normal(size=200).cumsum() + 50, idx)
 f1 = act.shift(1).bfill()
 f2 = act.rolling(5, min_periods=1).mean().shift(1).bfill()
+# v2.12.6: inference under serial dependence
+r_bs = pd.Series(np.random.default_rng(26).normal(0.0005, 0.01, 300))
+blk = head_check("bootstrap_sharpe_ci", bt.bootstrap_sharpe_ci)
+ent = ent_of("bootstrap_sharpe_ci", blk)
+b1 = bt.bootstrap_sharpe_ci(r_bs, n_boot=200, show=False)
+keys_check("bootstrap_sharpe_ci", blk, b1)
+sub_check("bootstrap_sharpe_ci", ent, "used", b1["used"].keys())
+example_check("bootstrap_sharpe_ci", blk, b1)
+b2 = bt.bootstrap_sharpe_ci(r_bs, n_boot=200, block=10, show=False)
+keys_check("bootstrap_sharpe_ci", blk, b2, " (block given)")
+ar_bs = np.zeros(400)
+for t_ in range(1, 400):
+    ar_bs[t_] = 0.7 * ar_bs[t_ - 1] + np.random.default_rng(t_).normal()
+keys_check("bootstrap_sharpe_ci", blk, bt.bootstrap_sharpe_ci(pd.Series(0.01 * ar_bs), n_boot=200, show=False),
+           " (AR(1) 0.7: a notice)")
+check("bootstrap_sharpe_ci: block_rule and method as the block says, in both states",
+      (b1["block_rule"], b1["method"], b2["block_rule"], b2["method"]) == ("politis-white", "stationary", "user", "moving"))
+blk = head_check("mi_permutation_test", dep.mi_permutation_test)
+ent = ent_of("mi_permutation_test", blk)
+m1 = dep.mi_permutation_test(r_bs.to_numpy()[:60], r_bs.to_numpy()[60:120], n_perm=19, show=False)
+keys_check("mi_permutation_test", blk, m1)
+sub_check("mi_permutation_test", ent, "used", m1["used"].keys())
+example_check("mi_permutation_test", blk, m1)
+keys_check("mi_permutation_test", blk, dep.mi_permutation_test(ar_bs[:200], ar_bs[200:], n_perm=19, scheme="iid",
+                                                                show=False), " (iid scheme, AR series: a warning)")
+blk = head_check("rank_correlations", dep.rank_correlations)
+rc = dep.rank_correlations(pd.DataFrame({"a": r_bs.to_numpy()[:150], "b": r_bs.to_numpy()[150:]}), show=False)
+df_check("rank_correlations", blk, rc)
+example_check("rank_correlations", blk, rc.rename(index={rc.index[0]: "a ~ b"}))
+check("rank_correlations: attrs['used'] keys as the block says",
+      lists(" ".join(l_.strip() for l_ in blk), "keys")[0] == list(rc.attrs["used"]))
+
 blk = head_check("evaluate", fc.evaluate)
 txt = " ".join(l_.strip() for l_ in blk)
 cols_doc = lists(txt, "columns")[0]

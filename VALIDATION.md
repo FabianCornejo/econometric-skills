@@ -30,16 +30,16 @@ For the level-A rows whose reference is outside the Python scientific stack the 
 
 ## Summary
 
-315 public functions: level A 121, level B 146, level C 21, level D 27.
+315 public functions: level A 123, level B 148, level C 21, level D 23.
 
 | module | A | B | C | D |
 |---|---|---|---|---|
-| `backtest` | 3 | 2 | 1 | 6 |
+| `backtest` | 4 | 3 | 1 | 4 |
 | `bayes` | 2 | 0 | 0 | 0 |
 | `causal` | 9 | 19 | 1 | 0 |
 | `dag` | 1 | 7 | 0 | 0 |
 | `data_prep` | 0 | 7 | 1 | 3 |
-| `dependence` | 0 | 5 | 1 | 5 |
+| `dependence` | 1 | 6 | 1 | 3 |
 | `diagnostics` | 15 | 1 | 1 | 4 |
 | `did_sensitivity` | 3 | 1 | 0 | 0 |
 | `discrete_choice` | 2 | 0 | 0 | 0 |
@@ -81,13 +81,13 @@ For the level-A rows whose reference is outside the Python scientific stack the 
 | `backtest.simple_returns` | D | — | — | — | — |  |
 | `backtest.log_returns` | D | — | — | — | — |  |
 | `backtest.run_backtest` | B | simulated series with a planted look-ahead signal | mean strategy return < 0.002 with the lag; > 0.007 without | — | test_financial_modules.py: backtest lag kills look-ahead |  |
-| `backtest.performance` | C | — | — | — | test_financial_modules.py: performance table | only the keys of the table are checked |
-| `backtest.compare` | D | — | — | — | — |  |
+| `backtest.performance` | A | R: sandwich::lrvar (Andrews, prewhite = TRUE, adjust = FALSE, Bartlett) and the t and Sharpe SE written in R from the formulas, seven series (tests/data/dependence_v2126.csv; tools/r_reference/dependence_v2126_reference.R) | relative 1e-9 (the Sharpe itself 1e-12) | 2.9e-15 (relative) of 1e-12 | test_backtest.py: <s>: Sharpe_t_HAC and Sharpe_SE_HAC equal the R formulas; test_backtest.py: negative autocorrelation: variance ratio below 1; test_backtest.py: AR(1) 0.5, n 250, Sharpe 0: Sharpe_t_HAC rejects; test_financial_modules.py: performance table | v2.12.6: Sharpe_t_HAC and Sharpe_SE_HAC replace Sharpe_t_stat; closed form for the AR(1) long-run variance; size and coverage on a grid of AR(1) and GARCH-t designs measured outside the suite (development repository, claude/scripts/v2126) |
+| `backtest.compare` | C | — | — | — | test_backtest.py: compare: the short stream's notice | v2.12.6: gathers each stream's warnings; the numbers are performance's |
 | `backtest.walk_forward_splits` | A | sklearn TimeSeriesSplit(gap = horizon − 1), run in the test; purge over label intervals written row by row | exact | not measured (software run in the test) | test_backtest.py: walk_forward_splits: same splits as sklearn TimeSeriesSplit; test_backtest.py: walk_forward_splits: equal to the brute-force purge; test_financial_modules.py: walk-forward splits never overlap | `horizon` since v2.7.0 |
 | `backtest.tsmom_position` | B | trending simulated series | cumulative strategy return > 0.2 | — | test_financial_modules.py: TSMOM profits on a trending series | sign check, not a value |
 | `backtest.forecast_position` | D | — | — | — | — |  |
 | `backtest.buy_and_hold` | D | — | — | — | — |  |
-| `backtest.bootstrap_sharpe_ci` | D | — | — | — | — |  |
+| `backtest.bootstrap_sharpe_ci` | B | known truth: the stationary bootstrap's blocks are geometric with mean L (a new block starts in 1/L of the steps); the block length itself replicated against R np::b.star (tools/r_reference/dependence_v2126_reference.R); the v2.12.5 moving-block draws rewritten in the test | mean block within 0.005 of 1/L over 300 draws; the block relative 1e-9; the old draws exact | — | test_backtest.py: stationary bootstrap, mean block 4; test_backtest.py: <s>: Politis-White block equals R np::b.star; test_backtest.py: block=20 keeps the v2.12.5 draws; test_backtest.py: bootstrap_sharpe_ci(block=None) uses the b.star block | v2.12.6: level B, not A (review r1, E3): the interval's draws have no external reference; its coverage is measured outside the suite (development repository, claude/scripts/v2126); the delta-method interval is performance's SE |
 | `backtest.purged_kfold_splits` | A | purge and embargo written row by row in the test; sklearn KFold(shuffle=False) for horizon 1 | exact | not measured (closed form in the test) | test_backtest.py: purged_kfold_splits: equal to the row-by-row reference; test_backtest.py: purged_kfold_splits: horizon 1 and no embargo is sklearn's unshuffled KFold; test_backtest.py: no skill: purged K-fold accuracy | v2.7.0; known truth too: a classifier with no skill scores 0.5 (band fixed from 200 replications) |
 | `backtest.label_overlap` | A | autocovariance of overlapping sums, max(h − \|k\|, 0), summed over pairs; a hand-worked case | relative 1e-10 | not measured (closed form in the test) | test_backtest.py: label_overlap: SE ratio equal to the autocovariance formula; test_backtest.py: label_overlap: hand-worked uniqueness | v2.7.0; simulation within 4 MC SEs |
 
@@ -166,7 +166,7 @@ For the level-A rows whose reference is outside the Python scientific stack the 
 | function | level | reference | tolerance | largest observed difference | test | note |
 |---|---|---|---|---|---|---|
 | `dependence.pseudo_obs` | D | — | — | — | — | exercised through fit_copulas |
-| `dependence.rank_correlations` | D | — | — | — | — |  |
+| `dependence.rank_correlations` | A | R: cor.test(method = "kendall") for tau-b and the i.i.d. p, sandwich::lrvar of the rank product and the p written in R from the formula, four pairs (tests/data/dependence_v2126.csv) | relative 1e-9 | 1.7e-14 (relative) of 1e-09 | test_dependence.py: <s>: tau-b, i.i.d. p, LRV ratio and kendall_p_hac equal R; test_dependence.py: two AR(1) 0.8: LRV of the rank product; test_dependence.py: independent rows: in the | v2.12.6: kendall_p_hac replaces kendall_p; closed form of the long-run variance of the rank product for Gaussian AR(1) series |
 | `dependence.empirical_tail_dependence` | D | — | — | — | — | exercised through fit_copulas; its printed values are checked against the ranks in test_show_text.py |
 | `dependence.fit_copula` | B | simulated copulas with known parameter | relative 0.15 on the parameter | — | test_financial_modules.py: <family>: sim tau ≈ implied, MLE recovers param |  |
 | `dependence.fit_copulas` | B | simulated Clayton, Frank, Gumbel, Student t and Gaussian data (family and tail sentence known); Clayton λ_L = 2^(−1/θ) | 1e-6 on λ_L (θ stored rounded to 6 decimals) | — | test_show_text.py: fit_copulas: Clayton lambda_L = 2^(-1/theta) | the λ check uses the same expression as the implementation, so it is not an independent route; with negative dependence the printed opposite-corner coefficient is checked against the t formula at −ρ and the empirical co-exceedance |
@@ -174,7 +174,7 @@ For the level-A rows whose reference is outside the Python scientific stack the 
 | `dependence.linfoot` | B | Gaussian pair with rho = 0.7 | \|Linfoot(MI) - 0.7\| < 0.05 | — | test_financial_modules.py: Linfoot(MI) ≈ \|rho\| for Gaussian |  |
 | `dependence.mutual_information_matrix` | C | — | — | — | test_financial_modules.py: MI matrix diagonal NaN, symmetric | shape and symmetry only |
 | `dependence.distance_correlation` | D | — | — | — | — |  |
-| `dependence.mi_permutation_test` | D | — | — | — | — |  |
+| `dependence.mi_permutation_test` | B | the circular test with all n − 1 shifts recounted in the test from the definition; AR(1) designs for the warning of scheme="iid" | exact | — | test_dependence.py: circular with n - 1 <= n_perm; test_dependence.py: scheme='iid' with two AR(1) 0.8 | v2.12.6: circular shifts by default; size with two AR(1) series measured outside the suite (1000 replications) |
 | `dependence.dependence_table` | B | simulated nonlinear and independent pairs | nonlinear gap > 0.5; independent MI < 0.2 | — | test_financial_modules.py: MI flags x~y nonlinear gap |  |
 
 ## `diagnostics`
@@ -299,7 +299,7 @@ For the level-A rows whose reference is outside the Python scientific stack the 
 | `inference.normality` | A | scipy shapiro | rtol and atol 1e-8 | not measured (software run in the test) | test_v240.py: normality: Shapiro-Wilk equals scipy |  |
 | `inference.contingency` | A | chi-square and Cramér's V by hand; scipy fisher_exact; Mantel-Haenszel by hand | rtol and atol 1e-8 | not measured (software run in the test) | test_v240.py: contingency |  |
 | `inference.nonparametric` | A | scipy mannwhitneyu and wilcoxon; Hodges-Lehmann as the median of differences | rtol and atol 1e-8 | not measured (software run in the test) | test_v240.py: nonparametric: Mann-Whitney p equals scipy | HL CI coverage in [0.91, 0.985] |
-| `inference.correlation_test` | A | Pearson r and Fisher-z CI by hand | rtol and atol 1e-8 | not measured (closed form in the test) | test_v240.py: correlation_test: Pearson r and Fisher-z CI |  |
+| `inference.correlation_test` | A | Pearson r and Fisher-z CI by hand | rtol and atol 1e-8 | not measured (closed form in the test) | test_v240.py: correlation_test: Pearson r and Fisher-z CI; test_dependence.py: correlation_test: lag-1 product | v2.12.6: warning for two autocorrelated series, both sides of the product 0.1 |
 | `inference.power_curve` | A | statsmodels TTestIndPower and TTestPower; normal-power closed form | 1e-6 (statsmodels), 1e-5 (closed form) (closed form looser than the 1e-10 rule) | not measured (software run in the test) | test_v240.py: power_curve two-sample t equals statsmodels | tolerance looser than the v2.6.7 rule |
 | `inference.n_for_power` | A | ceil of statsmodels solve_power | exact | not measured (software run in the test) | test_v246.py: n_for_power two-sample |  |
 | `inference.adjust_pvalues` | A | statsmodels multipletests (Bonferroni, Holm, BH, BY) | rtol and atol 1e-8 | not measured (software run in the test) | test_v240.py: adjust_pvalues: Bonferroni, Holm, BH and BY equal statsmodels |  |
