@@ -636,10 +636,12 @@ _START_GAP = 0.05
 def _multi_start_fit(am, vol: str, x):
     """Fit `am` from arch's default start and from _STARTS[vol]; return (the fit kept, info). The default fit is kept
     unless another start converged to a log-likelihood more than _START_GAP higher (then the highest such), or the
-    default did not converge (then the converged start with the highest log-likelihood, if any). info: {"tried",
-    "llf_default", "llf_best" (of the fit kept; -inf if it did not converge), "gap" (llf_best - llf_default when another
-    start replaced a converged default, else 0), "default_below" (that replacement happened), "chosen" (-1 for the
-    default, else the index in _STARTS[vol])}."""
+    default did not converge and a start converged at least as high as the point where it stopped (then the highest).
+    info: {"tried", "llf_default", "llf_best" (of the fit kept; -inf if it did not converge), "gap" (llf_best -
+    llf_default when another start replaced a converged default, else 0), "default_below" (that replacement happened),
+    "default_failed" (the default did not converge and a converged start at least as high replaced it; review r1,
+    S3-6), "default_failed_higher" (the default did not converge and stopped above every start that converged, so it
+    is kept, not converged; review r2, K1), "chosen" (-1 for the default, else the index in _STARTS[vol])}."""
     def fit(sv):
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
@@ -653,9 +655,13 @@ def _multi_start_fit(am, vol: str, x):
     p0 = res0.params
     v = float(np.var(np.asarray(x, float)))
     llf0 = res0.loglikelihood if int(res0.convergence_flag) == 0 else -np.inf
-    # another start replaces the default only when it is higher by more than _START_GAP (or the default did not
-    # converge): a gain within the optimiser's tolerance would change every fit's last digits for nothing
-    best, best_llf, chosen = res0, llf0 + _START_GAP if np.isfinite(llf0) else -np.inf, -1
+    raw0 = float(res0.loglikelihood) if np.isfinite(res0.loglikelihood) else -np.inf
+    # another start replaces the default only when it is higher by more than _START_GAP: a gain within the optimiser's
+    # tolerance would change every fit's last digits for nothing. A default that did not converge is replaced only by
+    # a converged start at least as high as the point where it stopped (review r2 of v2.12.7, K1): a converged fit below
+    # a known higher point is not the maximum either
+    best, best_llf, chosen = res0, (llf0 + _START_GAP if np.isfinite(llf0) else raw0), -1
+    any_conv = False
     for i, (a, b) in enumerate(_STARTS[vol]):
         sv = p0.copy()
         if "omega" in sv.index:
@@ -664,14 +670,18 @@ def _multi_start_fit(am, vol: str, x):
         if "gamma[1]" in sv.index:
             sv["gamma[1]"] = 0.0
         f = fit(sv.to_numpy(float))
-        if f is not None and int(f.convergence_flag) == 0 and np.isfinite(f.loglikelihood) \
-                and f.loglikelihood > best_llf:
+        conv_f = f is not None and int(f.convergence_flag) == 0 and np.isfinite(f.loglikelihood)
+        any_conv = any_conv or conv_f
+        if conv_f and (f.loglikelihood > best_llf or (chosen == -1 and not np.isfinite(llf0)
+                                                       and f.loglikelihood >= best_llf)):
             best, best_llf, chosen = f, f.loglikelihood, i
     llf_best = float(best.loglikelihood) if int(best.convergence_flag) == 0 else -np.inf
     gap = float(llf_best - llf0) if chosen != -1 and np.isfinite(llf0) else 0.0
     return best, {"tried": 1 + len(_STARTS[vol]), "llf_default": float(res0.loglikelihood), "llf_best": llf_best,
                   "gap": gap, "default_below": bool(chosen != -1 and np.isfinite(llf0)),
-                  "default_failed": bool(chosen != -1 and not np.isfinite(llf0)), "chosen": chosen}
+                  "default_failed": bool(chosen != -1 and not np.isfinite(llf0)),
+                  "default_failed_higher": bool(chosen == -1 and not np.isfinite(llf0) and any_conv),
+                  "chosen": chosen}
 
 
 def garch_fit(r, vol: str = "garch", dist: str = "t", mean: str = "Constant", variance_dummies=None,
@@ -723,8 +733,9 @@ def garch_fit(r, vol: str = "garch", dist: str = "t", mean: str = "Constant", va
     Several starts (v2.12.7): arch's default start alone stopped below a higher optimum, with converged=True, in 1% to 6%
     of GARCH and GJR series and 4.7% to 26% of EGARCH series with n 200 to 500 (t(6) errors). The fit is now run also
     from beta 0.5 and 0.9 (GARCH, GJR) or from 8 starts (EGARCH), and another start replaces the default one only when its
-    log-likelihood is more than 0.05 higher, or when the default did not converge and another start did (a
-    NOTICE says either; "starts" in the result has the details). With n 500 the
+    log-likelihood is more than 0.05 higher, or when the default did not converge and another start converged at least
+    as high as where it stopped (a NOTICE says either; when every converged start is lower, the default is kept, not
+    converged, with a NOTICE; "starts" in the result has the details). With n 500 the
     EGARCH still stopped below a 36-start grid in 1% to 4% of series without a warning. With fewer than 500 returns the
     EGARCH gets a WARNING: no number of starts settles its maximum there (a 36-start grid beat the 9 starts in 23% to
     32% of series with n 200 and 300); use vol='gjr'. With variance_dummies the fit's log-likelihood is compared with
@@ -760,8 +771,12 @@ def garch_fit(r, vol: str = "garch", dist: str = "t", mean: str = "Constant", va
                         "start, as before v2.12.7, the numbers would have been those of the lower optimum)")
         if starts["default_failed"]:
             warn.append(f"NOTICE: the optimiser's default start did not converge; the fit reported converged from another "
-                        f"of the {starts['tried']} starts tried (with one start, as before v2.12.7, the fit would have "
-                        "been reported as not converged)")
+                        f"of the {starts['tried']} starts tried, at least as high as where the default stopped (with one "
+                        "start, as before v2.12.7, the fit would have been reported as not converged)")
+        if starts["default_failed_higher"]:
+            warn.append(f"NOTICE: the optimiser's default start did not converge, and every one of the other "
+                        f"{starts['tried'] - 1} starts that converged stopped below the point where it stopped: the "
+                        "maximum was not found, so the fit is the default one, reported as not converged")
         if vol == "egarch" and len(sc) < EGARCH_MIN_N:
             warn.append(f"WARNING: EGARCH with {len(sc)} returns, fewer than {EGARCH_MIN_N}: its likelihood has several "
                         "optima at this size and no number of starts settles which is the maximum (EGARCH-t "

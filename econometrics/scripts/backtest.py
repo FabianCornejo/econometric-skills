@@ -204,7 +204,7 @@ def _dependence_findings(inf: dict, n: int, kind: str) -> list:
             f"1 (MA(1) returns of -0.5, n 250: 0.0% rejections at 5%, intervals covering about 99% to 100%, in "
             f"simulations, v2.12.6) the {what} under serial dependence is conservative, the i.i.d. variance being "
             "kept as a floor; with dependence at longer lags it is not (AR(2) returns with coefficients -0.2 and "
-            "0.7: 7% to 10% rejections at 5%, intervals covering 89% to 93%, review r3 of v2.12.6); this notice "
+            "0.7: 7% to 11% rejections at 5%, intervals covering 89% to 93%, review r3 of v2.12.6); this notice "
             "also comes by chance in about 3% of i.i.d. samples", "check how the returns were built and their "
             "autocorrelations beyond lag 1; read a t that does not reject, or a wide interval, as weak evidence"))
     if not inf["lag1"] > LEVELS_LAG1 and not inf["lrv_failed"] and n < SHORT_N:
@@ -253,7 +253,7 @@ def performance(strategy_returns: pd.Series, freq: str = "D", rf: float = 0.0,
     annual Sharpe of 1.5, v2.12.6). With negative autocorrelation (mean-reverting returns) or overlapping returns
     the test is conservative and loses power when that dependence is at lag 1: with MA(1) returns of -0.5 it rejected
     0.0% at 5% and with sums of 5 overlapping periods about 0.6% to 1.3% (n 1000 and 250), the interval covering 98.6%
-    to 100%; with dependence at longer lags it is not (AR(2) returns -0.2, 0.7: 7% to 10% at 5%, review r3 of
+    to 100%; with dependence at longer lags it is not (AR(2) returns -0.2, 0.7: 7% to 11% at 5%, review r3 of
     v2.12.6); a NOTICE says when the lag-1 autocorrelation is below -1.96/sqrt(n) (in simulations: 92% to 100% of MA(1) -0.5 samples, n 60 to
     1000; about 3% of i.i.d. ones, by chance); for overlapping returns see label_overlap. These numbers are about one strategy: a Sharpe chosen as the best of several
     variants needs a deflated Sharpe ratio (references/forecasting-backtesting.md, section 9)."""

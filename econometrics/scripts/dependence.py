@@ -133,9 +133,11 @@ def rank_correlations(df: pd.DataFrame, show: bool = True) -> pd.DataFrame:
     each, v2.12.6). A notice says when a column looks sorted; in pairs of ordinary time series (i.i.d., AR(1) 0.5 and
     0.8, GARCH-t, n 250) it never came, and a level next to i.i.d. returns gets it (44% of pairs with an AR(1) of
     0.95, 95% with a random walk, n 250). A column that never goes back down the rows (monotone)
-    gets a warning with both readings (v2.12.7): a cross-section saved in that order, alone or then by another column
-    (read kendall_p_iid), or a monotone level such as a price index, a cumulative count or a time column (correlate
-    changes); the order of the rows does not tell which, and the reader says which applies."""
+    gets a warning with the three readings (v2.12.7): a cross-section saved in that order, alone or then by another
+    column (read kendall_p_iid); a time index, where the pair tests a trend in the other column (kendall_p_hac if that
+    column is stationary, which held 4% to 10% at 5%; the mean of its changes if it is a level); or a monotone level
+    such as a price index or a cumulative count (correlate changes and quote neither p); the order of the rows does not
+    tell which, and the reader says which applies."""
     from estimation import LEVELS_LAG1
     from reporting import SKILL_VERSION, _finding, _print_findings
     out, warns = [], []
@@ -158,11 +160,13 @@ def rank_correlations(df: pd.DataFrame, show: bool = True) -> pd.DataFrame:
                 warns.append(_finding(
                     "warning", f"{a} ~ {b}: {col} never goes back down the rows. Either the rows are a cross-section "
                     f"saved in the order of {col} (alone or then by another column), and then the order carries no "
-                    f"time and kendall_p_hac reads it as time (it loses power); or {col} is a level, a time index or a "
-                    "cumulative count, and then two trending series show a rank correlation, with small p-values, even "
-                    "when unrelated. The order of the rows does not tell which",
-                    "say which applies: for a cross-section read kendall_p_iid; for time series correlate changes or "
-                    "returns, and quote neither p of this pair"))
+                    f"time and kendall_p_hac reads it as time (it loses power); or {col} is a time index, and then the "
+                    "pair is a test of trend in the other column (Mann-Kendall); or "
+                    f"{col} is a level or a cumulative count, and then two trending series show a rank correlation, "
+                    "with small p-values, even when unrelated. The order of the rows does not tell which",
+                    "say which applies: for a cross-section read kendall_p_iid; for a time index read kendall_p_hac if "
+                    "the other column is stationary (it held 4% to 10% at 5%) and test the mean of its changes if it is "
+                    "a level; for a level or a count correlate changes or returns, and quote neither p of this pair"))
             elif k["levels"]:
                 warns.append(_finding(
                     "warning", f"{a} ~ {b}: both series have a lag-1 autocorrelation of their ranks above "

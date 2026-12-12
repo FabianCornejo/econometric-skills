@@ -934,15 +934,31 @@ fm4 = _FakeModel({0.5: -98.97}, -99.0)
 _, info4 = vol._multi_start_fit(fm4, "garch", np.arange(10.0))
 check("H2: a start higher by only 0.03 (within the optimiser's tolerance, 0.05) does not replace the default fit",
       info4["chosen"] == -1 and not info4["default_below"] and info4["gap"] == 0.0, info4)
-fm5 = _FakeModel({0.5: -80.0, 0.9: -70.0}, 5.0)
-fm5.fit_default_flag = 1
+fm5 = _FakeModel({0.5: -80.0, 0.9: -70.0}, -100.0)
 _orig_fit = fm5.fit
 fm5.fit = lambda disp="off", show_warning=False, starting_values=None: (  # noqa: E731
-    _FakeRes(5.0, 1, None) if starting_values is None else _orig_fit(disp, show_warning, starting_values))
+    _FakeRes(-100.0, 1, None) if starting_values is None else _orig_fit(disp, show_warning, starting_values))
 best5, info5 = vol._multi_start_fit(fm5, "garch", np.arange(10.0))
-check("H2: the default did not converge: the converged start with the highest llf is kept (no 'below' notice: there "
-      "is no default optimum to compare)", best5.loglikelihood == -70.0 and info5["chosen"] == 1
-      and not info5["default_below"], info5)
+check("H2: the default did not converge and stopped below the converged starts: the highest converged start is kept "
+      "(no 'below' notice: there is no default optimum to compare)", best5.loglikelihood == -70.0
+      and info5["chosen"] == 1 and info5["default_failed"] and not info5["default_below"]
+      and not info5["default_failed_higher"], info5)
+# K1 (review r2): the default did not converge but stopped ABOVE every converged start: it is kept, not converged
+fm5b = _FakeModel({0.5: -80.0, 0.9: -70.0}, 5.0)
+_orig_fit_b = fm5b.fit
+fm5b.fit = lambda disp="off", show_warning=False, starting_values=None: (  # noqa: E731
+    _FakeRes(5.0, 1, None) if starting_values is None else _orig_fit_b(disp, show_warning, starting_values))
+best5b, info5b = vol._multi_start_fit(fm5b, "garch", np.arange(10.0))
+check("K1: a default that did not converge but stopped above every converged start is kept (flag not converged), "
+      "default_failed_higher True, default_failed False", best5b.loglikelihood == 5.0 and best5b.convergence_flag == 1
+      and info5b["chosen"] == -1 and info5b["default_failed_higher"] and not info5b["default_failed"], info5b)
+fm5c = _FakeModel({0.5: 5.0, 0.9: -70.0}, 5.0)
+_orig_fit_c = fm5c.fit
+fm5c.fit = lambda disp="off", show_warning=False, starting_values=None: (  # noqa: E731
+    _FakeRes(5.0, 1, None) if starting_values is None else _orig_fit_c(disp, show_warning, starting_values))
+best5c, info5c = vol._multi_start_fit(fm5c, "garch", np.arange(10.0))
+check("K1: a converged start exactly as high as where the default stopped replaces it (the boundary)",
+      best5c.convergence_flag == 0 and info5c["chosen"] == 0 and info5c["default_failed"], info5c)
 # end to end: an EGARCH fit with n < 500 carries the warning; with n = 500 it does not; the result says which start won
 rg_ = np.random.default_rng(2127)
 for n_, want in ((300, True), (500, False)):
@@ -951,7 +967,8 @@ for n_, want in ((300, True), (500, False)):
     for t_ in range(1, n_):
         lv_[t_] = 0.15 * (abs(e_[t_ - 1]) - np.sqrt(2 / np.pi)) - 0.08 * e_[t_ - 1] + 0.95 * lv_[t_ - 1]
     fe_ = vol.garch_fit(pd.Series(np.exp(lv_ / 2) * e_), vol="egarch", show=False)
-    got = any(w.startswith("WARNING: EGARCH with") and "fewer than 500" in w for w in fe_["warnings"])
+    got = any(w.startswith("WARNING: EGARCH with") and "fewer than 500" in w and "than the 9 used here" in w
+              for w in fe_["warnings"])
     check(f"EGARCH with n = {n_}: the several-optima warning {got} (expected {want}); 'starts' says 9 were tried",
           got == want and fe_["starts"]["tried"] == 9, fe_["warnings"])
 # H3: the QML with persistence near 1 stopped below the nested model without the regressors; now a WARNING says so.
@@ -1006,10 +1023,10 @@ fm6.fit = _fit6
 vol._multi_start_fit(fm6, "gjr", np.arange(10.0))
 check("H2: the extra starts of the GJR set gamma to 0, whatever the default fit's gamma (mutant gamma_nao_zerado)",
       all(abs(c[3]) == 0.0 for c in fm6.calls[1:]), [c[3] for c in fm6.calls[1:]])
-fm7 = _FakeModel({0.5: -80.0, 0.9: -70.0}, 5.0)
+fm7 = _FakeModel({0.5: -80.0, 0.9: -70.0}, -100.0)
 _orig7 = fm7.fit
 fm7.fit = lambda disp="off", show_warning=False, starting_values=None: (  # noqa: E731
-    _FakeRes(5.0, 1, None) if starting_values is None else _orig7(disp, show_warning, starting_values))
+    _FakeRes(-100.0, 1, None) if starting_values is None else _orig7(disp, show_warning, starting_values))
 _, info7 = vol._multi_start_fit(fm7, "garch", np.arange(10.0))
 check("H2: the default did not converge and another start did: default_failed True (its own NOTICE), default_below "
       "False", info7["default_failed"] and not info7["default_below"], info7)
@@ -1024,7 +1041,8 @@ fv = vol.garch_fit(pd.Series(ev[500:] + 0.05), vol="garch", dist="skewt", mean="
 check("H2 end to end (the reviewer's series, GARCH skewed t, mean Zero): the NOTICE that the default start stopped "
       "below, with the gap of 'starts' (mutant sem_notice_partida)", fv["starts"]["default_below"]
       and any(w.startswith("NOTICE: the optimiser's default start stopped") and f"{fv['starts']['gap']:.3g}" in w
-              for w in fv["warnings"]), (fv["starts"], fv["warnings"]))
+              for w in fv["warnings"])
+      and not any("did not converge" in w for w in fv["warnings"]), (fv["starts"], fv["warnings"]))
 # the NOTICE of a default start that did not converge, end to end: the branch is reached by marking the result of the
 # real _multi_start_fit (finding a series where arch's default fails depends on the optimiser and its version)
 _orig_msf = vol._multi_start_fit
@@ -1040,9 +1058,22 @@ try:
     fdf = vol.garch_fit(pd.Series(ev[500:] + 0.05), vol="garch", dist="t", show=False)
 finally:
     vol._multi_start_fit = _orig_msf
-check("H2: when the default start did not converge and another did, the NOTICE says so (review r1, S3-6)",
-      any(w.startswith("NOTICE: the optimiser's default start did not converge") for w in fdf["warnings"]),
+check("H2: when the default start did not converge and another did, the NOTICE says so with the GARCH's 3 starts "
+      "(review r1, S3-6; review r2, S3-7)",
+      any(w.startswith("NOTICE: the optimiser's default start did not converge") and "of the 3 starts tried" in w
+          for w in fdf["warnings"])
+      and not any("default start stopped" in w or "every one of the other" in w for w in fdf["warnings"]),
       fdf["warnings"])
+vol._multi_start_fit = lambda am_, vol_, x_: (lambda r_: (r_[0], dict(r_[1], default_failed_higher=True)))(
+    _orig_msf(am_, vol_, x_))
+try:
+    fdh = vol.garch_fit(pd.Series(ev[500:] + 0.05), vol="garch", dist="t", show=False)
+finally:
+    vol._multi_start_fit = _orig_msf
+check("K1 end to end: the NOTICE that the default stopped above every converged start and the fit is reported as "
+      "not converged (2 other starts for the GARCH)",
+      any("every one of the other 2 starts that converged stopped below" in w for w in fdh["warnings"]),
+      fdh["warnings"])
 # H3 with the GJR: the nested model is arch's GJR (o = 1), not the GARCH (mutant aninhado_gjr_o0)
 rg8 = np.random.default_rng(88)
 z8 = rg8.standard_t(6.0, 1500) * np.sqrt(4 / 6)

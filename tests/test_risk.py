@@ -178,9 +178,9 @@ buf = io.StringIO()
 with contextlib.redirect_stdout(buf):
     risk.backtest_var(pd.Series(np.zeros(250)), {"grande": pd.Series(np.ones(250))}, alpha=0.01)
 out0 = buf.getvalue()
-check("backtest_var, 250 days without a violation: 'independence not testable (no violation)', the notice printed, "
-      "and never 'passes coverage, independence' (it said so in the first v2.12.7 head)",
-      "independence not testable (no violation)" in out0 and "cannot be tested" in out0
+check("backtest_var, 250 days without a violation: 'independence and DQ not testable (no violation)', the notice "
+      "printed, and never 'passes coverage, independence' (it said so in the first v2.12.7 head)",
+      "independence and DQ not testable (no violation)" in out0 and "cannot be tested" in out0
       and "passes coverage, independence" not in out0, out0)
 # S3-2: the tie tolerance is 1e-11 relative: two LRs 5e-10 apart are not a tie, two 1e-13 apart are
 lr_ = np.array([10.0, 10.0 + 5e-9, 10.0 + 1e-12])
@@ -189,6 +189,34 @@ check("ties: TIE_REL is 1e-11; an LR 5e-10 relative above the observed one count
       "not, one 1e-13 relative below does", risk.TIE_REL == 1e-11
       and risk._tail(lr_, pr_, 10.0 + 5e-9) == 0.25 and risk._tail(lr_, pr_, 10.0 + 1e-12) == 1.0
       and risk._tail(np.array([10.0]), np.array([1.0]), 10.0 + 1e-12) == 1.0)
+
+# ============================================================ 7. review r2 of v2.12.7
+# S3-4: x = n, the warnings in attrs (also with show=False), p_dq NaN when the hits are constant
+tn = risk.backtest_var(pd.Series(np.full(120, -2.0)), {"todo": pd.Series(np.ones(120))}, alpha=0.01, show=False)
+t0_ = risk.backtest_var(pd.Series(np.zeros(250)), {"zero": pd.Series(np.ones(250))}, alpha=0.01, show=False)
+buf = io.StringIO()
+with contextlib.redirect_stdout(buf):
+    risk.backtest_var(pd.Series(np.full(120, -2.0)), {"todo": pd.Series(np.ones(120))}, alpha=0.01)
+check("backtest_var, a violation every day: 'not testable (a violation every day)' printed; with show=False the notice "
+      "is in attrs['warnings'] for each model; p_dq NaN for x = 0 and x = n (DQ is then a fixed number)",
+      "not testable (a violation every day)" in buf.getvalue() and "no violation" not in buf.getvalue()
+      and any("a violation every day" in w["message"] for w in tn.attrs.get("warnings", {}).get("todo", []))
+      and any("no violation" in w["message"] for w in t0_.attrs.get("warnings", {}).get("zero", []))
+      and np.isnan(tn.loc["todo", "p_dq"]) and np.isnan(t0_.loc["zero", "p_dq"]), (buf.getvalue(), tn.attrs))
+# S3-5: a sequence and its time reversal give bit-identical LRs (the canonical order of n01 and n10), for any n
+ok_tie, n_pairs = True, 0
+for n_ in (1000, 30000, 50000):
+    for x_ in (3, 57, 300, 1100):
+        if x_ >= n_:
+            continue
+        for R_ in sorted({1, max(1, x_ // 3), x_ // 2 or 1, x_ - 1 or 1}):
+            n11 = x_ - R_
+            v10 = float(risk._lr_ind_counts(n_ - 1 - (x_ - 1 - n11) - (x_ - n11) - n11, x_ - 1 - n11, x_ - n11, n11))
+            v01 = float(risk._lr_ind_counts(n_ - 1 - (x_ - n11) - (x_ - 1 - n11) - n11, x_ - n11, x_ - 1 - n11, n11))
+            ok_tie = ok_tie and v10 == v01
+            n_pairs += 1
+check(f"the LR of a sequence and of its time reversal (first and last day swapped, same runs) is the same float for n "
+      f"up to 50000 ({n_pairs} pairs; rounding separated such ties near n 30000 before the canonical order)", ok_tie)
 
 print(f"\n{sum(results)}/{len(results)} checks passed")
 sys.exit(0 if all(results) else 1)

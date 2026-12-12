@@ -208,6 +208,11 @@ def _lr_uc(n: int, x, alpha: float):
 def _lr_ind_counts(n00, n01, n10, n11):
     """Christoffersen's LR of independence from the four transition counts (arrays)."""
     n00, n01, n10, n11 = (np.asarray(v, float) for v in (n00, n01, n10, n11))
+    # v2.12.7 (review r2, S3-5): in a 0-1 sequence |n01 - n10| <= 1, and the LR is symmetric in swapping them (exact to
+    # 50 digits, claude/scripts/v2127); computed always with the smaller first, a sequence and its time reversal give
+    # the same float, so their tie does not depend on rounding, which grows with n (it reached the tie tolerance near
+    # n 30000)
+    n01, n10 = np.minimum(n01, n10), np.maximum(n01, n10)
     with np.errstate(invalid="ignore", divide="ignore"):
         p01 = np.where(n00 + n01 > 0, n01 / np.maximum(n00 + n01, 1), 0.0)
         p11 = np.where(n10 + n11 > 0, n11 / np.maximum(n10 + n11, 1), 0.0)
@@ -247,8 +252,9 @@ def _ind_null(n: int, x: int):
     return np.concatenate(lrs), np.exp(np.concatenate(lps))
 
 
-TIE_REL = 1e-11   # v2.12.7 (review r1, S3-2): equal LRs differ by rounding up to 2.7e-12 (relative); distinct LR_cc
-                  # values were found 5e-10 apart, which the first tolerance of 1e-9 counted as ties
+TIE_REL = 1e-11   # v2.12.7 (review r1, S3-2): distinct LR_cc values were found 5e-10 apart, which a tolerance of 1e-9
+                  # counted as ties; the ties that exist (a sequence and its time reversal) are exact since review r2
+                  # (_lr_ind_counts), and this tolerance is a guard for other rounding
 
 
 def _tail(lr, prob, obs) -> float:
@@ -351,12 +357,22 @@ def basel_traffic_light(n_viol: int, n: int = 250, alpha: float = 0.01) -> str:
 
 def backtest_var(r: pd.Series, var_dict: dict[str, pd.Series], alpha: float = 0.01,
                  show: bool = True) -> pd.DataFrame:
-    """Evaluate several VaR series on their common sample (fair comparison)."""
+    """Evaluate several VaR series on their common sample (fair comparison).
+
+    Returns a DataFrame indexed by model, columns ["n", "violations", "expected", "rate", "p_uc", "p_ind", "p_cc", "p_dq",
+    "P(viol | viol yesterday)", "avg_VaR", "traffic_light_last_250"]; p_uc, p_ind and p_cc are exact (v2.12.7);
+    p_dq is NaN when there is no violation or one every day (the DQ statistic is then a fixed number, not a test).
+      attrs["warnings"]  dict {model: list of dicts with keys ["level", "message", "action"]} (v2.12.7; e.g. that
+                         independence cannot be tested without violations)
+    Example (t = the result): t.loc["garch", "p_cc"]; t.attrs["warnings"]["garch"]"""
     common = pd.concat([r.rename("r"), *[v.rename(k) for k, v in var_dict.items()]], axis=1).dropna()
     rows = {}
     for k in var_dict:
         c = christoffersen(common["r"], common[k], alpha)
-        c["p_dq"] = dq_test(common["r"], common[k], alpha)["p_dq"]
+        # v2.12.7 (review r2, S3-4): with no violation, or one every day, the hits are constant and DQ is a fixed number
+        # of n (0.87 with 250 days at 1%), not a test
+        c["p_dq"] = (np.nan if c["violations"] in (0, c["n"])
+                     else dq_test(common["r"], common[k], alpha)["p_dq"])
         last = _hits(common["r"].iloc[-250:], common[k].iloc[-250:]).sum()
         c["avg_VaR"] = common[k].mean()
         c["traffic_light_last_250"] = basel_traffic_light(int(last), min(250, len(common)), alpha) \
@@ -375,16 +391,17 @@ def backtest_var(r: pd.Series, var_dict: dict[str, pd.Series], alpha: float = 0.
             untestable = rows[k]["violations"] in (0, rows[k]["n"])
             if untestable:
                 # v2.12.7 (review r1, S2-3): with no violation p_ind is 1 by construction, not a passed test
-                msgs.append("independence not testable (" + ("no violation" if rows[k]["violations"] == 0
-                                                             else "a violation every day") + ")")
+                msgs.append("independence and DQ not testable (" + ("no violation" if rows[k]["violations"] == 0
+                                                                     else "a violation every day") + ")")
             elif rows[k]["p_ind"] < 0.05:
                 msgs.append("violations cluster in time")
-            if rows[k]["p_dq"] < 0.05:
+            if not untestable and rows[k]["p_dq"] < 0.05:
                 msgs.append("violations predictable (DQ)")
             print(f"  {k}: " + ("; ".join(msgs) if msgs else "passes coverage, independence and DQ at 5%"))
             for w_ in rows[k]["warnings"]:
                 print(f"    {w_['level'].upper()}: {w_['message']}. Action: {w_['action']}")
         print("  Among models that pass, prefer the lower average VaR (less capital for the same coverage).")
+    tab.attrs["warnings"] = {k_: list(r_["warnings"]) for k_, r_ in rows.items()}
     return tab
 
 
