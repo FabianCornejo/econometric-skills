@@ -988,5 +988,76 @@ for s_ in range(3):
     ok_rows.append(fo["llf"] >= fo["nested_llf"] - 0.05 and not any("stopped short" in w for w in fo["warnings"]))
 check("H3: persistence 0.95, three series: the QML at or above the nested model and no warning", all(ok_rows), ok_rows)
 
+# review r1 of v2.12.7, S3-5 and S3-6
+fm6 = _FakeModel({0.5: -99.0, 0.9: -99.0}, -99.0)
+fm6.default_gamma = 0.3
+_orig6 = fm6.fit
+
+
+def _fit6(disp="off", show_warning=False, starting_values=None):
+    r_ = _orig6(disp, show_warning, starting_values)
+    if starting_values is None:
+        r_.params = r_.params.copy()
+        r_.params["gamma[1]"] = 0.3                      # the default fit has gamma 0.3: the starts must set it to 0
+    return r_
+
+
+fm6.fit = _fit6
+vol._multi_start_fit(fm6, "gjr", np.arange(10.0))
+check("H2: the extra starts of the GJR set gamma to 0, whatever the default fit's gamma (mutant gamma_nao_zerado)",
+      all(abs(c[3]) == 0.0 for c in fm6.calls[1:]), [c[3] for c in fm6.calls[1:]])
+fm7 = _FakeModel({0.5: -80.0, 0.9: -70.0}, 5.0)
+_orig7 = fm7.fit
+fm7.fit = lambda disp="off", show_warning=False, starting_values=None: (  # noqa: E731
+    _FakeRes(5.0, 1, None) if starting_values is None else _orig7(disp, show_warning, starting_values))
+_, info7 = vol._multi_start_fit(fm7, "garch", np.arange(10.0))
+check("H2: the default did not converge and another start did: default_failed True (its own NOTICE), default_below "
+      "False", info7["default_failed"] and not info7["default_below"], info7)
+# end to end: the reviewer's series (h2_notice_e2e.py) where a second start wins; the NOTICE comes with the gap
+rgv = np.random.default_rng(zlib.crc32(b"garchZeroskewt"))
+zv = rgv.standard_t(6, 1000) * np.sqrt(4 / 6)
+ev, s2v = np.empty(1000), 1.0
+for t_ in range(1000):
+    ev[t_] = np.sqrt(s2v) * zv[t_]
+    s2v = 0.05 + 0.05 * ev[t_] ** 2 + 0.08 * ev[t_] ** 2 * (ev[t_] < 0) + 0.86 * s2v
+fv = vol.garch_fit(pd.Series(ev[500:] + 0.05), vol="garch", dist="skewt", mean="Zero", show=False)
+check("H2 end to end (the reviewer's series, GARCH skewed t, mean Zero): the NOTICE that the default start stopped "
+      "below, with the gap of 'starts' (mutant sem_notice_partida)", fv["starts"]["default_below"]
+      and any(w.startswith("NOTICE: the optimiser's default start stopped") and f"{fv['starts']['gap']:.3g}" in w
+              for w in fv["warnings"]), (fv["starts"], fv["warnings"]))
+# the NOTICE of a default start that did not converge, end to end: the branch is reached by marking the result of the
+# real _multi_start_fit (finding a series where arch's default fails depends on the optimiser and its version)
+_orig_msf = vol._multi_start_fit
+
+
+def _msf_failed(am_, vol_, x_):
+    res_, info_ = _orig_msf(am_, vol_, x_)
+    return res_, dict(info_, default_failed=True, default_below=False)
+
+
+vol._multi_start_fit = _msf_failed
+try:
+    fdf = vol.garch_fit(pd.Series(ev[500:] + 0.05), vol="garch", dist="t", show=False)
+finally:
+    vol._multi_start_fit = _orig_msf
+check("H2: when the default start did not converge and another did, the NOTICE says so (review r1, S3-6)",
+      any(w.startswith("NOTICE: the optimiser's default start did not converge") for w in fdf["warnings"]),
+      fdf["warnings"])
+# H3 with the GJR: the nested model is arch's GJR (o = 1), not the GARCH (mutant aninhado_gjr_o0)
+rg8 = np.random.default_rng(88)
+z8 = rg8.standard_t(6.0, 1500) * np.sqrt(4 / 6)
+e8, s8 = np.empty(1500), 1.0
+for t_ in range(1500):
+    e8[t_] = np.sqrt(s8) * z8[t_]
+    s8 = 0.05 + 0.03 * e8[t_] ** 2 + 0.12 * e8[t_] ** 2 * (e8[t_] < 0) + 0.86 * s8
+r8 = pd.Series(e8[500:]).reset_index(drop=True)
+f8 = vol.garch_fit(r8, vol="gjr", dist="t", variance_dummies=Dq, show=False)
+g8 = arch_model(r8 * f8["scale"], vol="GARCH", p=1, o=1, q=1, dist="t").fit(disp="off", show_warning=False)
+h8 = arch_model(r8 * f8["scale"], vol="GARCH", p=1, o=0, q=1, dist="t").fit(disp="off", show_warning=False)
+ref8 = g8.loglikelihood + 1000 * np.log(f8["scale"])
+check("H3, GJR with variance_dummies: nested_llf is arch's GJR (o = 1), and differs from the GARCH's",
+      abs(f8["nested_llf"] - ref8) < 1e-6 * abs(ref8) and abs(g8.loglikelihood - h8.loglikelihood) > 1.0,
+      (f8["nested_llf"], ref8, h8.loglikelihood))
+
 print(f"\n{sum(ok)}/{len(ok)} checks passed")
 sys.exit(0 if all(ok) else 1)

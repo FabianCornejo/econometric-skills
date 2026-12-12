@@ -172,5 +172,23 @@ es1 = risk.expected_shortfall_historical(pd.Series(np.r_[g.permutation(-np.arang
 check("expected_shortfall_historical, -1..-250, alpha 1%, window 250: the mean of the 3 worst, 249 (the interpolated "
       "quantile decides how many enter)", abs(es1.iloc[250] - 249.0) < 1e-12, es1.iloc[250])
 
+# ============================================================ 6. review r1 of v2.12.7
+# S2-3: backtest_var with no violation says independence is not testable and prints the christoffersen notice
+buf = io.StringIO()
+with contextlib.redirect_stdout(buf):
+    risk.backtest_var(pd.Series(np.zeros(250)), {"grande": pd.Series(np.ones(250))}, alpha=0.01)
+out0 = buf.getvalue()
+check("backtest_var, 250 days without a violation: 'independence not testable (no violation)', the notice printed, "
+      "and never 'passes coverage, independence' (it said so in the first v2.12.7 head)",
+      "independence not testable (no violation)" in out0 and "cannot be tested" in out0
+      and "passes coverage, independence" not in out0, out0)
+# S3-2: the tie tolerance is 1e-11 relative: two LRs 5e-10 apart are not a tie, two 1e-13 apart are
+lr_ = np.array([10.0, 10.0 + 5e-9, 10.0 + 1e-12])
+pr_ = np.array([0.5, 0.25, 0.25])
+check("ties: TIE_REL is 1e-11; an LR 5e-10 relative above the observed one counts in its tail, one 5e-10 below does "
+      "not, one 1e-13 relative below does", risk.TIE_REL == 1e-11
+      and risk._tail(lr_, pr_, 10.0 + 5e-9) == 0.25 and risk._tail(lr_, pr_, 10.0 + 1e-12) == 1.0
+      and risk._tail(np.array([10.0]), np.array([1.0]), 10.0 + 1e-12) == 1.0)
+
 print(f"\n{sum(results)}/{len(results)} checks passed")
 sys.exit(0 if all(results) else 1)

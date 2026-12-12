@@ -694,5 +694,13 @@ for target, want in ((-1.96 / 20 - 0.001, True), (-1.96 / 20 + 0.001, False)):
     check(f"lag-1 {lag1_(v_):.5f} with 400 returns (limit -0.098): negative-autocorrelation notice {got} (expected {want})",
           got == want and abs(lag1_(v_) - target) < 2e-4)
 
+# ============================================================ review r1 of v2.12.7
+check("_pow2_scale at max|r| = 2^1023 (beyond, 2^1024 is inf): a finite power of two, 2^1023",
+      bt._pow2_scale(np.r_[np.ldexp(1.0, 1023), 1.0]) == np.ldexp(1.0, 1023)
+      and np.isfinite(bt._pow2_scale(np.r_[1.7e308, -1.0])))
+pb = bt.performance(pd.Series(yy * 1e200))
+check("ann_volatility at 1e200 is 1e200 times its value at 1 (it was inf without the rescaling; mutant vol_sem_escala)",
+      rel(pb["ann_volatility"], p1["ann_volatility"] * 1e200) < 1e-12, (pb["ann_volatility"], p1["ann_volatility"]))
+
 print(f"\n{sum(results)}/{len(results)} checks passed")
 sys.exit(0 if all(results) else 1)

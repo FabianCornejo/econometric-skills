@@ -63,6 +63,13 @@ def same(mine, theirs, tol):
     return abs(float(mine) - float(theirs)) <= tol * abs(float(theirs))
 
 
+
+def mono_warn(ws, col):
+    """v2.12.7 (decision J1): one warning naming col, with both readings and both actions."""
+    return (len(ws) == 1 and ws[0]["level"] == "warning" and f"{col} never goes back down the rows" in ws[0]["message"]
+            and "cross-section" in ws[0]["message"] and "a level, a time index or a cumulative count" in ws[0]["message"]
+            and "kendall_p_iid" in ws[0]["action"] and "correlate changes" in ws[0]["action"])
+
 def ar1(phi, n, g, burn=300):
     e = g.normal(size=n + burn)
     x = np.zeros(n + burn)
@@ -151,9 +158,9 @@ check("rank product capped at -0.97 but x is not a level: no level warning (it f
 xs_ = np.sort(g.normal(size=80))
 ys_ = 0.5 * xs_ + g.normal(size=80)
 ts_ = dp.rank_correlations(pd.DataFrame({"x": xs_, "y": ys_}), show=False)
-check("a cross-section saved sorted by x: the notice names x and points to kendall_p_iid; kendall_p_iid is scipy's p",
-      len(ts_.attrs["warnings"]) == 1 and "the rows are sorted by x" in ts_.attrs["warnings"][0]["message"]
-      and "kendall_p_iid" in ts_.attrs["warnings"][0]["action"]
+check("a cross-section saved sorted by x: the warning with both readings names x and points to kendall_p_iid for a "
+      "cross-section (v2.12.7, J1); kendall_p_iid is scipy's p",
+      mono_warn(ts_.attrs["warnings"], "x")
       and ts_["kendall_p_iid"].iloc[0] == stats.kendalltau(xs_, ys_, method="asymptotic")[1], ts_.attrs["warnings"])
 t88 = dp.rank_correlations(pd.DataFrame({"a": ar1(0.8, 300, g), "b": ar1(0.8, 300, g)}), show=False)
 check("two AR(1) 0.8 series in time order: no sorted notice", t88.attrs["warnings"] == [], t88.attrs["warnings"])
@@ -167,12 +174,9 @@ tc_ = dp.rank_correlations(pd.DataFrame({"x": np.ones(50), "y": g.normal(size=50
 check("a constant column: the notice says it does not vary (not the short-sample one)",
       len(tc_.attrs["warnings"]) == 1 and "does not vary" in tc_.attrs["warnings"][0]["message"], tc_.attrs["warnings"])
 tp_ = dp.rank_correlations(pd.DataFrame({"x": np.arange(30.0), "y": np.arange(30.0)}), show=False)
-check("x = y = 0..29 (both columns monotone, v2.12.7): kendall_p_hac NaN with the level warning naming x and saying "
-      "what to read if the rows are a cross-section, not a silent NaN",
-      np.isnan(tp_["kendall_p_hac"].iloc[0]) and len(tp_.attrs["warnings"]) == 1
-      and tp_.attrs["warnings"][0]["level"] == "warning"
-      and "x never goes back down the rows" in tp_.attrs["warnings"][0]["message"]
-      and "kendall_p_iid" in tp_.attrs["warnings"][0]["action"], tp_.attrs["warnings"])
+check("x = y = 0..29 (both columns monotone): kendall_p_hac NaN with the warning that names x and gives both "
+      "readings, not a silent NaN", np.isnan(tp_["kendall_p_hac"].iloc[0]) and mono_warn(tp_.attrs["warnings"], "x"),
+      tp_.attrs["warnings"])
 # review r3 of v2.12.6, S3-3: the lrv-failed branch of rank_correlations is reached (x = y alternating 0, 1)
 ta2 = dp.rank_correlations(pd.DataFrame({"x": np.tile([0.0, 1.0], 20), "y": np.tile([0.0, 1.0], 20)}), show=False)
 check("x = y = 0, 1, 0, 1, ... (n 40): kendall_p_hac NaN and the notice that the long-run variance could not be "
@@ -183,16 +187,16 @@ check("x = y = 0, 1, 0, 1, ... (n 40): kendall_p_hac NaN and the notice that the
 xs9 = np.sort(g.normal(size=250))
 ys9 = 10 * xs9 + 1.4 * g.normal(size=250)
 t9_ = dp.rank_correlations(pd.DataFrame({"income": xs9, "spend": ys9}), show=False)
-check(f"sorted cross-section, correlation {np.corrcoef(xs9, ys9)[0, 1]:.3f}: the sorted-rows notice naming income, "
-      "no level warning", len(t9_.attrs["warnings"]) == 1 and "sorted by income" in t9_.attrs["warnings"][0]["message"]
-      and t9_.attrs["warnings"][0]["level"] == "notice", t9_.attrs["warnings"])
+check(f"sorted cross-section, correlation {np.corrcoef(xs9, ys9)[0, 1]:.3f}: the warning with both readings naming "
+      "income, not the plain level warning (review r2, S2-2)", mono_warn(t9_.attrs["warnings"], "income")
+      and not any("both series have a lag-1" in w["message"] for w in t9_.attrs["warnings"]), t9_.attrs["warnings"])
 # review r2, S3-2: sorted by y, by monotonicity and by the rank lag-1 (y nearly sorted, two neighbours swapped)
 t_y = dp.rank_correlations(pd.DataFrame({"a": g.normal(size=150), "b": np.sort(g.normal(size=150))}), show=False)
 yn = np.sort(g.normal(size=150))
 yn[[70, 71]] = yn[[71, 70]]
 t_y2 = dp.rank_correlations(pd.DataFrame({"a": g.normal(size=150), "b": yn}), show=False)
-check("sorted by the second column: both notices name b (the exact rule and the rank lag-1 rule)",
-      "the rows are sorted by b" in t_y.attrs["warnings"][0]["message"]
+check("sorted by the second column: both findings name b (the monotone column and the rank lag-1 rule)",
+      mono_warn(t_y.attrs["warnings"], "b")
       and "look sorted by b" in t_y2.attrs["warnings"][0]["message"], (t_y.attrs["warnings"], t_y2.attrs["warnings"]))
 # review r2, S3-6: notices are cumulative: a nearly sorted column with 60 rows also gets the short-sample notice
 yn6 = np.sort(g.normal(size=60))
@@ -205,79 +209,39 @@ check("nearly sorted column, 60 rows: the sorted-rows notice and the short-sampl
 tz_ = dp.rank_correlations(pd.DataFrame({"x": np.r_[np.zeros(9), 1.0], "y": np.r_[np.zeros(9), 1.0]}), show=False)
 check("two dummies with one 1 each in the same row: no exception, kendall_p_hac NaN or a number",
       len(tz_) == 1)
-# v2.12.7, G1 (review r3 of v2.12.6, S1-1): a monotone level next to a persistent series is two levels, not a
-# sorted cross-section. The residual lag-1 is recomputed here by statsmodels OLS on scipy ranks (not the skill's code)
-import statsmodels.api as sm  # noqa: E402
+# v2.12.7 (review r3 of v2.12.6, S1-1; review r1 of v2.12.7, S2-1 and S2-2; decision J1): a monotone column gets one
+# warning with both readings, whatever the other column: the designs below got a false text from one of the two rules
+# tried (a level read as a cross-section, or a cross-section read as two levels)
 gg = np.random.default_rng(2127)
-
-
-def resid_lag1_ref(mono_col, other):
-    n_ = len(mono_col)
-    fit = sm.OLS(stats.rankdata(other) / (n_ + 1), sm.add_constant(stats.rankdata(mono_col) / (n_ + 1))).fit()
-    e = fit.resid - fit.resid.mean()
-    return float(e[1:] @ e[:-1] / (e[:-1] @ e[:-1]))
-
-
 rw = lambda n_: np.cumsum(gg.normal(size=n_))  # noqa: E731
 price = 100 * np.exp(np.cumsum(0.002 + 0.0005 * gg.normal(size=250)))
-for nm_, lvl in (("a price index", price), ("a cumulative count", np.cumsum(gg.poisson(3, 250)).astype(float)),
-                 ("a time column", np.arange(250.0))):
-    oth = rw(250)
-    tl = dp.rank_correlations(pd.DataFrame({"lvl": lvl, "rw": oth}), show=False)
-    ws_ = tl.attrs["warnings"]
-    check(f"{nm_} next to an independent random walk (n 250): the level warning naming lvl, not the sorted-rows notice "
-          f"(it was the notice in v2.12.6, with kendall_p_iid {tl['kendall_p_iid'].iloc[0]:.2g})",
-          len(ws_) == 1 and ws_[0]["level"] == "warning" and "lvl never goes back down the rows" in ws_[0]["message"]
-          and "correlate changes or returns" in ws_[0]["action"], ws_)
-# a level next to i.i.d. returns: the residual is not persistent, so the sorted-rows notice (kendall_p_iid is valid)
-tli = dp.rank_correlations(pd.DataFrame({"lvl": np.arange(250.0), "r": gg.normal(size=250)}), show=False)
-check("a time column next to i.i.d. returns: the sorted-rows notice, no level warning",
-      [w["level"] for w in tli.attrs["warnings"]] == ["notice"]
-      and "the rows are sorted by lvl" in tli.attrs["warnings"][0]["message"], tli.attrs["warnings"])
-# mutants of the review: sorted in DECREASING order with a strong relation; ties in the sorted column
+xk = np.repeat(np.arange(10.0), 25)                                 # sorted by a discrete x and then by y (two keys)
+yk = np.concatenate([np.sort(gg.normal(size=25)) for _ in range(10)])
 xd = np.sort(gg.normal(size=250))[::-1]
-yd = 10 * xd + 1.4 * gg.normal(size=250)
-td = dp.rank_correlations(pd.DataFrame({"inc": xd, "sp": yd}), show=False)
-check("sorted cross-section in decreasing order, correlation 0.99: the sorted-rows notice, no level warning "
-      "(mutant mono_incr_only)", [w["level"] for w in td.attrs["warnings"]] == ["notice"]
-      and "the rows are sorted by inc" in td.attrs["warnings"][0]["message"], td.attrs["warnings"])
 xt = np.round(np.sort(gg.normal(size=200)), 1)
 assert len(np.unique(xt)) < 200
-tt2 = dp.rank_correlations(pd.DataFrame({"inc": xt, "sp": 2 * xt + gg.normal(size=200)}), show=False)
-check("sorted cross-section with ties in the sorted column: 'the rows are sorted by inc' (mutant mono_strict)",
-      [w["level"] for w in tt2.attrs["warnings"]] == ["notice"]
-      and "the rows are sorted by inc" in tt2.attrs["warnings"][0]["message"], tt2.attrs["warnings"])
-# U-shaped relation in a sorted cross-section: the documented limit (level warning, whose action names the case)
 xu = np.sort(gg.normal(size=250))
-tu = dp.rank_correlations(pd.DataFrame({"x": xu, "y": xu ** 2 + 0.5 * gg.normal(size=250)}), show=False)
-check("sorted cross-section with a U-shaped relation: the level warning (documented limit), its action says to read "
-      "kendall_p_iid if the rows are a cross-section", tu.attrs["warnings"][0]["level"] == "warning"
-      and "not monotone" in tu.attrs["warnings"][0]["action"], tu.attrs["warnings"])
-# the threshold MONO_RESID_LAG1 = 0.3, both sides: random pairs whose reference residual lag-1 falls near it
-check("dependence.MONO_RESID_LAG1 is 0.3", dp.MONO_RESID_LAG1 == 0.3)
-near = []
-for i_ in range(4000):
-    n_ = 60
-    xm = np.sort(gg.normal(size=n_))
-    rho_ = gg.uniform(0, 0.9)
-    e_ = np.empty(n_); e_[0] = gg.normal()
-    for t_ in range(1, n_):
-        e_[t_] = rho_ * e_[t_ - 1] + gg.normal()
-    r1 = resid_lag1_ref(xm, e_)
-    if 0.25 < r1 < 0.35:
-        near.append((r1, xm, e_))
-    if len([v for v in near if v[0] < 0.3]) >= 3 and len([v for v in near if v[0] > 0.3]) >= 3:
-        break
-lo_ = [v for v in near if v[0] < 0.3][:3]
-hi_ = [v for v in near if v[0] > 0.3][:3]
-ok_ = True
-for r1, xm, e_ in lo_ + hi_:
-    k_ = dp._kendall_hac(xm, e_)
-    want_level = r1 > 0.3
-    ok_ = ok_ and abs(k_["resid_lag1"] - r1) < 1e-10 and (k_["mono_level"] == "x") == want_level \
-        and (k_["monotone"] == "x") == (not want_level)
-check(f"residual lag-1 equals the statsmodels reference and decides at 0.3 on both sides "
-      f"({len(lo_)} pairs in (0.25, 0.3), {len(hi_)} in (0.3, 0.35))", ok_ and len(lo_) == 3 and len(hi_) == 3)
+cases = [("a price index next to an independent random walk (S1-1 of r3)", "lvl", price, rw(250)),
+         ("a cumulative count next to an independent random walk", "lvl", np.cumsum(gg.poisson(3, 250)).astype(float),
+          rw(250)),
+         ("a time column next to i.i.d. returns", "lvl", np.arange(250.0), gg.normal(size=250)),
+         ("a price index next to a random walk with 12 rows (S2-2 of r1)", "lvl", price[:12], rw(12)),
+         ("a cross-section sorted by a discrete x and then by y, no relation (S2-1 of r1)", "lvl", xk, yk),
+         ("a sorted cross-section in decreasing order, correlation 0.99 (mutant mono_incr_only)", "lvl", xd,
+          10 * xd + 1.4 * gg.normal(size=250)),
+         ("a sorted cross-section with ties in the sorted column (mutant mono_strict)", "lvl", xt,
+          2 * xt + gg.normal(size=200)),
+         ("a sorted cross-section with a U-shaped relation", "lvl", xu, xu ** 2 + 0.5 * gg.normal(size=250)),
+         ("a step relation (S2-1 of r1)", "lvl", xu, 2.0 * (xu > 0) + gg.normal(size=250)),
+         ("two monotone columns with ties (time and a cumulative Poisson count; mutant duas_monotonas_cs)", "lvl",
+          np.arange(60.0), np.cumsum(gg.poisson(0.7, 60)).astype(float))]
+for lab, col, x_, y_ in cases:
+    tl = dp.rank_correlations(pd.DataFrame({"lvl": x_, "oth": y_}), show=False)
+    check(f"{lab}: one warning naming {col} with both readings (cross-section: kendall_p_iid; time series: changes)",
+          mono_warn(tl.attrs["warnings"], col), tl.attrs["warnings"])
+check("the residual rule of G1 is gone: no MONO_RESID_LAG1, no 'mono_level' or 'resid_lag1' keys",
+      not hasattr(dp, "MONO_RESID_LAG1") and set(dp._kendall_hac(price, rw(250))) == {
+          "tau", "p_iid", "p", "ratio", "rho", "rho_capped", "levels", "sorted", "monotone", "lrv_failed"})
 
 _, out = quiet(dp.rank_correlations, df.iloc[:60])
 check("rank_correlations show: the table with kendall_p_hac and the notice with its action",

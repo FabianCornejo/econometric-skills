@@ -247,9 +247,13 @@ def _ind_null(n: int, x: int):
     return np.concatenate(lrs), np.exp(np.concatenate(lps))
 
 
+TIE_REL = 1e-11   # v2.12.7 (review r1, S3-2): equal LRs differ by rounding up to 2.7e-12 (relative); distinct LR_cc
+                  # values were found 5e-10 apart, which the first tolerance of 1e-9 counted as ties
+
+
 def _tail(lr, prob, obs) -> float:
-    """P(LR >= obs) from a discrete law, with ties up to rounding counted as equal."""
-    return float(min(1.0, prob[lr >= obs - 1e-9 * max(1.0, obs)].sum()))
+    """P(LR >= obs) from a discrete law, with ties up to rounding (TIE_REL) counted as equal."""
+    return float(min(1.0, prob[lr >= obs - TIE_REL * max(1.0, obs)].sum()))
 
 
 def kupiec_pof(r: pd.Series, var: pd.Series, alpha: float = 0.01) -> dict:
@@ -277,13 +281,14 @@ def christoffersen(r: pd.Series, var: pd.Series, alpha: float = 0.01) -> dict:
     The p-values are exact (v2.12.7), never above their level under H0: p_ind given the number of violations (under
     H0 their days are equally likely anywhere, and the LR depends only on the number of runs of violations and on the
     first and last day, whose law is combinatorial); p_cc over Binomial(n, alpha) times that law; p_uc as in
-    kupiec_pof. The chi2 p-values of earlier versions are kept as *_chi2: with VaR violations independent at the
-    right rate, chi2 p_ind rejected 0.4% to 8.0% at 5% (n 100 to 2500, alpha 1% to 5%; 8.0% with n 1000 and alpha
-    5%), the exact one 0.4% to 4.0%, and the exact p_cc 2.4% to 5.2% (4000 samples per cell, v2.12.7). The exact
-    p_ind is conservative when violations are few (a discrete statistic): against violations that cluster
-    (P(viol | viol yesterday) = 0.1 or 0.2) it had the power of the chi2 where the chi2 holds its level, a few points
-    less with n 1000 and alpha 1% (35% against 40%). With no violation, or violations every day, independence
-    cannot be tested: p_ind is 1 and a notice says so."""
+    kupiec_pof. The chi2 p-values of earlier versions are kept as *_chi2. Exact sizes at 5% with VaR violations
+    independent at the right rate (sums over the null law, no simulation; n 100 to 2500, alpha 1% to 5%; v2.12.7):
+    chi2 p_uc 1.8% to 9.5%, p_ind 0.4% to 8.2%, p_cc 0.8% to 5.6%; exact p_uc 1.3% to 4.9%, p_ind 0.4% to 4.1%,
+    p_cc 2.0% to 5.0%. The exact p_ind is conservative when violations are few (a discrete statistic): against
+    violations that cluster (P(viol | viol yesterday) = 0.1 or 0.2) it had the power of the chi2 where the chi2 holds
+    its level, a few points less with n 1000 and alpha 1% (35% against 40%, 2000 samples). With no violation, or
+    violations every day, independence cannot be tested: p_ind is 1 and a notice says so. Cost: 0.2 s with n 10000 at
+    alpha 5%; it grows with n times alpha (3.4 s with n 10000 and 27 s with n 50000 at alpha 0.5, not a VaR level)."""
     from reporting import _finding
     I = _hits(r, var).to_numpy()
     k = kupiec_pof(r, var, alpha)
@@ -357,7 +362,7 @@ def backtest_var(r: pd.Series, var_dict: dict[str, pd.Series], alpha: float = 0.
         c["traffic_light_last_250"] = basel_traffic_light(int(last), min(250, len(common)), alpha) \
             if abs(alpha - 0.01) < 1e-9 else "n/a"
         rows[k] = c
-    tab = pd.DataFrame(rows).T[["n", "violations", "expected", "rate", "p_uc", "p_ind", "p_cc", "p_dq",
+    tab = pd.DataFrame({k_: {c_: v_ for c_, v_ in r_.items() if c_ != "warnings"} for k_, r_ in rows.items()}).T[["n", "violations", "expected", "rate", "p_uc", "p_ind", "p_cc", "p_dq",
                                 "P(viol | viol yesterday)", "avg_VaR", "traffic_light_last_250"]]
     if show:
         print(f"\nVaR backtest at {100 * (1 - alpha):.1f}% ({len(common)} common days; p_uc, p_ind and p_cc exact, "
@@ -367,11 +372,18 @@ def backtest_var(r: pd.Series, var_dict: dict[str, pd.Series], alpha: float = 0.
             msgs = []
             if rows[k]["p_uc"] < 0.05:
                 msgs.append("too many" if rows[k]["rate"] > alpha else "too few (over-conservative)")
-            if rows[k]["p_ind"] < 0.05:
+            untestable = rows[k]["violations"] in (0, rows[k]["n"])
+            if untestable:
+                # v2.12.7 (review r1, S2-3): with no violation p_ind is 1 by construction, not a passed test
+                msgs.append("independence not testable (" + ("no violation" if rows[k]["violations"] == 0
+                                                             else "a violation every day") + ")")
+            elif rows[k]["p_ind"] < 0.05:
                 msgs.append("violations cluster in time")
             if rows[k]["p_dq"] < 0.05:
                 msgs.append("violations predictable (DQ)")
             print(f"  {k}: " + ("; ".join(msgs) if msgs else "passes coverage, independence and DQ at 5%"))
+            for w_ in rows[k]["warnings"]:
+                print(f"    {w_['level'].upper()}: {w_['message']}. Action: {w_['action']}")
         print("  Among models that pass, prefer the lower average VaR (less capital for the same coverage).")
     return tab
 

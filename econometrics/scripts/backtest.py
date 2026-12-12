@@ -83,7 +83,8 @@ def _pow2_scale(r) -> float:
     m = float(np.max(np.abs(np.asarray(r, float)))) if np.size(r) else 0.0
     if not (m > 0 and np.isfinite(m)):
         return 1.0
-    return float(np.ldexp(1.0, int(np.frexp(m)[1])))
+    e = int(np.frexp(m)[1])
+    return float(np.ldexp(1.0, min(e, 1023)))    # review r1, S3-4: 2^1024 is inf; 2^1023 still keeps r / scale <= 2
 
 
 def _finite_returns(x, name: str = "strategy_returns") -> np.ndarray:
@@ -245,7 +246,9 @@ def performance(strategy_returns: pd.Series, freq: str = "D", rf: float = 0.0,
     annualized Sharpe (delta method, any return distribution). Both are NaN with fewer than 10 returns, with returns
     that do not vary (Sharpe NaN too; a WARNING) and when the long-run variance of the returns cannot be estimated (a
     NOTICE); Sharpe_SE_HAC alone is NaN, with its own NOTICE, when that of the Sharpe ratio's influence function cannot
-    be (v2.12.7); infinite returns are refused (a data error); the numbers do not depend on the units of the returns. Without finite fourth
+    be (v2.12.7); infinite returns are refused (a data error); Sharpe, its t and SE and the volatility do not depend on
+    the units of the returns (the drawdown-based numbers, Sortino, skewness and kurtosis are not protected at extreme
+    scales). Without finite fourth
     moments (GARCH with heavy tails) the SE is unreliable and intervals undercover (91% to 94% at 95% with an
     annual Sharpe of 1.5, v2.12.6). With negative autocorrelation (mean-reverting returns) or overlapping returns
     the test is conservative and loses power when that dependence is at lag 1: with MA(1) returns of -0.5 it rejected

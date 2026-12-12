@@ -48,14 +48,6 @@ def pseudo_obs(x, y=None):
 
 
 SHORT_N = 100   # v2.12.6: below this many rows the correction for serial dependence is imprecise
-# v2.12.7: a monotone column next to another one is read as a sorted cross-section only when the lag-1 autocorrelation
-# of the residual of the other column's ranks on its ranks is at most this. Measured (claude/scripts/v2127/mede_g1.py,
-# 400 pairs per cell): sorted cross-sections y = f(x) + noise (correlation 0.5 to 0.999, increasing and decreasing,
-# f = exp) above it in 0% to 8% of pairs at n = 20 and 0% to 6.5% from n = 60; a monotone level (prices, a cumulative
-# count, a time column, a trend) next to a random walk or an AR(1) of 0.95 above it in 70% to 79% at n = 20 and 97.8%
-# to 100% from n = 60. A non-monotone relation (y = x^2 + noise) is above it in 80% to 100%: such a cross-section gets
-# the levels warning, whose text says what to read if the rows are a cross-section
-MONO_RESID_LAG1 = 0.3
 
 
 def _lag1(v: np.ndarray) -> float:
@@ -80,24 +72,20 @@ def _kendall_hac(x: np.ndarray, y: np.ndarray) -> dict:
     n 100; AR(1) 0.9: never; the rank product's own autocorrelation is lower, 0.90 to 0.97 for random walks of 400
     steps, so it does not separate them). "sorted" names "x" or "y" when only that series' ranks are above it: the
     rows look sorted by it (a cross-section saved in that order) or it is a level next to a series that is not.
-    When one column never decreases or never increases down the rows (monotone), the lag-1 autocorrelation of the
-    residual of the other column's ranks regressed on its ranks ("resid_lag1") decides (v2.12.7): at most
-    MONO_RESID_LAG1 (0.3), "monotone" names that column ("x" or "y"): the rows are a cross-section sorted by it (with a
-    strong relation both ranks pass 0.93 and the pair looked like two levels; review r2 of v2.12.6, F1); above it, or
-    with both columns monotone, "levels" is True and "mono_level" names the column: a monotone level (a price index, a
-    cumulative count, a time column) next to a persistent series, which a sorted cross-section with a monotone
-    relation does not give (review r3 of v2.12.6, S1-1: reading every monotone column as a sorted cross-section sent
-    two independent price levels to kendall_p_iid, which rejected in 84% to 100% of such pairs).
-    Returns {"tau", "p_iid", "p", "ratio", "rho", "rho_capped", "levels", "sorted", "monotone", "mono_level",
-    "resid_lag1", "lrv_failed"}; p is NaN with
+    "monotone" names "x" or "y" (x first) when that column never decreases or never increases down the rows: the rows
+    are a cross-section saved in that order (alone or then by another column), or the column is a monotone level (a
+    price index, a cumulative count, a time column); the order does not tell which (v2.12.7: the rules that tried,
+    review r2 of v2.12.6 and review r3, were wrong in common designs: a level read as a cross-section, whose i.i.d. p
+    rejected in 84% to 100% of independent pairs, or a cross-section sorted by two keys read as two levels).
+    Returns {"tau", "p_iid", "p", "ratio", "rho", "rho_capped", "levels", "sorted", "monotone", "lrv_failed"}; p is NaN
+    with
     fewer than 10 pairs, a column that does not vary, or a long-run variance that cannot be estimated (lrv_failed)."""
     from estimation import LEVELS_LAG1, _lrv_prewhitened
     n = len(x)
     exact = n < 50 and len(np.unique(x)) == n and len(np.unique(y)) == n
     tau, p0 = stats.kendalltau(x, y, method="exact" if exact else "asymptotic")
     out = {"tau": float(tau), "p_iid": float(p0), "p": np.nan, "ratio": np.nan, "rho": np.nan,
-           "rho_capped": False, "levels": False, "sorted": None, "monotone": None, "mono_level": None,
-           "resid_lag1": np.nan, "lrv_failed": False}
+           "rho_capped": False, "levels": False, "sorted": None, "monotone": None, "lrv_failed": False}
     if n < 10 or not np.isfinite(tau):
         return out
     rx, ry = 2 * stats.rankdata(x) / (n + 1) - 1, 2 * stats.rankdata(y) / (n + 1) - 1
@@ -109,25 +97,11 @@ def _kendall_hac(x: np.ndarray, y: np.ndarray) -> dict:
     hx, hy = _lag1(rx) > LEVELS_LAG1, _lag1(ry) > LEVELS_LAG1
     out["levels"] = bool(hx and hy)
     out["sorted"] = "x" if hx and not hy else ("y" if hy and not hx else None)
-    if mx or my:
-        # v2.12.7 (review r3 of v2.12.6, S1-1): a monotone column is a cross-section saved in that order OR a monotone
-        # level (a price index, a cumulative count, a time column). The residual of the other column's ranks on the
-        # monotone one's ranks separates them: i.i.d. noise in a cross-section, still persistent next to a level
-        # (see MONO_RESID_LAG1). Two monotone columns: the ranks coincide and the residual says nothing; read as levels.
-        col = "x" if mx else "y"
-        if mx and my:
-            out["resid_lag1"] = float("nan")
-            out["levels"], out["mono_level"] = True, col
-        else:
-            m, o = (rx, ry) if mx else (ry, rx)
-            X = np.column_stack([np.ones(n), m])
-            res = o - X @ np.linalg.lstsq(X, o, rcond=None)[0]
-            r1 = _lag1(res)
-            out["resid_lag1"] = r1
-            if not np.isfinite(r1) or r1 > MONO_RESID_LAG1:
-                out["levels"], out["mono_level"] = True, col
-            else:
-                out["monotone"] = col
+    # v2.12.7 (review r1 of v2.12.7, decision J1): a column that never goes back down the rows is a cross-section saved
+    # in that order or a monotone level (a price index, a cumulative count, a time column); the order of the rows does
+    # not tell which (two reviews in a row found the rule that tried to, F1 and the residual of G1, wrong in common
+    # designs), so the function names the column and the reader decides
+    out["monotone"] = "x" if mx else ("y" if my else None)
     lrv, info = _lrv_prewhitened(a)
     g0 = float(np.mean((a - a.mean()) ** 2))
     if not np.isfinite(lrv) or not g0 > 0:
@@ -158,11 +132,10 @@ def rank_correlations(df: pd.DataFrame, show: bool = True) -> pd.DataFrame:
     loses power: 88% against 93% with n 60 and y = 0.5x + noise, 58% against 61% with n 250 and 0.15x, 1000 samples
     each, v2.12.6). A notice says when a column looks sorted; in pairs of ordinary time series (i.i.d., AR(1) 0.5 and
     0.8, GARCH-t, n 250) it never came, and a level next to i.i.d. returns gets it (44% of pairs with an AR(1) of
-    0.95, 95% with a random walk, n 250). A column that never goes back down the rows (monotone) is read as a sorted
-    cross-section only when the other column is not persistent once that order is removed (v2.12.7); a monotone
-    level, such as a price index, a cumulative count or a time column, next to a persistent series gets the levels
-    warning instead (97.8% to 100% of such pairs from n = 60, 70% to 79% at n = 20), and so does a sorted
-    cross-section whose relation is not monotone (U-shaped)."""
+    0.95, 95% with a random walk, n 250). A column that never goes back down the rows (monotone)
+    gets a warning with both readings (v2.12.7): a cross-section saved in that order, alone or then by another column
+    (read kendall_p_iid), or a monotone level such as a price index, a cumulative count or a time column (correlate
+    changes); the order of the rows does not tell which, and the reader says which applies."""
     from estimation import LEVELS_LAG1
     from reporting import SKILL_VERSION, _finding, _print_findings
     out, warns = [], []
@@ -183,20 +156,13 @@ def rank_correlations(df: pd.DataFrame, show: bool = True) -> pd.DataFrame:
             if k["monotone"] is not None:
                 col = a if k["monotone"] == "x" else b
                 warns.append(_finding(
-                    "notice", f"{a} ~ {b}: the rows are sorted by {col} (its values never go back down the rows, "
-                    "and the other column is not persistent once that order is removed): a cross-section saved in "
-                    "that order, and kendall_p_hac reads the order as time (it loses power)",
-                    "read kendall_p_iid; if these are time series, correlate changes"))
-            elif k["levels"] and k["mono_level"] is not None:
-                col = a if k["mono_level"] == "x" else b
-                warns.append(_finding(
-                    "warning", f"{a} ~ {b}: {col} never goes back down the rows (a level such as a price index, a "
-                    "cumulative count or a time column) and the other series stays persistent once the order of "
-                    f"{col} is removed: they look like levels or trends, and two trending series show a rank "
-                    "correlation, with small p-values, even when unrelated",
-                    "correlate changes or returns, not levels; only if the rows are a cross-section saved in the "
-                    f"order of {col} (its relation with the other column not monotone, or both columns sorted), read "
-                    "kendall_p_iid"))
+                    "warning", f"{a} ~ {b}: {col} never goes back down the rows. Either the rows are a cross-section "
+                    f"saved in the order of {col} (alone or then by another column), and then the order carries no "
+                    f"time and kendall_p_hac reads it as time (it loses power); or {col} is a level, a time index or a "
+                    "cumulative count, and then two trending series show a rank correlation, with small p-values, even "
+                    "when unrelated. The order of the rows does not tell which",
+                    "say which applies: for a cross-section read kendall_p_iid; for time series correlate changes or "
+                    "returns, and quote neither p of this pair"))
             elif k["levels"]:
                 warns.append(_finding(
                     "warning", f"{a} ~ {b}: both series have a lag-1 autocorrelation of their ranks above "

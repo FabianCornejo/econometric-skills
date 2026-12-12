@@ -670,7 +670,8 @@ def _multi_start_fit(am, vol: str, x):
     llf_best = float(best.loglikelihood) if int(best.convergence_flag) == 0 else -np.inf
     gap = float(llf_best - llf0) if chosen != -1 and np.isfinite(llf0) else 0.0
     return best, {"tried": 1 + len(_STARTS[vol]), "llf_default": float(res0.loglikelihood), "llf_best": llf_best,
-                  "gap": gap, "default_below": bool(chosen != -1 and np.isfinite(llf0)), "chosen": chosen}
+                  "gap": gap, "default_below": bool(chosen != -1 and np.isfinite(llf0)),
+                  "default_failed": bool(chosen != -1 and not np.isfinite(llf0)), "chosen": chosen}
 
 
 def garch_fit(r, vol: str = "garch", dist: str = "t", mean: str = "Constant", variance_dummies=None,
@@ -722,7 +723,8 @@ def garch_fit(r, vol: str = "garch", dist: str = "t", mean: str = "Constant", va
     Several starts (v2.12.7): arch's default start alone stopped below a higher optimum, with converged=True, in 1% to 6%
     of GARCH and GJR series and 4.7% to 26% of EGARCH series with n 200 to 500 (t(6) errors). The fit is now run also
     from beta 0.5 and 0.9 (GARCH, GJR) or from 8 starts (EGARCH), and another start replaces the default one only when its
-    log-likelihood is more than 0.05 higher (a NOTICE says so; "starts" in the result has the details). With n 500 the
+    log-likelihood is more than 0.05 higher, or when the default did not converge and another start did (a
+    NOTICE says either; "starts" in the result has the details). With n 500 the
     EGARCH still stopped below a 36-start grid in 1% to 4% of series without a warning. With fewer than 500 returns the
     EGARCH gets a WARNING: no number of starts settles its maximum there (a 36-start grid beat the 9 starts in 23% to
     32% of series with n 200 and 300); use vol='gjr'. With variance_dummies the fit's log-likelihood is compared with
@@ -756,6 +758,10 @@ def garch_fit(r, vol: str = "garch", dist: str = "t", mean: str = "Constant", va
             warn.append(f"NOTICE: the optimiser's default start stopped at a log-likelihood {starts['gap']:.3g} below "
                         f"the best of the {starts['tried']} starts tried; the fit reported is the best one (with one "
                         "start, as before v2.12.7, the numbers would have been those of the lower optimum)")
+        if starts["default_failed"]:
+            warn.append(f"NOTICE: the optimiser's default start did not converge; the fit reported converged from another "
+                        f"of the {starts['tried']} starts tried (with one start, as before v2.12.7, the fit would have "
+                        "been reported as not converged)")
         if vol == "egarch" and len(sc) < EGARCH_MIN_N:
             warn.append(f"WARNING: EGARCH with {len(sc)} returns, fewer than {EGARCH_MIN_N}: its likelihood has several "
                         "optima at this size and no number of starts settles which is the maximum (EGARCH-t "
