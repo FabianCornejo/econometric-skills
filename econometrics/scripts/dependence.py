@@ -72,18 +72,25 @@ def _kendall_hac(x: np.ndarray, y: np.ndarray) -> dict:
     n 100; AR(1) 0.9: never; the rank product's own autocorrelation is lower, 0.90 to 0.97 for random walks of 400
     steps, so it does not separate them). "sorted" names "x" or "y" when only that series' ranks are above it: the
     rows look sorted by it (a cross-section saved in that order) or it is a level next to a series that is not.
-    Returns {"tau", "p_iid", "p", "ratio", "rho", "rho_capped", "levels", "sorted", "lrv_failed"}; p is NaN with
+    "monotone" names "x" or "y" (x first) when that column never decreases or never increases down the rows: the rows
+    are sorted by it, which a random walk never is (review r2, F1: with a strong relation both ranks pass 0.93 and the
+    pair looked like two levels).
+    Returns {"tau", "p_iid", "p", "ratio", "rho", "rho_capped", "levels", "sorted", "monotone", "lrv_failed"}; p is NaN with
     fewer than 10 pairs, a column that does not vary, or a long-run variance that cannot be estimated (lrv_failed)."""
     from estimation import LEVELS_LAG1, _lrv_prewhitened
     n = len(x)
     exact = n < 50 and len(np.unique(x)) == n and len(np.unique(y)) == n
     tau, p0 = stats.kendalltau(x, y, method="exact" if exact else "asymptotic")
     out = {"tau": float(tau), "p_iid": float(p0), "p": np.nan, "ratio": np.nan, "rho": np.nan,
-           "rho_capped": False, "levels": False, "sorted": None, "lrv_failed": False}
+           "rho_capped": False, "levels": False, "sorted": None, "monotone": None, "lrv_failed": False}
     if n < 10 or not np.isfinite(tau):
         return out
     rx, ry = 2 * stats.rankdata(x) / (n + 1) - 1, 2 * stats.rankdata(y) / (n + 1) - 1
     a = rx * ry
+    def _mono(v):
+        d = np.diff(v)
+        return bool(np.all(d >= 0) or np.all(d <= 0))
+    out["monotone"] = "x" if _mono(x) else ("y" if _mono(y) else None)
     hx, hy = _lag1(rx) > LEVELS_LAG1, _lag1(ry) > LEVELS_LAG1
     out["levels"] = bool(hx and hy)
     out["sorted"] = "x" if hx and not hy else ("y" if hy and not hx else None)
@@ -133,30 +140,39 @@ def rank_correlations(df: pd.DataFrame, show: bool = True) -> pd.DataFrame:
         elif not np.isfinite(k["tau"]):
             warns.append(_finding("notice", f"{a} ~ {b}: a column does not vary, so there is no rank correlation",
                                   "drop the constant column"))
-        elif k["levels"]:
-            warns.append(_finding(
-                "warning", f"{a} ~ {b}: both series have a lag-1 autocorrelation of their ranks above {LEVELS_LAG1}: "
-                "they look like levels or trends, and two trending series show a rank correlation, with small "
-                "p-values, even when unrelated", "correlate changes or returns, not levels"))
-        elif k["sorted"] is not None:
-            col = a if k["sorted"] == "x" else b
-            warns.append(_finding(
-                "notice", f"{a} ~ {b}: the rows look sorted by {col} (lag-1 autocorrelation of its ranks above "
-                f"{LEVELS_LAG1}), or {col} is a level: if this is a cross-section, the order carries no time and "
-                "kendall_p_hac loses power", "for a cross-section read kendall_p_iid; for time series correlate "
-                "changes, not a level"))
-        elif k["lrv_failed"]:
-            warns.append(_finding(
-                "notice", f"{a} ~ {b}: the long-run variance of the rank product could not be estimated (a "
-                "deterministic pattern), so kendall_p_hac is NaN", "look at the two series; read kendall_p_iid only "
-                "if the rows are independent"))
-        elif n < SHORT_N:
-            warns.append(_finding(
-                "notice", f"{a} ~ {b}: {n} rows, fewer than {SHORT_N}: the correction for serial dependence is "
-                "imprecise, so if both series are autocorrelated the p-value can still be too small (8% to 12% "
-                "rejections at 5% with two independent AR(1) series of 0.8 and 20 to 50 rows, in simulations, "
-                "v2.12.6; with independent rows it holds its level)",
-                "treat a significant result as weak evidence; use a longer sample or correlate changes"))
+        else:
+            if k["monotone"] is not None:
+                col = a if k["monotone"] == "x" else b
+                warns.append(_finding(
+                    "notice", f"{a} ~ {b}: the rows are sorted by {col} (its values never go back down the rows): "
+                    "this is a cross-section saved in that order, not a time series, and kendall_p_hac reads the "
+                    "order as time (it loses power)", "read kendall_p_iid"))
+            elif k["levels"]:
+                warns.append(_finding(
+                    "warning", f"{a} ~ {b}: both series have a lag-1 autocorrelation of their ranks above "
+                    f"{LEVELS_LAG1}: they look like levels or trends, and two trending series show a rank correlation, "
+                    "with small p-values, even when unrelated", "correlate changes or returns, not levels"))
+            elif k["sorted"] is not None:
+                col = a if k["sorted"] == "x" else b
+                warns.append(_finding(
+                    "notice", f"{a} ~ {b}: the rows look sorted by {col} (lag-1 autocorrelation of its ranks above "
+                    f"{LEVELS_LAG1}), or {col} is a level next to a series that is not (a level next to i.i.d. "
+                    "returns got this notice in 44% of pairs with an AR(1) of 0.95 and 95% with a random walk, n 250): "
+                    "if this is a cross-section, the order carries no time and kendall_p_hac loses power",
+                    "for a cross-section read kendall_p_iid; for time series correlate changes, not a level"))
+            elif k["lrv_failed"]:
+                # defensive: the reviews found no input that reaches this branch without one of the above
+                warns.append(_finding(
+                    "notice", f"{a} ~ {b}: the long-run variance of the rank product could not be estimated (a "
+                    "deterministic pattern), so kendall_p_hac is NaN", "look at the two series; read kendall_p_iid "
+                    "only if the rows are independent"))
+            if n < SHORT_N and not k["levels"] and not k["lrv_failed"] and k["monotone"] is None:
+                warns.append(_finding(
+                    "notice", f"{a} ~ {b}: {n} rows, fewer than {SHORT_N}: the correction for serial dependence is "
+                    "imprecise, so if both series are autocorrelated the p-value can still be too small (8% to 12% "
+                    "rejections at 5% with two independent AR(1) series of 0.8 and 20 to 50 rows, in simulations, "
+                    "v2.12.6; with independent rows it holds its level)",
+                    "treat a significant result as weak evidence; use a longer sample or correlate changes"))
     tab = pd.DataFrame(out, columns=["pair", "pearson", "spearman", "kendall_tau", "kendall_p_hac", "kendall_p_iid",
                                      "n"]).set_index("pair")
     tab.attrs["used"] = {"pairs": len(tab), "rows_as_time": True, "skill_version": SKILL_VERSION}

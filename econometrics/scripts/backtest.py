@@ -67,10 +67,25 @@ def _varies(r: np.ndarray) -> bool:
     """True when the returns vary beyond rounding: SD (ddof 1) above VAR_REL times the largest |r|. A constant
     0.001 has an SD of about 2e-19 in floating point, which a test "SD > 0" lets through (review r1 of v2.12.6)."""
     r = np.asarray(r, float)
-    if len(r) < 2:
+    if len(r) < 2 or not np.all(np.isfinite(r)):
         return False
-    sd = r.std(ddof=1)
-    return bool(np.isfinite(sd) and sd > VAR_REL * float(np.max(np.abs(r))))
+    m = float(np.max(np.abs(r)))
+    if not m > 0:
+        return False
+    sd = (r / m).std(ddof=1)             # review r2, S3-3: on r / max|r|, so no underflow or overflow at extreme scales
+    return bool(np.isfinite(sd) and sd > VAR_REL)
+
+
+def _finite_returns(x, name: str = "strategy_returns") -> np.ndarray:
+    """The returns without NaN; refuses +-inf (review r2 of v2.12.6, F3): an infinite return is a data error (a price of
+    0 in a ratio, a division by zero upstream), and before v2.12.6 it gave NaN in silence or a false "do not vary"."""
+    a = np.asarray(x, float)
+    bad = np.flatnonzero(np.isinf(a))
+    if len(bad):
+        idx = list(x.index[bad][:5]) if isinstance(x, pd.Series) else list(bad[:5])
+        raise ValueError(f"{len(bad)} infinite value(s) in {name} (first at {idx}): an infinite return is a data "
+                         "error, e.g. a price of 0 in a ratio; fix or drop those rows and call again")
+    return a[~np.isnan(a)]
 
 
 def _periods(freq) -> float:
@@ -144,6 +159,7 @@ def _dependence_findings(inf: dict, n: int, kind: str) -> list:
                             f"its t and its SE are not defined", "check the series; a constant return has no risk to "
                             "measure"))
         return out
+    neg = np.isfinite(inf["lag1"]) and inf["lag1"] < -1.96 / np.sqrt(n)
     if inf["lag1"] > LEVELS_LAG1:
         out.append(_finding(
             "warning", f"the returns have a lag-1 autocorrelation of {inf['lag1']:.2f}, above {LEVELS_LAG1}: they "
@@ -154,7 +170,15 @@ def _dependence_findings(inf: dict, n: int, kind: str) -> list:
             "notice", f"the long-run variance of the returns could not be estimated (a trend or a deterministic "
             f"pattern), so the {what} under serial dependence is NaN", "look at the series; detrend it or use "
             "non-overlapping returns"))
-    elif n < SHORT_N:
+    elif neg:
+        out.append(_finding(
+            "notice", f"the returns have a negative lag-1 autocorrelation ({inf['lag1']:.2f}; mean reversion, or "
+            f"returns built from overlapping or smoothed prices): the {what} under serial dependence is conservative "
+            "here, the i.i.d. variance being kept as a floor (MA(1) returns of -0.5, n 250: 0.0% rejections at 5%, "
+            "intervals covering about 99% to 100%, in simulations, v2.12.6; this notice also comes by chance in about "
+            "3% of i.i.d. samples)", "read a t that does not reject, or a wide interval, as "
+            "weak evidence either way; check how the returns were built"))
+    if not inf["lag1"] > LEVELS_LAG1 and not inf["lrv_failed"] and n < SHORT_N:
         if kind == "test":
             out.append(_finding(
                 "notice", f"{n} returns, fewer than {SHORT_N}: the correction for serial dependence is imprecise, so "
@@ -165,8 +189,8 @@ def _dependence_findings(inf: dict, n: int, kind: str) -> list:
         else:
             out.append(_finding(
                 "notice", f"{n} returns, fewer than {SHORT_N}: both intervals are imprecise; in simulations with 30 "
-                "to 50 returns (v2.12.6) the delta-method interval covered 89% to 96% at 95% with i.i.d. to AR(1) "
-                "0.5 returns and 78% to 84% with 0.8, the bootstrap 78% to 93% and 59% to 69%",
+                "to 50 returns (v2.12.6) the delta-method interval covered about 88% to 95% at 95% with i.i.d. to "
+                "AR(1) 0.5 returns and 78% to 84% with 0.8, the bootstrap 78% to 93% and 59% to 69%",
                 "quote the delta-method interval and say it may be too narrow; use a longer sample"))
     return out
 
@@ -190,14 +214,18 @@ def performance(strategy_returns: pd.Series, freq: str = "D", rf: float = 0.0,
     (about 2 from n = 60), with the variance of the mean inflated by the serial dependence of the returns (Lo 2002;
     Andrews-Monahan prewhitened long-run variance, floored at the i.i.d. one): with AR(1) returns of 0.2 the i.i.d.
     t rejected 10% to 13% at 5%, this one 4% to 7% (n 20 to 2500, v2.12.6). Sharpe_SE_HAC is the standard error of the
-    annualized Sharpe (delta method, any return distribution). Both are NaN with fewer than 10 returns. Without finite fourth
+    annualized Sharpe (delta method, any return distribution). Both are NaN with fewer than 10 returns, with returns
+    that do not vary (Sharpe NaN too; a WARNING) and when the long-run variance cannot be estimated (a NOTICE);
+    infinite returns are refused (a data error). Without finite fourth
     moments (GARCH with heavy tails) the SE is unreliable and intervals undercover (91% to 94% at 95% with an
     annual Sharpe of 1.5, v2.12.6). With negative autocorrelation (mean-reverting returns) or overlapping returns
     the test is conservative and loses power: with MA(1) returns of -0.5 it rejected 0.0% at 5% and with sums of 5
-    overlapping periods 0.8% to 1.3% (n 250 and 1000), the interval covering 99% to 100%; for overlapping returns
-    see label_overlap. These numbers are about one strategy: a Sharpe chosen as the best of several
+    overlapping periods about 0.6% to 1.3% (n 1000 and 250), the interval covering 98.6% to 100%; a NOTICE says when
+    the lag-1 autocorrelation is below -1.96/sqrt(n) (in simulations: 92% to 100% of MA(1) -0.5 samples, n 60 to
+    1000; about 3% of i.i.d. ones, by chance); for overlapping returns see label_overlap. These numbers are about one strategy: a Sharpe chosen as the best of several
     variants needs a deflated Sharpe ratio (references/forecasting-backtesting.md, section 9)."""
     from reporting import SKILL_VERSION
+    _finite_returns(strategy_returns)                      # refuses +-inf (review r2, F3)
     r = strategy_returns.dropna()
     k = _periods(freq)
     n = len(r)
@@ -513,8 +541,8 @@ def _politis_white_block(r: np.ndarray) -> float:
     lam = np.where(s_ < 0.5, 1.0, 2 * (1 - s_))
     G = 2 * float(np.sum(lam * k * gam[1:M + 1]))
     sig2 = gam[0] + 2 * float(np.sum(lam * gam[1:M + 1]))
-    if sig2 == 0:                       # np::b.star: D = 2 sigma2^2 = 0, the block goes to the cap (1 if G = 0 too)
-        return float(b_max) if G != 0 else 1.0
+    if sig2 == 0:     # np::b.star: D = 2 sigma2^2 = 0, the block goes to the cap; with G = 0 too it gives 0/0 and the
+        return float(b_max) if G != 0 else 1.0   # skill uses 1 (review r2, S3-7)
     return float(min(abs(G / sig2) ** (2 / 3) * n ** (1 / 3), b_max))
 
 
@@ -552,10 +580,9 @@ def bootstrap_sharpe_ci(strategy_returns: pd.Series, freq: str = "D", n_boot: in
             raise ValueError("pass one return series (a Series or a one-column DataFrame), not "
                              f"{strategy_returns.shape[1]} columns: call the function once per strategy")
         strategy_returns = strategy_returns.iloc[:, 0]
-    arr = np.asarray(strategy_returns, float)
-    if arr.ndim != 1:
+    if np.asarray(strategy_returns).ndim != 1:
         raise ValueError("pass one return series (1-D)")
-    r = arr[np.isfinite(arr)]
+    r = _finite_returns(strategy_returns)
     k = _periods(freq)
     n = len(r)
     if n < BOOT_MIN_N:
@@ -616,6 +643,6 @@ def bootstrap_sharpe_ci(strategy_returns: pd.Series, freq: str = "D", n_boot: in
         print(f"  delta-method {1 - alpha:.0%} interval under serial dependence (quote this one): "
               f"[{out['hac_ci_low']:.3f}, {out['hac_ci_high']:.3f}] (SE {se:.3f})")
         print(f"  bootstrap {1 - alpha:.0%} interval, for comparison ({method} blocks, mean length {L:.1f}, {rule}; "
-              f"it covered less in simulations): [{lo:.3f}, {hi:.3f}]")
+              f"with positive autocorrelation it covered less in simulations): [{lo:.3f}, {hi:.3f}]")
         _print_findings(warns)
     return out

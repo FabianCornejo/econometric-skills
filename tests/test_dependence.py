@@ -152,7 +152,7 @@ xs_ = np.sort(g.normal(size=80))
 ys_ = 0.5 * xs_ + g.normal(size=80)
 ts_ = dp.rank_correlations(pd.DataFrame({"x": xs_, "y": ys_}), show=False)
 check("a cross-section saved sorted by x: the notice names x and points to kendall_p_iid; kendall_p_iid is scipy's p",
-      len(ts_.attrs["warnings"]) == 1 and "look sorted by x" in ts_.attrs["warnings"][0]["message"]
+      len(ts_.attrs["warnings"]) == 1 and "the rows are sorted by x" in ts_.attrs["warnings"][0]["message"]
       and "kendall_p_iid" in ts_.attrs["warnings"][0]["action"]
       and ts_["kendall_p_iid"].iloc[0] == stats.kendalltau(xs_, ys_, method="asymptotic")[1], ts_.attrs["warnings"])
 t88 = dp.rank_correlations(pd.DataFrame({"a": ar1(0.8, 300, g), "b": ar1(0.8, 300, g)}), show=False)
@@ -167,8 +167,36 @@ tc_ = dp.rank_correlations(pd.DataFrame({"x": np.ones(50), "y": g.normal(size=50
 check("a constant column: the notice says it does not vary (not the short-sample one)",
       len(tc_.attrs["warnings"]) == 1 and "does not vary" in tc_.attrs["warnings"][0]["message"], tc_.attrs["warnings"])
 tp_ = dp.rank_correlations(pd.DataFrame({"x": np.arange(30.0), "y": np.arange(30.0)}), show=False)
-check("x = y = 0..29: kendall_p_hac NaN, and a finding says why",
-      np.isnan(tp_["kendall_p_hac"].iloc[0]) and len(tp_.attrs["warnings"]) >= 1, tp_.attrs["warnings"])
+check("x = y = 0..29 (rows sorted by x): kendall_p_hac NaN with the sorted-rows notice, not a silent NaN "
+      "(the lrv-failed branch of rank_correlations is defensive: no input found reaches it, reviews r1 and r2)",
+      np.isnan(tp_["kendall_p_hac"].iloc[0]) and len(tp_.attrs["warnings"]) == 1
+      and "the rows are sorted by x" in tp_.attrs["warnings"][0]["message"], tp_.attrs["warnings"])
+# review r2, S2-2 (F1): sorted rows with a strong relation (correlation 0.99) got the level warning; now the notice
+xs9 = np.sort(g.normal(size=250))
+ys9 = 10 * xs9 + 1.4 * g.normal(size=250)
+t9_ = dp.rank_correlations(pd.DataFrame({"income": xs9, "spend": ys9}), show=False)
+check(f"sorted cross-section, correlation {np.corrcoef(xs9, ys9)[0, 1]:.3f}: the sorted-rows notice naming income, "
+      "no level warning", len(t9_.attrs["warnings"]) == 1 and "sorted by income" in t9_.attrs["warnings"][0]["message"]
+      and t9_.attrs["warnings"][0]["level"] == "notice", t9_.attrs["warnings"])
+# review r2, S3-2: sorted by y, by monotonicity and by the rank lag-1 (y nearly sorted, two neighbours swapped)
+t_y = dp.rank_correlations(pd.DataFrame({"a": g.normal(size=150), "b": np.sort(g.normal(size=150))}), show=False)
+yn = np.sort(g.normal(size=150))
+yn[[70, 71]] = yn[[71, 70]]
+t_y2 = dp.rank_correlations(pd.DataFrame({"a": g.normal(size=150), "b": yn}), show=False)
+check("sorted by the second column: both notices name b (the exact rule and the rank lag-1 rule)",
+      "the rows are sorted by b" in t_y.attrs["warnings"][0]["message"]
+      and "look sorted by b" in t_y2.attrs["warnings"][0]["message"], (t_y.attrs["warnings"], t_y2.attrs["warnings"]))
+# review r2, S3-6: notices are cumulative: a nearly sorted column with 60 rows also gets the short-sample notice
+yn6 = np.sort(g.normal(size=60))
+yn6[[20, 21]] = yn6[[21, 20]]
+t6_ = dp.rank_correlations(pd.DataFrame({"a": g.normal(size=60), "b": yn6}), show=False)
+check("nearly sorted column, 60 rows: the sorted-rows notice and the short-sample notice, both",
+      [("look sorted by b" in w["message"], "fewer than 100" in w["message"]) for w in t6_.attrs["warnings"]]
+      == [(True, False), (False, True)], t6_.attrs["warnings"])
+# review r2, S2-1: two dummies with a single 1 in the same row raised ZeroDivisionError
+tz_ = dp.rank_correlations(pd.DataFrame({"x": np.r_[np.zeros(9), 1.0], "y": np.r_[np.zeros(9), 1.0]}), show=False)
+check("two dummies with one 1 each in the same row: no exception, kendall_p_hac NaN or a number",
+      len(tz_) == 1)
 _, out = quiet(dp.rank_correlations, df.iloc[:60])
 check("rank_correlations show: the table with kendall_p_hac and the notice with its action",
       "kendall_p_hac" in out and "NOTICE: a ~ b: 60 rows, fewer than 100" in out and "action: treat a significant" in out, out)

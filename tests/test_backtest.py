@@ -446,6 +446,61 @@ check("a ramp (a trend, not returns): never silent, the level warning says the s
       len(ramp.attrs["warnings"]) == 1 and ramp.attrs["warnings"][0]["level"] == "warning"
       and "not like returns" in ramp.attrs["warnings"][0]["message"], ramp.attrs["warnings"])
 
+# review r2, S2-1: constant but for the first or last value raised ZeroDivisionError in three functions
+for case in (np.r_[0.02, np.full(251, 0.001)], np.r_[np.full(251, 0.001), 0.02]):
+    pz = bt.performance(pd.Series(case))
+    bz = bt.bootstrap_sharpe_ci(pd.Series(case), n_boot=200, show=False)
+    check("constant but one value: performance and bootstrap_sharpe_ci return (no ZeroDivisionError), each with a finding",
+          len(pz.attrs["warnings"]) >= 1 and len(bz["warnings"]) >= 1, (pz.attrs["warnings"], bz["warnings"]))
+# review r2, S2-4: the lrv-failed notice of performance, reached by returns alternating +-0.01
+alt = pd.Series(np.tile([0.01, -0.01], 50))
+pa_ = bt.performance(alt)
+check("returns alternating +-0.01: Sharpe_t_HAC NaN with the notice that the long-run variance could not be estimated",
+      np.isnan(pa_["Sharpe_t_HAC"]) and len(pa_.attrs["warnings"]) >= 1
+      and "could not be estimated" in pa_.attrs["warnings"][0]["message"], pa_.attrs["warnings"])
+# review r2, F2: the notice of negative autocorrelation, both sides of -1.96/sqrt(n) (n 400: -0.098)
+e_n = g.normal(size=401)
+
+
+def ma_tuned(target):
+    lo_, hi_ = 0.0, 1.0
+    for _ in range(80):
+        th = (lo_ + hi_) / 2
+        v = e_n[1:] - th * e_n[:-1]
+        lo_, hi_ = (th, hi_) if lag1_(v) > target else (lo_, th)
+    return 0.01 * (e_n[1:] - lo_ * e_n[:-1])
+
+
+for target, want in ((-1.96 / 20 - 0.01, True), (-1.96 / 20 + 0.01, False)):
+    v_ = ma_tuned(target)
+    got = any("negative lag-1" in w_["message"] for w_ in bt.performance(pd.Series(v_)).attrs["warnings"])
+    check(f"lag-1 {lag1_(v_):.4f} with 400 returns: negative-autocorrelation notice {got} (expected {want})",
+          got == want and abs(lag1_(v_) - target) < 1e-3)
+gotb = bt.bootstrap_sharpe_ci(pd.Series(ma_tuned(-0.3)), n_boot=200, show=False)["warnings"]
+check("bootstrap_sharpe_ci with negative autocorrelation: the same notice, worded for the interval",
+      any("negative lag-1" in w_["message"] and "the interval under serial dependence is conservative" in w_["message"]
+          for w_ in gotb), gotb)
+# review r2, F3: an infinite return is refused by both functions; NaN rows are still dropped
+inf_r = pd.Series(np.r_[y[:50], np.inf, y[50:100]])
+check("an infinite return: refused by performance and bootstrap_sharpe_ci with the skill's message",
+      "infinite value" in str(raises(bt.performance, inf_r) and (lambda: None) or "")
+      or (raises(bt.performance, inf_r) and raises(bt.bootstrap_sharpe_ci, inf_r, show=False)))
+try:
+    bt.performance(inf_r)
+    msg = ""
+except ValueError as e:
+    msg = str(e)
+check("the message names the count and the position of the infinite return", "1 infinite value(s)" in msg and "[50]" in msg,
+      msg)
+check("NaN rows are dropped as before", bt.performance(pd.Series(np.r_[y[:50], np.nan, y[50:100]]))["observations"] == 100)
+# review r2, S3-3 and S3-5: _varies and the long-run variance at extreme scales
+check("_varies: returns at 1e-200 and 1e200 vary; zeros and a constant at 1e-200 do not",
+      bt._varies(y * 1e-200) and bt._varies(y * 1e200) and not bt._varies(np.zeros(50))
+      and not bt._varies(np.full(50, 1e-200)))
+l0, i0 = _lrv_prewhitened(y)
+l1, i1 = _lrv_prewhitened(y * 1e-160)
+check("_lrv_prewhitened at 1e-160 (products in the subnormal range): same rho and bandwidth as at 1 (rescaling)",
+      rel(i1["rho"], i0["rho"]) < 1e-9 and rel(i1["bandwidth"], i0["bandwidth"]) < 1e-9, (i0, i1))
 # review r1, S3-7 and S3-8: both autocorrelations in used; the same freq validation in both functions
 check("performance used: lag1 (not capped) and prewhite_rho (capped) both reported",
       {"lag1", "prewhite_rho"} <= set(bt.performance(pd.Series(y)).attrs["used"])

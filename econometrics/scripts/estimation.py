@@ -2024,7 +2024,9 @@ def _lrv_prewhitened(u):
     e = c[1:] - rho * c[:-1]
     try:
         S_T = float(_andrews_bandwidth(e[:, None], "bartlett")[0])
-    except ValueError:
+    except (ValueError, ArithmeticError):   # v2.12.6 (review r2, S2-1): a residual constant but for its last value
+        return nan                            # made _andrews_bandwidth divide by zero
+    if not np.isfinite(S_T):
         return nan
     m = len(e)
     s = float(e @ e)
@@ -2032,7 +2034,7 @@ def _lrv_prewhitened(u):
     while j < S_T and j < m:
         s += 2.0 * (1.0 - j / S_T) * float(e[j:] @ e[:-j])
         j += 1
-    lrv = s / n / (1.0 - rho) ** 2 * scale ** 2
+    lrv = float(s / n / (1.0 - rho) ** 2 * np.float64(scale) * np.float64(scale))
     return lrv, {"rho": rho, "rho_capped": bool(capped), "bandwidth": S_T}
 
 
