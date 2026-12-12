@@ -451,8 +451,9 @@ def _garch_mle(r: np.ndarray, D: np.ndarray, gjr: bool, dist: str, return_cov: b
             return 1e10
         val = -np.sum(_ll_obs(th, r, D, gjr, dist))
         return val if np.isfinite(val) else 1e10
+    starts_ = [theta0, [r.mean(), 0.1 * v, 0.1] + ([0.0] if gjr else []) + [0.8] + [0.0] * k + ([6.0] if dist == "t" else [])]
     best = None
-    for start in (theta0, [r.mean(), 0.1 * v, 0.1] + ([0.0] if gjr else []) + [0.8] + [0.0] * k + ([6.0] if dist == "t" else [])):
+    for start in starts_:
         fit = optimize.minimize(nll, np.array(start, float), method="L-BFGS-B", bounds=bounds)
         fit2 = optimize.minimize(nll, fit.x, method="Nelder-Mead", options={"maxiter": 20000, "xatol": 1e-8, "fatol": 1e-10})
         cand = fit2 if fit2.fun < fit.fun else fit
@@ -620,6 +621,58 @@ def _half_life(p) -> float:
     return float(np.log(0.5) / np.log(p))
 
 
+EGARCH_MIN_N = 500
+# v2.12.7: starts besides arch's default, (alpha, beta); omega from the sample variance, gamma 0, the mean and the
+# distribution's parameters taken from the default fit. Measured (claude/scripts/v2127/mede_partidas.py, 150 series per
+# cell, t(6) errors): GARCH n 200 and GJR n 300, the default plus beta 0.5 and 0.9 lost nothing against 8 starts (the
+# default alone 3.3%); EGARCH n 200, the default plus 3 still lost 22.7% against 8. With one start, garch_fit stopped below
+# the best of 8 starts with converged=True in 1% to 6% of GARCH and GJR series (n 200 and 500) and in 4.7% to 26% of
+# EGARCH series (n 200 to 500; 0% at n 1000)
+_STARTS = {"garch": ((0.05, 0.5), (0.05, 0.9)), "gjr": ((0.05, 0.5), (0.05, 0.9)),
+           "egarch": tuple((a, b) for b in (0.5, 0.8, 0.9, 0.97) for a in (0.05, 0.25))}
+_START_GAP = 0.05
+
+
+def _multi_start_fit(am, vol: str, x):
+    """Fit `am` from arch's default start and from _STARTS[vol]; return (the fit kept, info). The default fit is kept
+    unless another start converged to a log-likelihood more than _START_GAP higher (then the highest such), or the
+    default did not converge (then the converged start with the highest log-likelihood, if any). info: {"tried",
+    "llf_default", "llf_best" (of the fit kept; -inf if it did not converge), "gap" (llf_best - llf_default when another
+    start replaced a converged default, else 0), "default_below" (that replacement happened), "chosen" (-1 for the
+    default, else the index in _STARTS[vol])}."""
+    def fit(sv):
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            try:   # arch's own filter would override "ignore"
+                return am.fit(disp="off", show_warning=False, starting_values=sv)
+            except Exception:  # noqa: BLE001 (a start that fails is skipped; the default fit is never skipped)
+                if sv is None:
+                    raise
+                return None
+    res0 = fit(None)
+    p0 = res0.params
+    v = float(np.var(np.asarray(x, float)))
+    llf0 = res0.loglikelihood if int(res0.convergence_flag) == 0 else -np.inf
+    # another start replaces the default only when it is higher by more than _START_GAP (or the default did not
+    # converge): a gain within the optimiser's tolerance would change every fit's last digits for nothing
+    best, best_llf, chosen = res0, llf0 + _START_GAP if np.isfinite(llf0) else -np.inf, -1
+    for i, (a, b) in enumerate(_STARTS[vol]):
+        sv = p0.copy()
+        if "omega" in sv.index:
+            sv["omega"] = (1 - b) * np.log(v) if vol == "egarch" else v * max(1 - a - b, 0.01)
+        sv["alpha[1]"], sv["beta[1]"] = a, b
+        if "gamma[1]" in sv.index:
+            sv["gamma[1]"] = 0.0
+        f = fit(sv.to_numpy(float))
+        if f is not None and int(f.convergence_flag) == 0 and np.isfinite(f.loglikelihood) \
+                and f.loglikelihood > best_llf:
+            best, best_llf, chosen = f, f.loglikelihood, i
+    llf_best = float(best.loglikelihood) if int(best.convergence_flag) == 0 else -np.inf
+    gap = float(llf_best - llf0) if chosen != -1 and np.isfinite(llf0) else 0.0
+    return best, {"tried": 1 + len(_STARTS[vol]), "llf_default": float(res0.loglikelihood), "llf_best": llf_best,
+                  "gap": gap, "default_below": bool(chosen != -1 and np.isfinite(llf0)), "chosen": chosen}
+
+
 def garch_fit(r, vol: str = "garch", dist: str = "t", mean: str = "Constant", variance_dummies=None,
               lags: int = 10, alpha: float = ALPHA, show: bool = True) -> dict:
     """GARCH(1,1), GJR-GARCH(1,1) or EGARCH(1,1,1) with the diagnostics that decide whether it is usable.
@@ -653,7 +706,8 @@ def garch_fit(r, vol: str = "garch", dist: str = "t", mean: str = "Constant", va
     planted the warning came in 1% to 5% of the rejections (γ = 0.10, n = 1000 and 2000), in 18% with n = 500
     and in 32% with γ = 0.25 and n = 150 (small samples: the warning does not rule out asymmetry); and an extreme
     return can also hide a real asymmetry (the LR fell from 88% to 35% to 48% of rejections, n = 1000), which
-    this check does not see. Also returned for news_impact: "vol", "dist", "converged", "param_cov", "scale".
+    this check does not see. Also returned for news_impact: "vol", "dist", "converged", "param_cov", "scale"; and
+    "starts" (dict, None with variance_dummies) and "nested_llf" (float, only with variance_dummies; v2.12.7).
     Units (v2.12.4): when the SD of r is outside [1, 10) the fit runs on c·r ("scale" = c, a power of ten that
     puts the SD in [1, 10)) and every number is reported in the units of r: μ ÷ c, ω, the variances and the
     variance regressors ÷ c², the EGARCH ω - 2·ln(c)·(1 - β), the log-likelihood + n·ln c, the covariance through
@@ -664,7 +718,17 @@ def garch_fit(r, vol: str = "garch", dist: str = "t", mean: str = "Constant", va
     GARCH-t of persistence 0.98 or 0.99), and the skill has no tested test for a break in the variance.
     With variance_dummies (a DataFrame of regressors aligned with r, e.g. a Monday or
     post-holiday dummy), the GARCH/GJR is estimated by its own likelihood with the regressors in the variance
-    equation and Bollerslev-Wooldridge (QML sandwich) SEs; arch has no regressors in the variance."""
+    equation and Bollerslev-Wooldridge (QML sandwich) SEs; arch has no regressors in the variance.
+    Several starts (v2.12.7): arch's default start alone stopped below a higher optimum, with converged=True, in 1% to 6%
+    of GARCH and GJR series and 4.7% to 26% of EGARCH series with n 200 to 500 (t(6) errors). The fit is now run also
+    from beta 0.5 and 0.9 (GARCH, GJR) or from 8 starts (EGARCH), and another start replaces the default one only when its
+    log-likelihood is more than 0.05 higher (a NOTICE says so; "starts" in the result has the details). With n 500 the
+    EGARCH still stopped below a 36-start grid in 1% to 4% of series without a warning. With fewer than 500 returns the
+    EGARCH gets a WARNING: no number of starts settles its maximum there (a 36-start grid beat the 9 starts in 23% to
+    32% of series with n 200 and 300); use vol='gjr'. With variance_dummies the fit's log-likelihood is compared with
+    that of the same model without the regressors, fitted by arch ("nested_llf"), which it must reach: with persistence
+    near 1 the QML stopped below it in 10% to 22.5% of series (true persistence 0.999), always with converged=True, and
+    a WARNING now says so (it came in every such series and in none of 113 others, v2.12.7)."""
     from statsmodels.stats.diagnostic import acorr_ljungbox
     s = _returns(r)
     dist = str(dist).lower()      # arch takes "SkewT" or "StudentsT"; the checks below compare lower-case names
@@ -687,9 +751,17 @@ def garch_fit(r, vol: str = "garch", dist: str = "t", mean: str = "Constant", va
         spec = {"garch": dict(vol="GARCH", p=1, o=0, q=1), "gjr": dict(vol="GARCH", p=1, o=1, q=1),
                 "egarch": dict(vol="EGARCH", p=1, o=1, q=1)}[vol]
         am = arch_model(sc, mean=mean, dist=dist, **spec)
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
-            res = am.fit(disp="off", show_warning=False)   # arch's own filter would override "ignore"
+        res, starts = _multi_start_fit(am, vol, sc)
+        if starts["default_below"]:
+            warn.append(f"NOTICE: the optimiser's default start stopped at a log-likelihood {starts['gap']:.3g} below "
+                        f"the best of the {starts['tried']} starts tried; the fit reported is the best one (with one "
+                        "start, as before v2.12.7, the numbers would have been those of the lower optimum)")
+        if vol == "egarch" and len(sc) < EGARCH_MIN_N:
+            warn.append(f"WARNING: EGARCH with {len(sc)} returns, fewer than {EGARCH_MIN_N}: its likelihood has several "
+                        "optima at this size and no number of starts settles which is the maximum (EGARCH-t "
+                        "simulations, v2.12.7: a grid of 36 starts found a higher one than the 9 used here in 23% to "
+                        "32% of series with n 200 and 300, 1.7% with 500). Do not report this fit; use vol='gjr', which "
+                        "models the same asymmetry, or a longer sample")
         params_s = res.params
         try:
             cov_s = np.asarray(res.param_cov, float)
@@ -720,6 +792,30 @@ def garch_fit(r, vol: str = "garch", dist: str = "t", mean: str = "Constant", va
             raise ValueError("with variance_dummies the mean is a constant (mean='Constant')")
         th, se_, llf_s, s2, names, conv_flag, cov_s = _garch_mle(sc.to_numpy(), Dd.to_numpy(), vol == "gjr", dist,
                                                                  return_cov=True)
+        starts = None
+        # v2.12.7: the same model without the regressors, fitted by arch, is nested in this one, so the QML must reach
+        # at least its log-likelihood. With persistence near 1 the QML stopped below it (10% to 22.5% of series with a
+        # true persistence of 0.999, n 1000 and 2500, always with converged=True; neither a start from arch's fit nor a
+        # bound of 1 instead of 0.9999 changed that: claude/scripts/v2127/mede_vdummies.py, diag_vdummies.py)
+        nested_llf = np.nan
+        try:
+            from arch import arch_model
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                fn = arch_model(sc, mean="Constant", vol="GARCH", p=1, o=1 if vol == "gjr" else 0, q=1,
+                                dist=dist).fit(disp="off", show_warning=False)
+            if int(fn.convergence_flag) == 0:
+                nested_llf = float(fn.loglikelihood)
+        except Exception:  # noqa: BLE001 (no check then; said below)
+            pass
+        if not np.isfinite(nested_llf):
+            warn.append("NOTICE: the check against the model without the regressors could not be run (arch's fit of "
+                        "it did not converge)")
+        elif llf_s < nested_llf - _START_GAP:
+            warn.append(f"WARNING: this fit's log-likelihood is {nested_llf - llf_s:.3g} below that of the same model "
+                        "without the regressors (arch), which is nested in it: the optimiser stopped short of the "
+                        "maximum (it happens with a persistence near 1). Do not report this fit or its regressor "
+                        "tests; the model without the regressors is garch_fit without variance_dummies")
         dn = [f"delta[{col}]" for col in Dd.columns]
         names = names + dn + (["nu"] if dist == "t" else [])
         params, param_cov = _from_scaled(pd.Series(th, index=names), cov_s, vol, c)
@@ -850,7 +946,8 @@ def garch_fit(r, vol: str = "garch", dist: str = "t", mean: str = "Constant", va
            "sign_bias": sb, "std_resid": pd.Series(z, index=s.index[-len(z):]), "conditional_variance": cond_var,
            "variance_dummies": dummies, "asymmetry_lr": asym, "warnings": warn,
            "vol": vol, "dist": dist, "converged": bool(conv), "std_resid_skew": {"t": skew_t, "p": skew_p},
-           "scale": float(c),
+           "scale": float(c), "starts": starts,
+           "nested_llf": (nested_llf + lnc_n) if variance_dummies is not None else None,
            "param_cov": pd.DataFrame(np.asarray(param_cov, float), index=params.index, columns=params.index),
            "method": {"garch": "GARCH(1,1)", "gjr": "GJR-GARCH(1,1) (threshold in the variance)",
                       "egarch": "EGARCH(1,1) (log-variance; not a threshold GARCH)"}[vol]
