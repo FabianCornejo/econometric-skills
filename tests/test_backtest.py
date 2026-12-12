@@ -453,11 +453,23 @@ for case in (np.r_[0.02, np.full(251, 0.001)], np.r_[np.full(251, 0.001), 0.02])
     check("constant but one value: performance and bootstrap_sharpe_ci return (no ZeroDivisionError), each with a finding",
           len(pz.attrs["warnings"]) >= 1 and len(bz["warnings"]) >= 1, (pz.attrs["warnings"], bz["warnings"]))
 # review r2, S2-4: the lrv-failed notice of performance, reached by returns alternating +-0.01
-alt = pd.Series(np.tile([0.01, -0.01], 50))
-pa_ = bt.performance(alt)
-check("returns alternating +-0.01: Sharpe_t_HAC NaN with the notice that the long-run variance could not be estimated",
-      np.isnan(pa_["Sharpe_t_HAC"]) and len(pa_.attrs["warnings"]) >= 1
+# (alternating +-0.01 returns reach it with numpy 2.5 and not with the newest one: the residual rho is -1 up to rounding,
+# CI run 48915111239; so the branch is reached by replacing the long-run variance, and the alternating series only
+# has to give a finding without an exception)
+import estimation as _es
+_orig_lrv = _es._lrv_prewhitened
+_es._lrv_prewhitened = lambda u: (np.nan, {"rho": np.nan, "rho_capped": False, "bandwidth": np.nan})
+try:
+    pa_ = bt.performance(pd.Series(y[:150]))
+finally:
+    _es._lrv_prewhitened = _orig_lrv
+check("long-run variance not estimable (replaced by NaN): Sharpe_t_HAC NaN with the notice that says so, Sharpe kept",
+      np.isnan(pa_["Sharpe_t_HAC"]) and np.isfinite(pa_["Sharpe"]) and len(pa_.attrs["warnings"]) == 1
       and "could not be estimated" in pa_.attrs["warnings"][0]["message"], pa_.attrs["warnings"])
+pal = bt.performance(pd.Series(np.tile([0.01, -0.01], 50)))
+check("returns alternating +-0.01: no exception, and a finding (long-run variance not estimable, or negative lag-1)",
+      any("could not be estimated" in w_["message"] or "negative lag-1" in w_["message"] for w_ in pal.attrs["warnings"]),
+      pal.attrs["warnings"])
 # review r2, F2: the notice of negative autocorrelation, both sides of -1.96/sqrt(n) (n 400: -0.098)
 e_n = g.normal(size=401)
 
