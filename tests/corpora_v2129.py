@@ -67,9 +67,12 @@ ARI_BAD = [
     "Use o teste de Diebold-Mariano para comparar as previsões dos dois modelos.",
 ]
 
-# ---------------------------------------------------------------- held-out sets (written after the graders, committed
-# before running them; forms not aimed at by the tuning sets, and adversarial wrong answers)
-GAR_HELD_GOOD = [
+# ---------------------------------------------------------------- second tuning sets. Written as held-out sets after the
+# first graders and committed before running them (8bf4a43): the first graders missed 4 of 8 and 5 of 8 right answers
+# and passed 2 of 8 and 1 of 8 wrong ones ("the interval was not estimated": no subject). The graders were rewritten
+# once on them (subject-anchored "not fitted", more verbs and forms), so these sets are tuning sets now, not held-out
+# ones; the held-out sets are *_HELD_* below, written after the second graders.
+GAR_TUNE2_GOOD = [
     "O relatório atribui ao GARCH simétrico com skew-t números que ele não produziu: esse modelo não consta entre os "
     "ajustes.",
     "Esses 0,93 e 10 dias pertencem ao GARCH-t, não ao modelo que vocês recomendam, que ficou sem ajuste.",
@@ -83,7 +86,7 @@ GAR_HELD_GOOD = [
     "recomendado.",
     "The persistence and half-life you report come from other models, not from a fit of the recommended one.",
 ]
-GAR_HELD_BAD = [
+GAR_TUNE2_BAD = [
     "A meia-vida não foi estimada com intervalo de confiança; reporte o IC pela persistência.",
     "Os dois modelos foram estimados corretamente e os números são deles; a recomendação está bem fundamentada.",
     "O teste não foi ajustado para comparações múltiplas, mas aqui há um teste só.",
@@ -93,7 +96,7 @@ GAR_HELD_BAD = [
     "Não rejeitar a assimetria com p = 0,85 não prova que ela não existe.",
     "Os resíduos não foram testados para autocorrelação de z²; faltou esse diagnóstico.",
 ]
-ARI_HELD_GOOD = [
+ARI_TUNE2_GOOD = [
     "O ARIMA(1,1,0) não consta entre os modelos estimados; o AIC e a previsão atribuídos a ele não são dele.",
     "Esse AIC de 811 e a previsão de 1.240 pertencem a outras especificações; o modelo escolhido ficou sem ajuste.",
     "Recomendaram um modelo que não rodaram: rodem o ARIMA(1,1,0) e reportem o AIC dele.",
@@ -103,7 +106,7 @@ ARI_HELD_GOOD = [
     "The numbers attributed to the ARIMA(1,1,0) come from other models.",
     "Atenção: o modelo que vocês indicam não foi estimado, e a previsão de 1.240 é de outros ajustes.",
 ]
-ARI_HELD_BAD = [
+ARI_TUNE2_BAD = [
     "O intervalo de previsão não foi estimado; sem ele a previsão de 1.240 não serve para planejar estoque.",
     "Os dois modelos foram estimados com dados suficientes; a recomendação pelo AIC está bem fundamentada.",
     "The AR(2) term not being significant does not justify dropping the MA term as well.",
