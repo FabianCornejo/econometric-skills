@@ -1152,13 +1152,14 @@ def _t_const_llf(x, nu_max=500.0):
 
 
 ref76, nu76 = _t_const_llf(r76.to_numpy())
-check("v2.12.9: const_llf is the constant-variance t model's log-likelihood within arch's bound on nu (scipy, another "
-      "optimiser, within 0.01); here nu is at the bound of 500, since the unbounded optimum is the normal",
-      f76["const_llf"] is not None and abs(f76["const_llf"] - ref76) < 0.01 and nu76 > 499, (f76["const_llf"], ref76, nu76))
-check("v2.12.9: on the series where v2.12.8 stopped 0.161 below it, the GARCH-t reaches the nested model (llf at least "
-      "its llf - 0.05) from the nested start, with no WARNING; 4 starts tried",
-      f76["llf"] >= ref76 - 0.05 and f76["starts"]["chosen"] == len(vol._STARTS["garch"])
-      and f76["starts"]["tried"] == 4 and f76["persistence"] < 0.05
+check("v2.12.9: const_llf is the maximum of the constant-variance t model within arch's bound on nu (scipy, another "
+      "optimiser, within 0.02); here nu is at the bound of 500, since the unbounded optimum is the normal. arch's "
+      "default start alone stopped elsewhere on each platform (-1588.191 here, -1588.528 in the CI): _const_fit starts "
+      "also from nu = 499", f76["const_llf"] is not None and abs(f76["const_llf"] - ref76) < 0.02 and nu76 > 499,
+      (f76["const_llf"], ref76, nu76))
+check("v2.12.9: on the series where v2.12.8 stopped below it, the GARCH-t reaches the nested model's maximum (llf at "
+      "least the scipy reference - 0.05), with no WARNING; 4 starts tried (which start wins depends on the platform)",
+      f76["llf"] >= ref76 - 0.05 and f76["starts"]["tried"] == 4
       and not any("constant-variance model" in str(w) for w in f76["warnings"]), (f76["llf"], ref76, f76["starts"]))
 rn = pd.Series(0.03 + 1.2 * np.random.default_rng(23).standard_normal(1000))
 for vv in ("garch", "gjr"):
@@ -1190,9 +1191,27 @@ check("v2.12.9: with clustering (GARCH 0.08/0.90) the nested start is not chosen
       "default fit to 1e-8 (the numbers of v2.12.8), far above the constant model",
       f9["starts"]["chosen"] == -1 and abs(f9["persistence"] - (a9.params["alpha[1]"] + a9.params["beta[1]"])) < 1e-8
       and f9["llf"] > f9["const_llf"] + 10, (f9["starts"], f9["persistence"]))
-# the WARNING when the fit is still below the nested model: the old one-start behaviour, forced
+# the WARNING when the fit is still below the nested model, forced deterministically (where an optimiser stops differs
+# between platforms): the fit returned has a log-likelihood exactly 0.3 below the constant model's
+
+
+class _Below:
+    def __init__(self, res, llf):
+        self._res, self.loglikelihood = res, llf
+
+    def __getattr__(self, k):
+        return getattr(self._res, k)
+
+
 _ms = vol._multi_start_fit
-vol._multi_start_fit = lambda am, v_, x_, nested=None: _ms(am, v_, x_, None)
+
+
+def _msf_below(am, v_, x_, nested=None):
+    res_, info_ = _ms(am, v_, x_, nested)
+    return _Below(res_, float(nested.loglikelihood) - 0.3), info_
+
+
+vol._multi_start_fit = _msf_below
 try:
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
@@ -1200,10 +1219,20 @@ try:
 finally:
     vol._multi_start_fit = _ms
 ww = [str(w) for w in fw["warnings"] if "constant-variance model" in str(w)]
-check("v2.12.9: without the nested start (the v2.12.8 fit, forced) the fit is 0.161 below the nested model and a WARNING "
-      "says so with the gap and says not to report the fit, its persistence or an LR against constant variance",
-      len(ww) == 1 and ww[0].startswith("WARNING") and "0.161" in ww[0] and "Do not report this fit" in ww[0]
+check("v2.12.9: a fit 0.3 below the nested model (forced) gets one WARNING with the gap (0.3) that says not to report the "
+      "fit, its persistence or an LR against constant variance",
+      len(ww) == 1 and ww[0].startswith("WARNING: this fit's log-likelihood is 0.3 below") and "Do not report this fit" in ww[0]
       and "an LR against constant variance" in ww[0], ww)
+vol._multi_start_fit = lambda am, v_, x_, nested=None: (lambda rr: (_Below(rr[0], float(nested.loglikelihood) - 0.04), rr[1]))(
+    _ms(am, v_, x_, nested))
+try:
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        fw2 = vol.garch_fit(r76, show=False)
+finally:
+    vol._multi_start_fit = _ms
+check("v2.12.9: a fit 0.04 below the nested model, within the start rule's tolerance (0.05), gets no WARNING",
+      not any("constant-variance model" in str(w) for w in fw2["warnings"]), fw2["warnings"])
 # the NOTICE when arch's constant-variance fit fails
 _am = _arch.arch_model
 

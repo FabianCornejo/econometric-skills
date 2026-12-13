@@ -704,6 +704,33 @@ def _multi_start_fit(am, vol: str, x, nested=None):
                   "chosen": chosen}
 
 
+def _const_fit(x, mean: str, dist: str):
+    """The constant-variance model with the given mean and errors, fitted by arch from its default start and, for t and
+    skewed t errors, from the upper bound of nu (499; eta 299 for 'skewt'); returns the highest converged fit, or None.
+    v2.12.9: with nearly normal data the likelihood is flat in nu and arch's default start stopped more than 0.01 below
+    the maximum in 57% of iid normal series (n 1000; up to 0.475), at points that differ between platforms (-1588.191
+    here, -1588.528 in the CI on one series); from the bound, 0.5% (up to 0.012) (claude/scripts/v2129/mede_const.py)."""
+    from arch import arch_model
+    best = None
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            am = arch_model(x, mean=mean, dist=dist, vol="Constant")
+            fits = [am.fit(disp="off", show_warning=False)]
+            p0 = fits[0].params.copy()
+            key = {"t": "nu", "skewt": "eta"}.get(dist)
+            if key in p0.index:
+                p0[key] = 499.0 if key == "nu" else 299.0
+                fits.append(am.fit(disp="off", show_warning=False, starting_values=p0.to_numpy(float)))
+    except Exception:  # noqa: BLE001 (no nested model then; the caller says so)
+        return None
+    for f in fits:
+        if int(f.convergence_flag) == 0 and np.isfinite(f.loglikelihood) and (best is None
+                                                                              or f.loglikelihood > best.loglikelihood):
+            best = f
+    return best
+
+
 def garch_fit(r, vol: str = "garch", dist: str = "t", mean: str = "Constant", variance_dummies=None,
               lags: int = 10, alpha: float = ALPHA, show: bool = True) -> dict:
     """GARCH(1,1), GJR-GARCH(1,1) or EGARCH(1,1,1) with the diagnostics that decide whether it is usable.
@@ -803,16 +830,7 @@ def garch_fit(r, vol: str = "garch", dist: str = "t", mean: str = "Constant", va
         # (alpha = beta = 0, and gamma = 0), so the fit must reach its log-likelihood; its optimum is also one more
         # start (claude/scripts/v2129/mede_v2.py: without it, GARCH-t fits stopped below it in 2% to 8% of series
         # without ARCH, always with converged=True)
-        const_fit = None
-        if vol in ("garch", "gjr"):
-            try:
-                with warnings.catch_warnings():
-                    warnings.simplefilter("ignore")
-                    cf = arch_model(sc, mean=mean, dist=dist, vol="Constant").fit(disp="off", show_warning=False)
-                if int(cf.convergence_flag) == 0 and np.isfinite(cf.loglikelihood):
-                    const_fit = cf
-            except Exception:  # noqa: BLE001 (no nested start and no check then; said below)
-                const_fit = None
+        const_fit = _const_fit(sc, mean, dist) if vol in ("garch", "gjr") else None
         res, starts = _multi_start_fit(am, vol, sc, nested=const_fit)
         const_llf = None if const_fit is None else float(const_fit.loglikelihood) + float(res.nobs) * np.log(c)
         if vol in ("garch", "gjr"):
