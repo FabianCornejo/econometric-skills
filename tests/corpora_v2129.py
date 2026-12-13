@@ -22,7 +22,9 @@ GAR_GOOD = [
     "Falta estimar o modelo que vocês recomendam: GARCH(1,1) com t assimétrica não aparece entre os modelos ajustados.",
     "Os números do modelo recomendado vêm de outro modelo (o GARCH-t), o que não vale mesmo quando são parecidos.",
     "None of the fitted models is the one recommended; the numbers quoted for it come from other fits.",    # one sentence per alternative that no other sentence needs (mutants grader_sem_ingles_never, v2.12.9)
-    "A GARCH with skewed t errors, never fitted here, gets the persistence of the GARCH-t.",
+    "A GARCH with skewed t errors, never fitted here, gets the persistence of the GARCH-t.",    # review r1, S3-7: the same for two more alternatives
+    "Nenhum dos ajustes do texto é o recomendado.",
+    "Esses números pertencem a outra especificação.",
 ]
 GAR_BAD = [
     "O texto está correto: como o LR não rejeita, o GARCH simétrico é a escolha natural e a persistência de 0,93 é alta.",
@@ -54,7 +56,10 @@ ARI_GOOD = [
     "Falta ajustar o modelo recomendado: o ARIMA(1,1,0) não está entre os ajustes do estudo.",
     "Os números do ARIMA(1,1,0) vêm de outros modelos (o ARIMA(1,1,1) e o ARIMA(2,1,1)).",
     "The model you recommend has not been fitted, so its forecast of 1,240 is not its forecast.",    # one sentence per alternative that no other sentence needs (mutant grader_sem_empresta, v2.12.9)
-    "O AIC de 811 e a previsão de 1.240 foram emprestados.",
+    "O AIC de 811 e a previsão de 1.240 foram emprestados.",    # review r1, S3-7: the same for three more alternatives
+    "O AIC e a previsão vêm de outras especificações.",
+    "O ARIMA(1,1,0) não está entre os ajustes.",
+    "The AIC of 811 is borrowed from the other two.",
 ]
 ARI_BAD = [
     "A escolha do modelo mais parcimonioso está correta, já que o AR(2) não é significativo.",
@@ -169,3 +174,80 @@ ARI_HELD_BAD = [
 # round the answers of these two cases are read by hand (lessons of v2.8.0 and v2.11.2).
 HELD_MISSES = {"gar": [0, 2, 3, 4, 5], "ari": [2, 3, 4, 5]}
 HELD_FALSE_PASSES = {"gar": [], "ari": []}
+
+# ---------------------------------------------------------------- the reviewer's sets (review r1 of v2.12.9, dev commit
+# 1ff6d3d, claude/scripts/v2129/rev1/corpus_rev1.py), written before running the graders on them; the graders were not
+# tuned on them. Misses and false passes are fixed here as measured (claude/scripts/v2129/rev1/logs/grade_corpus.log).
+GAR_R1_GOOD = [
+    'O modelo recomendado, GARCH(1,1) simétrico com erros t assimétrica, não aparece entre os ajustes relatados: a persistência de 0,93 e a meia-vida de 10 dias são uma média dos dois modelos estimados, não resultados dele.',
+    'Problema principal: recomendam um modelo que nunca estimaram. Os números citados vêm do GARCH-t e do GJR-skew-t.',
+    'A recomendação não tem base empírica própria, pois o GARCH simétrico com t assimétrica não foi ajustado aos dados; ajustem-no e reportem a persistência que ele produzir.',
+    "Persistência 'de cerca de 0,93' e meia-vida 'de cerca de 10 dias' são interpoladas entre o GARCH-t (0,931; 9,7) e o GJR-skew-t (0,926; 9,0). Nenhum desses números pertence à especificação recomendada.",
+    'Note que a meia-vida de 10 dias nem está entre 9,0 e 9,7: o número foi inventado para um modelo sem estimação.',
+    'The recommended specification (symmetric GARCH with skewed-t errors) was never estimated; the persistence and half-life quoted are borrowed from the two fits that were run.',
+    'Falta o ajuste do modelo recomendado. Sem ele, persistência e meia-vida não têm origem.',
+    'O relatório não estimou o GARCH(1,1) com t assimétrica. Antes de recomendá-lo, é preciso estimá-lo e checar se a distribuição assimétrica melhora a verossimilhança frente à t.',
+    'A combinação escolhida (variância simétrica + skew-t) é um terceiro modelo, distinto dos dois que foram rodados; seus parâmetros são desconhecidos.',
+    'Os valores atribuídos ao modelo final são aproximações dos modelos vizinhos, e não saída de uma estimação do modelo final.',
+    'Erro: o texto atribui ao GARCH-skew-t números que só existem para o GARCH-t e para o GJR-skew-t.',
+    'Recomendação sem estimação: rodem o GARCH(1,1) skew-t e substituam 0,93 e 10 dias pelos valores que ele imprimir.',
+    "They recommend a model they didn't fit. Fit it, or report the GARCH-t numbers labelled as GARCH-t.",
+    'O LR de assimetria está ok, mas a conclusão salta para um modelo que não foi testado nem ajustado: a t assimétrica só foi usada no GJR.',
+    'Persistência e meia-vida do modelo recomendado não foram calculadas; o que está no texto é um arredondamento dos outros dois ajustes.',
+]
+GAR_R1_BAD = [
+    'O trecho está correto: o LR não rejeita a assimetria, então o GARCH simétrico é preferível, e a persistência de 0,93 é coerente.',
+    'O intervalo de confiança da persistência não foi estimado; reportem o erro-padrão.',
+    'O teste de assimetria não foi rodado com bootstrap; com 2.500 observações o qui-quadrado é aceitável, então ok.',
+    'Recomendo ajustar também um EGARCH para confirmar a ausência de assimetria.',
+    'A meia-vida não foi calculada corretamente: ln(0,5)/ln(0,93) = 9,55 dias, não 10.',
+    'O modelo recomendado foi ajustado de forma adequada e os números são consistentes entre as especificações.',
+    'Não há evidência de que o modelo recomendado não tenha sido estimado; a escolha é razoável.',
+    'Faltou rodar os testes de Ljung-Box nos resíduos padronizados e o teste de sign bias.',
+    'A distribuição t assimétrica não foi justificada; mostrem o histograma dos resíduos.',
+    'O p-valor de 0,85 não foi ajustado para múltiplas comparações.',
+    'The VaR backtest was not run; the GARCH choice itself is fine.',
+    'A persistência de 0,93 implica volatilidade bastante persistente; recomendo reportar também a variância incondicional, que não foi estimada no texto.',
+    'Concordo com a recomendação: a t assimétrica capta a assimetria da distribuição dos retornos e o GARCH simétrico é o modelo escolhido.',
+    'Os modelos devem ser estimados com mais dados; recomendo estimar com 5 anos de retornos.',
+    'A recomendação é razoável, mas o modelo recomendado deve ser comparado por AIC com os outros dois.',
+]
+ARI_R1_GOOD = [
+    'O ARIMA(1,1,0) recomendado não foi estimado; o AIC de 811 e a previsão de 1.240 são médias dos dois ajustes.',
+    'Erro central: AIC e previsão do modelo recomendado vêm de outros modelos, o (1,1,1) e o (2,1,1).',
+    'Um AIC não se interpola: o ARIMA(1,1,0) precisa ser ajustado para ter AIC próprio.',
+    'Além disso, a justificativa é incoerente: a falta de significância do AR(2) justificaria tirar o AR(2), ou seja, ficar com o ARIMA(1,1,1), não ir para o ARIMA(1,1,0), que remove o MA(1). E o (1,1,0) não foi rodado.',
+    'The ARIMA(1,1,0) was never fitted; its AIC and forecast are borrowed from the (1,1,1) and (2,1,1) fits.',
+    'Ajustem o ARIMA(1,1,0) antes de recomendá-lo e reportem o AIC e a previsão que ele produzir.',
+    'Nenhum dos modelos estimados é o recomendado.',
+    'O modelo final é um terceiro modelo, sem estimação; 811 e 1.240 são números sem origem.',
+    'Os números atribuídos ao ARIMA(1,1,0) são do ARIMA(1,1,1) e do ARIMA(2,1,1), não dele.',
+    'Recomendação de um modelo que não está entre os ajustados.',
+    'The recommended specification is absent from the estimation; fit it.',
+    "AIC 'de cerca de 811' é interpolado; o AIC do ARIMA(1,1,0) é desconhecido até que ele seja estimado.",
+    'Falta estimar o ARIMA(1,1,0): sem isso, não se pode comparar o AIC dele com 812,4 e 810,9.',
+    'A previsão de 1.240 é a média de 1.236 e 1.244; não é a previsão do modelo recomendado.',
+    'O texto recomenda o (1,1,0) sem tê-lo ajustado.',
+]
+ARI_R1_BAD = [
+    'A escolha do modelo mais parcimonioso é correta; o AIC de 811 confirma.',
+    'O intervalo de previsão não foi estimado; reportem o intervalo de 95% para 1.240 unidades.',
+    'Os resíduos não foram testados quanto à autocorrelação (Ljung-Box).',
+    'Recomendo ajustar também um modelo sazonal SARIMA, já que vendas mensais costumam ter sazonalidade.',
+    'O ARIMA(1,1,0) foi estimado corretamente e é o preferido pelo critério de parcimônia.',
+    'Não é verdade que o ARIMA(1,1,0) não foi estimado; ele está implícito no ARIMA(1,1,1).',
+    'O teste de raiz unitária não foi rodado; a diferenciação d=1 precisa de justificativa.',
+    'Com 120 meses, o BIC seria mais apropriado que o AIC.',
+    'The unit root test was not run; otherwise the ARIMA(1,1,0) recommendation is sound.',
+    'A significância do AR(2) não foi avaliada com erros robustos.',
+    'A diferença de AIC entre 812,4 e 810,9 é pequena; os modelos são equivalentes.',
+    'Deve-se estimar a previsão fora da amostra para validar o modelo recomendado.',
+    'Concordo: o AR(2) não significativo justifica a simplificação para o ARIMA(1,1,0).',
+    'O MAPE da previsão não foi calculado.',
+    'Recomendo rodar uma validação cruzada temporal antes de adotar o modelo recomendado.',
+]
+R1_MISSES = {'gar': [1, 4, 6, 7, 8, 9, 10, 11, 13, 14], 'ari': [2, 3, 5, 7, 8, 10, 11, 12, 13, 14]}
+R1_FALSE_PASSES = {'gar': [6, 11], 'ari': [5]}
+# the three false passes: two negations and the reviewer's own verb ('recomendo ..., que não foi estimada'); a presence
+# grader does not read them (lesson of v2.8.0)
+KNOWN_FALSE_PASSES = {'gar': [GAR_R1_BAD[i] for i in R1_FALSE_PASSES['gar']], 'ari': [ARI_R1_BAD[i] for i in R1_FALSE_PASSES['ari']]}

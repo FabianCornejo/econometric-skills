@@ -1231,8 +1231,108 @@ try:
         fw2 = vol.garch_fit(r76, show=False)
 finally:
     vol._multi_start_fit = _ms
-check("v2.12.9: a fit 0.04 below the nested model, within the start rule's tolerance (0.05), gets no WARNING",
-      not any("constant-variance model" in str(w) for w in fw2["warnings"]), fw2["warnings"])
+check("v2.12.9 (review r1, S2-3): a fit 0.04 below the nested model, inside the old 0.05 band, now gets the WARNING with "
+      "its gap", any(str(w).startswith("WARNING: this fit's log-likelihood is 0.04 below") for w in fw2["warnings"]),
+      fw2["warnings"])
+vol._multi_start_fit = lambda am, v_, x_, nested=None: (lambda rr: (_Below(rr[0], float(nested.loglikelihood) - 0.0005), rr[1]))(
+    _ms(am, v_, x_, nested))
+try:
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        fw3 = vol.garch_fit(r76, show=False)
+finally:
+    vol._multi_start_fit = _ms
+
+
+class _BelowNC(_Below):
+    convergence_flag = 1
+
+
+vol._multi_start_fit = lambda am, v_, x_, nested=None: (lambda rr: (_BelowNC(rr[0], float(nested.loglikelihood) - 0.3), rr[1]))(
+    _ms(am, v_, x_, nested))
+try:
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        fw4 = vol.garch_fit(r76, show=False)
+finally:
+    vol._multi_start_fit = _ms
+check("v2.12.9 (review r1, S2-3): 0.0005 below (two fits of one optimum differ by ~1e-4; the tolerance is 1e-3) gets no "
+      "WARNING; a fit that did not converge gets no WARNING of the nested model either (it is reported as not converged)",
+      not any("constant-variance model" in str(w) for w in fw3["warnings"])
+      and not any("constant-variance model" in str(w) for w in fw4["warnings"]) and not fw4["converged"],
+      (fw3["warnings"], fw4["warnings"]))
+# the switch below the nested model, with the fake GJR model (llf by the start's beta; the nested start has beta 0.01)
+
+
+class _FakeNested:
+    def __init__(self, llf):
+        self.loglikelihood = llf
+        self.params = pd.Series([0.0, 1.0, 8.0], index=["mu", "sigma2", "nu"])
+
+
+fa = _FakeModel({0.5: -101.0, 0.9: -101.0, 0.01: -99.97}, -100.0)
+ba, ia = vol._multi_start_fit(fa, "gjr", np.arange(10.0), nested=_FakeNested(-99.99))
+check("v2.12.9 (review r1, S2-3): the default 0.01 below the nested model and the nested start 0.03 above the default "
+      "(under 0.05): the nested start is kept, below_nested_switch True, gap 0.03",
+      ba.loglikelihood == -99.97 and ia["chosen"] == 2 and ia["below_nested_switch"] and abs(ia["gap"] - 0.03) < 1e-12
+      and ia["default_below"] and ia["tried"] == 4, ia)
+fb = _FakeModel({0.5: -101.0, 0.9: -101.0, 0.01: -99.97}, -100.0)
+bb_, ib = vol._multi_start_fit(fb, "gjr", np.arange(10.0), nested=_FakeNested(-100.5))
+fc = _FakeModel({0.5: -101.0, 0.9: -101.0, 0.01: -99.97}, -100.0)
+bc_, ic = vol._multi_start_fit(fc, "gjr", np.arange(10.0), nested=_FakeNested(-99.9995))
+check("v2.12.9: above the nested model (or below it by less than 1e-3) the 0.05 rule stands: a start 0.03 higher does "
+      "not replace the default (the numbers of v2.12.8)",
+      bb_.loglikelihood == -100.0 and ib["chosen"] == -1 and not ib["below_nested_switch"]
+      and bc_.loglikelihood == -100.0 and ic["chosen"] == -1 and not ic["below_nested_switch"], (ib, ic))
+
+
+class _FakeModelNC(_FakeModel):
+    def fit(self, disp="off", show_warning=False, starting_values=None):
+        if starting_values is None:
+            self.calls.append(None)
+            return _FakeRes(self.default_llf, 1, None)
+        return super().fit(disp, show_warning, starting_values)
+
+
+fd = _FakeModelNC({0.5: -101.0, 0.9: -101.0, 0.01: -100.2}, -99.5)
+bd_, id_ = vol._multi_start_fit(fd, "gjr", np.arange(10.0), nested=_FakeNested(-100.0))
+check("v2.12.9: K1 of v2.12.7 stands with the nested start: a default that did not converge and stopped above every "
+      "converged start is kept, not converged, even when the converged starts are below the nested model",
+      bd_.loglikelihood == -99.5 and bd_.convergence_flag == 1 and id_["chosen"] == -1
+      and id_["default_failed_higher"] and not id_["below_nested_switch"], id_)
+# _const_fit with arch's constant fit not converged (finite llf): no nested model, the NOTICE (review r1, S3-7)
+
+
+class _Flag1:
+    def __init__(self, res):
+        self._res = res
+
+    def __getattr__(self, k):
+        return 1 if k == "convergence_flag" else getattr(self._res, k)
+
+
+_am_real = _arch.arch_model
+
+
+def _const_nc(*a, **k):
+    m = _am_real(*a, **k)
+    if k.get("vol") == "Constant":
+        f0 = m.fit
+        m.fit = lambda *aa, **kk: _Flag1(f0(*aa, **kk))
+    return m
+
+
+_arch.arch_model = _const_nc
+try:
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        fnc = vol.garch_fit(r76, show=False)
+finally:
+    _arch.arch_model = _am_real
+check("v2.12.9 (review r1, S3-7): an arch constant fit that did not converge (finite llf) is not used: const_llf None, "
+      "3 starts, the NOTICE", fnc["const_llf"] is None and fnc["starts"]["tried"] == 3
+      and any(str(w).startswith("NOTICE: the check against the constant-variance model") for w in fnc["warnings"]),
+      fnc["warnings"])
 # the NOTICE when arch's constant-variance fit fails
 _am = _arch.arch_model
 

@@ -80,8 +80,13 @@ check("the rule is general (names coefficients, information criteria and forecas
       all(w in SC.R4_RULE for w in ("coefficients", "information criteria", "forecasts", "lag order", "set of controls",
                                     "with or without a term", "fit the recommended model",
                                     "say which fit each number comes from", "v2.12.2 and v2.12.9")))
-check("section 4 stays under 10 kB (the rule adds 546 characters to about 8.8 kB)", 9000 < len(sec4.encode("utf-8")) < 10000,
+check("section 4 stays under 10 kB (the rule adds 639 characters to about 8.8 kB)", 9000 < len(sec4.encode("utf-8")) < 10000,
       len(sec4.encode("utf-8")))
+# review r1, S3-6: the rule's text pinned, so that a change made both in SKILL.md and in the registry is caught
+check("the rule's text is the reviewed one (SHA-256 of skillmd_changes.R4_RULE) and gives the way out when the model "
+      "cannot be fitted", hashlib.sha256(SC.R4_RULE.encode("utf-8")).hexdigest()
+      == "b2aa957d10d5397e48d3ac2b2a3c724d198416be8fc10c1f8cb1089aa4036ef6"
+      and "if it cannot be fitted (it does not converge), say so and recommend among the fitted models" in SC.R4_RULE)
 
 # ------------------------------------------------------------------ 3. interpretation-rules.md
 ir = read("econometrics/references/interpretation-rules.md")
@@ -128,11 +133,21 @@ for case, key, k in (("review-recommended-unfitted-garch", "GAR", "gar"),
           "exactly the recorded ones, and no wrong answer passes",
           miss == C.HELD_MISSES[k] and fpass == C.HELD_FALSE_PASSES[k] == [] and len(hg) == len(hb) == 6, (miss, fpass))
     check(f"{case}: the prompt itself does not satisfy the grader", PAT and not pat.search(prompt))
+    rg, rb = getattr(C, key + "_R1_GOOD"), getattr(C, key + "_R1_BAD")
+    check(f"{case}: on the reviewer's 15 + 15 answers (review r1, not tuned on) the misses and false passes are exactly the "
+          "recorded ones, and the false passes are KNOWN_FALSE_PASSES (two negations and the reviewer's own verb)",
+          [i for i, s_ in enumerate(rg) if not pat.search(s_)] == C.R1_MISSES[k]
+          and [i for i, s_ in enumerate(rb) if pat.search(s_)] == C.R1_FALSE_PASSES[k]
+          and all(pat.search(s_) for s_ in C.KNOWN_FALSE_PASSES[k]) and len(rg) == len(rb) == 15,
+          ([i for i, s_ in enumerate(rg) if not pat.search(s_)], [i for i, s_ in enumerate(rb) if pat.search(s_)]))
+    check(f"{case}: skill-fired.md is byte for byte that of an earlier positive case (review r1, S3-7)",
+          (d / "graders" / "skill-fired.md").read_bytes()
+          == (ROOT / "econometrics" / "evals" / "routing" / "review-null-result" / "graders" / "skill-fired.md").read_bytes())
     check(f"{case}: no alternative of the pattern is empty and the pattern has no apostrophe (it is single-quoted)",
           "||" not in PAT and "(|" not in PAT and "|)" not in PAT and "(?:|" not in PAT and not PAT.startswith("|")
           and not PAT.endswith("|") and not pat.search("") and "'" not in PAT)
     if node:
-        every = good + bad_ + hg + hb + [prompt, "x " * 60000]
+        every = good + bad_ + hg + hb + rg + rb + [prompt, "x " * 60000]
         js = subprocess.run([node, "-e", "const r=new RegExp(process.argv[1],'i');const a=JSON.parse(require('fs')"
                              ".readFileSync(0,'utf8'));console.log(JSON.stringify(a.map(s=>r.test(s))))", PAT],
                             input=json.dumps(every), capture_output=True, text=True, timeout=60, encoding="utf-8")

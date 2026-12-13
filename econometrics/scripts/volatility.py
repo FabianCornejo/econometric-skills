@@ -631,6 +631,9 @@ EGARCH_MIN_N = 500
 _STARTS = {"garch": ((0.05, 0.5), (0.05, 0.9)), "gjr": ((0.05, 0.5), (0.05, 0.9)),
            "egarch": tuple((a, b) for b in (0.5, 0.8, 0.9, 0.97) for a in (0.05, 0.25))}
 _START_GAP = 0.05
+# v2.12.9 (review r1, S2-3): a fit below the nested constant-variance model by more than this is reported with a WARNING;
+# a difference of log-likelihoods has no unit (n·ln c enters both), and two fits of the same optimum differ by ~1e-4
+_NESTED_TOL = 1e-3
 
 
 def _multi_start_fit(am, vol: str, x, nested=None):
@@ -687,13 +690,28 @@ def _multi_start_fit(am, vol: str, x, nested=None):
         if "gamma[1]" in sv.index:
             sv["gamma[1]"] = 0.0
         cands.append(sv)
+    conv_fits = [(-1, res0)] if np.isfinite(llf0) else []
     for i, sv in enumerate(cands):
         f = fit(sv.to_numpy(float))
         conv_f = f is not None and int(f.convergence_flag) == 0 and np.isfinite(f.loglikelihood)
         any_conv, n_conv = any_conv or conv_f, n_conv + int(conv_f)
+        if conv_f:
+            conv_fits.append((i, f))
         if conv_f and (f.loglikelihood > best_llf or (chosen == -1 and not np.isfinite(llf0)
                                                        and f.loglikelihood >= best_llf)):
             best, best_llf, chosen = f, f.loglikelihood, i
+    # v2.12.9 (review r1, S2-3): a fit below the nested constant-variance model is not a maximum, so the 0.05 rule that
+    # keeps the default's numbers does not apply there: the highest converged start is kept (before, a nested start that
+    # converged above the nested model but less than 0.05 above the default was dropped, and the LR came out negative)
+    below_nested = False
+    if nested is not None and vol in ("garch", "gjr") and conv_fits:
+        # only for a converged fit: a default that did not converge and stopped above every converged start stays, as
+        # decided in v2.12.7 (K1)
+        kept = float(best.loglikelihood) if int(best.convergence_flag) == 0 else np.nan
+        if np.isfinite(kept) and kept < float(nested.loglikelihood) - _NESTED_TOL:
+            i_hi, f_hi = max(conv_fits, key=lambda t: t[1].loglikelihood)
+            if f_hi.loglikelihood > kept:
+                best, best_llf, chosen, below_nested = f_hi, f_hi.loglikelihood, i_hi, True
     llf_best = float(best.loglikelihood) if int(best.convergence_flag) == 0 else -np.inf
     gap = float(llf_best - llf0) if chosen != -1 and np.isfinite(llf0) else 0.0
     return best, {"tried": 1 + len(cands), "llf_default": float(res0.loglikelihood), "llf_best": llf_best,
@@ -701,6 +719,7 @@ def _multi_start_fit(am, vol: str, x, nested=None):
                   "default_failed": bool(chosen != -1 and not np.isfinite(llf0)),
                   "default_failed_higher": bool(chosen == -1 and not np.isfinite(llf0) and any_conv),
                   "n_converged": n_conv,
+                  "below_nested_switch": below_nested,
                   "chosen": chosen}
 
 
@@ -837,7 +856,7 @@ def garch_fit(r, vol: str = "garch", dist: str = "t", mean: str = "Constant", va
             if const_fit is None:
                 warn.append("NOTICE: the check against the constant-variance model (nested in this one) could not be "
                             "run: arch's fit of it did not converge")
-            elif int(res.convergence_flag) == 0 and float(res.loglikelihood) < float(const_fit.loglikelihood) - _START_GAP:
+            elif int(res.convergence_flag) == 0 and float(res.loglikelihood) < float(const_fit.loglikelihood) - _NESTED_TOL:
                 warn.append(f"WARNING: this fit's log-likelihood is "
                             f"{float(const_fit.loglikelihood) - float(res.loglikelihood):.3g} below that of the "
                             "constant-variance model with the same mean and errors, which is nested in it: the optimiser "
@@ -846,7 +865,9 @@ def garch_fit(r, vol: str = "garch", dist: str = "t", mean: str = "Constant", va
         if starts["default_below"]:
             warn.append(f"NOTICE: the optimiser's default start stopped at a log-likelihood {starts['gap']:.3g} below "
                         f"the best of the {starts['tried']} starts tried; the fit reported is the best one (with one "
-                        "start, as before v2.12.7, the numbers would have been those of the lower optimum)")
+                        "start, as before v2.12.7, the numbers would have been those of the lower optimum)"
+                        + ("; the default was below the constant-variance model nested in this one, so the higher "
+                           "start is kept even with a gain under 0.05" if starts.get("below_nested_switch") else ""))
         if starts["default_failed"]:
             warn.append(f"NOTICE: the optimiser's default start did not converge; the fit reported converged from another "
                         f"of the {starts['tried']} starts tried, at least as high as where the default stopped (with one "
