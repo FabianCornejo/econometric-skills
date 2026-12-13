@@ -659,9 +659,9 @@ def cross_check(estimates, se: float | None = None, tol_se: float = 1.0, rel_tol
     v2.4.7.2), the agreement is flagged as uninformative: two estimates compatible with zero agree with each
     other trivially.
 
-    Not independent routes (v2.12.8): estimators that share the data's randomness beyond the sample, such as
-    estimation.emm and estimation.indirect_inference run on the same simulator and the same shocks, or two
-    bootstraps with the same draws; their agreement does not confirm a number. Simulate again with other shocks,
+    Not independent routes (v2.12.8): estimators that share simulation draws (the same shocks or the same bootstrap
+    draws), such as estimation.emm and estimation.indirect_inference run on the same simulator and the same shocks,
+    or two bootstraps with the same draws; their agreement does not confirm a number. Simulate again with other shocks,
     or add a route with a different method."""
     if not 0 < alpha < 1:
         raise ValueError("alpha must be in (0, 1)")

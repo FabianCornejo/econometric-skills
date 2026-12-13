@@ -104,50 +104,107 @@ sh_ma = [rng.standard_normal(n + 1) for _ in range(10)]
 
 # =================================================================================================== R1: emm
 QT_OLD = "|t| > 2: a feature the structural model misses"
+HEAD_EMM = ("which score the structural model fails to reproduce, not why: the parameters adjust to every score, so a "
+            "missing feature can show in another one")
+
+
+def size_lines(txt):
+    return [ln for ln in txt.splitlines() if ln.startswith("  m - k = 1")]
+
+
 for p_aux in (2, 3):
     f, txt = run(es.emm, sim_ar1, eps_ar, y_ar, ll_arp(p_aux), [0.5, 1.0], theta=ols_arp(y_ar, p_aux), bounds=B_AR,
                  names=["rho", "sigma"], show=True)
     dfj = f["j_df"]
     qt = f["quasi_t"].to_numpy()
     line = next((ln for ln in txt.splitlines() if ln.startswith("Quasi-t of each auxiliary score")), "")
-    check(f"emm, AR({p_aux}) auxiliary (m - k = {dfj}): the quasi-t header says what it reads and that it is not "
-          f"adjusted for the {f['m']} scores; the old reading is gone",
-          "which score the structural model fails to reproduce, not why" in line
-          and f"|t| > 2 is not adjusted for looking at {f['m']} of them" in line and QT_OLD not in txt, line)
-    m1 = [ln for ln in txt.splitlines() if "m - k = 1: every |quasi-t| equals sqrt(J)" in ln]
+    check(f"emm, AR({p_aux}) auxiliary (m - k = {dfj}): the quasi-t header says what it reads, that a missing feature "
+          f"can show in another score, and that it is not adjusted for the {f['m']} scores; the old reading is gone",
+          HEAD_EMM in line and f"|t| > 2 is not adjusted for looking at {f['m']} of them" in line and QT_OLD not in txt,
+          line)
+    m1 = size_lines(txt)
     if dfj == 1:
-        check("emm, m - k = 1: |quasi-t| equals sqrt(J) for every score (relative 1e-3; the property behind the line)",
+        check("emm, m - k = 1, interior optimum: |quasi-t| equals sqrt(J) for every score (relative 1e-3)",
               f["converged"] and np.max(np.abs(np.abs(qt) - np.sqrt(f["j"]))) <= 1e-3 * np.sqrt(f["j"]),
               (qt, np.sqrt(f["j"])))
-        check("emm, m - k = 1: one line prints sqrt(J) with the value of the fit, and says they do not say which score "
-              "fails", len(m1) == 1 and f"sqrt(J) = {np.sqrt(f['j']):.2f}" in m1[0]
-              and "they do not say which score fails" in m1[0], m1)
+        check("emm, m - k = 1, interior optimum: one line gives the common size of the t and says they do not say which "
+              "score fails", len(m1) == 1 and f"every |t| is {np.mean(np.abs(qt)):.2f} (one size, sqrt(J) at an interior "
+              "optimum" in m1[0] and "they do not say which score fails" in m1[0], m1)
     else:
-        check(f"emm, m - k = {dfj}: no sqrt(J) line (the quasi-t differ)",
-              not m1 and np.ptp(np.abs(qt)) > 1e-2, (m1, qt))
+        check(f"emm, m - k = {dfj}: no m - k = 1 line (the quasi-t differ)", not m1 and np.ptp(np.abs(qt)) > 1e-2, (m1, qt))
+
+# review r1, S2-1: with a bound active the t differ; with a parameter the simulator ignores they are NaN
+fb, txtb = run(es.emm, sim_ar1, eps_ar, y_ar, ll_arp(2), [0.2, 1.0], theta=ols_arp(y_ar, 2),
+               bounds=[(-0.99, 0.3), (1e-6, None)], show=True)
+qb = np.abs(fb["quasi_t"].to_numpy())
+mb = size_lines(txtb)
+check("emm, m - k = 1 with a bound active (rho <= 0.3, true 0.5): the t differ, and the line says they differ and to "
+      "read them with J (it said 'every |quasi-t| equals sqrt(J)')",
+      fb["j_df"] == 1 and np.ptp(qb) > 0.1 * qb.max() and len(mb) == 1 and "but the |t| differ" in mb[0]
+      and "read them with J, not one by one" in mb[0] and "one size" not in txtb, (qb, mb))
+fn_, txtn = run(es.emm, lambda r, e: sim_ar1([r[0], 1.0], e), eps_ar, y_ar, ll_arp(2), [0.5, 1.0],
+                theta=ols_arp(y_ar, 2), bounds=B_AR, show=True)
+check("emm with a parameter the simulator ignores (not identified, quasi-t NaN): no m - k = 1 line",
+      not np.all(np.isfinite(fn_["quasi_t"].to_numpy())) and not size_lines(txtn), size_lines(txtn))
 
 # ======================================================================================= R1: indirect_inference
+B_MA = [(-0.99, 0.99), (1e-6, None)]
 for p_st in (2, 3):
     g, txt = run(es.indirect_inference, sim_ma1, sh_ma, y_ma, lambda y, p=p_st: ols_arp(y, p), [0.3, 0.8],
-                 influence=arp_infl(p_st)(y_ma), names=["psi", "sigma"], bounds=[(-0.99, 0.99), (1e-6, None)], show=True)
+                 influence=arp_infl(p_st)(y_ma), names=["psi", "sigma"], bounds=B_MA, show=True)
     dfj, dt = g["j_df"], g["distance_t"].to_numpy()
-    tl = [ln for ln in txt.splitlines() if ln.startswith("t = (data - simulated) / its SE")]
-    check(f"indirect_inference, AR({p_st}) statistics (m - k = {dfj}): a line says what the t column reads and that "
-          f"it is not adjusted for the {g['m']} statistics",
-          len(tl) == 1 and "which statistic the structural model fails to reproduce, not why" in tl[0]
-          and f"not adjusted for looking at {g['m']} of them" in tl[0], tl)
-    s1 = [ln for ln in txt.splitlines() if "m - k = 1: every |t| equals sqrt(J)" in ln]
+    lines = txt.splitlines()
+    tl = [i for i, ln in enumerate(lines) if ln.startswith("t = (data - simulated) / its SE")]
+    jl = [i for i, ln in enumerate(lines) if ln.startswith("J = ")]
+    check(f"indirect_inference, AR({p_st}) statistics (m - k = {dfj}): after the J line, a line says what the t column "
+          f"reads, that a missing feature can show in another statistic, and that it is not adjusted for the {g['m']}",
+          len(tl) == 1 and len(jl) == 1 and tl[0] > jl[0]
+          and "which statistic the structural model fails to reproduce, not why: the parameters adjust to every "
+              "statistic" in lines[tl[0]] and f"not adjusted for looking at {g['m']} of them" in lines[tl[0]], tl)
+    s1 = size_lines(txt)
     if dfj == 1:
-        check("indirect_inference, m - k = 1: |distance_t| equals sqrt(J) (relative 1e-3), and the line prints it",
+        check("indirect_inference, m - k = 1, influence=: |distance_t| equals sqrt(J) (relative 1e-3), and the line "
+              "gives the common size of the t",
               g["converged"] and np.max(np.abs(np.abs(dt) - np.sqrt(g["j"]))) <= 1e-3 * np.sqrt(g["j"])
-              and len(s1) == 1 and f"sqrt(J) = {np.sqrt(g['j']):.2f}" in s1[0], (dt, np.sqrt(g["j"]), s1))
+              and len(s1) == 1 and f"every |t| is {np.mean(np.abs(dt)):.2f} (one size" in s1[0], (dt, np.sqrt(g["j"]), s1))
     else:
-        check(f"indirect_inference, m - k = {dfj}: no sqrt(J) line", not s1, s1)
+        check(f"indirect_inference, m - k = {dfj}: no m - k = 1 line", not s1, s1)
 # without a covariance of the statistics there is no J and no t to read: no line
 g0, txt0 = run(es.indirect_inference, sim_ma1, sh_ma, y_ma, lambda y: ols_arp(y, 3), [0.3, 0.8], names=["psi", "sigma"],
-               bounds=[(-0.99, 0.99), (1e-6, None)], show=True)
+               bounds=B_MA, show=True)
 check("indirect_inference without a covariance (j_p None): no reading line for a t column of NaN",
       g0["j_p"] is None and "t = (data - simulated) / its SE" not in txt0, g0["j_p"])
+# review r1, S3-3: exactly identified with the efficient weight (J = 0, j_p None): no reading line
+ge_, txte = run(es.indirect_inference, sim_ma1, sh_ma, y_ma, lambda y: ols_arp(y, 1), [0.3, 0.8],
+                influence=arp_infl(1)(y_ma), names=["psi", "sigma"], bounds=B_MA, show=True)
+check("indirect_inference exactly identified (m = k, efficient weight): j_p None and no reading line",
+      ge_["j_df"] == 0 and ge_["j_p"] is None and "t = (data - simulated) / its SE" not in txte
+      and not size_lines(txte), (ge_["j_df"], ge_["j_p"]))
+# review r1, S2-1: with cov_shocks= the t are about sqrt(J times the factor); the line gives the t's own size
+cs_ = [rng.standard_normal(n + 1) for _ in range(25)]
+gc, txtc = run(es.indirect_inference, sim_ma1, sh_ma, y_ma, lambda y: ols_arp(y, 2), [0.3, 0.8], cov_shocks=cs_,
+               names=["psi", "sigma"], bounds=B_MA, show=True)
+dc_ = np.abs(gc["distance_t"].to_numpy())
+sc_ = size_lines(txtc)
+fcs = gc["used"]["cov_shocks_factor"]
+check("indirect_inference with cov_shocks= (B = 25): the t are about sqrt(J * factor), not sqrt(J), and the line "
+      "prints the t's own size (or says they differ), never sqrt(J)",
+      fcs > 1.1 and np.median(np.abs(dc_ - np.sqrt(gc["j"] * fcs))) < np.median(np.abs(dc_ - np.sqrt(gc["j"])))
+      and len(sc_) == 1
+      and (f"every |t| is {dc_.mean():.2f} (one size" in sc_[0] or "but the |t| differ" in sc_[0])
+      and f"{np.sqrt(gc['j']):.2f} (one size" not in sc_[0], (dc_, np.sqrt(gc["j"]), fcs, sc_))
+gb, txtg = run(es.indirect_inference, sim_ma1, sh_ma, y_ma, lambda y: ols_arp(y, 2), [0.1, 0.8],
+               influence=arp_infl(2)(y_ma), names=["psi", "sigma"], bounds=[(-0.99, 0.2), (1e-6, None)], show=True)
+db_ = np.abs(gb["distance_t"].to_numpy())
+check("indirect_inference with a bound active (psi <= 0.2, true 0.4): the t differ and the line says so",
+      np.ptp(db_) > 0.1 * db_.max() and len(size_lines(txtg)) == 1 and "but the |t| differ" in size_lines(txtg)[0],
+      (db_, size_lines(txtg)))
+# the helper itself, on constructed t
+L_ = es._one_size_line
+check("_one_size_line: None unless m - k = 1 and every t is finite; one size within 1% of the largest; else 'differ'",
+      L_([1.0, -1.0, 1.0], 2, "score") is None and L_([1.0, np.nan], 1, "score") is None and L_([], 1, "score") is None
+      and "every |t| is 2.00" in L_([2.0, -2.004, 2.002], 1, "score")
+      and "but the |t| differ" in L_([2.0, -2.03, 2.01], 1, "score"))
 
 # ================================================================================================= R2, R3: docs
 dg = " ".join(es.gmm.__doc__.split())
@@ -164,7 +221,14 @@ for nm, fn in (("emm", es.emm), ("indirect_inference", es.indirect_inference)):
 dc = " ".join(reporting.cross_check.__doc__.split())
 check("cross_check docstring names emm and indirect_inference on the same simulator and shocks as not independent",
       "Not independent routes (v2.12.8)" in dc and "estimation.emm and estimation.indirect_inference run on the same "
-      "simulator and the same shocks" in dc)
+      "simulator and the same shocks" in dc and "or two bootstraps with the same draws" in dc
+      and "share simulation draws (the same shocks or the same bootstrap draws)" in dc)
+ir = " ".join((ROOT / "econometrics" / "references" / "interpretation-rules.md").read_text(encoding="utf-8").split())
+check("interpretation-rules.md, rule 'A quasi-t points at a score' (review r1, S2-2): a missing feature can show in "
+      "another score, with the measured 19.8% and 79.6%; name the score, not the feature",
+      "A quasi-t points at a score" in ir and "a missing feature can show in another one" in ir
+      and "19.8% of samples and in sigma's in 79.6%" in ir and "Name the score that is not reproduced" in ir
+      and "Name the feature, not a diagnosis" not in ir)
 
 # ============================================================================================ 13: Basel zones
 z = [risk.basel_traffic_light(k) for k in range(16)]
@@ -172,6 +236,19 @@ check("basel_traffic_light at 99% and 250 days: the Basel Committee (1996) table
       z == ["green"] * 5 + ["yellow"] * 5 + ["red"] * 6, z)
 check("basel_traffic_light off the 99% VaR: 'n/a' for alpha 0.025 and 0.05 (as backtest_var), whatever the count",
       {risk.basel_traffic_light(k, 250, a) for k in (0, 11, 17, 40) for a in (0.025, 0.05)} == {"n/a"})
+check("basel_traffic_light near 0.01 (review r1, S3-3): 1 - 0.99 gives the zones; 0.0101 gives 'n/a'",
+      [risk.basel_traffic_light(k, 250, 1 - 0.99) for k in (4, 5, 10)] == ["green", "yellow", "red"]
+      and risk.basel_traffic_light(5, 250, 0.0101) == "n/a")
+bad_a = []
+for a_ in (0.99, 0.95, 0.5, 0.0, -0.01, 1.0):
+    try:
+        risk.basel_traffic_light(5, 250, a_)
+        bad_a.append(a_)
+    except ValueError as e:
+        if "not the confidence level" not in str(e):
+            bad_a.append((a_, str(e)))
+check("basel_traffic_light refuses alpha outside (0, 0.5), such as the confidence level 0.99 (review r1, S3-5: 'n/a' "
+      "in silence)", not bad_a, bad_a)
 first = lambda zone, nn: next(k for k in range(60) if risk.basel_traffic_light(k, nn) == zone)  # noqa: E731
 db = " ".join(risk.basel_traffic_light.__doc__.split())
 check("basel_traffic_light docstring: its numbers for n = 500 are the function's own cut-offs; FRTB 12 and 30",
@@ -213,14 +290,23 @@ check("delta_method(df=4): half-width = t(4) quantile x SE (2.776 x SE), wider t
       and np.isclose(half(w_z), 1.959963984540054 * w_z["se"].iloc[0], rtol=1e-12, atol=0),
       (half(w_t4), half(w_z)))
 bad = []
-for v in (0, -1, np.nan, np.inf):
+for v in (0, -1, np.nan, np.inf, True, np.bool_(True), "5", [5], np.array([3.0, 4.0]), 0.5, 1 + 0j):
     try:
         es.delta_method(lambda t: t[1], ols.params, ols.cov_params(), df=v)
         bad.append(v)
     except ValueError as e:
-        if "df must be None or a positive number" not in str(e):
+        if "df must be None or a real number of degrees of freedom of at least 1" not in str(e):
             bad.append((v, str(e)))
-check("delta_method refuses df = 0, -1, NaN and inf with the skill's message", not bad, bad)
+    except Exception as e:  # noqa: BLE001
+        bad.append((v, "OTHER " + repr(e)))
+check("delta_method refuses df = 0, -1, NaN, inf, True, '5', [5], an array, 0.5 and a complex number with the skill's "
+      "message (review r1, S3-1: True was read as t(1), 0.5 gave intervals of +-6e151)", not bad, bad)
+w75 = es.delta_method(lambda t: t[1], ols.params, ols.cov_params(), df=7.5)
+check("delta_method(df=7.5), a non-integer df: half-width = t(7.5) quantile x SE and p = 2 t(7.5) tail (review r1, "
+      "S3-3: df was never fractional in the tests)",
+      np.isclose(half(w75), stats.t.ppf(0.975, 7.5) * w75["se"].iloc[0], rtol=1e-12, atol=0)
+      and np.isclose(w75["p"].iloc[0], 2 * stats.t.sf(abs(w75["t"].iloc[0]), 7.5), rtol=1e-12, atol=0)
+      and not np.isclose(stats.t.ppf(0.975, 7.5), stats.t.ppf(0.975, 7), rtol=1e-3))
 dd = " ".join(es.delta_method.__doc__.split())
 check("delta_method docstring: Returns block with both column sets, and df = G - 1 with few clusters",
       dd.startswith("SE and CI of g(theta)") and '["estimate", "se", "t", "p", "ci_low", "ci_high"]' in dd
@@ -249,9 +335,9 @@ w1 = o1["warnings"][0]
 check("lr_test boundary, df = 1: p is still the 50:50 mixture (half the chi2(1) p)",
       np.isclose(o1["p"], 0.5 * stats.chi2.sf(lr, 1), rtol=1e-12, atol=0))
 check("lr_test boundary, df = 1: the notice says the mixture needs every other parameter identified under the null, "
-      "names GARCH(1,1) against constant variance with the measured 20.6% to 22.0%, and the action bootstraps",
+      "names GARCH(1,1) against constant variance with the measured 20% to 23%, and the action bootstraps",
       w1["level"] == "notice" and "only when every other parameter is identified under the null" in w1["message"]
-      and "GARCH(1,1) against constant variance" in w1["message"] and "20.6% to 22.0%" in w1["message"]
+      and "GARCH(1,1) against constant variance" in w1["message"] and "about 20% to 23%" in w1["message"]
       and "bootstrap the LR from the restricted fit" in w1["action"]
       and "GARCH(1,1) against constant variance" in t1, w1)
 o2, t2 = run(es.lr_test, U, Rr, df=2, boundary=True, show=True)
@@ -262,10 +348,10 @@ check("lr_test boundary, df = 2: p is still chi2(2); the warning calls it approx
       and "is approximate" in w2["message"] and "a supremum" in w2["message"]
       and "an upper bound only in the identified case" in w2["action"] and "a supremum" in t2, w2)
 dl = " ".join(es.lr_test.__doc__.split())
-check("lr_test docstring: the measured sizes (mixture 22.0% and 20.6%, chi2(1) 12.3% and 11.5%, chi2(2) 4.5% and "
-      "4.1%, ARCH(1) 4.7% and 4.0%) and the supremum",
-      all(s in dl for s in ("22.0% (n 500) and 20.6% (n 2000)", "chi2(1) 12.3% and 11.5%", "chi2(2) 4.5% and 4.1%",
-                            "4.7% and 4.0%", "Andrews and Ploberger 1994")))
+check("lr_test docstring (review r1, S3-2): the measured sizes over one or five starts and two sets of seeds (mixture "
+      "20.2% to 23.4%, chi2(1) 10.6% to 12.3%, chi2(2) 3.8% to 4.6%, ARCH(1) 4.7% and 4.0%) and the supremum",
+      all(s_ in dl for s_ in ("mixture p rejected 20.2% to 23.4% at 5%", "chi2(1) 10.6% to 12.3%",
+                              "chi2(2) 3.8% to 4.6%", "4.7% and 4.0%", "five starts", "Andrews and Ploberger 1994")))
 
 # ============================================================================================ 44: initial condition
 di = " ".join(tu.ts_identify.__doc__.split())

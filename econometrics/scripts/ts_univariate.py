@@ -184,8 +184,8 @@ def ts_identify(y, nlags: int = 24, alpha: float = ALPHA, max_pq: int = 3, show:
     Initial condition (v2.12.8): the BIC grid fits statsmodels ARIMA by exact likelihood, which treats the first
     value as a draw from the stationary distribution. When the sample starts far from the mean (after a crisis, a
     break, a hand-picked start), the likelihood explains that value with more persistence: with rho = 0.5,
-    sigma = 1, T = 50 and a first value of 10, ARIMA(1, 0, 0) with a constant, as here, averaged 0.88 in 500
-    samples and AutoReg with a constant 0.49 (0.90 and 0.50 without the constant; v2.12.8). Also estimate conditional on the first values (OLS on the lags,
+    sigma = 1, a first value of 10 and 50 values after it, ARIMA(1, 0, 0) with a constant, as here, averaged 0.88
+    in 500 samples and AutoReg with a constant 0.49 (0.90 and 0.50 without the constant). Also estimate conditional on the first values (OLS on the lags,
     statsmodels AutoReg) or drop the start, and report both if they differ."""
     from statsmodels.tsa.stattools import acf, pacf
     from statsmodels.stats.diagnostic import acorr_ljungbox
@@ -1086,7 +1086,7 @@ def arfima(y, order=(1, 0), d: float | None = None, show: bool = True) -> dict:
     dropped). The SEs of the ARMA part treat d as known.
     Initial condition (v2.12.8): the ARMA step is statsmodels' exact likelihood, which treats its first value as a
     draw from the stationary distribution. Dropping the first 10% moves that first value, not the assumption:
-    when the series starts far from its mean (after a crisis, a break, a hand-picked start), the estimate can be
+    when the first value kept is far from the mean (after a crisis, a break, a hand-picked start), the estimate can be
     pulled toward more persistence; also fit it conditional on the first values (OLS on the lags) or from a later
     start, and report both if they differ."""
     from statsmodels.tsa.arima.model import ARIMA
