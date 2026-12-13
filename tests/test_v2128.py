@@ -204,7 +204,8 @@ L_ = es._one_size_line
 check("_one_size_line: None unless m - k = 1 and every t is finite; one size within 1% of the largest; else 'differ'",
       L_([1.0, -1.0, 1.0], 2, "score") is None and L_([1.0, np.nan], 1, "score") is None and L_([], 1, "score") is None
       and "every |t| is 2.00" in L_([2.0, -2.004, 2.002], 1, "score")
-      and "but the |t| differ" in L_([2.0, -2.03, 2.01], 1, "score"))
+      and "but the |t| differ" in L_([2.0, -2.03, 2.01], 1, "score")
+      and "every |t| is 2.01 (" in L_([2.0, -2.0199, 2.0], 1, "score"))  # the mean (2.0066), not the largest (2.02)
 
 # ================================================================================================= R2, R3: docs
 dg = " ".join(es.gmm.__doc__.split())
