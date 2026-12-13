@@ -191,7 +191,14 @@ def var_analysis(df, maxlags: int = 8, ic: str = "bic", lags: int | None = None,
     not causation). Warnings: parameters per equation against observations, and series that the joint verdict
     of diagnostics.stationarity (ADF, DF-GLS, KPSS) does not classify as I(0) (a VAR in levels with I(1)
     series: use vecm_fit if cointegrated, differences otherwise); when only the ADF fails to reject, that is
-    said separately. All tests use alpha, including the unit-root checks (v2.4.7.2)."""
+    said separately. All tests use alpha, including the unit-root checks (v2.4.7.2).
+    Reading the Granger matrix (v2.12.8): a VAR on a subset of the variables is a different object. When a
+    variable that drives the system is left out, the others follow a VAR of infinite order, the innovations are
+    not the shocks of the full system, and a Granger result can appear or vanish because of what was left out:
+    say "x helps predict y in this set of variables", name the omitted candidates, and add any that can be
+    measured. Measurement error and filtered, seasonally adjusted, smoothed, interpolated or revised series also
+    create or hide lead-lag patterns (and can make the VAR nearly singular): say how each series is measured, and
+    read a Granger result between two measures of the same concept as evidence about measurement."""
     from statsmodels.tsa.api import VAR
     d = _frame(df)
     k = d.shape[1]
@@ -263,6 +270,9 @@ def var_analysis(df, maxlags: int = 8, ic: str = "bic", lags: int | None = None,
               f"normality (JB): p = {normal.pvalue:.4f}")
         print("\nGranger p-values (row: equation; column: lags tested):")
         print(gr.to_string(float_format=_fmt))
+        # v2.12.8 (items 40 and 41 of the D/C triage): the rules of v2.7.4 were only in the rules file
+        print("  A small p says the column's past helps predict the row in this set of variables, not that it drives "
+              "it: an omitted driver, measurement error, or filtered, adjusted or revised data can create or hide it.")
         for w in warn:
             print("Warning:", w)
     return out

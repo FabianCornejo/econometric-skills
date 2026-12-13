@@ -39,7 +39,7 @@ import numpy as np
 import pandas as pd
 import _console  # noqa: F401  (Windows-safe console output, see _console.py)
 
-SKILL_VERSION = "2.12.7"
+SKILL_VERSION = "2.12.8"
 _PACKAGES = ("numpy", "pandas", "scipy", "statsmodels", "linearmodels", "arch", "scikit-learn")
 
 
@@ -657,7 +657,12 @@ def cross_check(estimates, se: float | None = None, tol_se: float = 1.0, rel_tol
     is weak and reports the actual spread, which is the number to judge. When every route is compatible with
     zero at level alpha (|estimate| < z·SE, z = Φ⁻¹(1 − alpha/2); 1.96 for the default 0.05; v2.4.7.1, alpha since
     v2.4.7.2), the agreement is flagged as uninformative: two estimates compatible with zero agree with each
-    other trivially."""
+    other trivially.
+
+    Not independent routes (v2.12.8): estimators that share the data's randomness beyond the sample, such as
+    estimation.emm and estimation.indirect_inference run on the same simulator and the same shocks, or two
+    bootstraps with the same draws; their agreement does not confirm a number. Simulate again with other shocks,
+    or add a route with a different method."""
     if not 0 < alpha < 1:
         raise ValueError("alpha must be in (0, 1)")
     if isinstance(estimates, dict) and any(isinstance(v, dict) for v in estimates.values()):

@@ -98,13 +98,19 @@ chg = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
 heads = re.findall(r"^## (v[\d.]+) — ", chg, re.M)
 entry = chg[chg.index("## v2.12.7 — "):chg.index("## v2.12.6 — ")] if "## v2.12.7 — " in chg else ""
 mk = json.loads((ROOT / ".claude-plugin" / "marketplace.json").read_text(encoding="utf-8"))["plugins"][0]
-check("version 2.12.7 in marketplace.json, reporting.SKILL_VERSION and the CHANGELOG, above v2.12.6",
-      mk["version"] == "2.12.7" == reporting.SKILL_VERSION and heads.index("v2.12.7") < heads.index("v2.12.6"))
+vt = lambda v: tuple(int(x_) for x_ in v.lstrip("v").split("."))  # noqa: E731
+# v2.12.8: "2.12.7 or later" (a test that fixes the latest version breaks in the next one; lesson of v2.6.8)
+check("version 2.12.7 or later in marketplace.json and reporting.SKILL_VERSION (equal), the CHANGELOG with v2.12.7 "
+      "above v2.12.6",
+      mk["version"] == reporting.SKILL_VERSION and vt(reporting.SKILL_VERSION) >= (2, 12, 7)
+      and heads.index("v2.12.7") < heads.index("v2.12.6"))
 check("the v2.12.7 entry says the fixes of review r2 of v2.12.6 had no review of their own until review r3, and what it "
       "found", "had no review of their own until this one" in entry and "one S1 and one S2" in entry)
-m_chk = re.search(r"\*\*Checks:\*\* (\d+) in", entry)
+# v2.12.8: the README and the marketplace carry the count of the newest entry, not of v2.12.7
+newest = chg[chg.index("## " + heads[0] + " — "):chg.index("## " + heads[1] + " — ")]
+m_chk = re.search(r"\*\*Checks:\*\* (\d+) in", newest)
 readme = (ROOT / "README.md").read_text(encoding="utf-8")
-check("the check count of the v2.12.7 entry is the README's and the marketplace description's",
+check("the check count of the newest CHANGELOG entry is the README's and the marketplace description's",
       m_chk is not None and f"**{m_chk.group(1)} checks**" in readme and f"{m_chk.group(1)} tested checks" in mk["description"],
       m_chk and m_chk.group(1))
 val = (ROOT / "VALIDATION.md").read_text(encoding="utf-8")

@@ -783,7 +783,8 @@ def garch_fit(r, vol: str = "garch", dist: str = "t", mean: str = "Constant", va
             warn.append(f"WARNING: EGARCH with {len(sc)} returns, fewer than {EGARCH_MIN_N}: its likelihood has several "
                         "optima at this size and no number of starts settles which is the maximum (EGARCH-t "
                         "simulations, v2.12.7: a grid of 36 starts found a higher one than the 9 used here in 23% to "
-                        "32% of series with n 200 and 300, 1.7% with 500). Do not report this fit; use vol='gjr', which "
+                        "32% of series with n 200 and 300, 1.7% with 500). Do not report this fit nor any of its "
+                        "coefficients (the asymmetry gamma included); use vol='gjr', which "
                         "models the same asymmetry, or a longer sample")
         params_s = res.params
         try:

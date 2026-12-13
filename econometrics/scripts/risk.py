@@ -352,7 +352,19 @@ def dq_test(r: pd.Series, var: pd.Series, alpha: float = 0.01, lags: int = 4) ->
 
 
 def basel_traffic_light(n_viol: int, n: int = 250, alpha: float = 0.01) -> str:
-    """Basel zones from the binomial CDF: green < 95%, yellow < 99.99%, red otherwise."""
+    """Basel traffic-light zone of a 99% VaR backtest from the binomial CDF of the violations: green below 95%,
+    yellow below 99.99%, red otherwise; with n = 250 days that is 0-4 green, 5-9 yellow, 10 or more red (Basel
+    Committee 1996).
+
+    Returns "green", "yellow", "red", or "n/a" when alpha is not 0.01 (v2.12.8).
+
+    The zones belong to the 99% VaR only: with another alpha the function returns "n/a", as backtest_var does,
+    because the same binomial cut-offs at 97.5% would give yellow from 11 and red from 17 violations in 250 days,
+    zones no regulator uses (FRTB's desk backtesting withdraws model approval above 12 exceptions at 99% or 30 at
+    97.5% in the last 250 days; Basel MAR32, confirm the local rule). The Basel table is for 250 days; with another
+    n the same binomial cut-offs are an extension (n = 500: yellow from 9, red from 15)."""
+    if abs(alpha - 0.01) > 1e-9:
+        return "n/a"
     c = stats.binom.cdf(n_viol, n, alpha)
     return "green" if c < 0.95 else ("yellow" if c < 0.9999 else "red")
 
