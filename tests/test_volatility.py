@@ -1161,6 +1161,15 @@ check("v2.12.9: on the series where v2.12.8 stopped below it, the GARCH-t reache
       "least the scipy reference - 0.05), with no WARNING; 4 starts tried (which start wins depends on the platform)",
       f76["llf"] >= ref76 - 0.05 and f76["starts"]["tried"] == 4
       and not any("constant-variance model" in str(w) for w in f76["warnings"]), (f76["llf"], ref76, f76["starts"]))
+r33 = pd.Series(0.03 + 1.2 * np.random.default_rng(33).standard_normal(1000))   # busca_const.log: arch's default constant
+# t fit stopped at nu 205, 0.238 below the maximum within the bound (mutant const_fit_sem_limite)
+with warnings.catch_warnings():
+    warnings.simplefilter("ignore")
+    f33 = vol.garch_fit(r33, show=False)
+ref33, nu33 = _t_const_llf(r33.to_numpy())
+check("v2.12.9 (review r1, S1-2): const_llf reaches the maximum within arch's bound on nu (scipy, within 0.02) also on a "
+      "series where arch's default start alone stopped 0.24 below it", f33["const_llf"] is not None
+      and abs(f33["const_llf"] - ref33) < 0.02 and f33["llf"] >= ref33 - 0.05, (f33["const_llf"], ref33, nu33, f33["llf"]))
 rn = pd.Series(0.03 + 1.2 * np.random.default_rng(23).standard_normal(1000))
 for vv in ("garch", "gjr"):
     with warnings.catch_warnings():
