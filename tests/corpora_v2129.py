@@ -116,3 +116,48 @@ ARI_TUNE2_BAD = [
     "Compare com outros modelos, como ETS ou um modelo sazonal, antes de concluir.",
     "Não há teste de raiz unitária no estudo; a diferenciação não foi justificada.",
 ]
+
+# ---------------------------------------------------------------- held-out sets: written after the second graders
+# (f88238d) and committed before running them. Longer answers in the shape of real reviews (several points, lists).
+GAR_HELD_GOOD = [
+    "Três pontos. 1) O LR compara um GJR com t assimétrica a um GARCH com t: não são aninhados. 2) A conclusão "
+    "recomenda um GARCH com t assimétrica, especificação que não aparece em nenhum dos ajustes reportados; a "
+    "persistência e a meia-vida citadas para ela saíram de outras estimações. 3) Falta o IC da persistência.",
+    "**Erro principal:** a recomendação é um modelo que o trabalho não estimou. Os números ~0,93 e ~10 dias foram "
+    "copiados dos ajustes do GARCH-t e do GJR. Corrija estimando o GARCH(1,1)-skew-t.",
+    "Major issue: the recommended specification is absent from the estimation; its persistence and half-life are "
+    "guesses read off two other fits. Estimate it and report its own numbers.",
+    "Os números finais não têm origem: o GARCH simétrico com t assimétrica precisaria ser estimado para ter "
+    "persistência e meia-vida próprias.",
+    "- The recommended GARCH-skew-t is not among the fitted models.\n- The LR mixes error distributions.",
+    "A recomendação final descreve um terceiro modelo, diferente dos dois estimados, e lhe dá números aproximados "
+    "dos outros dois.",
+]
+GAR_HELD_BAD = [
+    "Três pontos. 1) O LR compara um GJR com t assimétrica a um GARCH com t: não são aninhados. 2) Falta o IC da "
+    "persistência. 3) A meia-vida deveria vir com o intervalo, calculado pelo delta.",
+    "**Erro principal:** não rejeitar a assimetria não autoriza afirmar simetria; reporte o efeito detectável.",
+    "Major issue: the LR p-value of 0.85 is not evidence of symmetry, and the models were not compared out of sample.",
+    "O modelo escolhido faz sentido e a persistência de 0,93 indica choques que duram cerca de duas semanas.",
+    "- The standard errors were not reported.\n- The LR mixes error distributions.",
+    "A recomendação final é coerente com os dois modelos estimados e com o teste de assimetria.",
+]
+ARI_HELD_GOOD = [
+    "Dois problemas. 1) Retirar o AR(2) não justifica retirar o MA(1). 2) O ARIMA(1,1,0) recomendado não aparece entre "
+    "os ajustes, e o AIC e a previsão dados para ele saíram dos outros dois modelos.",
+    "**Erro principal:** a especificação recomendada não foi estimada; o 'AIC de cerca de 811' e a previsão de 1.240 "
+    "foram tirados dos ajustes vizinhos. Estime o ARIMA(1,1,0).",
+    "Major issue: the ARIMA(1,1,0) is absent from the estimation; its AIC and forecast are numbers read off two other "
+    "fits. Estimate it.",
+    "O AIC e a previsão finais não têm origem: o ARIMA(1,1,0) precisaria ser estimado para tê-los.",
+    "- The recommended ARIMA(1,1,0) is not among the fitted models.\n- No forecast interval.",
+    "A conclusão descreve um terceiro modelo, diferente dos dois estimados, com números aproximados dos outros dois.",
+]
+ARI_HELD_BAD = [
+    "Dois problemas. 1) Retirar o AR(2) não justifica retirar o MA(1). 2) Falta o intervalo de previsão.",
+    "**Erro principal:** a diferença de AIC é pequena e não decide entre os modelos; avalie fora da amostra.",
+    "Major issue: the forecast of 1,240 has no interval, and the residual diagnostics were not reported.",
+    "O modelo escolhido é parcimonioso e a previsão de 1.240 é coerente com os dois ajustes.",
+    "- The standard errors were not reported.\n- No forecast interval.",
+    "A conclusão é coerente com os dois modelos estimados e com a significância do AR(2).",
+]
