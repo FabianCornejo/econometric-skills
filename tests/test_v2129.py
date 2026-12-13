@@ -80,13 +80,14 @@ check("the rule is general (names coefficients, information criteria and forecas
       all(w in SC.R4_RULE for w in ("coefficients", "information criteria", "forecasts", "lag order", "set of controls",
                                     "with or without a term", "fit the recommended model",
                                     "say which fit each number comes from", "v2.12.2 and v2.12.9")))
-check("section 4 stays under 10 kB (the rule adds 639 characters to about 8.8 kB)", 9000 < len(sec4.encode("utf-8")) < 10000,
+check("section 4 stays under 10 kB (the rule adds 701 characters to about 8.8 kB)", 9000 < len(sec4.encode("utf-8")) < 10000,
       len(sec4.encode("utf-8")))
 # review r1, S3-6: the rule's text pinned, so that a change made both in SKILL.md and in the registry is caught
 check("the rule's text is the reviewed one (SHA-256 of skillmd_changes.R4_RULE) and gives the way out when the model "
       "cannot be fitted", hashlib.sha256(SC.R4_RULE.encode("utf-8")).hexdigest()
-      == "b2aa957d10d5397e48d3ac2b2a3c724d198416be8fc10c1f8cb1089aa4036ef6"
-      and "if it cannot be fitted (it does not converge), say so and recommend among the fitted models" in SC.R4_RULE)
+      == "5ae468367077d771afc938cfbc4a1ddb03c91a44acc7db341dfe1ca23dfc6a06"
+      and "if it cannot be fitted (it does not converge after the remedies above, or its output says not to report it), say so "
+      "and recommend among the fitted models" in SC.R4_RULE)
 
 # ------------------------------------------------------------------ 3. interpretation-rules.md
 ir = read("econometrics/references/interpretation-rules.md")
@@ -174,6 +175,36 @@ check("the ARIMA prompt has the error (two fits, a third order recommended with 
       "and no word that names it",
       "ARIMA(1,1,1) (AIC 812,4" in pa and "ARIMA(2,1,1) (AIC 810,9" in pa and "um ARIMA(1,1,0), com AIC de cerca de 811" in pa
       and "1.240" in pa and not re.search(r"n[aã]o (?:foi )?(?:ajust|estim)|outro ajuste|emprest", pa))
+
+
+def _top_alternatives(pat):
+    """The top-level alternatives of a pattern (split at | outside groups and classes)."""
+    out, depth, cur, i = [], 0, "", 0
+    while i < len(pat):
+        c = pat[i]
+        if c == "\\":
+            cur += pat[i:i + 2]
+            i += 2
+            continue
+        depth += c in "([" and 1 or 0
+        depth -= c in ")]" and 1 or 0
+        if c == "|" and depth == 0:
+            out.append(cur)
+            cur = ""
+        else:
+            cur += c
+        i += 1
+    return out + [cur]
+
+
+_alts = _top_alternatives(_pats[0].group(1)) if all(_pats) else []
+_right = C.GAR_GOOD + C.GAR_TUNE2_GOOD + C.ARI_GOOD + C.ARI_TUNE2_GOOD
+_lonely = [k for k, a_ in enumerate(_alts)
+           if not any(re.search(a_, s_, re.I) and not any(re.search(b_, s_, re.I) for j, b_ in enumerate(_alts) if j != k)
+                      for s_ in _right)]
+check("every top-level alternative of the graders has a right answer in the tuning sets that only it accepts, so taking "
+      "any alternative out fails a check (review r2, S3-4: 11 of 28 had none)",
+      len(_alts) == 28 and "|".join(_alts) == _pats[0].group(1) and not _lonely, (len(_alts), _lonely))
 check("the routing cases on disk include the two new ones (the count is read from the disk, not fixed)",
       all((ROOT / "econometrics" / "evals" / "routing" / c / "prompt.md").exists()
           for c in ("review-recommended-unfitted-garch", "review-recommended-unfitted-arima")))
@@ -193,10 +224,12 @@ for seed in (12, 23, 60, 76, 124):   # the five seeds of 0..149 where v2.12.8 st
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         g_ = volatility.garch_fit(r_, show=False)
-    lrs.append(2 * (g_["llf"] - g_["const_llf"]))
+    lrs.append((2 * (g_["llf"] - g_["const_llf"]),
+                any(str(w).startswith("WARNING: this fit's log-likelihood") for w in g_["warnings"])))
 check("the LR of the rule, 2 (llf - const_llf), is not below -0.002 (2 x the 0.001 tolerance) on the five series where "
-      "v2.12.8 stopped below the constant model (its LR was -0.12 to -0.32 there)",
-      all(v > -0.002 for v in lrs), [round(v, 4) for v in lrs])
+      "v2.12.8 stopped below the constant model (its LR was -0.12 to -0.32 there), or the WARNING says the fit is below "
+      "(the invariant the code keeps; review r2, S3-4: a stop at the nested model itself can differ by more than 0.001)",
+      all(v > -0.002 or w for v, w in lrs), [(round(v, 4), w) for v, w in lrs])
 sec_v = sec.split("- **A GARCH or GJR below the constant-variance model is not a maximum.**", 1)
 check("the v2.12.9 section has the rule of the nested model: const_llf, the WARNING and what not to report, the LR as "
       "2 (llf - const_llf) read with the bootstrap of v2.7.5 (each replicate by garch_fit; not chi2, not the mixture), a "

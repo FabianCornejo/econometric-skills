@@ -1170,6 +1170,33 @@ ref33, nu33 = _t_const_llf(r33.to_numpy())
 check("v2.12.9 (review r1, S1-2): const_llf reaches the maximum within arch's bound on nu (scipy, within 0.02) also on a "
       "series where arch's default start alone stopped 0.24 below it", f33["const_llf"] is not None
       and abs(f33["const_llf"] - ref33) < 0.02 and f33["llf"] >= ref33 - 0.05, (f33["const_llf"], ref33, nu33, f33["llf"]))
+
+
+def _t_profile(x):
+    """Constant-variance t maximum by the profile in nu (a grid of 61 points in [2.05, 500] and a bounded refinement; for
+    each nu, mu and log sigma by L-BFGS-B): no assumption on where the maximum in nu is (review r2 of v2.12.9)."""
+    from scipy.optimize import minimize, minimize_scalar
+
+    def prof(nu):
+        return minimize(lambda th: -np.sum(stats.t.logpdf(x, nu, th[0], np.exp(th[1]) * np.sqrt((nu - 2) / nu))),
+                        [np.median(x), 0.5 * np.log(x.var())], method="L-BFGS-B").fun
+    grid = np.unique(np.r_[np.geomspace(2.05, 500, 60), 500.0])
+    vals = np.array([prof(v) for v in grid])
+    i = int(np.argmin(vals))
+    o = minimize_scalar(prof, bounds=(grid[max(i - 1, 0)], grid[min(i + 1, len(grid) - 1)]), method="bounded",
+                        options={"xatol": 1e-4})
+    return -min(vals[i], o.fun)
+
+
+x19 = 0.03 + 1.2 * np.random.default_rng(19).standard_t(80, 5000) / np.sqrt(80 / 78)   # busca_t80.log: the two starts
+# of review r1 (default and nu = 499) stopped 0.092 below the profile maximum (nu near 148, inside the range)
+with warnings.catch_warnings():
+    warnings.simplefilter("ignore")
+    cf19 = vol._const_fit(x19, "Constant", "t")
+p19 = _t_profile(x19)
+check("v2.12.9 (review r2, S2-1): with a flat maximum inside the range of nu (data t(80), n 5000) _const_fit reaches the "
+      "profile maximum within 0.02 (the default and the bound alone stopped 0.092 below it)",
+      cf19 is not None and abs(cf19.loglikelihood - p19) < 0.02, (cf19 and cf19.loglikelihood, p19))
 rn = pd.Series(0.03 + 1.2 * np.random.default_rng(23).standard_normal(1000))
 for vv in ("garch", "gjr"):
     with warnings.catch_warnings():
@@ -1295,6 +1322,13 @@ check("v2.12.9: above the nested model (or below it by less than 1e-3) the 0.05 
       and bc_.loglikelihood == -100.0 and ic["chosen"] == -1 and not ic["below_nested_switch"], (ib, ic))
 
 
+fe_ = _FakeModel({0.5: -101.0, 0.9: -99.975, 0.01: -99.98}, -100.0)
+be_, ie_ = vol._multi_start_fit(fe_, "gjr", np.arange(10.0), nested=_FakeNested(-99.99))
+check("v2.12.9 (review r2, S3-4): below the nested model the HIGHEST converged start is kept, not the nested one when "
+      "another is higher (beta 0.9 at -99.975 against the nested start's -99.98)",
+      be_.loglikelihood == -99.975 and ie_["chosen"] == 1 and ie_["below_nested_switch"], ie_)
+
+
 class _FakeModelNC(_FakeModel):
     def fit(self, disp="off", show_warning=False, starting_values=None):
         if starting_values is None:
@@ -1346,6 +1380,36 @@ def _const_nc(*a, **k):
     return m
 
 
+_rec_sv = {}
+
+
+def _const_rec(*a, **k):
+    m = _am_real(*a, **k)
+    if k.get("vol") == "Constant":
+        f0, d0 = m.fit, k.get("dist")
+        _rec_sv.setdefault(d0, [])
+
+        def _f(*aa, **kk):
+            sv = kk.get("starting_values")
+            _rec_sv[d0].append(None if sv is None else float(np.asarray(sv)[2]))
+            return f0(*aa, **kk)
+        m.fit = _f
+    return m
+
+
+_arch.arch_model = _const_rec
+try:
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        vol._const_fit(r76.to_numpy(), "Constant", "t")
+        vol._const_fit(r76.to_numpy(), "Constant", "skewt")
+        vol._const_fit(r76.to_numpy(), "Constant", "normal")
+finally:
+    _arch.arch_model = _am_real
+check("v2.12.9 (review r2, S2-1 and S3-4): _const_fit starts from arch's default and from nu = 499, 30, 100, 200 (t) and "
+      "eta = 299, 30, 100 (skewed t); normal errors have no third parameter and one start",
+      _rec_sv.get("t") == [None, 499.0, 30.0, 100.0, 200.0] and _rec_sv.get("skewt") == [None, 299.0, 30.0, 100.0]
+      and len(_rec_sv.get("normal", [])) == 1, _rec_sv)
 _arch.arch_model = _const_nc
 try:
     with warnings.catch_warnings():

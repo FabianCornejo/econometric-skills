@@ -128,8 +128,8 @@ R4_RULE = ("- **The recommended model is a fitted model.** A model or specificat
            "criteria, forecasts) is printed by that fit. A number from a neighbouring fit (another error distribution, "
            "lag order or set of controls, the model with or without a term) is not the recommended model's, however "
            "close: fit the recommended model, or say which fit each number comes from; if it cannot be fitted (it does "
-           "not converge), say so and recommend among the fitted models (`interpretation-rules.md`, v2.12.2 and "
-           "v2.12.9).")
+           "not converge after the remedies above, or its output says not to report it), say so and recommend among the "
+           "fitted models (`interpretation-rules.md`, v2.12.2 and v2.12.9).")
 V2129 = (
     ("v2.6.8 and v2.6.10).\n" + R4_RULE + "\n\n## 5. Output contract", "v2.6.8 and v2.6.10).\n\n## 5. Output contract"),
 )

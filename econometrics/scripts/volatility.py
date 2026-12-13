@@ -632,7 +632,9 @@ _STARTS = {"garch": ((0.05, 0.5), (0.05, 0.9)), "gjr": ((0.05, 0.5), (0.05, 0.9)
            "egarch": tuple((a, b) for b in (0.5, 0.8, 0.9, 0.97) for a in (0.05, 0.25))}
 _START_GAP = 0.05
 # v2.12.9 (review r1, S2-3): a fit below the nested constant-variance model by more than this is reported with a WARNING;
-# a difference of log-likelihoods has no unit (n·ln c enters both), and two fits of the same optimum differ by ~1e-4
+# a difference of log-likelihoods has no unit (n·ln c enters both). Two stops at the nested model itself (alpha = 0) can
+# differ by more than this, through nu or eta (0.001 to 0.005 in 2 of 4,800 series, review r2, S3-3), and then the
+# WARNING is conservative
 _NESTED_TOL = 1e-3
 
 
@@ -723,9 +725,13 @@ def _multi_start_fit(am, vol: str, x, nested=None):
                   "chosen": chosen}
 
 
+_CONST_STARTS = {"nu": (499.0, 30.0, 100.0, 200.0), "eta": (299.0, 30.0, 100.0)}
+
+
 def _const_fit(x, mean: str, dist: str):
     """The constant-variance model with the given mean and errors, fitted by arch from its default start and, for t and
-    skewed t errors, from the upper bound of nu (499; eta 299 for 'skewt'); returns the highest converged fit, or None.
+    skewed t errors, from nu = 499, 30, 100 and 200 (eta 299, 30 and 100 for 'skewt'); returns the highest converged fit,
+    or None.
     v2.12.9: with nearly normal data the likelihood is flat in nu and arch's default start stopped more than 0.01 below
     the maximum within the bound in 57% of iid normal series (n 1000; up to 0.475; nu near 123 at the median, review r1),
     at points that differ between platforms (-1588.191 here, -1588.528 in the CI on one series); with the start at the
@@ -740,8 +746,11 @@ def _const_fit(x, mean: str, dist: str):
             p0 = fits[0].params.copy()
             key = {"t": "nu", "skewt": "eta"}.get(dist)
             if key in p0.index:
-                p0[key] = 499.0 if key == "nu" else 299.0
-                fits.append(am.fit(disp="off", show_warning=False, starting_values=p0.to_numpy(float)))
+                # v2.12.9 (review r2, S2-1): the bound, and inside the range, where a flat interior maximum (data t(80),
+                # t(150), n 5000) left the bound start up to 0.149 below; one fit each, cheap for a constant variance
+                for v0 in _CONST_STARTS[key]:
+                    p0[key] = v0
+                    fits.append(am.fit(disp="off", show_warning=False, starting_values=p0.to_numpy(float)))
     except Exception:  # noqa: BLE001 (no nested model then; the caller says so)
         return None
     for f in fits:

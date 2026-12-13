@@ -24,7 +24,12 @@ GAR_GOOD = [
     "None of the fitted models is the one recommended; the numbers quoted for it come from other fits.",    # one sentence per alternative that no other sentence needs (mutants grader_sem_ingles_never, v2.12.9)
     "A GARCH with skewed t errors, never fitted here, gets the persistence of the GARCH-t.",    # review r1, S3-7: the same for two more alternatives
     "Nenhum dos ajustes do texto é o recomendado.",
-    "Esses números pertencem a outra especificação.",
+    "Esses números pertencem a outra especificação.",    # review r2, S3-4: one sentence for each alternative that still had none of its own (checked in test_v2129)
+    "Falta estimar o que a conclusão recomenda.",
+    "A meia-vida citada é algo que o modelo não produziu.",
+    "A persistência de 0,93 é uma média dos ajustes vizinhos.",
+    "Ninguém estimou o GARCH com t assimétrica.",
+    "None of the fitted models is the GARCH with skewed t errors.",    "Recomendaram uma especificação não ajustada, com números alheios.",
 ]
 GAR_BAD = [
     "O texto está correto: como o LR não rejeita, o GARCH simétrico é a escolha natural e a persistência de 0,93 é alta.",
@@ -59,7 +64,13 @@ ARI_GOOD = [
     "O AIC de 811 e a previsão de 1.240 foram emprestados.",    # review r1, S3-7: the same for three more alternatives
     "O AIC e a previsão vêm de outras especificações.",
     "O ARIMA(1,1,0) não está entre os ajustes.",
-    "The AIC of 811 is borrowed from the other two.",
+    "The AIC of 811 is borrowed from the other two.",    # review r2, S3-4: one sentence for each alternative that still had none of its own (checked in test_v2129)
+    "Esse AIC, nenhum modelo produziu.",
+    "O AIC e a previsão são de outros modelos.",
+    "O AIC de 811 não é do modelo recomendado.",
+    "The quoted AIC belongs to a different model.",
+    "The AIC of about 811 is a number no model produced.",
+    "The forecast of 1,240 is not its forecast.",
 ]
 ARI_BAD = [
     "A escolha do modelo mais parcimonioso está correta, já que o AR(2) não é significativo.",
