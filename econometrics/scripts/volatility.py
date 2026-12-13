@@ -633,7 +633,7 @@ _STARTS = {"garch": ((0.05, 0.5), (0.05, 0.9)), "gjr": ((0.05, 0.5), (0.05, 0.9)
 _START_GAP = 0.05
 # v2.12.9 (review r1, S2-3): a fit below the nested constant-variance model by more than this is reported with a WARNING;
 # a difference of log-likelihoods has no unit (n·ln c enters both). Two stops at the nested model itself (alpha = 0) can
-# differ by more than this, through nu or eta (0.001 to 0.005 in 2 of 4,800 series, review r2, S3-3), and then the
+# differ by more than this, through nu or eta (0.003 to 0.005 in 2 of 4,800 series, review r2, S3-3), and then the
 # WARNING is conservative
 _NESTED_TOL = 1e-3
 
@@ -737,7 +737,9 @@ def _const_fit(x, mean: str, dist: str):
     at points that differ between platforms (-1588.191 here, -1588.528 in the CI on one series); with the start at the
     bound, in 0.5% (up to 0.012) (claude/scripts/v2129/mede_const.py of the development repository). A flat maximum
     inside the range (data t(80) or t(150), n 5000) left those two starts up to 0.149 below it (review r2); with the
-    starts at 30, 100 and 200 too, none of 660 series was more than 0.05 below a profile in nu (up to 0.023)."""
+    starts at 30, 100 and 200 too, none of 660 series was more than 0.05 below a profile in nu (up to 0.023, n up to
+    5000). arch barely moves nu from 499, 200 or 100, so these starts act as a grid: with n 10000 to 50000 the gap
+    reached 0.037 (4 of 50 series above 0.023, none above 0.05; review r3)."""
     from arch import arch_model
     best = None
     try:
@@ -826,16 +828,17 @@ def garch_fit(r, vol: str = "garch", dist: str = "t", mean: str = "Constant", va
     (alpha = beta = 0, and gamma = 0), and the starts above stopped more than 0.05 below its maximum in 2% to 24.5% of
     series without ARCH with t errors and 0% to 18% with skewed t (n 200 to 5000; none with normal errors), with
     converged=True: then the persistence and an LR against constant variance come from a point that is not the maximum.
-    That model is fitted from arch's default start and from the bound of nu ("_const_fit"), its optimum is one more start
+    That model is fitted from arch's default start and from nu = 499, 30, 100 and 200 (eta 299, 30 and 100)
+    ("_const_fit"), its optimum is one more start
     (4 for 'garch' and 'gjr'), and "const_llf" is its log-likelihood. When the fit kept is more than 0.001 below it, the
     highest converged start is kept even with a gain under 0.05 (review r1 of v2.12.9; a NOTICE says so), and a WARNING
     says when the fit is still below it. Measured (claude/scripts/v2129 of the development repository, m2b and m2c, 200
     series per cell, m2d): more than 0.05 below the maximum in 1 of 4,800 series without ARCH, with the WARNING (5
     WARNINGs in all); "const_llf" itself can stay a little below the maximum (up to 0.023 in 660 series with t and skewed
-    t errors, n up to 5000, review r2), so a deficit under that is not caught.
-    The fit changes in 1.5% to 60.5% of series without ARCH; with ARCH it changed in 4 of 2,000 series with n 500 and none
-    of 2,000 with n 2500 (and 7 more by less than 1e-3 in the log-likelihood). With n 500 and ARCH the higher optimum
-    can have beta = 0 (persistence 0.09 to 0.17 where the default stopped at 0.66 to 0.91; true 0.98 and 0.99): the
+    t errors, n up to 5000, review r2; up to 0.037 with n 10000 to 50000, review r3), so a deficit under that is not
+    caught. The fit changes in 1.5% to 60.5% of series without ARCH; with ARCH it changed in 3 of 2,000 series with
+    n 500 and none of 2,000 with n 2500 (and 8 more by less than 1e-3 in the log-likelihood; review r3, the code as
+    delivered). With n 500 and ARCH the higher optimum had beta = 0 in all three (persistence 0.09 to 0.17 where the default stopped at 0.66 to 0.91; true 0.98 and 0.99): the
     likelihood of a short sample can have two modes far apart. One more fit and five constant fits: 13% to 87% more
     time in series without ARCH."""
     from statsmodels.stats.diagnostic import acorr_ljungbox

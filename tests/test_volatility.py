@@ -1280,6 +1280,21 @@ finally:
     vol._multi_start_fit = _ms
 
 
+# review r3, S3-6: the tolerance of the WARNING pinned between 0.0009 and 0.002 (a mutant at 0.03 lived)
+for _gap, _want in ((0.002, True), (0.0009, False)):
+    vol._multi_start_fit = (lambda g: lambda am, v_, x_, nested=None: (lambda rr: (_Below(rr[0], float(nested.loglikelihood) - g),
+                                                                                  rr[1]))(_ms(am, v_, x_, nested)))(_gap)
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            _fg = vol.garch_fit(r76, show=False)
+    finally:
+        vol._multi_start_fit = _ms
+    _has = any("constant-variance model" in str(w) and str(w).startswith("WARNING") for w in _fg["warnings"])
+    check(f"v2.12.9 (review r3, S3-6): a fit {_gap} below the nested model (forced) "
+          + ("gets the WARNING" if _want else "gets no WARNING (the tolerance is 1e-3)"), _has == _want, _fg["warnings"])
+
+
 class _BelowNC(_Below):
     convergence_flag = 1
 
@@ -1292,7 +1307,7 @@ try:
         fw4 = vol.garch_fit(r76, show=False)
 finally:
     vol._multi_start_fit = _ms
-check("v2.12.9 (review r1, S2-3): 0.0005 below (two fits of one optimum differ by ~1e-4; the tolerance is 1e-3) gets no "
+check("v2.12.9 (review r1, S2-3): 0.0005 below (the tolerance is 1e-3) gets no "
       "WARNING; a fit that did not converge gets no WARNING of the nested model either (it is reported as not converged)",
       not any("constant-variance model" in str(w) for w in fw3["warnings"])
       and not any("constant-variance model" in str(w) for w in fw4["warnings"]) and not fw4["converged"],

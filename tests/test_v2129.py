@@ -238,28 +238,40 @@ check("the v2.12.9 section has the rule of the nested model: const_llf, the WARN
                                                       "report neither the fit nor its persistence",
                                                       "parametric bootstrap of v2.7.5 (each replicate fitted by `garch_fit`",
                                                       "not with a chi2 or the 50:50 mixture", "is 0",
-                                                      "4 of 2,000 series with n 500", "0.888", "24.5%")))
+                                                      "3 of 2,000 series with n 500", "0.888", "24.5%")))
 vm = read("econometrics/references/volatility.md")
 check("volatility.md: the v2.7.5 paragraph points to const_llf and to the v2.12.9 rule",
       "Since v2.12.9 the LR is 2 (`llf` - `const_llf`) of one `garch_fit` result" in vm
       and "(`interpretation-rules.md`, v2.12.9)." in vm)
 doc = " ".join(volatility.garch_fit.__doc__.split())   # whitespace normalised: 3.13 strips docstring indentation
 _dw = ('"const_llf"', "Nested start (v2.12.9)", "2% to 24.5%", "0% to 18%", "1 of 4,800", "5 WARNINGs", "up to 0.023",
-       "1.5% to 60.5%", "4 of 2,000", "none of 2,000 with n 2500", "true 0.98 and 0.99", "13% to 87%", "_const_fit")
+       "1.5% to 60.5%", "3 of 2,000", "8 more by less than 1e-3", "none of 2,000 with n 2500", "true 0.98 and 0.99",
+       "13% to 87%", "_const_fit", "from nu = 499, 30, 100 and 200 (eta 299, 30 and 100)", "n up to 5000",
+       "up to 0.037 with n 10000 to 50000")
 check("garch_fit's docstring names const_llf, the nested start and _const_fit, with the numbers of the measurements "
       "m2b and m2c (review r1, S3-4: 'true 0.98 and 0.99', the time from the log)",
       all(w in doc for w in _dw) and "arch bounds nu at 500" not in doc, [w for w in _dw if w not in doc])
 cdoc = " ".join(volatility._const_fit.__doc__.split())
 check("_const_fit's docstring: the starts in nu, 57% and 0.5% (mede_const.log), nu near 123 (review r1), 0.149 and the 660 "
       "series up to 0.023 (review r2, constref_entregue)",
-      all(w in cdoc for w in ("499, 30, 100 and 200", "57%", "0.5%", "123", "0.149", "none of 660 series", "up to 0.023")))
+      all(w in cdoc for w in ("499, 30, 100 and 200", "57%", "0.5%", "123", "0.149", "none of 660 series", "up to 0.023",
+                              "t(80) or t(150)", "n up to", "reached 0.037", "4 of 50 series above 0.023")))
 # review r2, S3-4: the numbers of the rule, the CHANGELOG and VALIDATION.md come from the same logs
 check("the numbers of the v2.12.9 rule, the CHANGELOG entry and VALIDATION.md are those of the logs (m2b, m2d, "
       "constref_entregue): five starts, up to 0.023, 24.5%, 1 of 4,800 with 5 WARNINGs, 1.5% to 60.5%, 13% to 87%",
-      all(w in sec_v[1] for w in ("five starts in nu", "up to 0.023", "24.5%", "18%"))
-      and all(w in e for w in ("none of 660 series", "up to 0.023", "1 of 4,800", "5 WARNINGs", "1.5% to 60.5%", "13% to 87%",
-                               "0.149"))
-      and all(w in read("VALIDATION.md") for w in ("five starts in nu", "1 of 4,800", "1.5% to 60.5%", "(0.02)")))
+      all(w in sec_v[1] for w in ("five starts in nu (four in eta for the skewed t)", "up to 0.023", "0.037 with n 20000",
+                                   "24.5%", "18%"))
+      and all(w in e for w in ("none of 660 series", "1 of 4,800", "5 WARNINGs", "1.5% to 60.5%", "13% to 87%",
+                               "0.149", "3 of 2,000", "8 more by less than 1e-3", "in all three", "in series without ARCH",
+                               "Mutants: 52, 30 caught"))
+      # review r3, S3-5: every occurrence counted, so changing one of two is caught
+      and e.count("up to 0.023") == 2 and sec_v[1].count("up to 0.023") == 1
+      and " ".join(volatility.garch_fit.__doc__.split()).count("up to 0.023") == 1
+      and " ".join(volatility._const_fit.__doc__.split()).count("up to 0.023") == 1
+      and all(w in read("VALIDATION.md") for w in ("five starts in nu (four in eta", "none of 660 series", "up to 0.023",
+                                                  "up to 0.037", "1 of 4,800", "1.5% to 60.5%", "3 of 2,000", "(0.02)",
+                                                  "worst 0.0029"))
+      and read("VALIDATION.md").count("up to 0.023") == 1 and "two-start fit (skewed t)" not in read("VALIDATION.md"))
 
 print(f"\n{sum(ok)}/{len(ok)} checks passed")
 sys.exit(0 if all(ok) else 1)
