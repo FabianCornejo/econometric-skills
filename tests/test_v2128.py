@@ -411,9 +411,12 @@ check("garch_fit EGARCH with n = 300: the warning says not to report the fit nor
 mk = json.loads((ROOT / ".claude-plugin" / "marketplace.json").read_text(encoding="utf-8"))
 ver = [p_["version"] for p_ in mk["plugins"]]
 chg = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-check("version 2.12.8 in SKILL_VERSION, the marketplace and the top of the CHANGELOG",
-      reporting.SKILL_VERSION == "2.12.8" and ver == ["2.12.8"]
-      and re.search(r"^## v(\S+)", chg, re.M).group(1) == "2.12.8", (reporting.SKILL_VERSION, ver))
+# v2.12.9: "2.12.8 or later" (a test that fixes the latest version breaks in the next one; lessons of v2.6.8 and v2.12.7)
+_vt = lambda v: tuple(int(x) for x in v.split("."))  # noqa: E731
+check("version 2.12.8 or later in SKILL_VERSION and the marketplace (equal); the CHANGELOG has the v2.12.8 entry, and "
+      "its top entry is the version in SKILL_VERSION",
+      _vt(reporting.SKILL_VERSION) >= (2, 12, 8) and ver == [reporting.SKILL_VERSION] and "\n## v2.12.8 — " in chg
+      and re.search(r"^## v(\S+)", chg, re.M).group(1) == reporting.SKILL_VERSION, (reporting.SKILL_VERSION, ver))
 
 print(f"\n{sum(results)}/{len(results)} checks passed")
 sys.exit(0 if all(results) else 1)
