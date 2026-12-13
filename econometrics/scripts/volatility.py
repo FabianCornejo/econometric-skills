@@ -727,8 +727,9 @@ def _const_fit(x, mean: str, dist: str):
     """The constant-variance model with the given mean and errors, fitted by arch from its default start and, for t and
     skewed t errors, from the upper bound of nu (499; eta 299 for 'skewt'); returns the highest converged fit, or None.
     v2.12.9: with nearly normal data the likelihood is flat in nu and arch's default start stopped more than 0.01 below
-    the maximum in 57% of iid normal series (n 1000; up to 0.475), at points that differ between platforms (-1588.191
-    here, -1588.528 in the CI on one series); from the bound, 0.5% (up to 0.012) (claude/scripts/v2129/mede_const.py)."""
+    the maximum within the bound in 57% of iid normal series (n 1000; up to 0.475; nu near 123 at the median, review r1),
+    at points that differ between platforms (-1588.191 here, -1588.528 in the CI on one series); with the start at the
+    bound, in 0.5% (up to 0.012) (claude/scripts/v2129/mede_const.py of the development repository)."""
     from arch import arch_model
     best = None
     try:
@@ -811,18 +812,20 @@ def garch_fit(r, vol: str = "garch", dist: str = "t", mean: str = "Constant", va
     near 1 the QML stopped below it in 10% to 22.5% of series (true persistence 0.999), always with converged=True, and
     a WARNING now says so (it came in every such series and in none of 113 others, v2.12.7).
     Nested start (v2.12.9): the constant-variance model with the same mean and errors is nested in the GARCH and the GJR
-    (alpha = beta = 0, and gamma = 0), and the starts above stopped below it in 0% to 9.5% of series without ARCH (t or
-    skewed t errors, n 200 to 5000; none with normal errors), with converged=True: then the persistence and an LR
-    against constant variance come from a point that is not the maximum. Its optimum is now one more start (4 for
-    'garch' and 'gjr'), under the same rule, and the fit is compared with its log-likelihood ("const_llf"): a WARNING
-    says when the fit is still below it (none of 8,800 series in the measurement). The fit changes in 1% to 36% of
-    series without ARCH (the default stopped more than 0.05 below a higher optimum); with ARCH it changed in 4 of
-    2,000 series with n 500 and none of 2,000 with n 2500 (and 7 more by less than 1e-3 in the log-likelihood). With
-    n 500 and ARCH the higher optimum can have beta = 0 (persistence 0.09 to 0.17 where the default stopped at 0.66 to
-    0.91; true 0.98): the likelihood of a short sample can have two modes far apart.
-    t errors: arch bounds nu at 500, so with nearly normal data the constant t model stops at nu = 500, below the normal
-    model's log-likelihood; compare with dist='normal' when nu is near its bound (claude/scripts/v2129 of the
-    development repository)."""
+    (alpha = beta = 0, and gamma = 0), and the starts above stopped more than 0.05 below its maximum in 2% to 24.5% of
+    series without ARCH with t errors and 0% to 18% with skewed t (n 200 to 5000; none with normal errors), with
+    converged=True: then the persistence and an LR against constant variance come from a point that is not the maximum.
+    That model is fitted from arch's default start and from the bound of nu ("_const_fit"), its optimum is one more start
+    (4 for 'garch' and 'gjr'), and "const_llf" is its log-likelihood. When the fit kept is more than 0.001 below it, the
+    highest converged start is kept even with a gain under 0.05 (review r1 of v2.12.9; a NOTICE says so), and a WARNING
+    says when the fit is still below it. Measured (claude/scripts/v2129 of the development repository, m2b and m2c, 200
+    series per cell): more than 0.05 below the maximum in 1 of 4,800 series without ARCH, with the WARNING (3 WARNINGs in
+    all); "const_llf" itself can stay a little below the maximum (up to 0.035), so a deficit under that is not caught.
+    The fit changes in 1.5% to 59% of series without ARCH; with ARCH it changed in 4 of 2,000 series with n 500 and none
+    of 2,000 with n 2500 (and 7 more by less than 1e-3 in the log-likelihood). With n 500 and ARCH the higher optimum
+    can have beta = 0 (persistence 0.09 to 0.17 where the default stopped at 0.66 to 0.91; true 0.98 and 0.99): the
+    likelihood of a short sample can have two modes far apart. One more fit and two constant fits: 13% to 62% more
+    time."""
     from statsmodels.stats.diagnostic import acorr_ljungbox
     s = _returns(r)
     dist = str(dist).lower()      # arch takes "SkewT" or "StudentsT"; the checks below compare lower-case names
