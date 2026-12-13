@@ -104,7 +104,11 @@ check("SKILL.md minus the two documented v2.10.0 rows is the v2.9.0 file (nothin
 desc = lambda t: re.search(r'^description: "(.*)"$', t, re.M).group(1)  # noqa: E731
 check("the description is unchanged (no full routing round needed)", desc(skill) == desc(undone))
 sec4 = lambda t: t.split("\n## 4", 1)[1].split("\n## 5", 1)[0] if "\n## 4" in t else ""  # noqa: E731
-check("section 4 (non-negotiable rules) is unchanged", sec4(skill) and sec4(skill) == sec4(undone))
+# v2.12.9 changed section 4 (a documented pair); the check compares the file as it was at v2.10.0 (later releases
+# undone through the registry) with v2.9.0, so it keeps proving that v2.10.0 itself did not touch section 4
+at_2100, bad_2100 = SC.undo_since(skill, "SKILL.md", "2.10.0")
+check("section 4 (non-negotiable rules) is unchanged in v2.10.0", not bad_2100 and sec4(at_2100)
+      and sec4(at_2100) == sec4(undone), bad_2100)
 check("the registry holds the v2.10.0 pairs after the v2.9.0 ones",
       [v for v, _ in SC.CHANGES["SKILL.md"]][1:3] == ["2.9.0", "2.10.0"])
 check("the routing row names did_sensitivity.honest_did_from and §6.3, and the functions exist",

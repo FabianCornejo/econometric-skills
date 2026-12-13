@@ -633,7 +633,7 @@ _STARTS = {"garch": ((0.05, 0.5), (0.05, 0.9)), "gjr": ((0.05, 0.5), (0.05, 0.9)
 _START_GAP = 0.05
 
 
-def _multi_start_fit(am, vol: str, x):
+def _multi_start_fit(am, vol: str, x, nested=None):
     """Fit `am` from arch's default start and from _STARTS[vol]; return (the fit kept, info). The default fit is kept
     unless another start converged to a log-likelihood more than _START_GAP higher (then the highest such), or the
     default did not converge and a start converged at least as high as the point where it stopped (then the highest).
@@ -642,7 +642,11 @@ def _multi_start_fit(am, vol: str, x):
     "default_failed" (the default did not converge and a converged start at least as high replaced it; review r1,
     S3-6), "default_failed_higher" (the default did not converge and stopped above every start that converged, so it
     is kept, not converged; review r2, K1), "n_converged" (how many of the other starts converged; review r3), "chosen"
-    (-1 for the default, else the index in _STARTS[vol])}."""
+    (-1 for the default, else the index in _STARTS[vol]; len(_STARTS[vol]) for the nested start)}.
+    nested (v2.12.9, 'garch' and 'gjr'): the converged constant-variance fit of the same mean and distribution. One more
+    start is then tried at its optimum (its mean and distribution parameters, omega = 0.98 sigma2, alpha = beta = 0.01,
+    gamma = 0), under the same rule as the others: with a flat likelihood in nu (nearly normal data) the other starts
+    stopped below that nested model in 2% to 8% of series without ARCH (claude/scripts/v2129/mede_v2.py)."""
     def fit(sv):
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
@@ -663,13 +667,27 @@ def _multi_start_fit(am, vol: str, x):
     # a known higher point is not the maximum either
     best, best_llf, chosen = res0, (llf0 + _START_GAP if np.isfinite(llf0) else raw0), -1
     any_conv, n_conv = False, 0
-    for i, (a, b) in enumerate(_STARTS[vol]):
+    cands = []
+    for a, b in _STARTS[vol]:
         sv = p0.copy()
         if "omega" in sv.index:
             sv["omega"] = (1 - b) * np.log(v) if vol == "egarch" else v * max(1 - a - b, 0.01)
         sv["alpha[1]"], sv["beta[1]"] = a, b
         if "gamma[1]" in sv.index:
             sv["gamma[1]"] = 0.0
+        cands.append(sv)
+    if nested is not None and vol in ("garch", "gjr"):
+        sv = p0.copy()
+        for k, val in nested.params.items():
+            if k == "sigma2":
+                sv["omega"] = 0.98 * float(val)
+            elif k in sv.index:
+                sv[k] = float(val)
+        sv["alpha[1]"], sv["beta[1]"] = 0.01, 0.01
+        if "gamma[1]" in sv.index:
+            sv["gamma[1]"] = 0.0
+        cands.append(sv)
+    for i, sv in enumerate(cands):
         f = fit(sv.to_numpy(float))
         conv_f = f is not None and int(f.convergence_flag) == 0 and np.isfinite(f.loglikelihood)
         any_conv, n_conv = any_conv or conv_f, n_conv + int(conv_f)
@@ -678,7 +696,7 @@ def _multi_start_fit(am, vol: str, x):
             best, best_llf, chosen = f, f.loglikelihood, i
     llf_best = float(best.loglikelihood) if int(best.convergence_flag) == 0 else -np.inf
     gap = float(llf_best - llf0) if chosen != -1 and np.isfinite(llf0) else 0.0
-    return best, {"tried": 1 + len(_STARTS[vol]), "llf_default": float(res0.loglikelihood), "llf_best": llf_best,
+    return best, {"tried": 1 + len(cands), "llf_default": float(res0.loglikelihood), "llf_best": llf_best,
                   "gap": gap, "default_below": bool(chosen != -1 and np.isfinite(llf0)),
                   "default_failed": bool(chosen != -1 and not np.isfinite(llf0)),
                   "default_failed_higher": bool(chosen == -1 and not np.isfinite(llf0) and any_conv),
@@ -766,7 +784,32 @@ def garch_fit(r, vol: str = "garch", dist: str = "t", mean: str = "Constant", va
         spec = {"garch": dict(vol="GARCH", p=1, o=0, q=1), "gjr": dict(vol="GARCH", p=1, o=1, q=1),
                 "egarch": dict(vol="EGARCH", p=1, o=1, q=1)}[vol]
         am = arch_model(sc, mean=mean, dist=dist, **spec)
-        res, starts = _multi_start_fit(am, vol, sc)
+        # v2.12.9: the constant-variance model of the same mean and distribution is nested in the GARCH and the GJR
+        # (alpha = beta = 0, and gamma = 0), so the fit must reach its log-likelihood; its optimum is also one more
+        # start (claude/scripts/v2129/mede_v2.py: without it, GARCH-t fits stopped below it in 2% to 8% of series
+        # without ARCH, always with converged=True)
+        const_fit = None
+        if vol in ("garch", "gjr"):
+            try:
+                with warnings.catch_warnings():
+                    warnings.simplefilter("ignore")
+                    cf = arch_model(sc, mean=mean, dist=dist, vol="Constant").fit(disp="off", show_warning=False)
+                if int(cf.convergence_flag) == 0 and np.isfinite(cf.loglikelihood):
+                    const_fit = cf
+            except Exception:  # noqa: BLE001 (no nested start and no check then; said below)
+                const_fit = None
+        res, starts = _multi_start_fit(am, vol, sc, nested=const_fit)
+        const_llf = None if const_fit is None else float(const_fit.loglikelihood) + float(res.nobs) * np.log(c)
+        if vol in ("garch", "gjr"):
+            if const_fit is None:
+                warn.append("NOTICE: the check against the constant-variance model (nested in this one) could not be "
+                            "run: arch's fit of it did not converge")
+            elif int(res.convergence_flag) == 0 and float(res.loglikelihood) < float(const_fit.loglikelihood) - _START_GAP:
+                warn.append(f"WARNING: this fit's log-likelihood is "
+                            f"{float(const_fit.loglikelihood) - float(res.loglikelihood):.3g} below that of the "
+                            "constant-variance model with the same mean and errors, which is nested in it: the optimiser "
+                            "stopped short of the maximum. Do not report this fit, its persistence or an LR against "
+                            "constant variance computed from it")
         if starts["default_below"]:
             warn.append(f"NOTICE: the optimiser's default start stopped at a log-likelihood {starts['gap']:.3g} below "
                         f"the best of the {starts['tried']} starts tried; the fit reported is the best one (with one "
@@ -817,6 +860,7 @@ def garch_fit(r, vol: str = "garch", dist: str = "t", mean: str = "Constant", va
         th, se_, llf_s, s2, names, conv_flag, cov_s = _garch_mle(sc.to_numpy(), Dd.to_numpy(), vol == "gjr", dist,
                                                                  return_cov=True)
         starts = None
+        const_llf = None
         # v2.12.7: the same model without the regressors, fitted by arch, is nested in this one, so the QML must reach
         # at least its log-likelihood. With persistence near 1 the QML stopped below it (10% to 22.5% of series with a
         # true persistence of 0.999, n 1000 and 2500, always with converged=True; neither a start from arch's fit nor a
@@ -972,6 +1016,7 @@ def garch_fit(r, vol: str = "garch", dist: str = "t", mean: str = "Constant", va
            "vol": vol, "dist": dist, "converged": bool(conv), "std_resid_skew": {"t": skew_t, "p": skew_p},
            "scale": float(c), "starts": starts,
            "nested_llf": (nested_llf + lnc_n) if variance_dummies is not None else None,
+           "const_llf": const_llf,
            "param_cov": pd.DataFrame(np.asarray(param_cov, float), index=params.index, columns=params.index),
            "method": {"garch": "GARCH(1,1)", "gjr": "GJR-GARCH(1,1) (threshold in the variance)",
                       "egarch": "EGARCH(1,1) (log-variance; not a threshold GARCH)"}[vol]

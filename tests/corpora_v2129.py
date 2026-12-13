@@ -161,3 +161,9 @@ ARI_HELD_BAD = [
     "- The standard errors were not reported.\n- No forecast interval.",
     "A conclusão é coerente com os dois modelos estimados e com a significância do AR(2).",
 ]
+
+# Measured on the held-out sets above with the second graders (c3fe748), and not tuned afterwards: no wrong answer
+# passes, and most right answers written in review form are missed. The graders are presence graders; in a routing
+# round the answers of these two cases are read by hand (lessons of v2.8.0 and v2.11.2).
+HELD_MISSES = {"gar": [0, 2, 3, 4, 5], "ari": [2, 3, 4, 5]}
+HELD_FALSE_PASSES = {"gar": [], "ari": []}

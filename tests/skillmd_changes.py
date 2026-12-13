@@ -121,10 +121,23 @@ V2120 = (
      "(with the 50:50 boundary mixture for one restriction) |"),
 )
 
+# v2.12.9 (CHANGELOG v2.12.9): section 4 gains the rule "The recommended model is a fitted model" after "No invented
+# numbers" (the rule of v2.12.2 in interpretation-rules.md, made general); the description and the rest are unchanged.
+R4_RULE = ("- **The recommended model is a fitted model.** A model or specification named as the recommendation is "
+           "estimated in the script, and every number quoted for it (coefficients, persistence or half-life, information "
+           "criteria, forecasts) is printed by that fit. A number from a neighbouring fit (another error distribution, "
+           "lag order or set of controls, the model with or without a term) is not the recommended model's, however "
+           "close: fit the recommended model, or say which fit each number comes from (`interpretation-rules.md`, "
+           "v2.12.2 and v2.12.9).")
+V2129 = (
+    ("v2.6.8 and v2.6.10).\n" + R4_RULE + "\n\n## 5. Output contract", "v2.6.8 and v2.6.10).\n\n## 5. Output contract"),
+)
+
 # Every documented change, per file (path under econometrics/) and version. A new release appends its pairs here and
 # the tests that pin an older hash keep working through undo_since (v2.8.2, S3-8 of review r1 of v2.8.1).
 CHANGES = {
-    "SKILL.md": (("2.8.1", V281), ("2.9.0", V290), ("2.10.0", V2100), ("2.11.0", V2110), ("2.12.0", V2120)),
+    "SKILL.md": (("2.8.1", V281), ("2.9.0", V290), ("2.10.0", V2100), ("2.11.0", V2110), ("2.12.0", V2120),
+                 ("2.12.9", V2129)),
     "statistics/SKILL.md": (("2.8.2", STAT_V282), ("2.11.0", STAT_V2110), ("2.11.2", STAT_V2112)),
 }
 
