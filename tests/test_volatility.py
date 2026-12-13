@@ -1305,6 +1305,21 @@ class _FakeModelNC(_FakeModel):
 
 fd = _FakeModelNC({0.5: -101.0, 0.9: -101.0, 0.01: -100.2}, -99.5)
 bd_, id_ = vol._multi_start_fit(fd, "gjr", np.arange(10.0), nested=_FakeNested(-100.0))
+_ms_n = vol._multi_start_fit
+vol._multi_start_fit = lambda am, v_, x_, nested=None: (lambda rr: (rr[0], dict(rr[1], default_below=True, gap=0.03,
+                                                                                below_nested_switch=True)))(
+    _ms_n(am, v_, x_, nested))
+try:
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        fsw = vol.garch_fit(r76, show=False)
+finally:
+    vol._multi_start_fit = _ms_n
+check("v2.12.9 (review r1, S2-3): when the switch below the nested model happened, the NOTICE says why the start was kept "
+      "with a gain under 0.05 (mutant notice_sem_razao)",
+      any(str(w).startswith("NOTICE: the optimiser's default start stopped at a log-likelihood 0.03 below")
+          and "below the constant-variance model nested in this one, so the higher start is kept even with a gain under 0.05"
+          in str(w) for w in fsw["warnings"]), fsw["warnings"])
 check("v2.12.9: K1 of v2.12.7 stands with the nested start: a default that did not converge and stopped above every "
       "converged start is kept, not converged, even when the converged starts are below the nested model",
       bd_.loglikelihood == -99.5 and bd_.convergence_flag == 1 and id_["chosen"] == -1
