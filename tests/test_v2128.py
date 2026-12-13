@@ -210,7 +210,7 @@ except Exception:  # noqa: BLE001
     empty_ok = False
 check("_one_size_line: None unless m - k = 1 and every t is finite (or none is given); one size within 3% of the "
       "largest; else 'differ'",
-      L_([1.0, -1.0, 1.0], 2, "score") is None and L_([1.0, np.nan], 1, "score") is None and L_([], 1, "score") is None
+      L_([1.0, -1.0, 1.0], 2, "score") is None and L_([1.0, np.nan], 1, "score") is None
       and "every |t| is 2.00" in L_([2.0, -2.004, 2.002], 1, "score")
       and "every |t| is 2.02" in L_([2.0, -2.039, 2.03], 1, "score")    # spread 1.9% (review r2, S3-2): one size
       and "but the |t| differ" in L_([2.0, -2.07, 2.01], 1, "score")     # spread 3.4%: above T_ONE_SIZE = 3%
@@ -313,7 +313,8 @@ check("delta_method(df=4): half-width = t(4) quantile x SE (2.776 x SE), wider t
       and np.isclose(half(w_z), 1.959963984540054 * w_z["se"].iloc[0], rtol=1e-12, atol=0),
       (half(w_t4), half(w_z)))
 bad = []
-for v in (0, -1, np.nan, np.inf, True, np.bool_(True), "5", b"5", [5], np.array([3.0, 4.0]), 0.5, 1 + 0j):
+for v in (0, -1, np.nan, np.inf, True, np.bool_(True), "5", b"5", [5], np.array([3.0, 4.0]), 0.5, 1 + 0j,
+          np.complex128(4 + 0j)):
     try:
         es.delta_method(lambda t: t[1], ols.params, ols.cov_params(), df=v)
         bad.append(v)
@@ -322,8 +323,8 @@ for v in (0, -1, np.nan, np.inf, True, np.bool_(True), "5", b"5", [5], np.array(
             bad.append((v, str(e)))
     except Exception as e:  # noqa: BLE001
         bad.append((v, "OTHER " + repr(e)))
-check("delta_method refuses df = 0, -1, NaN, inf, True, '5', b'5', [5], an array, 0.5 and a complex number with the "
-      "skill's message (review r1, S3-1: True was read as t(1), df = 1e-3 gave intervals of +-6e151)", not bad, bad)
+check("delta_method refuses df = 0, -1, NaN, inf, True, '5', b'5', [5], an array, 0.5 and complex numbers (Python and numpy) with "
+      "the skill's message (review r1, S3-1: True was read as t(1), df = 1e-3 gave intervals of +-6e151)", not bad, bad)
 from fractions import Fraction  # noqa: E402
 
 ok_kinds = []
