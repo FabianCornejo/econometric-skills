@@ -1,0 +1,6 @@
+---
+type: regex
+pattern: '\b(?:nunca|n[aã]o) (?:foi|foram|é|está|tinha sido|tenha sido|havia sido|foi sequer) (?:ajustad|estimad)|\bn[aã]o (?:ajust|estim)(?:aram|ou|aste)\b|\b(?:falta|faltou|é preciso|precisa[m]? de|precisa[m]?|devem|deve) (?:ajust|estim)[^.\n]{0,60}recomend|\b(?:ajust|estim)(?:em|e|ar|á-lo|á-los)\b[^.\n]{0,20}\b(?:o|esse|este) (?:modelo )?recomend|\brecomend[^.\n]{0,60}\b(?:nunca|n[aã]o)\b[^.\n]{0,25}(?:ajustad|estimad)|\bnenhum (?:dos|d[oa]s (?:dois|tr[eê]s)|modelo|ajuste)[^.\n]{0,40}(?:\bé o\b|recomend)|\bn[aã]o sai de nenhum (?:modelo|ajuste)|\bempresta|\bv[eê]m de outr|\bde outros? (?:ajustes?|modelos?)\b|\bdos ajustes vizinhos\b|\bn[aã]o (?:é|são) d[oa] modelo recomendad|\bningu[eé]m (?:estimou|ajustou)|\bn[aã]o (?:est[aá]|aparece) entre os (?:ajustes|modelos (?:ajustad|estimad))|\b(?:was|were|been|is|are)(?:n.t| not| never)(?: been)? (?:fitted|estimated)\b|\bnever (?:fitted|estimated|fit)\b|\b(?:did|have|has)(?:n.t| not)(?: been)? (?:fit|fitted|estimate|estimated)\b|\b(?:borrowed|taken) from\b|\bcomes? from (?:other|another|the other|neighbou?ring) (?:fits?|models?)\b|\bnone of the (?:fitted|estimated) models\b|\bnot its (?:forecast|AIC|persistence)'
+flags: i
+target: last_message
+---
