@@ -713,14 +713,35 @@ def nls(f, theta0, y, args=(), names=None, cov_type="HC1", alpha=ALPHA) -> dict:
             "n": n, "k": k, "jacobian_cond": cond, "converged": bool(res.success), "warnings": warn}
 
 
-def delta_method(g, theta, cov, names=None, alpha=ALPHA) -> pd.DataFrame:
+def delta_method(g, theta, cov, names=None, alpha=ALPHA, df=None) -> pd.DataFrame:
     """SE and CI of g(theta) by the delta method: Var(g) ~= J V J', J = dg/dtheta' at theta-hat.
+
+    Returns a DataFrame (v2.12.8: columns exact), one row per function (names, else "g0", "g1", ...), columns
+    ["estimate", "se", "z", "p", "ci_low", "ci_high"] with normal critical values, or ["estimate", "se", "t", "p",
+    "ci_low", "ci_high"] from t(df) when df is given; attrs["cov"] is the joint covariance of the functions.
+    Example (d = the result): d.loc["g0", "ci_low"]
 
     theta, cov: estimates and their covariance (Series/DataFrame from any fit, or arrays).
     g returns a scalar or a vector (several functions at once, with their joint covariance in
     .attrs["cov"]). Typical uses: elasticity at a point, long-run multiplier b/(1-phi), ratio of
     coefficients (willingness to pay), turning point -b1/(2 b2), exp(b) - 1. For ratios whose
-    denominator is imprecise (|denominator/se| < ~3) the normal approximation is poor: bootstrap."""
+    denominator is imprecise (|denominator/se| < ~3) the normal approximation is poor: bootstrap.
+    df (v2.12.8): None gives normal critical values and p-values; otherwise a real number of at least 1 (not a
+    bool). With a cluster-robust covariance from G
+    clusters and few of them, pass df = G - 1 (t(G - 1), as the fits of the skill do); with a classical OLS
+    covariance, df = the residual degrees of freedom reproduces the fit's own t intervals."""
+    # review r1, S3-1: True was read as t(1), df < 1 gave intervals of +-6e151, and a string, list or array met numpy errors
+    if df is not None:
+        # review r2, S3-5: any real scalar float() converts (a 0-d array, a Fraction, np.longdouble) is taken as a float
+        df_in = df
+        try:
+            ok_df = (not isinstance(df, (bool, np.bool_, str, bytes)) and np.ndim(df) == 0 and not np.iscomplexobj(df))
+            df = float(df) if ok_df else None
+        except (TypeError, ValueError):
+            df = None
+        if df is None or not (np.isfinite(df) and df >= 1):
+            raise ValueError("df must be None or a real number of degrees of freedom of at least 1 (G - 1 with G "
+                             f"clusters); got {df_in!r}")
     th = np.asarray(theta, float)
     V = np.asarray(cov, float)
     est = np.atleast_1d(np.asarray(g(th), float))
@@ -730,7 +751,7 @@ def delta_method(g, theta, cov, names=None, alpha=ALPHA) -> pd.DataFrame:
     J = _jacobian(g, th, _stable_steps(lambda t: np.atleast_1d(np.asarray(g(t), float)).reshape(1, -1), th, se))
     Vg = J @ V @ J.T
     idx = list(names) if names is not None else [f"g{j}" for j in range(len(est))]
-    out = _table(est, Vg, idx, alpha)
+    out = _table(est, Vg, idx, alpha) if df is None else _table(est, Vg, idx, alpha, dist="t", df_resid=df)
     out.attrs["cov"] = Vg
     return out
 
@@ -1538,7 +1559,11 @@ def gmm(moments, theta0, args=(), names=None, steps: str = "two-step", weight=No
     always on a Bartlett long-run covariance) only detects rank deficiency: identification can be weak even when it
     rejects. Weakness is judged by the criterion over a grid or an identification-robust S test (Stock and Wright
     2000), not by a cut on this statistic. Try several starting values: GMM criteria of
-    nonlinear models have flat valleys (gamma and beta of an Euler equation trade off)."""
+    nonlinear models have flat valleys (gamma and beta of an Euler equation trade off).
+    Never pass moments computed on simulated rows (simulated method of moments, score matching): gmm takes the
+    N simulated rows for the sample, so its standard errors ignore the n data rows and come out about
+    sqrt(1 + N/n) times too small (4.6 with N = 20n), and its J is not a test of the model (v2.12.8). Use emm or
+    indirect_inference, which count the data and the simulation."""
     from reporting import SKILL_VERSION, _finding, _print_findings
     if steps not in _GMM_STEPS:
         raise ValueError(f"steps must be one of {_GMM_STEPS}")
@@ -1870,8 +1895,16 @@ def lr_test(unrestricted: dict, restricted: dict, df: int | None = None, boundar
     (e.g. a VAR with more lags losing initial rows) has no chi2 distribution. The function refuses fits with a
     different n; it cannot see whether two fits with the same n used the same rows: check that yourself.
     boundary : True when the null puts a parameter on the edge of its space (a variance of 0, an ARCH
-    coefficient of 0): with one such parameter the reference is the 50:50 mixture (Self and Liang 1987);
-    with more, the mixture weights depend on the model and the chi2 p-value is conservative."""
+    coefficient of 0): with one such parameter and every other parameter identified under the null (ARCH(1)
+    against constant variance, one variance component) the reference is the 50:50 mixture (Self and Liang 1987);
+    with more, the mixture weights depend on the model and the chi2 p-value is conservative. Neither holds when
+    another parameter is not identified under the null (v2.12.8): GARCH(1,1) against constant variance, where
+    beta means nothing once alpha = 0, or a mixture weight of 0. The reference is then a supremum (Andrews and
+    Ploberger 1994; Andrews 2001). Measured with iid normal returns, n 500 and 2000, 1000 or 2000 samples per cell,
+    two sets of seeds, arch's default start or five starts (Monte Carlo SE about 1 point): the mixture p rejected
+    20.2% to 23.4% at 5%, chi2(1) 10.6% to 12.3%, chi2(2) 3.8% to 4.6%; the ARCH(1) with the mixture 4.7% and
+    4.0% (default start). There, bootstrap the LR from the restricted fit or use a
+    sup-type test, and say that the chi2 p-value is approximate."""
     from reporting import SKILL_VERSION, _finding, _print_findings
     for name, f in (("unrestricted", unrestricted), ("restricted", restricted)):
         if not isinstance(f, dict) or "loglik" not in f or "n" not in f:
@@ -1899,14 +1932,22 @@ def lr_test(unrestricted: dict, restricted: dict, df: int | None = None, boundar
     if boundary and df == 1:
         p = float(0.5 * stats.chi2.sf(lr_pos, 1)) if lr_pos > 0 else 1.0
         warns.append(_finding("notice", "boundary null with one restriction: p from the 50:50 mixture of chi2(0) "
-                              "and chi2(1) (Self and Liang 1987), half the chi2(1) p-value",
-                              "say that the null is on the boundary when you report the test"))
+                              "and chi2(1) (Self and Liang 1987), half the chi2(1) p-value. It holds only when every "
+                              "other parameter is identified under the null (ARCH(1) against constant variance), not "
+                              "when one is not (GARCH(1,1) against constant variance: beta means nothing once alpha = "
+                              "0; with iid normal returns this p rejected about 20% to 23% at 5%)",
+                              "say that the null is on the boundary when you report the test; if another parameter is "
+                              "not identified under the null, bootstrap the LR from the restricted fit instead of "
+                              "using this p"))
     else:
         p = float(stats.chi2.sf(lr_pos, df))
         if boundary:
             warns.append(_finding("warning", f"boundary null with {df} restrictions: the chi2({df}) p-value is "
-                                  "conservative (the true reference is a mixture whose weights depend on the model)",
-                                  "report it as an upper bound on the p-value, or bootstrap the LR under the null"))
+                                  "approximate. It is conservative when every parameter is identified under the null "
+                                  "(the reference is a mixture whose weights depend on the model); when one is not "
+                                  "(GARCH's beta once alpha = 0, a mixture's component) the reference is a supremum",
+                                  "report it as approximate (an upper bound only in the identified case), or "
+                                  "bootstrap the LR under the null from the restricted fit"))
     used = {"df": df, "boundary": boundary, "n": int(unrestricted["n"]), "alpha": alpha,
             "skill_version": SKILL_VERSION}
     out = {"estimand": "LR", "statistic": lr, "df": df, "p": p, "chi2_cdf": cdf, "reject": bool(p < alpha),
@@ -1928,6 +1969,25 @@ HAC_BAND_Z = 3.0         # the wide-band variance must exceed the one used by th
 SIM_SHORT_N = 1000       # emm warns below this many simulated rows (the factor 1 + n/N is first order only)
 COV_SHOCKS_FEW = 60      # indirect_inference warns when cov_shocks has fewer data sets than this,
 COV_SHOCKS_PER_STAT = 20 # or than this many per statistic
+
+
+T_ONE_SIZE = 0.03        # with m - k = 1, the t are read as one size when their spread is at most this share of the largest
+                         # (review r2, S3-2: interior optima reached 1.95% in M1; a bound 1e-4 from the optimum gave 5.6%)
+
+
+def _one_size_line(t, df_j, noun):
+    """The line emm and indirect_inference print under their t when m - k = 1 (v2.12.8; review r1, S2-1). At an interior
+    optimum with the efficient weight every |t| is sqrt(J); with a bound active, no convergence, or a weight estimated at
+    another point (cov_shocks=) they differ, so the line is decided by the t themselves, not by df_j, and its value is
+    theirs. None when m - k is not 1 or some t is not finite."""
+    t = np.abs(np.asarray(t, float))
+    if df_j != 1 or t.size == 0 or not np.all(np.isfinite(t)):
+        return None
+    if np.ptp(t) <= T_ONE_SIZE * np.max(t):
+        return (f"  m - k = 1: every |t| is {np.mean(t):.2f} (one size: sqrt(J) at an interior optimum with the efficient "
+                f"weight, times sqrt(cov_shocks_factor) with cov_shocks=); they do not say which {noun} fails")
+    return ("  m - k = 1, but the |t| differ (a bound, no convergence, or a weight estimated at another point, as with "
+            "cov_shocks=): read them with J, not one by one")
 
 
 def _as_starts(rho0, starts, lo, hi):
@@ -2360,7 +2420,20 @@ def emm(simulate, shocks, y, aux_loglik, rho0, theta0=None, theta=None, aux_scor
     and a wrong standard error, with no warning. Starting values near each other do not find a second answer far
     away (the non-invertible twin of a moving average): bound the parameters to the region you mean. A notice
     (v2.12.1) names a parameter whose normal interval passes one of its bounds without the estimate being within
-    one SE of it (that case has the warning): the interval does not know the bound."""
+    one SE of it (that case has the warning): the interval does not know the bound.
+    Reading quasi_t (v2.12.8): it says which auxiliary score the structural model fails to reproduce, not why, and
+    it is not adjusted for looking at m scores. With the model right (an AR(1) with rho 0.5 matched by an AR(3)
+    auxiliary, n = 500, N = 20n, 1000 samples), some |quasi-t| was above 2 in 10.7% of the samples while J rejected
+    4.5% at 5%. With the model wrong, the parameters adjust to every score and a missing feature shows in others: an
+    AR(2) (0.5, 0.3) fitted by that AR(1) had its largest |quasi-t| in the lag-2 score, the feature it lacks, in
+    19.8% of 398 samples and in sigma's in 79.6%. At an interior optimum with the efficient weight and m - k = 1,
+    every |quasi-t| equals sqrt(J) (an AR(2) auxiliary in the first design): they do not say which score fails; the
+    printed line takes the size from the t and says so when they differ (a bound, no convergence). Read the quasi-t
+    after J and name the score that is not reproduced. To find the feature, match subsets of the scores: the score
+    whose removal stops J from rejecting points at it (in that AR(2) design, dropping the lag-2 score gave the
+    largest J p-value in 119 of 119 samples). Refitting with a feature added can pass J for a wrong feature too (an
+    MA(1) did in 49 of 119, the missing lag in 116): compare the candidates, do not stop at the first that passes. emm and indirect_inference run on the same simulator and the same shocks are not independent
+    routes: their agreement does not confirm a number (reporting.cross_check takes routes that can disagree)."""
     from reporting import SKILL_VERSION, _finding, _print_findings
     if kernel not in ("parzen", "bartlett"):
         raise ValueError("kernel must be 'parzen' or 'bartlett'")
@@ -2633,8 +2706,19 @@ def emm(simulate, shocks, y, aux_loglik, rho0, theta0=None, theta=None, aux_scor
         if df_j > 0:
             print(f"J = {J:.4f}, df = {df_j}, p (right tail) = {j_p:.4f}   [tests the structural model through the "
                   "auxiliary one]")
-            print("Quasi-t of each auxiliary score (|t| > 2: a feature the structural model misses): "
+            # v2.12.8 (R1 of the D/C triage): the old header read "|t| > 2: a feature the structural model misses";
+            # with the model right, some |quasi-t| > 2 came out in 10.7% of samples while J rejected 4.5% (AR(1) with
+            # an AR(3) auxiliary, n 500, N = 20n; claude/scripts/v2128/m1_quasi_t.log of the development repository)
+            # review r1, S2-2: the parameters adjust to every score, so a missing feature shows in other scores (an AR(2)
+            # fitted by an AR(1) with an AR(3) auxiliary: the largest |quasi-t| was the lag-2 score in 19.8% of samples,
+            # sigma's in 79.6%; claude/scripts/v2128/m8_quasi_t_maespecificado.log)
+            print(f"Quasi-t of each auxiliary score (which score the structural model fails to reproduce, not why: the "
+                  f"parameters adjust to every score, so a missing feature can show in another one; |t| > 2 is not "
+                  f"adjusted for looking at {m} of them): "
                   + ", ".join(f"{a} {v:.2f}" for a, v in zip(aux_names, qt)))
+            line = _one_size_line(qt, df_j, "score")
+            if line:
+                print(line)
         print(f"Searches: {len(rows)} starting values, {sum(r[3] for r in rows)} converged; rank test of the "
               f"Jacobian (simulated draws): {rank_stat:.4g}, p = {rank_p:.4g}")
         _print_findings(warns)
@@ -2702,10 +2786,20 @@ def indirect_inference(simulate, shocks, y, statistic, rho0, cov=None, influence
     the efficient weight). There is no rank test here: weak identification shows as very wide intervals, and the
     starts may agree; starts near each other do not find a second answer far away (the non-invertible twin of
     a moving average). A statistic computed by an optimizer needs a tight tolerance, or its noise becomes a
-    distance. With m - k = 1 every distance_t has the same size, sqrt(J): it does not say which statistic fails.
+    distance. With m - k = 1 every distance_t has the same size (sqrt(J) at an interior optimum with the efficient
+    weight): it does not say which statistic fails.
     As in emm, a notice (v2.12.1) names a parameter whose normal interval passes one of its bounds. In "used"
     (v2.12.1): hac_rule, andrews_bandwidth, andrews_lags and band_check_lags as in emm, from influence= (None or
-    NaN otherwise); cov_shocks_factor is (B - 1) / (B - m - 2) with cov_shocks= and the efficient weight, else 1."""
+    NaN otherwise); cov_shocks_factor is (B - 1) / (B - m - 2) with cov_shocks= and the efficient weight, else 1.
+    Reading distance_t (v2.12.8): it says which statistic the structural model fails to reproduce, not why (the
+    parameters adjust to every statistic, so a missing feature can show in another one), and it is not adjusted
+    for looking at m statistics (emm's quasi-t: some |t| above 2 in 10.7% of samples of a right model while J
+    rejected 4.5%; with a wrong model the largest |quasi-t| was the missing feature's in 19.8%). With m - k = 1 the
+    sqrt(J) size holds only at an interior optimum with the efficient weight (with cov_shocks= the t are about
+    sqrt(J times cov_shocks_factor)); the printed line takes the size from the t. To find the feature, match subsets
+    of the statistics and compare the candidates, as in emm. emm and indirect_inference run on the same simulator and the same shocks are not
+    independent routes: their agreement does not confirm a number (reporting.cross_check takes routes that can
+    disagree)."""
     from reporting import SKILL_VERSION, _finding, _print_findings
     if kernel not in ("parzen", "bartlett"):
         raise ValueError("kernel must be 'parzen' or 'bartlett'")
@@ -3033,6 +3127,13 @@ def indirect_inference(simulate, shocks, y, statistic, rho0, cov=None, influence
         if j_p is not None:
             print(f"J = {J:.4f}, df = {df_j}, p (right tail) = {j_p:.4f}   [tests the structural model through the "
                   "statistics]")
+            # v2.12.8 (R1 of the D/C triage; review r1, S2-1, S2-2 and S3-6): the same reading as emm's quasi-t, after J
+            print(f"t = (data - simulated) / its SE: which statistic the structural model fails to reproduce, not why: "
+                  f"the parameters adjust to every statistic, so a missing feature can show in another one; |t| > 2 is "
+                  f"not adjusted for looking at {m} of them")
+            line = _one_size_line(dt, df_j, "statistic")
+            if line:
+                print(line)
         print(f"Searches: {len(rows)} starting values, {sum(r[3] for r in rows)} converged")
         _print_findings(warns)
     return out

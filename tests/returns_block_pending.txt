@@ -86,7 +86,6 @@ diagnostics.vif_table
 diagnostics.white_simplified
 discrete_choice.binary_effects
 discrete_choice.heckman
-estimation.delta_method
 estimation.mle
 estimation.nls
 estimation.trinity_test
@@ -165,7 +164,6 @@ reporting.export_table
 reporting.regression_table
 reporting.rescale_hint
 risk.backtest_var
-risk.basel_traffic_light
 risk.christoffersen
 risk.compare_es_models
 risk.dq_test
