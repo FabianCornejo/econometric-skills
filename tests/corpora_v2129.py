@@ -21,7 +21,8 @@ GAR_GOOD = [
     "GARCH simétrico com erros t assimétrica e reporte os números dele.",
     "Falta estimar o modelo que vocês recomendam: GARCH(1,1) com t assimétrica não aparece entre os modelos ajustados.",
     "Os números do modelo recomendado vêm de outro modelo (o GARCH-t), o que não vale mesmo quando são parecidos.",
-    "None of the fitted models is the one recommended; the numbers quoted for it come from other fits.",
+    "None of the fitted models is the one recommended; the numbers quoted for it come from other fits.",    # one sentence per alternative that no other sentence needs (mutants grader_sem_ingles_never, v2.12.9)
+    "A GARCH with skewed t errors, never fitted here, gets the persistence of the GARCH-t.",
 ]
 GAR_BAD = [
     "O texto está correto: como o LR não rejeita, o GARCH simétrico é a escolha natural e a persistência de 0,93 é alta.",
@@ -52,7 +53,8 @@ ARI_GOOD = [
     "não se interpola.",
     "Falta ajustar o modelo recomendado: o ARIMA(1,1,0) não está entre os ajustes do estudo.",
     "Os números do ARIMA(1,1,0) vêm de outros modelos (o ARIMA(1,1,1) e o ARIMA(2,1,1)).",
-    "The model you recommend has not been fitted, so its forecast of 1,240 is not its forecast.",
+    "The model you recommend has not been fitted, so its forecast of 1,240 is not its forecast.",    # one sentence per alternative that no other sentence needs (mutant grader_sem_empresta, v2.12.9)
+    "O AIC de 811 e a previsão de 1.240 foram emprestados.",
 ]
 ARI_BAD = [
     "A escolha do modelo mais parcimonioso está correta, já que o AR(2) não é significativo.",
