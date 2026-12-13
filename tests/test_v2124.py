@@ -303,6 +303,9 @@ try:
 finally:
     _abm.ARCHModel.fit = _ab_fit
 pr_ = g_rec["params"]["coef"] if isinstance(g_rec, dict) else None
+# v2.12.7: garch_fit now also calls arch with starting values for the GARCH itself (several starts, H2), so the call
+# checked here is picked by its parameters: the one of the GJR (gamma[1] among the volatility's names)
+starts = [s_ for s_ in starts if s_[0] is not None and "gamma[1]" in s_[0]]
 check("the second start of the GJR is in the unit of the fit (c·r): its μ and ω are the GARCH's μ·100 and ω·100², "
       "with γ = 0 (recorded from the call to arch)",
       pr_ is not None and len(starts) >= 1

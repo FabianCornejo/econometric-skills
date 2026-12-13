@@ -1972,7 +1972,13 @@ def _andrews_bandwidth(X, kernel):
     for a in range(X.shape[1]):
         z1, z0 = Z[1:, a], Z[:-1, a]
         z0c = z0 - z0.mean()
-        rho[a] = float(z0c @ (z1 - z1.mean())) / float(z0c @ z0c)
+        den = float(z0c @ z0c)
+        if not den > 0:
+            # v2.12.7 (review r3 of v2.12.6, S3-5): a column constant but for its last value; the division by zero
+            # made emm and indirect_inference raise ZeroDivisionError even without hac_lags="andrews"
+            raise ValueError("a column is constant but for its last value: Andrews' rule needs columns with a "
+                             "variance; pass hac_lags as a number")
+        rho[a] = float(z0c @ (z1 - z1.mean())) / den
         e = (z1 - z1.mean()) - rho[a] * z0c
         s[a] = np.sqrt(float(e @ e) / (n - 1))
     if not np.all(np.abs(rho) < 1):
@@ -2004,7 +2010,8 @@ def _lrv_prewhitened(u):
     prewhite = TRUE, adjust = FALSE, kernel = "Bartlett") times n (v2.12.6, checked against R), except that rho is
     capped at +-PREWHITEN_RHO_MAX (sandwich does not cap; near a unit root the recolouring blows up).
     Returns (lrv, info) with info = {"rho", "rho_capped", "bandwidth"}; lrv is NaN when u has fewer than 10 values,
-    a non-finite value or no variance."""
+    a non-finite value or no variance, when Andrews' rule cannot be applied (a residual constant but for one value)
+    and when the result is not finite (|u| beyond about 1e154)."""
     u = np.asarray(u, float).ravel()
     n = len(u)
     nan = (float("nan"), {"rho": float("nan"), "rho_capped": False, "bandwidth": float("nan")})
@@ -2035,6 +2042,8 @@ def _lrv_prewhitened(u):
         s += 2.0 * (1.0 - j / S_T) * float(e[j:] @ e[:-j])
         j += 1
     lrv = float(s / n / (1.0 - rho) ** 2 * np.float64(scale) * np.float64(scale))
+    if not np.isfinite(lrv):            # v2.12.7 (review r3, S3-6): beyond about 1e154 the product overflowed to inf
+        return nan
     return lrv, {"rho": rho, "rho_capped": bool(capped), "bandwidth": S_T}
 
 

@@ -73,9 +73,12 @@ def _kendall_hac(x: np.ndarray, y: np.ndarray) -> dict:
     steps, so it does not separate them). "sorted" names "x" or "y" when only that series' ranks are above it: the
     rows look sorted by it (a cross-section saved in that order) or it is a level next to a series that is not.
     "monotone" names "x" or "y" (x first) when that column never decreases or never increases down the rows: the rows
-    are sorted by it, which a random walk never is (review r2, F1: with a strong relation both ranks pass 0.93 and the
-    pair looked like two levels).
-    Returns {"tau", "p_iid", "p", "ratio", "rho", "rho_capped", "levels", "sorted", "monotone", "lrv_failed"}; p is NaN with
+    are a cross-section saved in that order (alone or then by another column), or the column is a monotone level (a
+    price index, a cumulative count, a time column); the order does not tell which (v2.12.7: the rules that tried,
+    review r2 of v2.12.6 and review r3, were wrong in common designs: a level read as a cross-section, whose i.i.d. p
+    rejected in 84% to 100% of independent pairs, or a cross-section sorted by two keys read as two levels).
+    Returns {"tau", "p_iid", "p", "ratio", "rho", "rho_capped", "levels", "sorted", "monotone", "lrv_failed"}; p is NaN
+    with
     fewer than 10 pairs, a column that does not vary, or a long-run variance that cannot be estimated (lrv_failed)."""
     from estimation import LEVELS_LAG1, _lrv_prewhitened
     n = len(x)
@@ -90,10 +93,15 @@ def _kendall_hac(x: np.ndarray, y: np.ndarray) -> dict:
     def _mono(v):
         d = np.diff(v)
         return bool(np.all(d >= 0) or np.all(d <= 0))
-    out["monotone"] = "x" if _mono(x) else ("y" if _mono(y) else None)
+    mx, my = _mono(x), _mono(y)
     hx, hy = _lag1(rx) > LEVELS_LAG1, _lag1(ry) > LEVELS_LAG1
     out["levels"] = bool(hx and hy)
     out["sorted"] = "x" if hx and not hy else ("y" if hy and not hx else None)
+    # v2.12.7 (review r1 of v2.12.7, decision J1): a column that never goes back down the rows is a cross-section saved
+    # in that order or a monotone level (a price index, a cumulative count, a time column); the order of the rows does
+    # not tell which (two reviews in a row found the rule that tried to, F1 and the residual of G1, wrong in common
+    # designs), so the function names the column and the reader decides
+    out["monotone"] = "x" if mx else ("y" if my else None)
     lrv, info = _lrv_prewhitened(a)
     g0 = float(np.mean((a - a.mean()) ** 2))
     if not np.isfinite(lrv) or not g0 > 0:
@@ -123,7 +131,13 @@ def rank_correlations(df: pd.DataFrame, show: bool = True) -> pd.DataFrame:
     cross-section, whose row order carries no time (sorted by x, the correction reads the dependence as serial and
     loses power: 88% against 93% with n 60 and y = 0.5x + noise, 58% against 61% with n 250 and 0.15x, 1000 samples
     each, v2.12.6). A notice says when a column looks sorted; in pairs of ordinary time series (i.i.d., AR(1) 0.5 and
-    0.8, GARCH-t, n 250) it never came."""
+    0.8, GARCH-t, n 250) it never came, and a level next to i.i.d. returns gets it (44% of pairs with an AR(1) of
+    0.95, 95% with a random walk, n 250). A column that never goes back down the rows (monotone)
+    gets a warning with the three readings (v2.12.7): a cross-section saved in that order, alone or then by another
+    column (read kendall_p_iid); a time index, where the pair tests a trend in the other column (kendall_p_hac if that
+    column is stationary, which held 4% to 10% at 5%; the mean of its changes if it is a level); or a monotone level
+    such as a price index or a cumulative count (correlate changes and quote neither p); the order of the rows does not
+    tell which, and the reader says which applies."""
     from estimation import LEVELS_LAG1
     from reporting import SKILL_VERSION, _finding, _print_findings
     out, warns = [], []
@@ -143,10 +157,18 @@ def rank_correlations(df: pd.DataFrame, show: bool = True) -> pd.DataFrame:
         else:
             if k["monotone"] is not None:
                 col = a if k["monotone"] == "x" else b
+                # v2.12.7 (review r3, L2): a decreasing column never goes back up
+                way = "up" if np.all(np.diff(d[col].to_numpy(float)) <= 0) else "down"
                 warns.append(_finding(
-                    "notice", f"{a} ~ {b}: the rows are sorted by {col} (its values never go back down the rows): "
-                    "this is a cross-section saved in that order, not a time series, and kendall_p_hac reads the "
-                    "order as time (it loses power)", "read kendall_p_iid"))
+                    "warning", f"{a} ~ {b}: {col} never goes back {way} the rows. Either the rows are a cross-section "
+                    f"saved in the order of {col} (alone or then by another column), and then the order carries no "
+                    f"time and kendall_p_hac reads it as time (it loses power); or {col} is a time index, and then the "
+                    "pair is a test of trend in the other column (Mann-Kendall); or "
+                    f"{col} is a level or a cumulative count, and then two trending series show a rank correlation, "
+                    "with small p-values, even when unrelated. The order of the rows does not tell which",
+                    "say which applies: for a cross-section read kendall_p_iid; for a time index read kendall_p_hac if "
+                    "the other column is stationary (it held 4% to 10% at 5%) and test the mean of its changes if it is "
+                    "a level; for a level or a count correlate changes or returns, and quote neither p of this pair"))
             elif k["levels"]:
                 warns.append(_finding(
                     "warning", f"{a} ~ {b}: both series have a lag-1 autocorrelation of their ranks above "
@@ -161,7 +183,7 @@ def rank_correlations(df: pd.DataFrame, show: bool = True) -> pd.DataFrame:
                     "if this is a cross-section, the order carries no time and kendall_p_hac loses power",
                     "for a cross-section read kendall_p_iid; for time series correlate changes, not a level"))
             elif k["lrv_failed"]:
-                # defensive: the reviews found no input that reaches this branch without one of the above
+                # review r3 of v2.12.6 (S3-3): reached, e.g. x = y = 0, 1, 0, 1, ...
                 warns.append(_finding(
                     "notice", f"{a} ~ {b}: the long-run variance of the rank product could not be estimated (a "
                     "deterministic pattern), so kendall_p_hac is NaN", "look at the two series; read kendall_p_iid "

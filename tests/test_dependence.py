@@ -63,6 +63,20 @@ def same(mine, theirs, tol):
     return abs(float(mine) - float(theirs)) <= tol * abs(float(theirs))
 
 
+
+def mono_warn(ws, col, way="down"):
+    """v2.12.7 (decision J1; review r2, S3-1 and S3-2): one warning naming col, with the three readings (sorted
+    cross-section, time index, level or count) and their actions."""
+    return (len(ws) == 1 and ws[0]["level"] == "warning" and f"{col} never goes back {way} the rows" in ws[0]["message"]
+            and "cross-section" in ws[0]["message"] and "then by another column" in ws[0]["message"]
+            and f"{col} is a time index" in ws[0]["message"] and "test of trend" in ws[0]["message"]
+            and f"{col} is a level or a cumulative count" in ws[0]["message"]
+            and "kendall_p_iid" in ws[0]["action"] and "correlate changes" in ws[0]["action"]
+            and "quote neither p" in ws[0]["action"]
+            and "read kendall_p_hac if the other column is stationary" in ws[0]["action"]
+            and "test the mean of its changes if it is a level" in ws[0]["action"]
+            and "(it held 4% to 10% at 5%)" in ws[0]["action"])
+
 def ar1(phi, n, g, burn=300):
     e = g.normal(size=n + burn)
     x = np.zeros(n + burn)
@@ -151,9 +165,9 @@ check("rank product capped at -0.97 but x is not a level: no level warning (it f
 xs_ = np.sort(g.normal(size=80))
 ys_ = 0.5 * xs_ + g.normal(size=80)
 ts_ = dp.rank_correlations(pd.DataFrame({"x": xs_, "y": ys_}), show=False)
-check("a cross-section saved sorted by x: the notice names x and points to kendall_p_iid; kendall_p_iid is scipy's p",
-      len(ts_.attrs["warnings"]) == 1 and "the rows are sorted by x" in ts_.attrs["warnings"][0]["message"]
-      and "kendall_p_iid" in ts_.attrs["warnings"][0]["action"]
+check("a cross-section saved sorted by x: the warning with both readings names x and points to kendall_p_iid for a "
+      "cross-section (v2.12.7, J1); kendall_p_iid is scipy's p",
+      mono_warn(ts_.attrs["warnings"], "x")
       and ts_["kendall_p_iid"].iloc[0] == stats.kendalltau(xs_, ys_, method="asymptotic")[1], ts_.attrs["warnings"])
 t88 = dp.rank_correlations(pd.DataFrame({"a": ar1(0.8, 300, g), "b": ar1(0.8, 300, g)}), show=False)
 check("two AR(1) 0.8 series in time order: no sorted notice", t88.attrs["warnings"] == [], t88.attrs["warnings"])
@@ -167,24 +181,29 @@ tc_ = dp.rank_correlations(pd.DataFrame({"x": np.ones(50), "y": g.normal(size=50
 check("a constant column: the notice says it does not vary (not the short-sample one)",
       len(tc_.attrs["warnings"]) == 1 and "does not vary" in tc_.attrs["warnings"][0]["message"], tc_.attrs["warnings"])
 tp_ = dp.rank_correlations(pd.DataFrame({"x": np.arange(30.0), "y": np.arange(30.0)}), show=False)
-check("x = y = 0..29 (rows sorted by x): kendall_p_hac NaN with the sorted-rows notice, not a silent NaN "
-      "(the lrv-failed branch of rank_correlations is defensive: no input found reaches it, reviews r1 and r2)",
-      np.isnan(tp_["kendall_p_hac"].iloc[0]) and len(tp_.attrs["warnings"]) == 1
-      and "the rows are sorted by x" in tp_.attrs["warnings"][0]["message"], tp_.attrs["warnings"])
+check("x = y = 0..29 (both columns monotone): kendall_p_hac NaN with the warning that names x and gives both "
+      "readings, not a silent NaN", np.isnan(tp_["kendall_p_hac"].iloc[0]) and mono_warn(tp_.attrs["warnings"], "x"),
+      tp_.attrs["warnings"])
+# review r3 of v2.12.6, S3-3: the lrv-failed branch of rank_correlations is reached (x = y alternating 0, 1)
+ta2 = dp.rank_correlations(pd.DataFrame({"x": np.tile([0.0, 1.0], 20), "y": np.tile([0.0, 1.0], 20)}), show=False)
+check("x = y = 0, 1, 0, 1, ... (n 40): kendall_p_hac NaN and the notice that the long-run variance could not be "
+      "estimated (review r3, S3-3; a mutant without the notice gave a silent NaN)",
+      np.isnan(ta2["kendall_p_hac"].iloc[0]) and len(ta2.attrs["warnings"]) == 1
+      and "could not be estimated" in ta2.attrs["warnings"][0]["message"], ta2.attrs["warnings"])
 # review r2, S2-2 (F1): sorted rows with a strong relation (correlation 0.99) got the level warning; now the notice
 xs9 = np.sort(g.normal(size=250))
 ys9 = 10 * xs9 + 1.4 * g.normal(size=250)
 t9_ = dp.rank_correlations(pd.DataFrame({"income": xs9, "spend": ys9}), show=False)
-check(f"sorted cross-section, correlation {np.corrcoef(xs9, ys9)[0, 1]:.3f}: the sorted-rows notice naming income, "
-      "no level warning", len(t9_.attrs["warnings"]) == 1 and "sorted by income" in t9_.attrs["warnings"][0]["message"]
-      and t9_.attrs["warnings"][0]["level"] == "notice", t9_.attrs["warnings"])
+check(f"sorted cross-section, correlation {np.corrcoef(xs9, ys9)[0, 1]:.3f}: the warning with both readings naming "
+      "income, not the plain level warning (review r2, S2-2)", mono_warn(t9_.attrs["warnings"], "income")
+      and not any("both series have a lag-1" in w["message"] for w in t9_.attrs["warnings"]), t9_.attrs["warnings"])
 # review r2, S3-2: sorted by y, by monotonicity and by the rank lag-1 (y nearly sorted, two neighbours swapped)
 t_y = dp.rank_correlations(pd.DataFrame({"a": g.normal(size=150), "b": np.sort(g.normal(size=150))}), show=False)
 yn = np.sort(g.normal(size=150))
 yn[[70, 71]] = yn[[71, 70]]
 t_y2 = dp.rank_correlations(pd.DataFrame({"a": g.normal(size=150), "b": yn}), show=False)
-check("sorted by the second column: both notices name b (the exact rule and the rank lag-1 rule)",
-      "the rows are sorted by b" in t_y.attrs["warnings"][0]["message"]
+check("sorted by the second column: both findings name b (the monotone column and the rank lag-1 rule)",
+      mono_warn(t_y.attrs["warnings"], "b")
       and "look sorted by b" in t_y2.attrs["warnings"][0]["message"], (t_y.attrs["warnings"], t_y2.attrs["warnings"]))
 # review r2, S3-6: notices are cumulative: a nearly sorted column with 60 rows also gets the short-sample notice
 yn6 = np.sort(g.normal(size=60))
@@ -197,6 +216,41 @@ check("nearly sorted column, 60 rows: the sorted-rows notice and the short-sampl
 tz_ = dp.rank_correlations(pd.DataFrame({"x": np.r_[np.zeros(9), 1.0], "y": np.r_[np.zeros(9), 1.0]}), show=False)
 check("two dummies with one 1 each in the same row: no exception, kendall_p_hac NaN or a number",
       len(tz_) == 1)
+# v2.12.7 (review r3 of v2.12.6, S1-1; review r1 of v2.12.7, S2-1 and S2-2; decision J1): a monotone column gets one
+# warning with both readings, whatever the other column: the designs below got a false text from one of the two rules
+# tried (a level read as a cross-section, or a cross-section read as two levels)
+gg = np.random.default_rng(2127)
+rw = lambda n_: np.cumsum(gg.normal(size=n_))  # noqa: E731
+price = 100 * np.exp(np.cumsum(0.002 + 0.0005 * gg.normal(size=250)))
+xk = np.repeat(np.arange(10.0), 25)                                 # sorted by a discrete x and then by y (two keys)
+yk = np.concatenate([np.sort(gg.normal(size=25)) for _ in range(10)])
+xd = np.sort(gg.normal(size=250))[::-1]
+xt = np.round(np.sort(gg.normal(size=200)), 1)
+assert len(np.unique(xt)) < 200
+xu = np.sort(gg.normal(size=250))
+cases = [("a price index next to an independent random walk (S1-1 of r3)", "lvl", price, rw(250)),
+         ("a cumulative count next to an independent random walk", "lvl", np.cumsum(gg.poisson(3, 250)).astype(float),
+          rw(250)),
+         ("a time column next to i.i.d. returns", "lvl", np.arange(250.0), gg.normal(size=250)),
+         ("a price index next to a random walk with 12 rows (S2-2 of r1)", "lvl", price[:12], rw(12)),
+         ("a cross-section sorted by a discrete x and then by y, no relation (S2-1 of r1)", "lvl", xk, yk),
+         ("a sorted cross-section in decreasing order, correlation 0.99 (mutant mono_incr_only)", "lvl", xd,
+          10 * xd + 1.4 * gg.normal(size=250)),
+         ("a sorted cross-section with ties in the sorted column (mutant mono_strict)", "lvl", xt,
+          2 * xt + gg.normal(size=200)),
+         ("a sorted cross-section with a U-shaped relation", "lvl", xu, xu ** 2 + 0.5 * gg.normal(size=250)),
+         ("a step relation (S2-1 of r1)", "lvl", xu, 2.0 * (xu > 0) + gg.normal(size=250)),
+         ("two monotone columns with ties (time and a cumulative Poisson count; mutant duas_monotonas_cs)", "lvl",
+          np.arange(60.0), np.cumsum(gg.poisson(0.7, 60)).astype(float))]
+for lab, col, x_, y_ in cases:
+    tl = dp.rank_correlations(pd.DataFrame({"lvl": x_, "oth": y_}), show=False)
+    way = "up" if "decreasing order" in lab else "down"    # review r3, L2: a decreasing column never goes back up
+    check(f"{lab}: one warning naming {col} (never goes back {way}) with the readings (cross-section, time index, "
+          "level)", mono_warn(tl.attrs["warnings"], col, way), tl.attrs["warnings"])
+check("the residual rule of G1 is gone: no MONO_RESID_LAG1, no 'mono_level' or 'resid_lag1' keys",
+      not hasattr(dp, "MONO_RESID_LAG1") and set(dp._kendall_hac(price, rw(250))) == {
+          "tau", "p_iid", "p", "ratio", "rho", "rho_capped", "levels", "sorted", "monotone", "lrv_failed"})
+
 _, out = quiet(dp.rank_correlations, df.iloc[:60])
 check("rank_correlations show: the table with kendall_p_hac and the notice with its action",
       "kendall_p_hac" in out and "NOTICE: a ~ b: 60 rows, fewer than 100" in out and "action: treat a significant" in out, out)
@@ -282,6 +336,19 @@ for target, want in ((np.sqrt(0.1) + 0.01, True), (np.sqrt(0.1) - 0.01, False)):
     got = any("time order" in w for w in oo["warnings"])
     check(f"correlation_test: lag-1 product {oo['lag1'][0] * oo['lag1'][1]:.4f} -> warning {got} (expected {want})",
           got == want and abs(oo["lag1"][0] - target) < 1e-3, oo["lag1"])
+# review r2 of v2.12.7, S3-1: a time column (0, 1, 2, ...) next to a stationary series. The warning gives the
+# time-index reading, and there the pair is a trend test whose kendall_p_hac holds its size while the i.i.d. p does not
+# (AR(1) of 0.5, n 250, 300 samples; the reviewer measured 5.2% to 7.3% and 22% to 51% over designs)
+rgt = np.random.default_rng(20271)
+rej_hac = rej_iid = 0
+for _ in range(300):
+    yt = ar1(0.5, 250, rgt)
+    tt = dp.rank_correlations(pd.DataFrame({"t": np.arange(250.0), "y": yt}), show=False)
+    rej_hac += tt["kendall_p_hac"].iloc[0] < 0.05
+    rej_iid += tt["kendall_p_iid"].iloc[0] < 0.05
+check(f"time column next to an AR(1) of 0.5: the warning has the time-index reading; kendall_p_hac rejects "
+      f"{rej_hac / 3:.1f}% at 5% (in 2% to 11%), the i.i.d. p {rej_iid / 3:.1f}% (above 15%)",
+      mono_warn(tt.attrs["warnings"], "t") and 6 <= rej_hac <= 33 and rej_iid > 45, (rej_hac, rej_iid))
 
 print(f"\n{sum(results)}/{len(results)} checks passed")
 sys.exit(0 if all(results) else 1)

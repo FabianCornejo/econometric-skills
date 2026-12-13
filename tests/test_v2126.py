@@ -96,8 +96,10 @@ check("the docstrings carry the measured numbers the rules quote",
 ch = read("CHANGELOG.md")
 i = ch.find("## v2.12.6 — ")
 e = ch[i:ch.index("\n## v", i + 4)] if i >= 0 else ""
-check("CHANGELOG: a v2.12.6 entry first, with the measured failures, the R reference, the decisions and the levels",
-      i == ch.find("## v") and all(t in e for t in (
+# v2.12.7: the entry is found by its title, not as the first one (a test that fixes "the latest version" breaks in the
+# next release; lesson of v2.6.8)
+check("CHANGELOG: a v2.12.6 entry, with the measured failures, the R reference, the decisions and the levels",
+      i >= 0 and all(t in e for t in (
           "Sharpe_t_HAC", "kendall_p_hac", 'scheme="circular"', "sandwich 3.1.3", "np 0.80.3", "b.star",
           "optimal_block_length", "D6", "**`SKILL.md`** unchanged", "Levels in `VALIDATION.md` after this release",
           "C → A", "D → A", "D → B", "D → C")) and "PENDENTE" not in e, e[:200])
