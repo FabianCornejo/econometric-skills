@@ -365,7 +365,8 @@ def basel_traffic_light(n_viol: int, n: int = 250, alpha: float = 0.01) -> str:
     97.5% in the last 250 days; Basel MAR32, confirm the local rule). The Basel table is for 250 days; with another
     n the same binomial cut-offs are an extension (n = 500: yellow from 9, red from 15)."""
     if not 0 < alpha < 0.5:   # review r1, S3-5: 0.99 (the confidence level) returned "n/a" in silence
-        raise ValueError(f"alpha is the violation probability (0.01 for a 99% VaR), not the confidence level; got {alpha}")
+        conf = " (0.99 or 0.95 is the confidence level, not alpha)" if 0.5 <= alpha < 1 else ""
+        raise ValueError(f"alpha must be the violation probability, in (0, 0.5): 0.01 for a 99% VaR{conf}; got {alpha}")
     if abs(alpha - 0.01) > 1e-9:
         return "n/a"
     c = stats.binom.cdf(n_viol, n, alpha)

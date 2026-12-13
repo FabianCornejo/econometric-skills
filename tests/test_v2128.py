@@ -128,8 +128,9 @@ for p_aux in (2, 3):
               f["converged"] and np.max(np.abs(np.abs(qt) - np.sqrt(f["j"]))) <= 1e-3 * np.sqrt(f["j"]),
               (qt, np.sqrt(f["j"])))
         check("emm, m - k = 1, interior optimum: one line gives the common size of the t and says they do not say which "
-              "score fails", len(m1) == 1 and f"every |t| is {np.mean(np.abs(qt)):.2f} (one size, sqrt(J) at an interior "
-              "optimum" in m1[0] and "they do not say which score fails" in m1[0], m1)
+              "score fails", len(m1) == 1 and f"every |t| is {np.mean(np.abs(qt)):.2f} (one size: sqrt(J) at an interior "
+              "optimum with the efficient weight, times sqrt(cov_shocks_factor) with cov_shocks=)" in m1[0]
+              and "they do not say which score fails" in m1[0], m1)
     else:
         check(f"emm, m - k = {dfj}: no m - k = 1 line (the quasi-t differ)", not m1 and np.ptp(np.abs(qt)) > 1e-2, (m1, qt))
 
@@ -141,7 +142,8 @@ mb = size_lines(txtb)
 check("emm, m - k = 1 with a bound active (rho <= 0.3, true 0.5): the t differ, and the line says they differ and to "
       "read them with J (it said 'every |quasi-t| equals sqrt(J)')",
       fb["j_df"] == 1 and np.ptp(qb) > 0.1 * qb.max() and len(mb) == 1 and "but the |t| differ" in mb[0]
-      and "read them with J, not one by one" in mb[0] and "one size" not in txtb, (qb, mb))
+      and "read them with J, not one by one" in mb[0] and "one size" not in txtb
+      and "(a bound, no convergence, or a weight estimated at another point, as with cov_shocks=)" in mb[0], (qb, mb))
 fn_, txtn = run(es.emm, lambda r, e: sim_ar1([r[0], 1.0], e), eps_ar, y_ar, ll_arp(2), [0.5, 1.0],
                 theta=ols_arp(y_ar, 2), bounds=B_AR, show=True)
 check("emm with a parameter the simulator ignores (not identified, quasi-t NaN): no m - k = 1 line",
@@ -166,7 +168,8 @@ for p_st in (2, 3):
         check("indirect_inference, m - k = 1, influence=: |distance_t| equals sqrt(J) (relative 1e-3), and the line "
               "gives the common size of the t",
               g["converged"] and np.max(np.abs(np.abs(dt) - np.sqrt(g["j"]))) <= 1e-3 * np.sqrt(g["j"])
-              and len(s1) == 1 and f"every |t| is {np.mean(np.abs(dt)):.2f} (one size" in s1[0], (dt, np.sqrt(g["j"]), s1))
+              and len(s1) == 1 and f"every |t| is {np.mean(np.abs(dt)):.2f} (one size" in s1[0]
+              and "they do not say which statistic fails" in s1[0], (dt, np.sqrt(g["j"]), s1))
     else:
         check(f"indirect_inference, m - k = {dfj}: no m - k = 1 line", not s1, s1)
 # without a covariance of the statistics there is no J and no t to read: no line
@@ -201,10 +204,13 @@ check("indirect_inference with a bound active (psi <= 0.2, true 0.4): the t diff
       (db_, size_lines(txtg)))
 # the helper itself, on constructed t
 L_ = es._one_size_line
-check("_one_size_line: None unless m - k = 1 and every t is finite; one size within 1% of the largest; else 'differ'",
+check("_one_size_line: None unless m - k = 1 and every t is finite (or none is given); one size within 3% of the "
+      "largest; else 'differ'",
       L_([1.0, -1.0, 1.0], 2, "score") is None and L_([1.0, np.nan], 1, "score") is None and L_([], 1, "score") is None
       and "every |t| is 2.00" in L_([2.0, -2.004, 2.002], 1, "score")
-      and "but the |t| differ" in L_([2.0, -2.03, 2.01], 1, "score")
+      and "every |t| is 2.02" in L_([2.0, -2.039, 2.03], 1, "score")    # spread 1.9% (review r2, S3-2): one size
+      and "but the |t| differ" in L_([2.0, -2.07, 2.01], 1, "score")     # spread 3.4%: above T_ONE_SIZE = 3%
+      and es.T_ONE_SIZE == 0.03 and L_(np.array([]), 1, "score") is None
       and "every |t| is 2.01 (" in L_([2.0, -2.0199, 2.0], 1, "score"))  # the mean (2.0066), not the largest (2.02)
 
 # ================================================================================================= R2, R3: docs
@@ -218,7 +224,16 @@ for nm, fn in (("emm", es.emm), ("indirect_inference", es.indirect_inference)):
     check(f"{nm} docstring: emm and indirect_inference on the same simulator and shocks are not independent routes; "
           "the reading of the t says not why and not adjusted",
           "on the same simulator and the same shocks are not independent routes" in d
-          and "not why" in d and "not adjusted for looking at m" in d and "10.7%" in d and "4.5%" in d)
+          and "not why" in d and "not adjusted for looking at m" in d and "10.7%" in d and "4.5%" in d
+          and "match subsets of the" in d and "compare the candidates" in d)
+d_emm = " ".join(es.emm.__doc__.split())
+d_ii = " ".join(es.indirect_inference.__doc__.split())
+check("emm docstring (reviews r1 S2-2 and r2 S2-1): a missing feature shows in other scores (19.8% of 398, 79.6%); "
+      "subsets of scores point at it (119 of 119); a wrong feature can pass J too (49 of 119, the right one 116)",
+      "in 19.8% of 398 samples and in sigma's in 79.6%" in d_emm and "119 of 119 samples" in d_emm
+      and "an MA(1) did in 49 of 119, the missing lag in 116" in d_emm and "with the efficient weight" in d_emm)
+check("indirect_inference docstring: with cov_shocks= the t are about sqrt(J times cov_shocks_factor)",
+      "with cov_shocks= the t are about sqrt(J times cov_shocks_factor)" in d_ii)
 dc = " ".join(reporting.cross_check.__doc__.split())
 check("cross_check docstring names emm and indirect_inference on the same simulator and shocks as not independent",
       "Not independent routes (v2.12.8)" in dc and "estimation.emm and estimation.indirect_inference run on the same "
@@ -229,7 +244,9 @@ check("interpretation-rules.md, rule 'A quasi-t points at a score' (review r1, S
       "another score, with the measured 19.8% and 79.6%; name the score, not the feature",
       "A quasi-t points at a score" in ir and "a missing feature can show in another one" in ir
       and "19.8% of samples and in sigma's in 79.6%" in ir and "Name the score that is not reproduced" in ir
-      and "Name the feature, not a diagnosis" not in ir)
+      and "Name the feature, not a diagnosis" not in ir and "(at an interior optimum with the efficient weight;" in ir
+      and "√J times √`cov_shocks_factor`" in ir and "match subsets of the scores" in ir
+      and "an MA(1) did in 49 of 119, the missing lag in 116" in ir and "do not stop at the first that passes" in ir)
 
 # ============================================================================================ 13: Basel zones
 z = [risk.basel_traffic_light(k) for k in range(16)]
@@ -241,15 +258,16 @@ check("basel_traffic_light near 0.01 (review r1, S3-3): 1 - 0.99 gives the zones
       [risk.basel_traffic_light(k, 250, 1 - 0.99) for k in (4, 5, 10)] == ["green", "yellow", "red"]
       and risk.basel_traffic_light(5, 250, 0.0101) == "n/a")
 bad_a = []
-for a_ in (0.99, 0.95, 0.5, 0.0, -0.01, 1.0):
+for a_ in (0.99, 0.95, 0.5, 0.0, -0.01, 1.0, np.nan):
     try:
         risk.basel_traffic_light(5, 250, a_)
         bad_a.append(a_)
     except ValueError as e:
-        if "not the confidence level" not in str(e):
+        conf_ = "is the confidence level, not alpha" in str(e)
+        if "must be the violation probability, in (0, 0.5)" not in str(e) or conf_ != (0.5 <= a_ < 1):
             bad_a.append((a_, str(e)))
-check("basel_traffic_light refuses alpha outside (0, 0.5), such as the confidence level 0.99 (review r1, S3-5: 'n/a' "
-      "in silence)", not bad_a, bad_a)
+check("basel_traffic_light refuses alpha outside (0, 0.5); it names the confidence level only for alpha in [0.5, 1) "
+      "(reviews r1 S3-5 and r2 S3-5)", not bad_a, bad_a)
 first = lambda zone, nn: next(k for k in range(60) if risk.basel_traffic_light(k, nn) == zone)  # noqa: E731
 db = " ".join(risk.basel_traffic_light.__doc__.split())
 check("basel_traffic_light docstring: its numbers for n = 500 are the function's own cut-offs; FRTB 12 and 30",
@@ -291,7 +309,7 @@ check("delta_method(df=4): half-width = t(4) quantile x SE (2.776 x SE), wider t
       and np.isclose(half(w_z), 1.959963984540054 * w_z["se"].iloc[0], rtol=1e-12, atol=0),
       (half(w_t4), half(w_z)))
 bad = []
-for v in (0, -1, np.nan, np.inf, True, np.bool_(True), "5", [5], np.array([3.0, 4.0]), 0.5, 1 + 0j):
+for v in (0, -1, np.nan, np.inf, True, np.bool_(True), "5", b"5", [5], np.array([3.0, 4.0]), 0.5, 1 + 0j):
     try:
         es.delta_method(lambda t: t[1], ols.params, ols.cov_params(), df=v)
         bad.append(v)
@@ -300,8 +318,19 @@ for v in (0, -1, np.nan, np.inf, True, np.bool_(True), "5", [5], np.array([3.0, 
             bad.append((v, str(e)))
     except Exception as e:  # noqa: BLE001
         bad.append((v, "OTHER " + repr(e)))
-check("delta_method refuses df = 0, -1, NaN, inf, True, '5', [5], an array, 0.5 and a complex number with the skill's "
-      "message (review r1, S3-1: True was read as t(1), 0.5 gave intervals of +-6e151)", not bad, bad)
+check("delta_method refuses df = 0, -1, NaN, inf, True, '5', b'5', [5], an array, 0.5 and a complex number with the "
+      "skill's message (review r1, S3-1: True was read as t(1), df = 1e-3 gave intervals of +-6e151)", not bad, bad)
+from fractions import Fraction  # noqa: E402
+
+ok_kinds = []
+for v in (np.int64(4), np.float64(4.0), np.array(4.0), Fraction(4), np.longdouble(4.0), 4):
+    try:
+        r4 = es.delta_method(lambda t: t[1], ols.params, ols.cov_params(), df=v)
+        ok_kinds.append(bool(np.isclose(half(r4), 2.7764451051977934 * r4["se"].iloc[0], rtol=1e-12, atol=0)))
+    except Exception as e:  # noqa: BLE001
+        ok_kinds.append(repr(e))
+check("delta_method takes any real scalar df float() converts, as t(4): numpy int and float, a 0-d array, a Fraction, "
+      "np.longdouble, int (review r2, S3-5)", ok_kinds == [True] * 6, ok_kinds)
 w75 = es.delta_method(lambda t: t[1], ols.params, ols.cov_params(), df=7.5)
 check("delta_method(df=7.5), a non-integer df: half-width = t(7.5) quantile x SE and p = 2 t(7.5) tail (review r1, "
       "S3-3: df was never fractional in the tests)",
@@ -358,9 +387,11 @@ check("lr_test docstring (review r1, S3-2): the measured sizes over one or five 
 di = " ".join(tu.ts_identify.__doc__.split())
 da = " ".join(tu.arfima.__doc__.split())
 check("ts_identify docstring: the stationary initial condition with the numbers of ARIMA with a constant (0.88 vs 0.49)",
-      "Initial condition (v2.12.8)" in di and "averaged 0.88" in di and "AutoReg with a constant 0.49" in di)
+      "Initial condition (v2.12.8)" in di and "averaged 0.88" in di and "AutoReg with a constant 0.49" in di
+      and "a first value of 10 and 50 values after it" in di and di.count("v2.12.8") == 1)
 check("arfima docstring: dropping the first 10% moves the first value, not the assumption",
-      "Initial condition (v2.12.8)" in da and "moves that first value, not the assumption" in da)
+      "Initial condition (v2.12.8)" in da and "moves that first value, not the assumption" in da
+      and "when the first value kept is far from the mean" in da)
 
 # ==================================================================================== E: EGARCH names the coefficients
 ge = np.random.default_rng(7)

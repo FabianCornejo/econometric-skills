@@ -732,11 +732,16 @@ def delta_method(g, theta, cov, names=None, alpha=ALPHA, df=None) -> pd.DataFram
     covariance, df = the residual degrees of freedom reproduces the fit's own t intervals."""
     # review r1, S3-1: True was read as t(1), df < 1 gave intervals of +-6e151, and a string, list or array met numpy errors
     if df is not None:
-        ok_df = (not isinstance(df, (bool, np.bool_)) and np.ndim(df) == 0 and isinstance(df, (int, float, np.integer,
-                                                                                              np.floating)))
-        if not ok_df or not (np.isfinite(df) and df >= 1):
+        # review r2, S3-5: any real scalar float() converts (a 0-d array, a Fraction, np.longdouble) is taken as a float
+        df_in = df
+        try:
+            ok_df = (not isinstance(df, (bool, np.bool_, str, bytes)) and np.ndim(df) == 0 and not np.iscomplexobj(df))
+            df = float(df) if ok_df else None
+        except (TypeError, ValueError):
+            df = None
+        if df is None or not (np.isfinite(df) and df >= 1):
             raise ValueError("df must be None or a real number of degrees of freedom of at least 1 (G - 1 with G "
-                             f"clusters); got {df!r}")
+                             f"clusters); got {df_in!r}")
     th = np.asarray(theta, float)
     V = np.asarray(cov, float)
     est = np.atleast_1d(np.asarray(g(th), float))
@@ -1966,7 +1971,8 @@ COV_SHOCKS_FEW = 60      # indirect_inference warns when cov_shocks has fewer da
 COV_SHOCKS_PER_STAT = 20 # or than this many per statistic
 
 
-T_ONE_SIZE = 0.01        # with m - k = 1, the t are read as one size when their spread is at most this share of the largest
+T_ONE_SIZE = 0.03        # with m - k = 1, the t are read as one size when their spread is at most this share of the largest
+                         # (review r2, S3-2: interior optima reached 1.95% in M1; a bound 1e-4 from the optimum gave 5.6%)
 
 
 def _one_size_line(t, df_j, noun):
@@ -1978,8 +1984,8 @@ def _one_size_line(t, df_j, noun):
     if df_j != 1 or t.size == 0 or not np.all(np.isfinite(t)):
         return None
     if np.ptp(t) <= T_ONE_SIZE * np.max(t):
-        return (f"  m - k = 1: every |t| is {np.mean(t):.2f} (one size, sqrt(J) at an interior optimum with the efficient "
-                f"weight); they do not say which {noun} fails")
+        return (f"  m - k = 1: every |t| is {np.mean(t):.2f} (one size: sqrt(J) at an interior optimum with the efficient "
+                f"weight, times sqrt(cov_shocks_factor) with cov_shocks=); they do not say which {noun} fails")
     return ("  m - k = 1, but the |t| differ (a bound, no convergence, or a weight estimated at another point, as with "
             "cov_shocks=): read them with J, not one by one")
 
@@ -2423,8 +2429,10 @@ def emm(simulate, shocks, y, aux_loglik, rho0, theta0=None, theta=None, aux_scor
     19.8% of 398 samples and in sigma's in 79.6%. At an interior optimum with the efficient weight and m - k = 1,
     every |quasi-t| equals sqrt(J) (an AR(2) auxiliary in the first design): they do not say which score fails; the
     printed line takes the size from the t and says so when they differ (a bound, no convergence). Read the quasi-t
-    after J; name the score that is not reproduced, and find the feature by refitting with it added or by matching
-    a subset of the scores. emm and indirect_inference run on the same simulator and the same shocks are not independent
+    after J and name the score that is not reproduced. To find the feature, match subsets of the scores: the score
+    whose removal stops J from rejecting points at it (in that AR(2) design, dropping the lag-2 score gave the
+    largest J p-value in 119 of 119 samples). Refitting with a feature added can pass J for a wrong feature too (an
+    MA(1) did in 49 of 119, the missing lag in 116): compare the candidates, do not stop at the first that passes. emm and indirect_inference run on the same simulator and the same shocks are not independent
     routes: their agreement does not confirm a number (reporting.cross_check takes routes that can disagree)."""
     from reporting import SKILL_VERSION, _finding, _print_findings
     if kernel not in ("parzen", "bartlett"):
@@ -2788,7 +2796,8 @@ def indirect_inference(simulate, shocks, y, statistic, rho0, cov=None, influence
     for looking at m statistics (emm's quasi-t: some |t| above 2 in 10.7% of samples of a right model while J
     rejected 4.5%; with a wrong model the largest |quasi-t| was the missing feature's in 19.8%). With m - k = 1 the
     sqrt(J) size holds only at an interior optimum with the efficient weight (with cov_shocks= the t are about
-    sqrt(J times cov_shocks_factor)); the printed line takes the size from the t. emm and indirect_inference run on the same simulator and the same shocks are not
+    sqrt(J times cov_shocks_factor)); the printed line takes the size from the t. To find the feature, match subsets
+    of the statistics and compare the candidates, as in emm. emm and indirect_inference run on the same simulator and the same shocks are not
     independent routes: their agreement does not confirm a number (reporting.cross_check takes routes that can
     disagree)."""
     from reporting import SKILL_VERSION, _finding, _print_findings
