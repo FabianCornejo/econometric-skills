@@ -738,7 +738,9 @@ def garch_fit(r, vol: str = "garch", dist: str = "t", mean: str = "Constant", va
     and in 32% with γ = 0.25 and n = 150 (small samples: the warning does not rule out asymmetry); and an extreme
     return can also hide a real asymmetry (the LR fell from 88% to 35% to 48% of rejections, n = 1000), which
     this check does not see. Also returned for news_impact: "vol", "dist", "converged", "param_cov", "scale"; and
-    "starts" (dict, None with variance_dummies) and "nested_llf" (float, only with variance_dummies; v2.12.7).
+    "starts" (dict, None with variance_dummies), "nested_llf" (float, only with variance_dummies; v2.12.7) and
+    "const_llf" (float, the constant-variance model's log-likelihood in the units of r; vol 'garch' and 'gjr' without
+    variance_dummies, None otherwise or when arch's fit of it did not converge; v2.12.9).
     Units (v2.12.4): when the SD of r is outside [1, 10) the fit runs on c·r ("scale" = c, a power of ten that
     puts the SD in [1, 10)) and every number is reported in the units of r: μ ÷ c, ω, the variances and the
     variance regressors ÷ c², the EGARCH ω - 2·ln(c)·(1 - β), the log-likelihood + n·ln c, the covariance through
@@ -761,7 +763,20 @@ def garch_fit(r, vol: str = "garch", dist: str = "t", mean: str = "Constant", va
     32% of series with n 200 and 300); use vol='gjr'. With variance_dummies the fit's log-likelihood is compared with
     that of the same model without the regressors, fitted by arch ("nested_llf"), which it must reach: with persistence
     near 1 the QML stopped below it in 10% to 22.5% of series (true persistence 0.999), always with converged=True, and
-    a WARNING now says so (it came in every such series and in none of 113 others, v2.12.7)."""
+    a WARNING now says so (it came in every such series and in none of 113 others, v2.12.7).
+    Nested start (v2.12.9): the constant-variance model with the same mean and errors is nested in the GARCH and the GJR
+    (alpha = beta = 0, and gamma = 0), and the starts above stopped below it in 0% to 9.5% of series without ARCH (t or
+    skewed t errors, n 200 to 5000; none with normal errors), with converged=True: then the persistence and an LR
+    against constant variance come from a point that is not the maximum. Its optimum is now one more start (4 for
+    'garch' and 'gjr'), under the same rule, and the fit is compared with its log-likelihood ("const_llf"): a WARNING
+    says when the fit is still below it (none of 8,800 series in the measurement). The fit changes in 1% to 36% of
+    series without ARCH (the default stopped more than 0.05 below a higher optimum); with ARCH it changed in 4 of
+    2,000 series with n 500 and none of 2,000 with n 2500 (and 7 more by less than 1e-3 in the log-likelihood). With
+    n 500 and ARCH the higher optimum can have beta = 0 (persistence 0.09 to 0.17 where the default stopped at 0.66 to
+    0.91; true 0.98): the likelihood of a short sample can have two modes far apart.
+    t errors: arch bounds nu at 500, so with nearly normal data the constant t model stops at nu = 500, below the normal
+    model's log-likelihood; compare with dist='normal' when nu is near its bound (claude/scripts/v2129 of the
+    development repository)."""
     from statsmodels.stats.diagnostic import acorr_ljungbox
     s = _returns(r)
     dist = str(dist).lower()      # arch takes "SkewT" or "StudentsT"; the checks below compare lower-case names

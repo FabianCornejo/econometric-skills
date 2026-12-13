@@ -58,8 +58,8 @@ check("README and marketplace give the same number of checks, at least the one t
 n_files = len(list((ROOT / "tests").glob("test_*.py")))
 check("the entry names test_v2129.py, and its file count is not above the number of test files",
       "`test_v2129.py`" in e and bool(n_ch) and int(n_ch.group(2)) <= n_files, (n_ch and n_ch.group(2), n_files))
-check("the entry says SKILL.md changed in section 4 only and that the routing round ran",
-      "section 4" in e and "routing" in e and "description" in e)
+check("the entry says SKILL.md changed in section 4 only (the description unchanged) and has a line for the routing round",
+      "section 4" in e and "**Routing round:**" in e and "description and the rest of `SKILL.md` are unchanged" in e)
 
 # ------------------------------------------------------------------ 2. SKILL.md: one documented pair, section 4
 SKILL_V2128 = "f180005ecc34edccac0002001d85c32fb53c0e20ce36068a9e52112372056916"   # git show 2ddaeeb:econometrics/SKILL.md
@@ -160,7 +160,41 @@ check("the routing cases on disk include the two new ones (the count is read fro
           for c in ("review-recommended-unfitted-garch", "review-recommended-unfitted-arima")))
 
 # ------------------------------------------------------------------ 5. garch_fit: the nested start (regressions)
-# (filled after M2; see tests/test_volatility.py for the function's own checks)
+# The function's own checks are in tests/test_volatility.py (closed form, scipy with arch's bound on nu, the WARNING,
+# the NOTICE, the EGARCH). Here: the LR of the rule, end to end, and the texts that state it.
+import warnings  # noqa: E402
+
+import numpy as np  # noqa: E402
+import pandas as pd  # noqa: E402
+import volatility  # noqa: E402
+
+lrs = []
+for seed in (12, 23, 60, 76, 124):   # the five seeds of 0..149 where v2.12.8 stopped below (busca_sementes_garch.log)
+    r_ = pd.Series(0.03 + 1.2 * np.random.default_rng(seed).standard_normal(1000))
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        g_ = volatility.garch_fit(r_, show=False)
+    lrs.append(2 * (g_["llf"] - g_["const_llf"]))
+check("the LR of the rule, 2 (llf - const_llf), is not negative beyond the start rule's tolerance (2 x 0.05) on the five "
+      "series where v2.12.8 stopped below the constant model (its LR was -0.12 to -0.32 there)",
+      all(v > -0.1 for v in lrs), [round(v, 4) for v in lrs])
+sec_v = sec.split("- **A GARCH or GJR below the constant-variance model is not a maximum.**", 1)
+check("the v2.12.9 section has the rule of the nested model: const_llf, the WARNING, the LR as 2 (llf - const_llf) read "
+      "with the bootstrap of v2.7.5 (not chi2, not the mixture), and the two modes with n 500",
+      len(sec_v) == 2 and all(w in sec_v[1] for w in ("`const_llf`", "WARNING", "2 (`llf` - `const_llf`)",
+                                                      "parametric bootstrap of v2.7.5", "not with a chi2 or the 50:50 mixture",
+                                                      "4 of 2,000 series with n 500", "0.888")))
+vm = read("econometrics/references/volatility.md")
+check("volatility.md: the v2.7.5 paragraph points to const_llf and to the v2.12.9 rule",
+      "Since v2.12.9 the LR is 2 (`llf` - `const_llf`) of one `garch_fit` result" in vm
+      and "(`interpretation-rules.md`, v2.12.9)." in vm)
+doc = " ".join(volatility.garch_fit.__doc__.split())   # whitespace normalised: 3.13 strips docstring indentation
+check("garch_fit's docstring names const_llf and the nested start, with the numbers of the measurement (0% to 9.5%, "
+      "4 of 2,000, none of 2,000, 8,800 series) and arch's bound on nu",
+      all(w in doc for w in ('"const_llf"', "Nested start (v2.12.9)", "0% to 9.5%", "4 of 2,000",
+                             "none of 2,000 with n 2500", "8,800 series", "arch bounds nu at 500")),
+      [w for w in ('"const_llf"', "Nested start (v2.12.9)", "0% to 9.5%", "none of 2,000 with n 2500", "8,800 series",
+                   "arch bounds nu at 500") if w not in doc])
 
 print(f"\n{sum(ok)}/{len(ok)} checks passed")
 sys.exit(0 if all(ok) else 1)

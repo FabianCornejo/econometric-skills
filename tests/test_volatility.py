@@ -1048,8 +1048,8 @@ check("H2 end to end (the reviewer's series, GARCH skewed t, mean Zero): the NOT
 _orig_msf = vol._multi_start_fit
 
 
-def _msf_failed(am_, vol_, x_):
-    res_, info_ = _orig_msf(am_, vol_, x_)
+def _msf_failed(am_, vol_, x_, nested=None):   # v2.12.9: the nested start is passed on (4 starts for the GARCH)
+    res_, info_ = _orig_msf(am_, vol_, x_, nested)
     return res_, dict(info_, default_failed=True, default_below=False)
 
 
@@ -1058,20 +1058,20 @@ try:
     fdf = vol.garch_fit(pd.Series(ev[500:] + 0.05), vol="garch", dist="t", show=False)
 finally:
     vol._multi_start_fit = _orig_msf
-check("H2: when the default start did not converge and another did, the NOTICE says so with the GARCH's 3 starts "
-      "(review r1, S3-6; review r2, S3-7)",
-      any(w.startswith("NOTICE: the optimiser's default start did not converge") and "of the 3 starts tried" in w
+check("H2: when the default start did not converge and another did, the NOTICE says so with the GARCH's 4 starts "
+      "(review r1, S3-6; review r2, S3-7; 3 before the nested start of v2.12.9)",
+      any(w.startswith("NOTICE: the optimiser's default start did not converge") and "of the 4 starts tried" in w
           for w in fdf["warnings"])
       and not any("default start stopped" in w or "every one of the other" in w for w in fdf["warnings"]),
       fdf["warnings"])
 # K1 end to end with a fit that really did not converge (review r3, S3-2): arch stopped after one iteration
 
 
-def _msf_k1(am_, vol_, x_):
+def _msf_k1(am_, vol_, x_, nested=None):   # v2.12.9: the nested start is passed on
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         r_ = am_.fit(disp="off", show_warning=False, options={"maxiter": 1})
-    _, info_ = _orig_msf(am_, vol_, x_)
+    _, info_ = _orig_msf(am_, vol_, x_, nested)
     return r_, dict(info_, default_failed_higher=True, default_failed=False, default_below=False, chosen=-1,
                     n_converged=1, llf_best=-np.inf, gap=0.0)
 
@@ -1082,9 +1082,9 @@ try:
 finally:
     vol._multi_start_fit = _orig_msf
 check("K1 end to end (a fit stopped by arch after one iteration): converged False, the NOTICE with the number of "
-      "starts that converged (1 of the other 2), and neither the 'converged from another' nor the 'stopped below' "
+      "starts that converged (1 of the other 3: 2 before the nested start of v2.12.9), and neither the 'converged from another' nor the 'stopped below' "
       "NOTICE", not fdh["converged"]
-      and any("the 1 of the other 2 starts that converged all stopped below" in w for w in fdh["warnings"])
+      and any("the 1 of the other 3 starts that converged all stopped below" in w for w in fdh["warnings"])
       and not any("converged from another" in w or "default start stopped" in w for w in fdh["warnings"]),
       fdh["warnings"])
 # K1 at the edges, with the fake model (review r3, S3-2): a default that stopped at a NaN or an infinite llf is replaced
@@ -1121,6 +1121,115 @@ ref8 = g8.loglikelihood + 1000 * np.log(f8["scale"])
 check("H3, GJR with variance_dummies: nested_llf is arch's GJR (o = 1), and differs from the GARCH's",
       abs(f8["nested_llf"] - ref8) < 1e-6 * abs(ref8) and abs(g8.loglikelihood - h8.loglikelihood) > 1.0,
       (f8["nested_llf"], ref8, h8.loglikelihood))
+
+
+# ------------------------------------------------------------------ v2.12.9: the constant-variance model is nested in
+# the GARCH and the GJR, and its optimum is one more start (claude/scripts/v2129/mede_v2.py, m2_v2.py of the dev repo)
+import arch as _arch  # noqa: E402
+
+r76 = pd.Series(0.03 + 1.2 * np.random.default_rng(76).standard_normal(1000))   # busca_sementes_garch.log: v2.12.8
+# reported persistence 0.888 here, 0.161 below the constant-variance model with t errors
+with warnings.catch_warnings():
+    warnings.simplefilter("ignore")
+    f76 = vol.garch_fit(r76, show=False)
+
+
+def _t_const_llf(x, nu_max=500.0):
+    """Constant-variance t log-likelihood maximised by scipy (not arch), with nu in [2.05, nu_max], arch's bounds: on
+    this series the unbounded optimum is nu -> infinity (scipy's t.fit gives nu ~ 5e10, the normal's -1588.036), which a
+    GARCH-t of arch, with the same bound, cannot reach."""
+    from scipy.optimize import minimize
+
+    def nll(th):
+        nu = th[2]
+        return -np.sum(stats.t.logpdf(x, nu, th[0], np.exp(th[1]) * np.sqrt((nu - 2) / nu)))
+    best = None
+    for nu0 in (5.0, 30.0, 300.0, nu_max):
+        o = minimize(nll, [x.mean(), 0.5 * np.log(x.var()), nu0], method="L-BFGS-B",
+                     bounds=[(None, None), (None, None), (2.05, nu_max)])
+        best = o if best is None or o.fun < best.fun else best
+    return -float(best.fun), float(best.x[2])
+
+
+ref76, nu76 = _t_const_llf(r76.to_numpy())
+check("v2.12.9: const_llf is the constant-variance t model's log-likelihood within arch's bound on nu (scipy, another "
+      "optimiser, within 0.01); here nu is at the bound of 500, since the unbounded optimum is the normal",
+      f76["const_llf"] is not None and abs(f76["const_llf"] - ref76) < 0.01 and nu76 > 499, (f76["const_llf"], ref76, nu76))
+check("v2.12.9: on the series where v2.12.8 stopped 0.161 below it, the GARCH-t reaches the nested model (llf at least "
+      "its llf - 0.05) from the nested start, with no WARNING; 4 starts tried",
+      f76["llf"] >= ref76 - 0.05 and f76["starts"]["chosen"] == len(vol._STARTS["garch"])
+      and f76["starts"]["tried"] == 4 and f76["persistence"] < 0.05
+      and not any("constant-variance model" in str(w) for w in f76["warnings"]), (f76["llf"], ref76, f76["starts"]))
+rn = pd.Series(0.03 + 1.2 * np.random.default_rng(23).standard_normal(1000))
+for vv in ("garch", "gjr"):
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        fn_ = vol.garch_fit(rn, vol=vv, dist="normal", show=False)
+        fd_ = vol.garch_fit(rn / 100, vol=vv, dist="normal", show=False)   # decimals: rescaled inside by a power of ten
+    x_ = rn.to_numpy()
+    closed = -len(x_) / 2 * (np.log(2 * np.pi * np.mean((x_ - x_.mean()) ** 2)) + 1)   # normal MLE, closed form
+    xd = x_ / 100
+    closed_d = -len(xd) / 2 * (np.log(2 * np.pi * np.mean((xd - xd.mean()) ** 2)) + 1)
+    check(f"v2.12.9, {vv} with normal errors: const_llf is the closed form -n/2 (ln(2 pi s2) + 1), in % and in decimals "
+          "(units of r), and the fit is not below it", abs(fn_["const_llf"] - closed) < 1e-6 * abs(closed)
+          and abs(fd_["const_llf"] - closed_d) < 1e-6 * abs(closed_d) and fn_["llf"] >= closed - 0.05
+          and fd_["llf"] >= closed_d - 0.05, (fn_["const_llf"], closed, fd_["const_llf"], closed_d))
+# with volatility clustering the nested start stays below the others: the fit is arch's default one, as in v2.12.8
+rg9 = np.random.default_rng(91)
+z9 = rg9.standard_t(7.0, 2000) * np.sqrt(5 / 7)
+e9, s9 = np.empty(2000), 1.0
+for t_ in range(2000):
+    e9[t_] = np.sqrt(s9) * z9[t_]
+    s9 = 0.05 + 0.08 * e9[t_] ** 2 + 0.90 * s9
+r9 = pd.Series(0.03 + e9[500:]).reset_index(drop=True)
+with warnings.catch_warnings():
+    warnings.simplefilter("ignore")
+    f9 = vol.garch_fit(r9, show=False)
+    a9 = arch_model(r9 * f9["scale"], vol="GARCH", p=1, q=1, dist="t").fit(disp="off", show_warning=False)
+check("v2.12.9: with clustering (GARCH 0.08/0.90) the nested start is not chosen and the persistence is that of arch's "
+      "default fit to 1e-8 (the numbers of v2.12.8), far above the constant model",
+      f9["starts"]["chosen"] == -1 and abs(f9["persistence"] - (a9.params["alpha[1]"] + a9.params["beta[1]"])) < 1e-8
+      and f9["llf"] > f9["const_llf"] + 10, (f9["starts"], f9["persistence"]))
+# the WARNING when the fit is still below the nested model: the old one-start behaviour, forced
+_ms = vol._multi_start_fit
+vol._multi_start_fit = lambda am, v_, x_, nested=None: _ms(am, v_, x_, None)
+try:
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        fw = vol.garch_fit(r76, show=False)
+finally:
+    vol._multi_start_fit = _ms
+ww = [str(w) for w in fw["warnings"] if "constant-variance model" in str(w)]
+check("v2.12.9: without the nested start (the v2.12.8 fit, forced) the fit is 0.161 below the nested model and a WARNING "
+      "says so with the gap and says not to report the fit, its persistence or an LR against constant variance",
+      len(ww) == 1 and ww[0].startswith("WARNING") and "0.161" in ww[0] and "Do not report this fit" in ww[0]
+      and "an LR against constant variance" in ww[0], ww)
+# the NOTICE when arch's constant-variance fit fails
+_am = _arch.arch_model
+
+
+def _no_const(*a, **k):
+    if k.get("vol") == "Constant":
+        raise RuntimeError("forced")
+    return _am(*a, **k)
+
+
+_arch.arch_model = _no_const
+try:
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        fx = vol.garch_fit(r76, show=False)
+finally:
+    _arch.arch_model = _am
+check("v2.12.9: when arch's constant-variance fit fails, const_llf is None, 3 starts are tried (no nested start) and a "
+      "NOTICE says the check could not be run", fx["const_llf"] is None and fx["starts"]["tried"] == 3
+      and any(str(w).startswith("NOTICE: the check against the constant-variance model") for w in fx["warnings"]),
+      fx["warnings"])
+with warnings.catch_warnings():
+    warnings.simplefilter("ignore")
+    fe9 = vol.garch_fit(r9, vol="egarch", show=False)
+check("v2.12.9: the EGARCH is unchanged (9 starts, no nested start, const_llf None)",
+      fe9["starts"]["tried"] == 9 and fe9["const_llf"] is None)
 
 print(f"\n{sum(ok)}/{len(ok)} checks passed")
 sys.exit(0 if all(ok) else 1)
