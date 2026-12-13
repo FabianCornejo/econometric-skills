@@ -204,13 +204,17 @@ check("indirect_inference with a bound active (psi <= 0.2, true 0.4): the t diff
       (db_, size_lines(txtg)))
 # the helper itself, on constructed t
 L_ = es._one_size_line
+try:                                       # an exception here must be a FAIL line, not a crash (lesson 13 of v2.12.7)
+    empty_ok = L_(np.array([]), 1, "score") is None
+except Exception:  # noqa: BLE001
+    empty_ok = False
 check("_one_size_line: None unless m - k = 1 and every t is finite (or none is given); one size within 3% of the "
       "largest; else 'differ'",
       L_([1.0, -1.0, 1.0], 2, "score") is None and L_([1.0, np.nan], 1, "score") is None and L_([], 1, "score") is None
       and "every |t| is 2.00" in L_([2.0, -2.004, 2.002], 1, "score")
       and "every |t| is 2.02" in L_([2.0, -2.039, 2.03], 1, "score")    # spread 1.9% (review r2, S3-2): one size
       and "but the |t| differ" in L_([2.0, -2.07, 2.01], 1, "score")     # spread 3.4%: above T_ONE_SIZE = 3%
-      and es.T_ONE_SIZE == 0.03 and L_(np.array([]), 1, "score") is None
+      and es.T_ONE_SIZE == 0.03 and empty_ok
       and "every |t| is 2.01 (" in L_([2.0, -2.0199, 2.0], 1, "score"))  # the mean (2.0066), not the largest (2.02)
 
 # ================================================================================================= R2, R3: docs
