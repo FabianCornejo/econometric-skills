@@ -1225,6 +1225,32 @@ check("v2.12.9: when arch's constant-variance fit fails, const_llf is None, 3 st
       "NOTICE says the check could not be run", fx["const_llf"] is None and fx["starts"]["tried"] == 3
       and any(str(w).startswith("NOTICE: the check against the constant-variance model") for w in fx["warnings"]),
       fx["warnings"])
+# the nested start itself (deterministic, whatever arch's optimiser does): the values passed to arch for the last start
+# of a GJR-t are the constant fit's mu and nu, omega = 0.98 sigma2, alpha = beta = 0.01 and gamma = 0 (mutant
+# aninhada_gamma_nao_zerado: with gamma left at the default fit's value the fit stayed at the lower optimum of v2.12.8
+# in 5 of 120 GJR-t series with n 2500 and found a higher one in 3: claude/scripts/v2129/caso_gamma.log)
+_seen = []
+_amj = arch_model(r9 * f9["scale"], vol="GARCH", p=1, o=1, q=1, dist="t")
+_fit0 = _amj.fit
+
+
+def _rec(*a, **k):
+    _seen.append(k.get("starting_values"))
+    return _fit0(*a, **k)
+
+
+_amj.fit = _rec
+with warnings.catch_warnings():
+    warnings.simplefilter("ignore")
+    _cf = arch_model(r9 * f9["scale"], vol="Constant", dist="t").fit(disp="off", show_warning=False)
+    vol._multi_start_fit(_amj, "gjr", (r9 * f9["scale"]).to_numpy(), nested=_cf)
+_sv = _seen[-1]
+check("v2.12.9: the nested start of a GJR-t is mu and nu of the constant fit, omega = 0.98 sigma2, alpha = beta = 0.01 "
+      "and gamma = 0 (6 values, in arch's order; the last of the 4 starts tried)",
+      len(_seen) == 4 and _sv is not None and len(_sv) == 6
+      and abs(_sv[0] - _cf.params["mu"]) < 1e-12 and abs(_sv[1] - 0.98 * _cf.params["sigma2"]) < 1e-12
+      and _sv[2] == 0.01 and _sv[3] == 0.0 and _sv[4] == 0.01 and abs(_sv[5] - _cf.params["nu"]) < 1e-12,
+      (_sv, dict(_cf.params)))
 with warnings.catch_warnings():
     warnings.simplefilter("ignore")
     fe9 = vol.garch_fit(r9, vol="egarch", show=False)
