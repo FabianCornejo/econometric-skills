@@ -64,16 +64,18 @@ def same(mine, theirs, tol):
 
 
 
-def mono_warn(ws, col):
+def mono_warn(ws, col, way="down"):
     """v2.12.7 (decision J1; review r2, S3-1 and S3-2): one warning naming col, with the three readings (sorted
     cross-section, time index, level or count) and their actions."""
-    return (len(ws) == 1 and ws[0]["level"] == "warning" and f"{col} never goes back down the rows" in ws[0]["message"]
+    return (len(ws) == 1 and ws[0]["level"] == "warning" and f"{col} never goes back {way} the rows" in ws[0]["message"]
             and "cross-section" in ws[0]["message"] and "then by another column" in ws[0]["message"]
             and f"{col} is a time index" in ws[0]["message"] and "test of trend" in ws[0]["message"]
             and f"{col} is a level or a cumulative count" in ws[0]["message"]
             and "kendall_p_iid" in ws[0]["action"] and "correlate changes" in ws[0]["action"]
             and "quote neither p" in ws[0]["action"]
-            and "read kendall_p_hac if the other column is stationary" in ws[0]["action"])
+            and "read kendall_p_hac if the other column is stationary" in ws[0]["action"]
+            and "test the mean of its changes if it is a level" in ws[0]["action"]
+            and "(it held 4% to 10% at 5%)" in ws[0]["action"])
 
 def ar1(phi, n, g, burn=300):
     e = g.normal(size=n + burn)
@@ -242,8 +244,9 @@ cases = [("a price index next to an independent random walk (S1-1 of r3)", "lvl"
           np.arange(60.0), np.cumsum(gg.poisson(0.7, 60)).astype(float))]
 for lab, col, x_, y_ in cases:
     tl = dp.rank_correlations(pd.DataFrame({"lvl": x_, "oth": y_}), show=False)
-    check(f"{lab}: one warning naming {col} with the readings (cross-section, time index, level)",
-          mono_warn(tl.attrs["warnings"], col), tl.attrs["warnings"])
+    way = "up" if "decreasing order" in lab else "down"    # review r3, L2: a decreasing column never goes back up
+    check(f"{lab}: one warning naming {col} (never goes back {way}) with the readings (cross-section, time index, "
+          "level)", mono_warn(tl.attrs["warnings"], col, way), tl.attrs["warnings"])
 check("the residual rule of G1 is gone: no MONO_RESID_LAG1, no 'mono_level' or 'resid_lag1' keys",
       not hasattr(dp, "MONO_RESID_LAG1") and set(dp._kendall_hac(price, rw(250))) == {
           "tau", "p_iid", "p", "ratio", "rho", "rho_capped", "levels", "sorted", "monotone", "lrv_failed"})

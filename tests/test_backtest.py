@@ -682,7 +682,8 @@ check("performance, MA(1) -0.9, 60 returns: the negative-autocorrelation notice,
       len(wm) == 2 and "negative lag-1" in wm[0] and "fewer than 100" in wm[1], wm)
 # S3-1: the negative-autocorrelation notice no longer calls every negative lag-1 conservative
 check("the negative-autocorrelation notice limits 'conservative' to mean reversion at lag 1 and gives the AR(2) numbers",
-      "with dependence at longer lags it is not" in wm[0] and "AR(2)" in wm[0], wm[0])
+      "with dependence at longer lags it is not" in wm[0] and "AR(2)" in wm[0]
+      and "7% to 11% rejections at 5%" in wm[0], wm[0])   # review r2 of v2.12.7, S3-8 (live mutant bt_7_10 in r3)
 # S3-4: the printed line of the bootstrap says "with positive autocorrelation"
 _, outb = quiet(bt.bootstrap_sharpe_ci, pd.Series(yy), n_boot=200)
 check("bootstrap_sharpe_ci prints that the bootstrap covered less 'with positive autocorrelation'",

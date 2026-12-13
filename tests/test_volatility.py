@@ -1064,16 +1064,48 @@ check("H2: when the default start did not converge and another did, the NOTICE s
           for w in fdf["warnings"])
       and not any("default start stopped" in w or "every one of the other" in w for w in fdf["warnings"]),
       fdf["warnings"])
-vol._multi_start_fit = lambda am_, vol_, x_: (lambda r_: (r_[0], dict(r_[1], default_failed_higher=True)))(
-    _orig_msf(am_, vol_, x_))
+# K1 end to end with a fit that really did not converge (review r3, S3-2): arch stopped after one iteration
+
+
+def _msf_k1(am_, vol_, x_):
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r_ = am_.fit(disp="off", show_warning=False, options={"maxiter": 1})
+    _, info_ = _orig_msf(am_, vol_, x_)
+    return r_, dict(info_, default_failed_higher=True, default_failed=False, default_below=False, chosen=-1,
+                    n_converged=1, llf_best=-np.inf, gap=0.0)
+
+
+vol._multi_start_fit = _msf_k1
 try:
     fdh = vol.garch_fit(pd.Series(ev[500:] + 0.05), vol="garch", dist="t", show=False)
 finally:
     vol._multi_start_fit = _orig_msf
-check("K1 end to end: the NOTICE that the default stopped above every converged start and the fit is reported as "
-      "not converged (2 other starts for the GARCH)",
-      any("every one of the other 2 starts that converged stopped below" in w for w in fdh["warnings"]),
+check("K1 end to end (a fit stopped by arch after one iteration): converged False, the NOTICE with the number of "
+      "starts that converged (1 of the other 2), and neither the 'converged from another' nor the 'stopped below' "
+      "NOTICE", not fdh["converged"]
+      and any("the 1 of the other 2 starts that converged all stopped below" in w for w in fdh["warnings"])
+      and not any("converged from another" in w or "default start stopped" in w for w in fdh["warnings"]),
       fdh["warnings"])
+# K1 at the edges, with the fake model (review r3, S3-2): a default that stopped at a NaN or an infinite llf is replaced
+# by any converged start; with no other start converged the default is kept and K1 says nothing
+for bad in (np.nan, np.inf, -np.inf):
+    fmb = _FakeModel({0.5: -80.0, 0.9: -70.0}, bad)
+    _ob = fmb.fit
+    fmb.fit = (lambda _ob_, bad_: lambda disp="off", show_warning=False, starting_values=None: (  # noqa: E731
+        _FakeRes(bad_, 1, None) if starting_values is None else _ob_(disp, show_warning, starting_values)))(_ob, bad)
+    bb, ib = vol._multi_start_fit(fmb, "garch", np.arange(10.0))
+    check(f"K1: a default that did not converge with llf {bad} is replaced by the best converged start (-70)",
+          bb.loglikelihood == -70.0 and ib["default_failed"] and not ib["default_failed_higher"]
+          and ib["n_converged"] == 2, ib)
+fmn = _FakeModel({}, -50.0, fail_beta=(0.5, 0.9))
+_on = fmn.fit
+fmn.fit = lambda disp="off", show_warning=False, starting_values=None: (  # noqa: E731
+    _FakeRes(-50.0, 1, None) if starting_values is None else _on(disp, show_warning, starting_values))
+bn, inn = vol._multi_start_fit(fmn, "garch", np.arange(10.0))
+check("K1: no other start converged: the default is kept, not converged, and neither default_failed nor "
+      "default_failed_higher is set (as in v2.12.6)", inn["chosen"] == -1 and bn.convergence_flag == 1
+      and not inn["default_failed"] and not inn["default_failed_higher"] and inn["n_converged"] == 0, inn)
 # H3 with the GJR: the nested model is arch's GJR (o = 1), not the GARCH (mutant aninhado_gjr_o0)
 rg8 = np.random.default_rng(88)
 z8 = rg8.standard_t(6.0, 1500) * np.sqrt(4 / 6)

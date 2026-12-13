@@ -641,7 +641,8 @@ def _multi_start_fit(am, vol: str, x):
     llf_default when another start replaced a converged default, else 0), "default_below" (that replacement happened),
     "default_failed" (the default did not converge and a converged start at least as high replaced it; review r1,
     S3-6), "default_failed_higher" (the default did not converge and stopped above every start that converged, so it
-    is kept, not converged; review r2, K1), "chosen" (-1 for the default, else the index in _STARTS[vol])}."""
+    is kept, not converged; review r2, K1), "n_converged" (how many of the other starts converged; review r3), "chosen"
+    (-1 for the default, else the index in _STARTS[vol])}."""
     def fit(sv):
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
@@ -661,7 +662,7 @@ def _multi_start_fit(am, vol: str, x):
     # a converged start at least as high as the point where it stopped (review r2 of v2.12.7, K1): a converged fit below
     # a known higher point is not the maximum either
     best, best_llf, chosen = res0, (llf0 + _START_GAP if np.isfinite(llf0) else raw0), -1
-    any_conv = False
+    any_conv, n_conv = False, 0
     for i, (a, b) in enumerate(_STARTS[vol]):
         sv = p0.copy()
         if "omega" in sv.index:
@@ -671,7 +672,7 @@ def _multi_start_fit(am, vol: str, x):
             sv["gamma[1]"] = 0.0
         f = fit(sv.to_numpy(float))
         conv_f = f is not None and int(f.convergence_flag) == 0 and np.isfinite(f.loglikelihood)
-        any_conv = any_conv or conv_f
+        any_conv, n_conv = any_conv or conv_f, n_conv + int(conv_f)
         if conv_f and (f.loglikelihood > best_llf or (chosen == -1 and not np.isfinite(llf0)
                                                        and f.loglikelihood >= best_llf)):
             best, best_llf, chosen = f, f.loglikelihood, i
@@ -681,6 +682,7 @@ def _multi_start_fit(am, vol: str, x):
                   "gap": gap, "default_below": bool(chosen != -1 and np.isfinite(llf0)),
                   "default_failed": bool(chosen != -1 and not np.isfinite(llf0)),
                   "default_failed_higher": bool(chosen == -1 and not np.isfinite(llf0) and any_conv),
+                  "n_converged": n_conv,
                   "chosen": chosen}
 
 
@@ -774,9 +776,9 @@ def garch_fit(r, vol: str = "garch", dist: str = "t", mean: str = "Constant", va
                         f"of the {starts['tried']} starts tried, at least as high as where the default stopped (with one "
                         "start, as before v2.12.7, the fit would have been reported as not converged)")
         if starts["default_failed_higher"]:
-            warn.append(f"NOTICE: the optimiser's default start did not converge, and every one of the other "
-                        f"{starts['tried'] - 1} starts that converged stopped below the point where it stopped: the "
-                        "maximum was not found, so the fit is the default one, reported as not converged")
+            warn.append(f"NOTICE: the optimiser's default start did not converge, and the {starts['n_converged']} of "
+                        f"the other {starts['tried'] - 1} starts that converged all stopped below the point where it "
+                        "stopped: the maximum was not found, so the fit is the default one, reported as not converged")
         if vol == "egarch" and len(sc) < EGARCH_MIN_N:
             warn.append(f"WARNING: EGARCH with {len(sc)} returns, fewer than {EGARCH_MIN_N}: its likelihood has several "
                         "optima at this size and no number of starts settles which is the maximum (EGARCH-t "

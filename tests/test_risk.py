@@ -218,5 +218,31 @@ for n_ in (1000, 30000, 50000):
 check(f"the LR of a sequence and of its time reversal (first and last day swapped, same runs) is the same float for n "
       f"up to 50000 ({n_pairs} pairs; rounding separated such ties near n 30000 before the canonical order)", ok_tie)
 
+# ============================================================ 8. review r3 of v2.12.7
+# S3-3: the DQ test uses the hits after its first 4 days; when those are constant p_dq is NaN (before: 0.870 and
+# "passes DQ" with violations only in days 1 to 4; 0.0 and "predictable" with the only day without one at the start)
+r_e, r_l = np.zeros(250), np.full(250, -3.0)
+r_e[:4] = -3.0
+r_l[0] = 0.0
+buf3 = io.StringIO()
+with contextlib.redirect_stdout(buf3):
+    te = risk.backtest_var(pd.Series(r_e), {"early": pd.Series(np.full(250, 2.0))}, alpha=0.01)
+tl = risk.backtest_var(pd.Series(r_l), {"late": pd.Series(np.full(250, 2.0))}, alpha=0.01, show=False)
+check("backtest_var: violations only in the first 4 days, or the only day without one there: p_dq NaN, 'DQ not "
+      "testable' printed (not 'passes ... DQ' nor 'predictable'), a NOTICE in attrs with show=False",
+      np.isnan(te.loc["early", "p_dq"]) and np.isnan(tl.loc["late", "p_dq"])
+      and "DQ not testable" in buf3.getvalue() and "and DQ at 5%" not in buf3.getvalue()
+      and "predictable" not in buf3.getvalue()
+      and any("no violation after the first 4 days" in w["message"] for w in te.attrs["warnings"]["early"])
+      and any("a violation every day after the first 4 days" in w["message"] for w in tl.attrs["warnings"]["late"])
+      and te.loc["early", "violations"] == 4, (buf3.getvalue(), tl.attrs))
+# the DQ still runs when one violation falls after day 4 (the NaN is not too wide)
+r_m = np.zeros(250)
+r_m[[1, 120]] = -3.0
+tm = risk.backtest_var(pd.Series(r_m), {"m": pd.Series(np.full(250, 2.0))}, alpha=0.01, show=False)
+check("backtest_var: with a violation after the first 4 days p_dq is a number (the DQ of dq_test)",
+      np.isfinite(tm.loc["m", "p_dq"]) and abs(tm.loc["m", "p_dq"] - risk.dq_test(pd.Series(r_m),
+      pd.Series(np.full(250, 2.0)), 0.01)["p_dq"]) < 1e-12, tm.loc["m", "p_dq"])
+
 print(f"\n{sum(results)}/{len(results)} checks passed")
 sys.exit(0 if all(results) else 1)

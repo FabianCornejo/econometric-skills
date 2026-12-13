@@ -157,8 +157,10 @@ def rank_correlations(df: pd.DataFrame, show: bool = True) -> pd.DataFrame:
         else:
             if k["monotone"] is not None:
                 col = a if k["monotone"] == "x" else b
+                # v2.12.7 (review r3, L2): a decreasing column never goes back up
+                way = "up" if np.all(np.diff(d[col].to_numpy(float)) <= 0) else "down"
                 warns.append(_finding(
-                    "warning", f"{a} ~ {b}: {col} never goes back down the rows. Either the rows are a cross-section "
+                    "warning", f"{a} ~ {b}: {col} never goes back {way} the rows. Either the rows are a cross-section "
                     f"saved in the order of {col} (alone or then by another column), and then the order carries no "
                     f"time and kendall_p_hac reads it as time (it loses power); or {col} is a time index, and then the "
                     "pair is a test of trend in the other column (Mann-Kendall); or "

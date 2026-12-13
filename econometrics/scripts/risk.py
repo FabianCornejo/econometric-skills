@@ -253,8 +253,10 @@ def _ind_null(n: int, x: int):
 
 
 TIE_REL = 1e-11   # v2.12.7 (review r1, S3-2): distinct LR_cc values were found 5e-10 apart, which a tolerance of 1e-9
-                  # counted as ties; the ties that exist (a sequence and its time reversal) are exact since review r2
-                  # (_lr_ind_counts), and this tolerance is a guard for other rounding
+                  # counted as ties. The canonical counts of _lr_ind_counts (review r2) make the ties between a sequence
+                  # and its time reversal exact; other algebraic ties exist (review r3: 266 with n 250 and alpha 0.5,
+                  # from the swap of 0 and 1, up to 4.9e-14 apart in floating point), and this tolerance covers them
+DQ_LAGS = 4       # the lags of dq_test in backtest_var
 
 
 def _tail(lr, prob, obs) -> float:
@@ -361,7 +363,8 @@ def backtest_var(r: pd.Series, var_dict: dict[str, pd.Series], alpha: float = 0.
 
     Returns a DataFrame indexed by model, columns ["n", "violations", "expected", "rate", "p_uc", "p_ind", "p_cc", "p_dq",
     "P(viol | viol yesterday)", "avg_VaR", "traffic_light_last_250"]; p_uc, p_ind and p_cc are exact (v2.12.7);
-    p_dq is NaN when there is no violation or one every day (the DQ statistic is then a fixed number, not a test).
+    p_dq is NaN when the hits the DQ test uses (after its first DQ_LAGS = 4 days) are constant: no violation, one every
+    day, or violations only in those first days (the DQ statistic is then a fixed number, not a test; review r3).
       attrs["warnings"]  dict {model: list of dicts with keys ["level", "message", "action"]} (v2.12.7; e.g. that
                          independence cannot be tested without violations)
     Example (t = the result): t.loc["garch", "p_cc"]; t.attrs["warnings"]["garch"]"""
@@ -369,16 +372,26 @@ def backtest_var(r: pd.Series, var_dict: dict[str, pd.Series], alpha: float = 0.
     rows = {}
     for k in var_dict:
         c = christoffersen(common["r"], common[k], alpha)
-        # v2.12.7 (review r2, S3-4): with no violation, or one every day, the hits are constant and DQ is a fixed number
-        # of n (0.87 with 250 days at 1%), not a test
-        c["p_dq"] = (np.nan if c["violations"] in (0, c["n"])
-                     else dq_test(common["r"], common[k], alpha)["p_dq"])
+        # v2.12.7 (review r2, S3-4; review r3, S3-3): when the hits the DQ regression uses (after its first DQ_LAGS days)
+        # are constant, DQ is a fixed number of n (0.87 with 250 days at 1%), not a test; this covers no violation, one
+        # every day, and violations only in the first DQ_LAGS days (or the only day without one there)
+        hd = _hits(common["r"], common[k]).to_numpy()[DQ_LAGS:]
+        c["dq_untestable"] = bool(len(hd) == 0 or hd.min() == hd.max())
+        c["p_dq"] = (np.nan if c["dq_untestable"]
+                     else dq_test(common["r"], common[k], alpha, lags=DQ_LAGS)["p_dq"])
+        if c["dq_untestable"] and c["violations"] not in (0, c["n"]):
+            from reporting import _finding
+            c["warnings"] = list(c["warnings"]) + [_finding(
+                "notice", f"{'no violation' if hd.size and hd.max() == 0 else 'a violation every day'} after the first "
+                f"{DQ_LAGS} days: the DQ test uses only those days, so p_dq is NaN (not a test)",
+                "do not report DQ for this model; quote p_uc, p_ind and p_cc")]
         last = _hits(common["r"].iloc[-250:], common[k].iloc[-250:]).sum()
         c["avg_VaR"] = common[k].mean()
         c["traffic_light_last_250"] = basel_traffic_light(int(last), min(250, len(common)), alpha) \
             if abs(alpha - 0.01) < 1e-9 else "n/a"
         rows[k] = c
-    tab = pd.DataFrame({k_: {c_: v_ for c_, v_ in r_.items() if c_ != "warnings"} for k_, r_ in rows.items()}).T[["n", "violations", "expected", "rate", "p_uc", "p_ind", "p_cc", "p_dq",
+    tab = pd.DataFrame({k_: {c_: v_ for c_, v_ in r_.items() if c_ not in ("warnings", "dq_untestable")}
+                        for k_, r_ in rows.items()}).T[["n", "violations", "expected", "rate", "p_uc", "p_ind", "p_cc", "p_dq",
                                 "P(viol | viol yesterday)", "avg_VaR", "traffic_light_last_250"]]
     if show:
         print(f"\nVaR backtest at {100 * (1 - alpha):.1f}% ({len(common)} common days; p_uc, p_ind and p_cc exact, "
@@ -395,7 +408,9 @@ def backtest_var(r: pd.Series, var_dict: dict[str, pd.Series], alpha: float = 0.
                                                                      else "a violation every day") + ")")
             elif rows[k]["p_ind"] < 0.05:
                 msgs.append("violations cluster in time")
-            if not untestable and rows[k]["p_dq"] < 0.05:
+            if not untestable and rows[k]["dq_untestable"]:
+                msgs.append("DQ not testable (constant hits after its first " + str(DQ_LAGS) + " days)")
+            elif not untestable and rows[k]["p_dq"] < 0.05:
                 msgs.append("violations predictable (DQ)")
             print(f"  {k}: " + ("; ".join(msgs) if msgs else "passes coverage, independence and DQ at 5%"))
             for w_ in rows[k]["warnings"]:
