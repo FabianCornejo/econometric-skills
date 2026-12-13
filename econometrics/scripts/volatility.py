@@ -735,7 +735,9 @@ def _const_fit(x, mean: str, dist: str):
     v2.12.9: with nearly normal data the likelihood is flat in nu and arch's default start stopped more than 0.01 below
     the maximum within the bound in 57% of iid normal series (n 1000; up to 0.475; nu near 123 at the median, review r1),
     at points that differ between platforms (-1588.191 here, -1588.528 in the CI on one series); with the start at the
-    bound, in 0.5% (up to 0.012) (claude/scripts/v2129/mede_const.py of the development repository)."""
+    bound, in 0.5% (up to 0.012) (claude/scripts/v2129/mede_const.py of the development repository). A flat maximum
+    inside the range (data t(80) or t(150), n 5000) left those two starts up to 0.149 below it (review r2); with the
+    starts at 30, 100 and 200 too, none of 660 series was more than 0.05 below a profile in nu (up to 0.023)."""
     from arch import arch_model
     best = None
     try:
@@ -828,13 +830,14 @@ def garch_fit(r, vol: str = "garch", dist: str = "t", mean: str = "Constant", va
     (4 for 'garch' and 'gjr'), and "const_llf" is its log-likelihood. When the fit kept is more than 0.001 below it, the
     highest converged start is kept even with a gain under 0.05 (review r1 of v2.12.9; a NOTICE says so), and a WARNING
     says when the fit is still below it. Measured (claude/scripts/v2129 of the development repository, m2b and m2c, 200
-    series per cell): more than 0.05 below the maximum in 1 of 4,800 series without ARCH, with the WARNING (3 WARNINGs in
-    all); "const_llf" itself can stay a little below the maximum (up to 0.035), so a deficit under that is not caught.
-    The fit changes in 1.5% to 59% of series without ARCH; with ARCH it changed in 4 of 2,000 series with n 500 and none
+    series per cell, m2d): more than 0.05 below the maximum in 1 of 4,800 series without ARCH, with the WARNING (5
+    WARNINGs in all); "const_llf" itself can stay a little below the maximum (up to 0.023 in 660 series with t and skewed
+    t errors, n up to 5000, review r2), so a deficit under that is not caught.
+    The fit changes in 1.5% to 60.5% of series without ARCH; with ARCH it changed in 4 of 2,000 series with n 500 and none
     of 2,000 with n 2500 (and 7 more by less than 1e-3 in the log-likelihood). With n 500 and ARCH the higher optimum
     can have beta = 0 (persistence 0.09 to 0.17 where the default stopped at 0.66 to 0.91; true 0.98 and 0.99): the
-    likelihood of a short sample can have two modes far apart. One more fit and two constant fits: 13% to 62% more
-    time."""
+    likelihood of a short sample can have two modes far apart. One more fit and five constant fits: 13% to 87% more
+    time in series without ARCH."""
     from statsmodels.stats.diagnostic import acorr_ljungbox
     s = _returns(r)
     dist = str(dist).lower()      # arch takes "SkewT" or "StudentsT"; the checks below compare lower-case names
