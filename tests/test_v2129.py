@@ -271,7 +271,8 @@ check("the numbers of the v2.12.9 rule, the CHANGELOG entry and VALIDATION.md ar
       and all(w in read("VALIDATION.md") for w in ("five starts in nu (four in eta", "none of 660 series", "up to 0.023",
                                                   "up to 0.037", "1 of 4,800", "1.5% to 60.5%", "3 of 2,000", "(0.02)",
                                                   "worst 0.0029"))
-      and read("VALIDATION.md").count("up to 0.023") == 1 and "two-start fit (skewed t)" not in read("VALIDATION.md"))
+      and read("VALIDATION.md").count("up to 0.023") == 1 and "two-start fit" not in read("VALIDATION.md")
+      and "the four-start constant fit itself (skewed t;" in read("VALIDATION.md"))
 
 print(f"\n{sum(ok)}/{len(ok)} checks passed")
 sys.exit(0 if all(ok) else 1)
