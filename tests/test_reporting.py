@@ -334,5 +334,128 @@ check("v2.12.10: rescale_hint: |coef| > 1e4 suggests multiplying by 10^-k (k = r
       _rhb["variable"].tolist() == ["g"] and "multiply g by 10^5" in _rhb["suggest"].iloc[0]
       and np.isnan(_rhb["sd_x"].iloc[0]), _rhb)
 
+# ---------- v2.12.12: the note on the standard errors comes from what each result records ----------
+# The expected notes are written here by hand for the covariance asked in each fit (not built from reporting's table
+# of words). Before v2.12.12 every one of these printed "Robust standard errors in parentheses".
+import warnings as _w
+import statsmodels.formula.api as _smf
+import statsmodels.api as _sm
+from linearmodels import IV2SLS as _IV, PanelOLS as _PO, RandomEffects as _RE, PooledOLS as _PL
+import specification as _sp
+import survival as _sv
+
+_rg = np.random.default_rng(20261214)
+_n = 300
+_d = pd.DataFrame({"x": _rg.normal(size=_n), "z": _rg.normal(size=_n), "g": np.repeat(np.arange(30), 10),
+                   "t": np.tile(np.arange(10), 30)})
+_d["xe"] = _d.x + 0.5 * _d.z + _rg.normal(size=_n)
+_d["y"] = 1 + 0.5 * _d.x + 0.3 * _d.xe + _rg.normal(size=_n)
+_d["b"] = (_d.y > _d.y.median()).astype(int)
+_d["dur"] = _rg.exponential(1 / np.exp(0.4 * _d.x))
+_d["ev"] = (_rg.uniform(size=_n) < 0.8).astype(int)
+_pd = _d.set_index(["g", "t"])
+
+
+def _note(models, **kw):
+    tab = rp.regression_table(models, **kw)
+    return [i for i in tab.index if "tandard errors" in str(i)], tab
+
+
+with _w.catch_warnings():
+    _w.simplefilter("ignore")
+    _cases = [
+        ("OLS nonrobust", _smf.ols("y ~ x", _d).fit(), "Conventional (non-robust) standard errors in parentheses"),
+        ("OLS HC1", _smf.ols("y ~ x", _d).fit(cov_type="HC1"), "Heteroskedasticity-robust (HC1) standard errors in parentheses"),
+        ("OLS HC3", _smf.ols("y ~ x", _d).fit(cov_type="HC3"), "Heteroskedasticity-robust (HC3) standard errors in parentheses"),
+        ("OLS HAC 4 lags", _smf.ols("y ~ x", _d).fit(cov_type="HAC", cov_kwds={"maxlags": 4}),
+         "HAC (4 lags) standard errors in parentheses"),
+        ("OLS cluster", _smf.ols("y ~ x", _d).fit(cov_type="cluster", cov_kwds={"groups": _d.g}),
+         "Cluster-robust standard errors in parentheses"),
+        ("WLS nonrobust", _smf.wls("y ~ x", _d, weights=1 + _d.z ** 2).fit(),
+         "Conventional (non-robust) standard errors in parentheses"),
+        ("GLM binomial nonrobust", _smf.glm("b ~ x", _d, family=_sm.families.Binomial()).fit(),
+         "Conventional (non-robust) standard errors in parentheses"),
+        ("Logit cluster", _smf.logit("b ~ x", _d).fit(disp=0, cov_type="cluster", cov_kwds={"groups": _d.g}),
+         "Cluster-robust standard errors in parentheses"),
+        ("margins of a nonrobust Logit", _smf.logit("b ~ x", _d).fit(disp=0).get_margeff(),
+         "Conventional (non-robust) standard errors in parentheses"),
+        ("margins of an HC1 Logit", _smf.logit("b ~ x", _d).fit(disp=0, cov_type="HC1").get_margeff(),
+         "Heteroskedasticity-robust (HC1) standard errors in parentheses"),
+        ("IV2SLS unadjusted", _IV.from_formula("y ~ 1 + x + [xe ~ z]", _d).fit(cov_type="unadjusted"),
+         "Conventional (non-robust) standard errors in parentheses"),
+        ("IV2SLS robust", _IV.from_formula("y ~ 1 + x + [xe ~ z]", _d).fit(cov_type="robust"),
+         "Heteroskedasticity-robust standard errors in parentheses"),
+        ("IV2SLS kernel bandwidth 5", _IV.from_formula("y ~ 1 + x + [xe ~ z]", _d).fit(cov_type="kernel", bandwidth=5),
+         "HAC (bartlett kernel, bandwidth 5) standard errors in parentheses"),
+        ("IV2SLS clustered", _IV.from_formula("y ~ 1 + x + [xe ~ z]", _d).fit(cov_type="clustered", clusters=_d.g),
+         "Cluster-robust standard errors in parentheses"),
+        ("PanelOLS unadjusted", _PO.from_formula("y ~ x + EntityEffects", _pd).fit(),
+         "Conventional (non-robust) standard errors in parentheses"),
+        ("PanelOLS robust", _PO.from_formula("y ~ x + EntityEffects", _pd).fit(cov_type="robust"),
+         "Heteroskedasticity-robust standard errors in parentheses"),
+        ("PanelOLS clustered", _PO.from_formula("y ~ x + EntityEffects", _pd).fit(cov_type="clustered", cluster_entity=True),
+         "Cluster-robust standard errors in parentheses"),
+        ("PanelOLS kernel (Driscoll-Kraay)", _PO.from_formula("y ~ x + EntityEffects", _pd).fit(cov_type="kernel"),
+         "Driscoll-Kraay standard errors in parentheses"),
+        ("RandomEffects unadjusted", _RE.from_formula("y ~ 1 + x", _pd).fit(),
+         "Conventional (non-robust) standard errors in parentheses"),
+        ("PooledOLS clustered", _PL.from_formula("y ~ 1 + x", _pd).fit(cov_type="clustered", cluster_entity=True),
+         "Cluster-robust standard errors in parentheses"),
+        ("cox model-based", _sv.cox(_d, "x", "dur", "ev", robust=False, show=False)[0],
+         "Model-based standard errors in parentheses"),
+        ("cox robust", _sv.cox(_d, "x", "dur", "ev", show=False)[0],
+         "Robust (Lin-Wei sandwich) standard errors in parentheses"),
+        ("cox clustered by g (hazard-ratio table)", _sv.cox(_d, "x", "dur", "ev", cluster="g", show=False)[1],
+         "Cluster-robust by g (Lin-Wei sandwich) standard errors in parentheses"),
+        ("standardized coefficients of an HC3 fit", _sp.standardized_coefficients(_smf.ols("y ~ x + z", _d).fit(cov_type="HC3")),
+         "Heteroskedasticity-robust (HC3) standard errors in parentheses"),
+        ("standardized coefficients of a nonrobust fit", _sp.standardized_coefficients(_smf.ols("y ~ x + z", _d).fit()),
+         "Conventional (non-robust) standard errors in parentheses"),
+        ("coef/se/p DataFrame from elsewhere", pd.DataFrame({"coef": [0.1], "se": [0.05], "p": [0.04]}, index=["x"]),
+         "Standard errors in parentheses (type not recorded: state it in the text)"),
+    ]
+    for _lab, _res, _want in _cases:
+        _got, _t = _note({"(1)": _res}, exponentiate=_lab.startswith("cox"))
+        check(f"v2.12.12: se note, {_lab}", _got == [_want], _got)
+
+    _ols, _hc3 = _smf.ols("y ~ x", _d).fit(), _smf.ols("y ~ x", _d).fit(cov_type="HC3")
+    _got, _t = _note({"(1)": _ols, "(2)": _hc3})
+    check("v2.12.12: se note, two columns of different types: one entry per column",
+          _got == ["Standard errors in parentheses. (1): conventional (non-robust); "
+                   "(2): heteroskedasticity-robust (HC3)"], _got)
+    check("v2.12.12: tab.attrs['se_types'] has the type of each column",
+          _t.attrs["se_types"] == {"(1)": "conventional (non-robust)", "(2)": "heteroskedasticity-robust (HC3)"},
+          _t.attrs)
+    _got, _ = _note({"(1)": _hc3, "(2)": pd.DataFrame({"coef": [0.1], "se": [0.05], "p": [0.04]}, index=["x"])})
+    check("v2.12.12: se note, a column with no recorded type is named, not hidden",
+          _got == ["Standard errors in parentheses. (1): heteroskedasticity-robust (HC3); "
+                   "(2): type not recorded (state it in the text)"], _got)
+    _got, _ = _note({"(1)": _hc3, "(2)": _hc3})
+    check("v2.12.12: se note, two columns of the same type: one line", _got ==
+          ["Heteroskedasticity-robust (HC3) standard errors in parentheses"], _got)
+    _got, _t = _note({"(1)": _ols}, se_note="Standard errors clustered by firm in parentheses")
+    check("v2.12.12: a se_note given by hand is printed as it is, and attrs still records the type",
+          _got == ["Standard errors clustered by firm in parentheses"]
+          and _t.attrs["se_types"] == {"(1)": "conventional (non-robust)"}, (_got, _t.attrs))
+
+    class _Bare:                                   # a linearmodels panel result whose _cov_type went away
+        __module__ = "linearmodels.panel.results"
+        params = pd.Series([1.0], index=["x"]); std_errors = pd.Series([0.1], index=["x"])
+        pvalues = pd.Series([0.01], index=["x"])
+    _Bare.__module__ = "linearmodels.panel.results"
+    _got, _ = _note({"(1)": _Bare()})
+    check("v2.12.12: a linearmodels result without _cov_type gives the neutral note, no exception",
+          _got == ["Standard errors in parentheses (type not recorded: state it in the text)"], _got)
+
+    _sm_hacpanel = _smf.ols("y ~ x", _d).fit(cov_type="hac-panel", cov_kwds={"groups": _d.g, "maxlags": 2})
+    _got, _ = _note({"(1)": _sm_hacpanel})
+    check("v2.12.12: a statsmodels cov_type the table does not name (hac-panel) gives the neutral note",
+          _got == ["Standard errors in parentheses (type not recorded: state it in the text)"], _got)
+    _c = _sv.cox(_d, "x", "dur", "ev", cluster="g", show=False)
+    check("v2.12.12: cox records the type in res.se_type and tab.attrs['se_type']",
+          _c[0].se_type == "cluster-robust by g (Lin-Wei sandwich)" == _c[1].attrs["se_type"], _c[1].attrs)
+    check("v2.12.12: the default se_note is None (derived), not the old 'Robust' text",
+          __import__("inspect").signature(rp.regression_table).parameters["se_note"].default is None)
+
 print(f"\n{sum(results)}/{len(results)} checks passed")
 sys.exit(0 if all(results) else 1)

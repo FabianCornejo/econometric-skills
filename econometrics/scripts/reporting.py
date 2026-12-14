@@ -114,16 +114,85 @@ def _fit_stats(res):
     return out
 
 
+# v2.12.12: the type of standard error each result records, in words. statsmodels: cov_type (and cov_kwds for the HAC
+# lags); its marginal effects: the cov_type of the model they come from. linearmodels IV: cov_type and cov_config;
+# linearmodels panel models (PanelOLS, RandomEffects, PooledOLS, BetweenOLS, FirstDifferenceOLS): only the private
+# _cov_type ("kernel" is stored as "Driscoll-Kraay"). Results of the skill (survival.cox,
+# specification.standardized_coefficients) record se_type themselves, as an attribute or in DataFrame.attrs.
+_SE_WORDS = {"nonrobust": "conventional (non-robust)", "unadjusted": "conventional (non-robust)",
+             "homoskedastic": "conventional (non-robust)",
+             "robust": "heteroskedasticity-robust", "heteroskedastic": "heteroskedasticity-robust",
+             "cluster": "cluster-robust", "clustered": "cluster-robust", "driscoll-kraay": "Driscoll-Kraay"}
+
+
+def _se_type(res) -> str | None:
+    """The type of standard error a result records, in words ("heteroskedasticity-robust (HC3)"), or None when it
+    records none (a coef/se/p DataFrame from elsewhere, an object this function does not know)."""
+    if isinstance(res, pd.DataFrame):
+        v = res.attrs.get("se_type")
+        return v if isinstance(v, str) and v else None
+    v = getattr(res, "se_type", None)                              # set by the skill's own functions
+    if isinstance(v, str) and v:
+        return v
+    if hasattr(res, "margeff") and hasattr(res, "results"):        # statsmodels marginal effects
+        res = res.results
+    mod = type(res).__module__ or ""
+    if mod.startswith("linearmodels"):
+        ct = getattr(res, "cov_type", None)
+        if not isinstance(ct, str):
+            ct = getattr(res, "_cov_type", None)                   # panel models keep it only here
+        if not isinstance(ct, str):
+            return None
+        key = ct.lower()
+        if key == "kernel":
+            cfg = getattr(res, "cov_config", None) or {}
+            kern, bw = cfg.get("kernel"), cfg.get("bandwidth")
+            det = ", ".join(x for x in (f"{kern} kernel" if kern else "", f"bandwidth {bw:g}"
+                                        if isinstance(bw, (int, float)) else "") if x)
+            return "HAC" + (f" ({det})" if det else "")
+        return _SE_WORDS.get(key)
+    if mod.startswith("statsmodels"):
+        ct = getattr(res, "cov_type", None)
+        if not isinstance(ct, str):
+            return None
+        if ct.upper() in ("HC0", "HC1", "HC2", "HC3"):
+            return f"heteroskedasticity-robust ({ct.upper()})"
+        if ct == "HAC":
+            lags = (getattr(res, "cov_kwds", None) or {}).get("maxlags")
+            return "HAC" + (f" ({lags} lags)" if lags is not None else "")
+        return _SE_WORDS.get(ct.lower())
+    return None
+
+
+def _se_note(types: dict) -> str:
+    """The note under regression_table from {column: se type or None}."""
+    vals = list(types.values())
+    if vals and all(v is not None for v in vals) and len(set(vals)) == 1:
+        return f"{vals[0][0].upper()}{vals[0][1:]} standard errors in parentheses"
+    if not any(vals):
+        return "Standard errors in parentheses (type not recorded: state it in the text)"
+    return "Standard errors in parentheses. " + "; ".join(
+        f"{k}: {v if v else 'type not recorded (state it in the text)'}" for k, v in types.items())
+
+
 def regression_table(models: dict, keep: list[str] | None = None, labels: dict | None = None,
                      fe_rows: dict[str, list[str]] | None = None, exponentiate: bool = False,
-                     digits: int = 3, se_note: str = "Robust standard errors in parentheses",
+                     digits: int = 3, se_note: str | None = None,
                      extra_rows: dict[str, list[str]] | None = None) -> pd.DataFrame:
     """models: {"(1) Base": res1, "(2) + controls": res2, ...}
     keep: coefficient names to show, in order (others, e.g. FE dummies, are hidden).
     labels: {"np.log(price)": "Log price"}.
     fe_rows: {"Year FE": ["YES", "YES", "NO"], ...} — say YES only where the FE is in the model.
-    exponentiate: report exp(coef) (odds/hazard ratios) with delta-method SE = exp(b)*se."""
+    exponentiate: report exp(coef) (odds/hazard ratios) with delta-method SE = exp(b)*se.
+    se_note: the note on the standard errors. None (default, v2.12.12) writes it from what each result records: one
+    type for all columns ("Heteroskedasticity-robust (HC3) standard errors in parentheses"), one per column when they
+    differ, and "type not recorded: state it in the text" for a result that records none (a coef/se/p DataFrame from
+    elsewhere). Before v2.12.12 the default said "Robust" whatever the standard errors were. A text given here is
+    printed as it is (say the cluster variable, for example).
+    Returns a DataFrame of strings; tab.attrs["se_types"] = {column: type in words or None}, what each result
+    records, also when se_note is given."""
     tabs = {k: coef_table(v) for k, v in models.items()}
+    se_types = {k: _se_type(v) for k, v in models.items()}
     names = keep or list(dict.fromkeys(n for t in tabs.values() for n in t.index))
     rows = []
     for nm in names:
@@ -145,9 +214,11 @@ def regression_table(models: dict, keep: list[str] | None = None, labels: dict |
             rows.append({"": lab, **{k: stats_[k].get(lab, "") for k in models}})
     for lab, vals in {**(fe_rows or {}), **(extra_rows or {})}.items():
         rows.append({"": lab, **dict(zip(models, vals))})
-    rows.append({"": se_note, **{k: "" for k in models}})
+    rows.append({"": se_note if se_note is not None else _se_note(se_types), **{k: "" for k in models}})
     rows.append({"": "*** p<0.01, ** p<0.05, * p<0.1", **{k: "" for k in models}})
-    return pd.DataFrame(rows).set_index("")
+    out = pd.DataFrame(rows).set_index("")
+    out.attrs["se_types"] = se_types
+    return out
 
 
 def export_table(tab: pd.DataFrame, path: str):
