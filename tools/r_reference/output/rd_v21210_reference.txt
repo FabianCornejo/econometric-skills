@@ -1,0 +1,8 @@
+R: R version 4.6.2 (2026-10-29 ucrt) 
+rdrobust : 4.1.3 
+jsonlite : 2.0.0 
+data MD5: afcfb4af432617c9fe755bcaa9e59d7c 
+
+R1 n 1000  cutoff 0  h (mserd) 0.248010697434644
+
+R2 n 597  cutoff 0.5  h (mserd) 0.136134228266798
