@@ -58,7 +58,7 @@ check("the entry says the skill does not change and there is no routing round, g
       "and what the tool does not catch",
       "**No change to the skill:**" in e and "no routing round" in e and "60%, 28%, 3% and 0%" in e
       and "73%, 49%, 6% and 1%" in e and "**Not caught" in e and "does not judge the interpretation" in e
-      and "**Independent review r1 of v2.12.11**" in e)
+      and "**Independent review r1 of v2.12.11**" in e and "**Independent review r2 of v2.12.11**" in e)
 check("the README lists the tool under tools/ and in the list of evals",
       "answer_audit.py: the checklist" in read("README.md") and "**Answer audit** (`python tools/answer_audit.py" in read("README.md"))
 
