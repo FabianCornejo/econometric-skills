@@ -459,7 +459,7 @@ check("review r2 S2-1: findings printed as dicts are warnings, with their action
       [w["text"] for w in fd["warnings"]] == ["WARNING: coverage 89.8% is below 95%\naction: widen it",
                                               "NOTICE: the model's fit is flat"], [w["text"] for w in fd["warnings"]])
 p = transcript([("user", "go"), ("tool", "Bash", {"command": "python a.py > saida_rob.txt"}, ""),
-                ("tool", "Read", {"file_path": "C:/x/saida_rob.txt"}, "WARNING: 12 clusters: SEs unreliable"),
+                ("tool", "Read", {"file_path": "C:\\Users\\Some One\\x\\saida_rob.txt"}, "WARNING: 12 clusters: SEs unreliable"),
                 ("tool", "Read", {"file_path": "C:/u/.claude/projects/p/tool-results/b3.txt"}, "NOTICE: from a saved output"),
                 ("tool", "Read", {"file_path": "dados_notas.txt"}, "WARNING: a line of a data file"),
                 ("tool", "PowerShell", {"command": "py b.py | Out-File -Encoding utf8 C:/x/saida_b.log"}, ""),

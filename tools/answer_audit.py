@@ -188,6 +188,11 @@ def _text(x) -> str:
     return x if isinstance(x, str) else ""
 
 
+def _basename(path: str) -> str:
+    """The file name of a Windows or POSIX path, in lower case (Path(...).name does not split on \\ on Linux)."""
+    return re.split(r"[\\/]", path.strip("'\""))[-1].lower()
+
+
 def parts(path) -> dict:
     """The final answer, the printed outputs, the inputs, what was read and the documents the agent wrote."""
     seq, result_text, n_events = [], None, 0
@@ -253,7 +258,7 @@ def parts(path) -> dict:
                 continue
             text = str(inp[key])
             if key == "command":
-                redirected |= {Path(x.strip("'\"")).name.lower() for x in _REDIRECT_TARGET.findall(text)}
+                redirected |= {_basename(x) for x in _REDIRECT_TARGET.findall(text)}
                 if _DOC_REDIRECT.search(text) and not _INTERPRETER.search(text):
                     documents.append(text)             # literal text written to a .md or .txt (cat <<, echo, tee)
                     continue
@@ -262,7 +267,7 @@ def parts(path) -> dict:
     # file a command of the session redirected to): its warnings are listed (review r2, S2-1); its numbers stay "read"
     paths = {p[0]: str(p[2].get("file_path", "")) for k, p in seq if k == "use" and p[1] == "Read"}
     read_outputs = [p[1] for k, p in seq if k == "result" and p[0] in paths
-                    and ("tool-results" in paths[p[0]].replace("\\", "/") or Path(paths[p[0]]).name.lower() in redirected)]
+                    and ("tool-results" in paths[p[0]].replace("\\", "/") or _basename(paths[p[0]]) in redirected)]
     return {"final": "\n\n".join(final_texts) or (result_text or ""), "all_text": "\n\n".join(before + final_texts),
             "longest_text_before": max((len(x) for x in before), default=0), "requests": len(requests),
             "printed": [p[1] for k, p in seq if k == "result" and names.get(p[0]) in SHELLS],
