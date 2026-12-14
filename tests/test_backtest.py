@@ -703,5 +703,61 @@ pb = bt.performance(pd.Series(yy * 1e200))
 check("ann_volatility at 1e200 is 1e200 times its value at 1 (it was inf without the rescaling; mutant vol_sem_escala)",
       rel(pb["ann_volatility"], p1["ann_volatility"] * 1e200) < 1e-12, (pb["ann_volatility"], p1["ann_volatility"]))
 
+# ---------------------------------------------------------------------------------------------------------------
+import math  # noqa: E402  (v2.12.10)
+# v2.12.10 (VALIDATION.md levels D/C -> A): returns, signals, buy and hold and compare against values written
+# here by hand (closed forms), not from the module's code. Tolerance 1e-12 relative (closed-form rule).
+# ---------------------------------------------------------------------------------------------------------------
+_p = pd.Series([100.0, 110.0, 99.0, 99.0, 108.9], index=pd.date_range("2024-01-01", periods=5, freq="D"))
+_sr = bt.simple_returns(_p)
+check("v2.12.10: simple_returns of 100, 110, 99, 99, 108.9 are 0.1, -0.1, 0, 0.1, the first date dropped",
+      list(_sr.index) == list(_p.index[1:]) and np.allclose(_sr.to_numpy(), [0.1, -0.1, 0.0, 0.1], rtol=1e-12, atol=0)
+      and _sr.iloc[2] == 0.0, _sr.tolist())
+_lr = bt.log_returns(_p)
+check("v2.12.10: log_returns are ln(1.1), ln(0.9), 0, ln(1.1), the first date dropped",
+      list(_lr.index) == list(_p.index[1:])
+      and np.allclose(_lr.to_numpy(), [math.log(1.1), math.log(0.9), 0.0, math.log(1.1)], rtol=1e-12, atol=1e-15),
+      _lr.tolist())
+_pf = pd.DataFrame({"a": [10.0, 20.0, 10.0], "b": [4.0, 5.0, 6.0]})
+_srf, _lrf = bt.simple_returns(_pf), bt.log_returns(_pf)
+check("v2.12.10: simple_returns and log_returns of a DataFrame work column by column (1, -0.5; 0.25, 0.2)",
+      np.allclose(_srf.to_numpy(), [[1.0, 0.25], [-0.5, 0.2]], rtol=1e-12, atol=0)
+      and np.allclose(_lrf.to_numpy(), [[math.log(2), math.log(1.25)], [math.log(0.5), math.log(1.2)]],
+                      rtol=1e-12, atol=0) and list(_srf.columns) == ["a", "b"], (_srf.to_numpy(), _lrf.to_numpy()))
+_r = pd.Series([0.01, -0.02, 0.03])
+_bh = bt.buy_and_hold(_r)
+_bh.iloc[0] = 99.0
+check("v2.12.10: buy_and_hold returns the returns themselves, as a copy (changing it leaves the input unchanged)",
+      _r.tolist() == [0.01, -0.02, 0.03] and bt.buy_and_hold(_r).tolist() == [0.01, -0.02, 0.03], _r.tolist())
+_fc = pd.Series([0.2, -0.2, 0.1, -0.1, 0.0, 0.10000001, -0.10000001], index=list("abcdefg"))
+_pos = bt.forecast_position(_fc, threshold=0.1)
+_posl = bt.forecast_position(_fc, threshold=0.1, long_only=True)
+_pos0 = bt.forecast_position(_fc)
+check("v2.12.10: forecast_position is +1 above the threshold, -1 below minus the threshold, 0 at or inside it "
+      "(a forecast equal to +-0.1 gives 0); long_only turns -1 into 0; the index is kept",
+      _pos.tolist() == [1.0, -1.0, 0.0, 0.0, 0.0, 1.0, -1.0] and _posl.tolist() == [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0]
+      and list(_pos.index) == list("abcdefg") and _pos0.tolist() == [1.0, -1.0, 1.0, -1.0, 0.0, 1.0, -1.0],
+      (_pos.tolist(), _posl.tolist(), _pos0.tolist()))
+# compare: two streams; Sharpe = mean / sd(ddof 1) * sqrt(252), total return = prod(1 + r) - 1, written here
+_g = np.random.default_rng(21210)
+_ra = pd.Series(_g.normal(0.0005, 0.01, 300), index=pd.bdate_range("2020-01-01", periods=300))
+_rb = pd.Series(_g.normal(0.0002, 0.02, 300), index=_ra.index)
+_cmp = bt.compare({"A": _ra, "B": _rb}, freq="D")
+_ok = list(_cmp.columns) == ["A", "B"]
+for _k, _s in (("A", _ra), ("B", _rb)):
+    _v = _s.to_numpy()
+    _sh = _v.mean() / math.sqrt(((_v - _v.mean()) ** 2).sum() / (len(_v) - 1)) * math.sqrt(252)
+    _tr = float(np.prod(1 + _v) - 1)
+    _ok = _ok and abs(_cmp.loc["Sharpe", _k] / _sh - 1) < 1e-12 and abs(_cmp.loc["total_return", _k] / _tr - 1) < 1e-12 \
+        and _cmp.loc["observations", _k] == 300 and _cmp[_k].equals(bt.performance(_s, "D"))
+check("v2.12.10: compare puts each stream's performance in its column; Sharpe (mean/sd ddof 1 x sqrt 252) and "
+      "total return (prod(1 + r) - 1) equal the closed forms", _ok, _cmp.loc[["Sharpe", "total_return"]])
+_rc = pd.Series(np.r_[np.full(5, 0.01), [0.02]], index=pd.bdate_range("2021-01-01", periods=6))
+_cw = bt.compare({"curto": _rc, "A": _ra})
+_wc = _cw.attrs.get("warnings", [])
+check("v2.12.10: compare gathers each stream's findings with the stream's name in front, and none for a stream "
+      "without findings", len(_wc) >= 1 and all(w["message"].startswith("curto: ") for w in _wc)
+      and len(_wc) == len(bt.performance(_rc).attrs.get("warnings", [])), [w["message"][:60] for w in _wc])
+
 print(f"\n{sum(results)}/{len(results)} checks passed")
 sys.exit(0 if all(results) else 1)

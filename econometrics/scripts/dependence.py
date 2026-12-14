@@ -459,7 +459,13 @@ def linfoot(mi: float) -> float:
 
 def mutual_information_matrix(df: pd.DataFrame, k: int = 3, normalized: bool = True) -> pd.DataFrame:
     """Symmetric kNN (Kraskov) MI matrix. Diagonal is left NaN: MI(X,X) is infinite for
-    continuous data, so setting it to 1 (a common mistake) mixes scales."""
+    continuous data, so setting it to 1 (a common mistake) mixes scales.
+
+    normalized=True gives Linfoot's coefficient sqrt(1 - exp(-2 MI)), which equals |rho| for a bivariate normal. The
+    estimated MI is cut at 0, so with independent variables the coefficient is 0 in about half the samples and
+    positive in the others: in 200 samples of independent normals it averaged 0.107 with n = 500 and 0.077 with
+    n = 2000, and 5% of samples were above 0.33 and 0.24 (v2.12.10). A small value is not evidence of dependence; for
+    a test, use mi_permutation_test."""
     cols = list(df.columns)
     M = pd.DataFrame(np.nan, index=cols, columns=cols)
     d = df.dropna()
@@ -471,6 +477,10 @@ def mutual_information_matrix(df: pd.DataFrame, k: int = 3, normalized: bool = T
 
 
 def distance_correlation(x, y) -> float:
+    """Distance correlation of Szekely, Rizzo and Bakirov (2007), V-statistic (the biased version: the population value is 0
+    only under independence, the sample value is positive even then). It does not change with the units of x or y.
+    Above 5000 observations it uses a random subsample of 5000 pairs drawn with a fixed seed (0), so the value
+    depends on those pairs (v2.12.10: written here). No p-value: for a test, permute one of the variables."""
     x = np.asarray(x, float)[:, None]
     y = np.asarray(y, float)[:, None]
     if len(x) > 5000:

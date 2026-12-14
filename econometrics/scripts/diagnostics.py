@@ -352,7 +352,12 @@ def chow(y, X, point, show: bool = True) -> dict:
 
 
 def compare_standard_errors(formula: str, data: pd.DataFrame, hac_lags: int | None = None) -> pd.DataFrame:
-    """Same model with classical, HC3 and (optionally) HAC errors: shows how much inference changes."""
+    """Same model with classical, HC3 and (optionally) HAC errors: shows how much inference changes.
+
+    statsmodels' conventions (v2.12.10, checked against the formulas): classical p-values from t(n - k), HC3 and HAC
+    from the normal; HAC uses Bartlett weights 1 - l/(L + 1) with L = hac_lags and no small-sample factor n/(n - k)
+    (Stata's newey has it: its SEs are larger by sqrt(n/(n - k)), 1.3% with n = 120 and k = 3). For L, see
+    newey_west_lags."""
     import statsmodels.formula.api as smf
     versions = {"Classical": smf.ols(formula, data).fit(),
                 "HC3": smf.ols(formula, data).fit(cov_type="HC3")}

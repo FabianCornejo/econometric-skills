@@ -250,5 +250,32 @@ sc = fe.shrink_cov(rets)
 check("Ledoit-Wolf covariance is symmetric positive definite with shrinkage in (0, 1)",
       np.allclose(sc, sc.T) and np.all(np.linalg.eigvalsh(sc) > 0) and 0 < sc.attrs["shrinkage"] < 1)
 
+# ---------------------------------------------------------------------------------------------------------------
+# v2.12.10 (VALIDATION.md level C -> A): shrink_cov against Ledoit and Wolf (2004, "A well-conditioned estimator
+# for large-dimensional covariance matrices", J. Multivariate Analysis 88, Lemma 3.2 and Theorem 3.1) written here:
+# S with divisor n on centred data, target mu I with mu = tr(S)/p, d2 = ||S - mu I||^2, b2 = min(d2, sum_k
+# ||y_k y_k' - S||^2 / n^2), shrinkage b2/d2 (Frobenius norms without the 1/p of the paper, which cancels).
+# Tolerance 1e-10 relative (closed form).
+# ---------------------------------------------------------------------------------------------------------------
+_g13 = np.random.default_rng(212109)
+for _n13, _p13 in ((80, 6), (30, 20)):
+    _R = pd.DataFrame(_g13.standard_t(5, size=(_n13, _p13)) @ _g13.normal(size=(_p13, _p13)),
+                      columns=[f"a{i}" for i in range(_p13)])
+    _R.iloc[0, 0] = np.nan                                         # the row is dropped (dropna)
+    _out = fe.shrink_cov(_R)
+    _Y = _R.dropna().to_numpy()
+    _Y = _Y - _Y.mean(0)
+    _T = len(_Y)
+    _S = _Y.T @ _Y / _T
+    _mu = np.trace(_S) / _p13
+    _d2 = np.sum((_S - _mu * np.eye(_p13)) ** 2)
+    _b2 = min(_d2, sum(np.sum((np.outer(y_, y_) - _S) ** 2) for y_ in _Y) / _T ** 2)
+    _F = (_b2 / _d2) * _mu * np.eye(_p13) + (1 - _b2 / _d2) * _S
+    check(f"v2.12.10: shrink_cov equals Ledoit-Wolf (2004) written here (n {_n13}, p {_p13}, one row with NaN "
+          "dropped): shrinkage and matrix; divisor n, not n - 1 (the docstring says so)",
+          abs(_out.attrs["shrinkage"] / (_b2 / _d2) - 1) < 1e-10 and np.allclose(_out.to_numpy(), _F, rtol=1e-10, atol=0)
+          and list(_out.columns) == list(_R.columns) and list(_out.index) == list(_R.columns)
+          and not np.allclose(_S, np.cov(_Y.T, ddof=1), rtol=1e-3), (_out.attrs["shrinkage"], _b2 / _d2))
+
 print(f"\n{sum(ok)}/{len(ok)} checks passed")
 sys.exit(0 if all(ok) else 1)

@@ -117,7 +117,13 @@ def markov_switching(y: pd.Series, k_regimes: int = 2, order: int = 0, trend: st
 # ---------------------------------------------------------------------------
 def regime_features(prices: pd.Series, vol_window: int = 20, trend_window: int = 50,
                     high: pd.Series | None = None, low: pd.Series | None = None) -> pd.DataFrame:
-    """Backward-looking features (each row uses data up to that date only)."""
+    """Backward-looking features (each row uses data up to that date only).
+
+    Columns: ret_1 (log return), ret_20 (20-day log return), vol_20 (SD of log returns over vol_window days x
+    sqrt(252); the name stays vol_20 whatever vol_window is), vol_ratio (SD over 5 days / SD over 60 days), drawdown
+    (price over its running maximum - 1), trend (price over its trend_window-day mean - 1) and, with high and low,
+    range ((high - low)/price). ret_20 and vol_ratio use fixed windows that do not follow vol_window. Rows with a
+    window not yet full are dropped, so the first row is the 61st price (v2.12.10)."""
     p = prices.astype(float)
     r = np.log(p).diff()
     f = pd.DataFrame(index=p.index)

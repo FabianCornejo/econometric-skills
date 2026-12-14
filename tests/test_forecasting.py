@@ -384,5 +384,83 @@ _, out = quiet(CI, iid, iid * 0)
 check("show (aci): the long-run guarantee with its slack and the notice", "long-run guarantee: share of misses within ±"
       in out and "NOTICE: the long-run guarantee says only" in out, out)
 
+# ---------------------------------------------------------------------------------------------------------------
+# v2.12.10 (VALIDATION.md level C -> A): forecast_metrics against values written here (RMSE, MAE, bias, MAPE, Theil
+# U, MASE on small vectors; the Pesaran-Timmermann 1992 statistic from the counts of the 2 x 2 table of signs, not
+# from shares), and rolling_origin with the mean model (order (0, 0, 0), constant), whose forecast is the mean of
+# the estimation window (Gaussian likelihood: the MLE of the constant is the sample mean), so the window, refit_every,
+# h and the origin and target dates are checked against means computed here. Tolerance 1e-12 relative for the
+# metrics; 1e-8 for rolling_origin (the constant comes from SARIMAX's optimizer; 4.4e-16 measured).
+# ---------------------------------------------------------------------------------------------------------------
+_a = np.array([3.0, 5.0, 2.0, 8.0])
+_f = np.array([2.5, 6.0, 2.0, 7.0])
+_nv = np.array([2.0, 3.0, 5.0, 2.0])
+_fm = fc.forecast_metrics(_a, _f, naive=_nv, insample_scale=2.0)
+_e = [0.5, -1.0, 0.0, 1.0]
+_rmse = math.sqrt(sum(v * v for v in _e) / 4)
+check("v2.12.10: forecast_metrics by hand: RMSE sqrt(2.25/4), MAE 2.5/4, bias 0.5/4 (actual - forecast), MAPE 100 x "
+      "mean(|e/a|), Theil U RMSE/RMSE(naive) with naive errors 1, 2, -3, 6, MASE MAE/2; no directional keys without "
+      "last_actual",
+      abs(_fm["RMSE"] / _rmse - 1) < 1e-12 and abs(_fm["MAE"] - 0.625) < 1e-12 and abs(_fm["bias(mean error)"] - 0.125) < 1e-12
+      and abs(_fm["MAPE_%"] - 100 * (0.5 / 3 + 1 / 5 + 0 + 1 / 8) / 4) < 1e-12
+      and abs(_fm["Theil_U(RMSE/RMSE_naive)"] / (_rmse / math.sqrt((1 + 4 + 9 + 36) / 4)) - 1) < 1e-12
+      and abs(_fm["MASE"] - 0.3125) < 1e-12 and "PT_p_value" not in _fm, _fm)
+check("v2.12.10: forecast_metrics: MAPE left out when an actual is 0 and with direction='return'",
+      "MAPE_%" not in fc.forecast_metrics([0.0, 1.0], [0.5, 1.0])
+      and "MAPE_%" not in fc.forecast_metrics(_a, _f, direction="return"))
+
+
+def _pt_counts(a, f):
+    """Pesaran-Timmermann (1992) from the 2 x 2 table of signs (zeros left out)."""
+    pairs = [(x > 0, y > 0) for x, y in zip(a, f) if x != 0 and y != 0]
+    n = len(pairs)
+    n11 = sum(1 for x, y in pairs if x and y)
+    n10 = sum(1 for x, y in pairs if x and not y)
+    n01 = sum(1 for x, y in pairs if not x and y)
+    n00 = n - n11 - n10 - n01
+    P = (n11 + n00) / n
+    Py, Px = (n11 + n10) / n, (n11 + n01) / n
+    Ps = Py * Px + (1 - Py) * (1 - Px)
+    var_p = Ps * (1 - Ps) / n
+    var_ps = ((2 * Py - 1) ** 2 * Px * (1 - Px) + (2 * Px - 1) ** 2 * Py * (1 - Py)) / n + 4 * Py * Px * (1 - Py) * (1 - Px) / n ** 2
+    S = (P - Ps) / math.sqrt(var_p - var_ps)
+    return P, 0.5 * math.erfc(S / math.sqrt(2))
+
+
+_g12 = np.random.default_rng(212107)
+_ra = _g12.normal(size=80)
+_rf = 0.6 * _ra + _g12.normal(size=80)
+_ra[[3, 9]] = 0.0
+_fr = fc.forecast_metrics(_ra, _rf, direction="return")
+_P, _pv = _pt_counts(_ra, _rf)
+_lvl_a, _lvl_f, _last = 100 + _ra, 100 + _rf, np.full(80, 100.0)
+_fl = fc.forecast_metrics(_lvl_a, _lvl_f, last_actual=_last)
+check("v2.12.10: forecast_metrics directional accuracy and PT one-sided p equal the 2 x 2 count formula, with "
+      "direction='return' and with levels minus last_actual (zeros left out)",
+      abs(_fr["directional_accuracy"] - _P) < 1e-12 and abs(_fr["PT_p_value"] / _pv - 1) < 1e-10
+      and abs(_fl["directional_accuracy"] - _P) < 1e-12 and abs(_fl["PT_p_value"] / _pv - 1) < 1e-10 and _pv < 0.05,
+      (_fr, _P, _pv))
+
+_yy = pd.Series(np.random.default_rng(212108).normal(5, 2, 60), index=pd.date_range("2020-01-31", periods=60, freq="ME"))
+_ok, _info = True, []
+for _w, _rfe, _h in ((None, 1, 1), (20, 1, 1), (None, 3, 1), (None, 1, 3), (15, 1, 2)):
+    _ro = fc.rolling_origin(_yy, order=(0, 0, 0), start=40, h=_h, window=_w, refit_every=_rfe)
+    _ref, _tg, _og = [], [], []
+    for _i, _o in enumerate(range(40, 60 - _h + 1)):
+        _lo = 0 if _w is None else max(0, _o - _w)
+        _end = _o if (_rfe == 1 or _w is not None) else 40 + (_i // _rfe) * _rfe   # parameters kept between refits
+        _ref.append(_yy.iloc[_lo:_end].mean())
+        _tg.append(_yy.index[_o + _h - 1]); _og.append(_yy.index[_o - 1])
+    _d_ = float(np.max(np.abs(_ro["forecast"].to_numpy() / np.array(_ref) - 1)))
+    _ok = _ok and _d_ < 1e-8 and list(_ro.index) == _tg and list(_ro["origin"]) == _og \
+        and np.array_equal(_ro["actual"].to_numpy(), _yy.loc[_tg].to_numpy())
+    _info.append((_w, _rfe, _h, _d_))
+check("v2.12.10: rolling_origin with the mean model: each forecast is the mean of its estimation window (expanding, "
+      "window 20 and 15, refit_every 3 keeping the constant between refits, h 1, 2, 3); target date t + h - 1, origin "
+      "date t - 1, actual taken at the target", _ok, _info)
+_ro_s = fc.rolling_origin(_yy, order=(0, 0, 0), start=0.8)
+check("v2.12.10: rolling_origin with start as a share: 0.8 of 60 is the position 48 (12 forecasts)",
+      len(_ro_s) == 12 and _ro_s.index[0] == _yy.index[48], (len(_ro_s), _ro_s.index[0]))
+
 print(f"\n{sum(results)}/{len(results)} checks passed")
 sys.exit(0 if all(results) else 1)
