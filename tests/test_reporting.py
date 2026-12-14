@@ -269,7 +269,10 @@ _ct_lm = rp.coef_table(_lm14)
 check("v2.12.10: coef_table of a linearmodels result reads std_errors: unadjusted SE with u'u/n and normal p-values "
       "written here", np.allclose(_ct_lm["coef"], _b14, rtol=1e-10, atol=0)
       and np.allclose(_ct_lm["se"], _se_lm, rtol=1e-10, atol=0)
-      and np.allclose(_ct_lm["p"], 2 * _st.norm.sf(np.abs(_b14 / _se_lm)), rtol=1e-8, atol=0), _ct_lm)
+      # linearmodels 6.1 (the minimum job) computes p as 2 (1 - Phi(|t|)), exact only to ~1e-16 absolute (4.4e-16 for
+      # 4.9e-16 here); newer versions use the survival function. atol 1e-15 covers that; the p of 1.2e-3 is held at 1e-8
+      and np.allclose(_ct_lm["p"], 2 * _st.norm.sf(np.abs(_b14 / _se_lm)), rtol=1e-8, atol=1e-15)
+      and 1e-4 < _ct_lm["p"].max() < 0.01, _ct_lm)
 _d14["d"] = (_d14.x + _g14.logistic(size=_n14) > 0).astype(int)
 with contextlib.redirect_stdout(io.StringIO()):
     _lg = _smf.logit("d ~ x + z", _d14).fit(disp=0)
