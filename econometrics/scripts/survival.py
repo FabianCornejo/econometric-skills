@@ -183,6 +183,8 @@ def cox(df: pd.DataFrame, formula: str, duration: str, event: str, ties: str = "
                        HR = exp(coef) with a 95% CI; se robust (default), clustered (cluster=) or model-based
                        (robust=False)
       tab.attrs["dropped_rows"]  int (v2.7.4), rows left out for a missing duration, event, stratum or covariate
+      tab.attrs["se_type"], res.se_type  str (v2.12.12), "model-based", "robust (Lin-Wei sandwich)" or
+                       "cluster-robust by <cluster> (Lin-Wei sandwich)"; reporting.regression_table prints it
     Example (r = the result): r[1]["HR"]; r[1].loc[r[1].index[0], "p"]; r[0].params
 
     No intercept is estimated (the baseline hazard absorbs it), so do not add '0 +'.
@@ -246,6 +248,11 @@ def cox(df: pd.DataFrame, formula: str, duration: str, event: str, ties: str = "
         print(tab.to_string(float_format=lambda v: f"{v:.4f}"))
         print("  HR > 1: higher hazard (event happens sooner); HR < 1: lower hazard (longer duration).")
         print("  A HR of 1.25 means a 25% higher instantaneous event rate, not a 25% shorter duration.")
+    # v2.12.12: the type of standard error, for reporting.regression_table (res or tab)
+    se_type = (f"cluster-robust by {cluster} (Lin-Wei sandwich)" if cluster is not None
+               else "robust (Lin-Wei sandwich)" if robust else "model-based")
+    tab.attrs["se_type"] = se_type
+    res.se_type = se_type
     res.hr_table = tab
     res.rows_used = pos                                # v2.7.4: positions in df of the rows used (ph_test reads them)
     return res, tab

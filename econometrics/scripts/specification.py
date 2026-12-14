@@ -152,7 +152,8 @@ def standardized_coefficients(res) -> pd.DataFrame:
     standardized as they enter the model. The SE scales the same way; t and p are unchanged.
     Useful to compare regressors measured in different units; less meaningful for dummies
     (flagged in `binary`) and for terms that move together (x and x²). Returns coef/se/p,
-    so it can go straight into reporting.regression_table.
+    so it can go straight into reporting.regression_table. v2.12.12: the type of standard error of res goes into
+    out.attrs["se_type"] (None when res records none), so the table's note says it.
     """
     X = pd.DataFrame(res.model.exog, columns=res.model.exog_names)
     sy = float(np.std(res.model.endog, ddof=1))
@@ -163,7 +164,10 @@ def standardized_coefficients(res) -> pd.DataFrame:
         k = X[name].std(ddof=1) / sy
         rows[name] = {"coef": res.params[name] * k, "se": res.bse[name] * k, "p": res.pvalues[name],
                       "binary": bool(set(np.unique(X[name])) <= {0.0, 1.0})}
-    return pd.DataFrame(rows).T.astype({"coef": float, "se": float, "p": float, "binary": bool})
+    out = pd.DataFrame(rows).T.astype({"coef": float, "se": float, "p": float, "binary": bool})
+    from reporting import _se_type                               # the SE is res's, scaled
+    out.attrs["se_type"] = _se_type(res)
+    return out
 
 
 # =============================================================================
