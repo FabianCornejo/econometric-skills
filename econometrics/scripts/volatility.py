@@ -638,7 +638,7 @@ _START_GAP = 0.05
 _NESTED_TOL = 1e-3
 
 
-def _multi_start_fit(am, vol: str, x, nested=None):
+def _multi_start_fit(am, vol: str, x, nested=None, nested_alt=None):
     """Fit `am` from arch's default start and from _STARTS[vol]; return (the fit kept, info). The default fit is kept
     unless another start converged to a log-likelihood more than _START_GAP higher (then the highest such), or the
     default did not converge and a start converged at least as high as the point where it stopped (then the highest).
@@ -651,7 +651,11 @@ def _multi_start_fit(am, vol: str, x, nested=None):
     nested (v2.12.9, 'garch' and 'gjr'): the converged constant-variance fit of the same mean and distribution. One more
     start is then tried at its optimum (its mean and distribution parameters, omega = 0.98 sigma2, alpha = beta = 0.01,
     gamma = 0), under the same rule as the others: with a flat likelihood in nu (nearly normal data) the other starts
-    stopped below that nested model in 2% to 8% of series without ARCH (claude/scripts/v2129/mede_v2.py)."""
+    stopped below that nested model in 2% to 8% of series without ARCH (claude/scripts/v2129/mede_v2.py).
+    nested_alt (v2.12.13): arch's constant-variance fit before _refine_shape moved nu or eta (None when it did not move
+    them); one more start at its optimum, built the same way (chosen len(_STARTS[vol]) + 1). From the refined point alone
+    the fit stopped more than 1e-3 below the v2.12.12 fit in 17 of 620 series without ARCH (claude/scripts/v21213/m3b.py
+    of the development repository); the check against the nested model still uses `nested`."""
     def fit(sv):
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
@@ -681,9 +685,11 @@ def _multi_start_fit(am, vol: str, x, nested=None):
         if "gamma[1]" in sv.index:
             sv["gamma[1]"] = 0.0
         cands.append(sv)
-    if nested is not None and vol in ("garch", "gjr"):
+    for nf in ((nested, nested_alt) if nested is not None and vol in ("garch", "gjr") else ()):
+        if nf is None:
+            continue
         sv = p0.copy()
-        for k, val in nested.params.items():
+        for k, val in nf.params.items():
             if k == "sigma2":
                 sv["omega"] = 0.98 * float(val)
             elif k in sv.index:
@@ -762,7 +768,10 @@ def _const_fit(x, mean: str, dist: str):
                                                                               or f.loglikelihood > best.loglikelihood):
             best = f
     if best is not None and key in best.params.index:
-        best = _refine_shape(am, best, key)
+        refined = _refine_shape(am, best, key)
+        if refined is not best:
+            refined.unrefined = best   # v2.12.13: the nested start from it too (_multi_start_fit, nested_alt)
+            return refined
     return best
 
 
@@ -779,6 +788,7 @@ class _RefinedConst:
     def __init__(self, fixed):
         self._fixed = fixed
         self.convergence_flag = 0
+        self.unrefined = None
 
     def __getattr__(self, k):
         return getattr(self._fixed, k)
@@ -957,7 +967,8 @@ def garch_fit(r, vol: str = "garch", dist: str = "t", mean: str = "Constant", va
         # start (claude/scripts/v2129/mede_v2.py: without it, GARCH-t fits stopped below it in 2% to 8% of series
         # without ARCH, always with converged=True)
         const_fit = _const_fit(sc, mean, dist) if vol in ("garch", "gjr") else None
-        res, starts = _multi_start_fit(am, vol, sc, nested=const_fit)
+        res, starts = _multi_start_fit(am, vol, sc, nested=const_fit,
+                                       nested_alt=getattr(const_fit, "unrefined", None))
         const_llf = None if const_fit is None else float(const_fit.loglikelihood) + float(res.nobs) * np.log(c)
         if vol in ("garch", "gjr"):
             if const_fit is None:
