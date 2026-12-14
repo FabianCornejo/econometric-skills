@@ -752,7 +752,9 @@ _nw_ref = {n_: max(1, math.floor(4 * (n_ / 100) ** (2 / 9))) for n_ in _nw}
 check("v2.12.10: newey_west_lags is floor(4 (n/100)^(2/9)), at least 1 (Newey-West 1994), with each integer step "
       "on both sides",
       _nw == _nw_ref and list(_nw.values()) == [1, 1, 3, 4, 4, 4, 4, 6, 9]
-      and [dg.newey_west_lags(n_) for n_ in (4, 5, 27, 28, 99, 100, 272, 273)] == [1, 2, 2, 3, 3, 4, 4, 5],
+      and [dg.newey_west_lags(n_) for n_ in (4, 5, 27, 28, 99, 100, 272, 273)] == [1, 2, 2, 3, 3, 4, 4, 5]
+      # the floor of 1 binds only at n = 0: from n = 1 the formula already gives 4 x 0.01^(2/9) = 1.43
+      and dg.newey_west_lags(0) == 1,
       (_nw, [dg.newey_west_lags(n_) for n_ in (4, 5, 27, 28, 99, 100, 272, 273)]))
 
 _g11 = np.random.default_rng(212106)

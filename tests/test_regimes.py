@@ -106,22 +106,23 @@ check("compare_labels: the ARI equals Hubert-Arabie written from the cross-table
       and rg.compare_labels(a, a.map({0: 2, 1: 0, 2: 1}))["ARI"] == 1.0, (cl["ARI"], ari))
 
 # forward_filter -------------------------------------------------------------------------------------------------
-ok, worst = True, 0.0
+ok, worst = True, 0.0                                  # ok: every probability finite (max(0.0, nan) is 0.0 in Python)
 for k, T, pi0, P in ((2, 6, np.array([0.3, 0.7]), np.array([[0.9, 0.1], [0.2, 0.8]])),
                      (3, 5, np.array([0.2, 0.5, 0.3]), np.array([[0.8, 0.15, 0.05], [0.1, 0.7, 0.2], [0.3, 0.3, 0.4]]))):
-    ll = g.normal(0, 3, size=(T, k)) - 500.0             # large negative log-likelihoods: exp underflows without the max
+    ll = g.normal(0, 3, size=(T, k)) - 1000.0            # exp(-1000) underflows to 0: the max taken out is needed
     alpha = rg.forward_filter(ll, pi0, P)
+    ok = ok and bool(np.isfinite(alpha).all())
     for t in range(T):
         tot = np.zeros(k)
         for path in itertools.product(range(k), repeat=t + 1):
             lw = math.log(pi0[path[0]]) + ll[0, path[0]]
             for s in range(1, t + 1):
                 lw += math.log(P[path[s - 1], path[s]]) + ll[s, path[s]]
-            tot[path[-1]] += math.exp(lw + 500.0 * (t + 1))
+            tot[path[-1]] += math.exp(lw + 1000.0 * (t + 1))
         ref = tot / tot.sum()
         worst = max(worst, float(np.max(np.abs(alpha[t] - ref))))
 check("forward_filter: P(s_t | x_1..x_t) equals the sum over every path of the chain (k 2, T 6; k 3, T 5), with "
-      "log-likelihoods near -500", worst < 1e-12, worst)
+      "log-likelihoods near -1000 (exp underflows to 0 without the max)", ok and worst < 1e-12, (ok, worst))
 
 # choose_k -------------------------------------------------------------------------------------------------------
 X = pd.DataFrame(np.vstack([g.normal(m, 0.3, size=(100, 2)) for m in ((0, 0), (3, 0), (0, 3))]), columns=["vol", "z"])

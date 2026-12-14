@@ -295,6 +295,11 @@ check("v2.12.10: regression_table stars: p 0.0099 ***, 0.01 **, 0.0499 **, 0.05 
       "numbers below 10^-digits and from 1e6 in scientific notation; SE in parentheses",
       _cells == ["0.123***", "-2.500**", "1.00e-05**", "2.50e+06*", "0.500*", "0.500", "-0.500"]
       and _rt.iloc[1]["(1)"] == "(0.010)" and _rt.iloc[4]["(2)"] == "" and _rt.iloc[2]["(2)"] == "-2.500**", _cells)
+_tbb = pd.DataFrame({"coef": [1e6, 999999.9, 1e-3], "se": [1.0] * 3, "p": [0.5] * 3}, index=["a", "b", "c"])
+_rtb = rp.regression_table({"(1)": _tbb}, digits=3)
+check("v2.12.10: regression_table format at the boundaries: 1e6 in scientific notation, 999999.9 not; 10^-3 with "
+      "digits 3 stays fixed (scientific only below it)",
+      [_rtb.iloc[2 * i]["(1)"] for i in range(3)] == ["1.00e+06", "999999.900", "0.001"], _rtb)
 _rte = rp.regression_table({"(1)": _m14}, keep=["x"], labels={"x": "Preço"}, exponentiate=True, digits=4)
 check("v2.12.10: regression_table with exponentiate: exp(b) and SE exp(b) x se (delta method), the label and only "
       "the kept row; Observations and R-squared rows from the model",

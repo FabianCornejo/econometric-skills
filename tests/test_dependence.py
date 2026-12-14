@@ -384,6 +384,13 @@ _t20 = dp.empirical_tail_dependence(_x20, _y20, q=0.1)
 check("v2.12.10: empirical_tail_dependence counted by hand on 20 pairs (q 0.1: lower 2 pairs -> 1.0; upper 1 pair "
       "-> 0.5)", abs(_t20["lambda_L_emp"] - 1.0) < 1e-12 and abs(_t20["lambda_U_emp"] - 0.5) < 1e-12, _t20)
 
+# the boundaries u = q and u = 1 - q hit exactly: n 19, q 0.1, so u = rank/20 is 0.1 at rank 2 and 0.9 at rank 18
+_x19 = np.arange(1.0, 20.0)
+_t19 = dp.empirical_tail_dependence(_x19, _x19, q=0.1)
+check("v2.12.10: empirical_tail_dependence at the boundary (n 19, q 0.1): the lower tail counts u <= q (ranks 1 and "
+      "2: 2/19/0.1), the upper tail u > 1 - q (rank 19 only, not 18: 1/19/0.1)",
+      abs(_t19["lambda_L_emp"] - 2 / 19 / 0.1) < 1e-12 and abs(_t19["lambda_U_emp"] - 1 / 19 / 0.1) < 1e-12, _t19)
+
 
 def _dcor_loops(x, y):
     """Distance correlation, V-statistic, by the definition (double-centred distance matrices, loops)."""
