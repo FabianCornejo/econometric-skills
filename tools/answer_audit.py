@@ -18,8 +18,9 @@ What it reports:
                      significant digits replaced at random, in the same form (same magnitude, decimals shown and
                      trailing zeros: 1,00 -> 4,00, 0,285 -> 0,614), still equalled some printed value in 60%, 28%, 3%
                      and 0% of cases with 1, 2, 3 and 4 significant digits, and still were the rounding of one in
-                     73%, 49%, 6% and 1% (another seed: within 1 point). A number worked out by hand usually has 2
-                     digits and lands here;
+                     73%, 49%, 6% and 1% (another seed: within 1 point). These are averages over the forms of each
+                     length: a round whole number matches less often (32% with 1 digit). A number worked out by hand
+                     usually has 2 digits and lands here;
        read          only in a file or a search result the session read;
        constant      a fixed quantile (1.96, 1.645, 2.576, 1.282, 0.6745);
        year          a whole number from 1900 to 2100;
@@ -27,8 +28,10 @@ What it reports:
      Significant digits do not count trailing zeros (1,00 and 100% have 1, 2.400 has 2): a round number is no rarer
      than its short form. Whole numbers below 10 without a percent sign are not classed (counts, lags, list items).
      A number followed by "pp", "p.p." or "pontos percentuais" is a percentage. Model orders (GARCH(1,1)) and ISO
-     dates are not numbers. Documents the session wrote (.md, .txt, .html, .rst, .tex, by Write, Edit or a redirect)
-     are not a source: a sum worked out by hand and copied into a summary is still worked out by hand.
+     dates are not numbers; IC(0,21, 0,43) and exp(8,46) are. Documents the session wrote (.md, .txt, .html, .rst,
+     .tex, by Write or Edit, or as literal text by cat <<, echo, tee or Set-Content) are not a source: a sum worked
+     out by hand and copied into a summary is still worked out by hand. A command that runs a program (python, py,
+     Rscript, node) is code, an input, even when it sends its output to a .txt.
   2. sentences with a sign of arithmetic done in the text: "≈", "~=" or "=" with an operator (×, /, ^), a power in
      superscript or a square root in the 30 characters before it ("0,99⁴⁰⁰ ≈ 1,8%", "1 − 3/12 = 75%"; not
      "p ≈ 9×10⁻¹²"), "N vez(es)" / "N times" with a decimal N ("1,74 vez"), and "N,Nx maior/menor/mais/menos"; unless
@@ -39,11 +42,17 @@ What it reports:
      part of a word: "[WARNING] x", "(WARNING: x)", a printed list of warnings, a grep -n line) and the library
      warnings ("...Warning:", also after <stdin>:3: or sys:1:) the scripts printed, once per wording (numbers replaced
      by #), each with its "action:" line, and whether one of its numbers with 3 or more significant digits appears in
-     the answer (a shorter one matches by chance: "60%" of a warning met another 60%). A printed line of code that
-     would print a warning (print(, warnings.warn(, an assignment of a string) is not counted. Answers are often in
-     another language than the warnings, so a missing number is a hint to read, not a finding;
+     the answer (a shorter one matches by chance: "60%" of a warning met another 60%). Also the findings printed as
+     dicts ({'level': 'warning', 'message': ..., 'action': ...}), and the warnings of a script's output saved to a
+     file and read back (the large outputs Claude Code saves in tool-results/, or a file a command redirected to).
+     One per line, from its first label. Not counted: a printed line of code that would print a warning (print(,
+     warnings.warn(, an assignment of a string, a format string) and a label with nothing after it ("WARNING: none",
+     a table cell). Answers are often in another language than the warnings, so a missing number is a hint to read,
+     not a finding;
   4. notes when the audit may have looked at the wrong text: a text before the last tool call longer than the final
-     answer, a final answer with no number, two or more requests typed in the session, no event read.
+     answer, a final answer with no number, two or more requests typed in the session (the skill's injected text,
+     task notifications, interruptions, a compaction summary and ! commands are not requests; the arguments of a
+     /command are), no event read.
 
 Not caught (measured on the same transcripts): a unit conversion with a whole result ("157 trading days, about 7
 months"), a note printed without a WARNING or NOTICE label, a difference or ratio of two numbers of the same sentence
@@ -82,10 +91,14 @@ _SUPMAP = str.maketrans(SUP + "⁻⁺", "0123456789-+")
 _SPACES = "\u00a0\u202f\u2009 "
 _PP = re.compile(r"\s?(?:pontos percentuais|percentage points)\b")
 _DOC = r"\.(?:md|txt|html?|rst|tex)\b"                    # documents the agent writes: not a source of numbers
-_DOC_REDIRECT = re.compile(r"(?:>>?|Out-File(?:\s+-\w+)*|Set-Content(?:\s+-\w+)*|Add-Content(?:\s+-\w+)*)\s*['\"]?"
-                           r"[^\s'\"|;&>]*" + _DOC, re.I)
+_WRITES_TO = r"(?:>>?|\btee(?:\s+-a)?|\b(?:Out-File|Set-Content|Add-Content)\b[^|;&\n]*?)\s*['\"]?"
+_DOC_REDIRECT = re.compile(_WRITES_TO + r"[^\s'\"|;&>]*" + _DOC, re.I)
+# a command that runs a program keeps its code as an input, whatever it does with the output (review r2, S2-2)
+_INTERPRETER = re.compile(r"(?:^|[\s;&|(\"'])(?:[^\s\"']*[\\/])?(?:python[0-9.]*|py|Rscript|node|julia)(?:\.exe)?(?=[\s\"']|$)")
+_REDIRECT_TARGET = re.compile(_WRITES_TO + r"([^\s'\"|;&>]+\.\w+)", re.I)
 _INJECTED = ("Base directory for this skill", "<task-notification", "<command-", "<local-command", "<system-reminder",
-             "Caveat:")
+             "Caveat:", "[Request interrupted", "<bash-")
+_COMMAND_ARGS = re.compile(r"<command-args>(.*?)</command-args>", re.S)
 
 # A number as written in an answer or an output: sign; digits with "." or "," (decimal or thousands) or groups of three
 # separated by a space (also a no-break or thin space); an exponent (e-07, × 10⁻⁶, ×10^-6); a percent sign or pp; a
@@ -98,6 +111,7 @@ NUM = re.compile(
     r"(?P<pct>\s?%)?(?P<pp>\s?(?:pp|p\.p\.)(?![\w]))?(?P<times>[x×](?![\w]))?"
     r"(?![A-Za-zÀ-ÿ\d_/]|[.,]\d|:\d)")
 _MASK = re.compile(r"[A-Za-z]\(\d+(?:\s?,\s?\d+)+\)|\b\d{4}-\d{2}-\d{2}\b")
+_DECIMAL_COMMA = re.compile(r"\d,\d{2}")                   # IC(0,21, 0,43) and exp(8,46) are numbers, not an order
 
 
 def _readings(mant: str) -> list[tuple[str, int]]:
@@ -144,6 +158,8 @@ def parse_number(m: re.Match) -> dict | None:
         else:
             p = x.split("10", 1)[1]
             e = int(p.lstrip("^").replace("−", "-").translate(_SUPMAP))
+    if abs(e) > 300:
+        return None                                        # 1×10^400: not a double
     neg = m.group("sign") in ("-", "−")
     out = []
     for s, d in reads:
@@ -156,7 +172,7 @@ def parse_number(m: re.Match) -> dict | None:
 
 def numbers(text: str) -> list[dict]:
     text = text or ""
-    masked = [(a.start(), a.end()) for a in _MASK.finditer(text)]
+    masked = [(a.start(), a.end()) for a in _MASK.finditer(text) if not _DECIMAL_COMMA.search(a.group(0))]
     out = []
     for m in NUM.finditer(text):
         if any(a <= m.start() < b for a, b in masked):
@@ -179,7 +195,8 @@ def parts(path) -> dict:
         n_events += 1
         if not isinstance(o, dict):
             continue
-        t = o.get("type")
+        t = _text(o.get("type"))
+        meta = bool(o.get("isMeta") or o.get("isCompactSummary"))
         if t == "result":
             result_text = _text(o.get("result"))
             continue
@@ -189,7 +206,7 @@ def parts(path) -> dict:
         content = msg.get("content") if isinstance(msg, dict) else None
         if isinstance(content, str):
             if t == "user":
-                seq.append(("input", content))
+                seq.append(("context" if meta else "input", content))
             continue
         if not isinstance(content, list):
             continue
@@ -199,22 +216,31 @@ def parts(path) -> dict:
             bt = b.get("type")
             if bt == "tool_use":
                 inp = b.get("input")
-                seq.append(("use", (b.get("id"), b.get("name"), inp if isinstance(inp, dict) else {})))
+                seq.append(("use", (_text(b.get("id")), _text(b.get("name")), inp if isinstance(inp, dict) else {})))
             elif bt == "tool_result":
                 c = b.get("content")
                 if isinstance(c, list):
                     c = "\n".join(_text(x.get("text")) for x in c if isinstance(x, dict) and x.get("type") == "text")
-                seq.append(("result", (b.get("tool_use_id"), _text(c))))
+                seq.append(("result", (_text(b.get("tool_use_id")), _text(c))))
             elif bt == "text":                         # other event types (attachments) are context, not requests
-                kind = {"assistant": "text", "user": "input"}.get(t, "context")
+                kind = {"assistant": "text", "user": "context" if meta else "input"}.get(t, "context")
                 seq.append((kind, _text(b.get("text"))))
     names = {p[0]: p[1] for k, p in seq if k == "use"}
     last = max((i for i, (k, _) in enumerate(seq) if k == "use"), default=-1)
     final_texts = [p for k, p in seq[last + 1:] if k == "text"]
     before = [p for k, p in seq[:last + 1] if k == "text"]
-    requests = [p for k, p in seq if k == "input" and p.strip() and not p.lstrip().startswith(_INJECTED)]
+    requests = []
+    for k, p in seq:
+        if k != "input" or not p.strip():
+            continue
+        if p.lstrip().startswith(_INJECTED):
+            args = _COMMAND_ARGS.search(p)            # /command with arguments: the arguments are the request
+            if args and args.group(1).strip():
+                requests.append(args.group(1))
+            continue
+        requests.append(p)
     inputs = [p for k, p in seq if k in ("input", "context")]
-    documents = []
+    documents, redirected = [], set()
     for k, p in seq:
         if k != "use":
             continue
@@ -225,16 +251,24 @@ def parts(path) -> dict:
         for key in ("content", "new_string", "command", "code"):
             if key not in inp:
                 continue
-            if key == "command" and _DOC_REDIRECT.search(str(inp[key])):
-                documents.append(str(inp[key]))
-            else:
-                inputs.append(str(inp[key]))
+            text = str(inp[key])
+            if key == "command":
+                redirected |= {Path(x.strip("'\"")).name.lower() for x in _REDIRECT_TARGET.findall(text)}
+                if _DOC_REDIRECT.search(text) and not _INTERPRETER.search(text):
+                    documents.append(text)             # literal text written to a .md or .txt (cat <<, echo, tee)
+                    continue
+            inputs.append(text)
+    # a script's output saved to a file and read back (the large outputs Claude Code saves in tool-results/, or a
+    # file a command of the session redirected to): its warnings are listed (review r2, S2-1); its numbers stay "read"
+    paths = {p[0]: str(p[2].get("file_path", "")) for k, p in seq if k == "use" and p[1] == "Read"}
+    read_outputs = [p[1] for k, p in seq if k == "result" and p[0] in paths
+                    and ("tool-results" in paths[p[0]].replace("\\", "/") or Path(paths[p[0]]).name.lower() in redirected)]
     return {"final": "\n\n".join(final_texts) or (result_text or ""), "all_text": "\n\n".join(before + final_texts),
             "longest_text_before": max((len(x) for x in before), default=0), "requests": len(requests),
             "printed": [p[1] for k, p in seq if k == "result" and names.get(p[0]) in SHELLS],
             "read": [p[1] for k, p in seq if k == "result" and names.get(p[0]) not in SHELLS],
-            "inputs": inputs, "documents": documents, "tool_calls": sum(k == "use" for k, _ in seq),
-            "events": n_events}
+            "inputs": inputs, "documents": documents, "read_outputs": read_outputs,
+            "tool_calls": sum(k == "use" for k, _ in seq), "events": n_events}
 
 
 # ----------------------------------------------------------------------------------------------- classes
@@ -348,9 +382,13 @@ def arithmetic_signs(final: str, printed: Pool, read: Pool | None = None) -> lis
 # string, f"...) is not a warning: `cat script.py` or a grep of the skill's code would list every warning it can give.
 _LABEL = re.compile(r"(?<![\w])(?:(?:WARNING|NOTICE|CAUTION)(?:\s*\([^)\n]{0,60}\))?\s*[:\]]|(?:[A-Z]\w*)?Warning:)")
 _CODE = re.compile(r"\b(?:print|warn|warnings\.warn|_finding|append|format|logger\.\w+|raise\s+\w+)\s*\(|"
-                   r"\b(?:msg|message|text|w|note)\s*[+]?=\s*f?['\"]|\bf['\"]$|^\s*#|['\"]\s*\+\s*$|\{[^}]*$")
+                   r"\b\w+\s*\+?=\s*[fr]?['\"]|\bf['\"]$|^\s*#")
+_NOT_A_WARNING = re.compile(r"\s*(?:$|\||\*|none\b|nenhum\b|n/a\b|-+\s*$)", re.I)   # "WARNING: none", a table cell
+# the findings of v2.7.0 on, printed as a dict: {'level': 'warning', 'message': '...', 'action': '...'}
+_DICT_FINDING = re.compile(r"""['"]level['"]\s*:\s*['"](warning|notice|caution)['"]\s*,\s*['"]message['"]\s*:\s*"""
+                           r"""(['"])((?:(?!\2)[^\\]|\\.)*)\2(?:\s*,\s*['"]action['"]\s*:\s*(['"])((?:(?!\4)[^\\]|\\.)*)\4)?""")
 _ACTION = re.compile(r"\n[ \t]*(action:[^\n]*)")      # matched at the end of the warning's line (no \A: it ignores pos)
-_KEY_NUM = re.compile(r"(?<![\w.])[-−+]?\d+(?:[.,]\d+)*(?:[eE][-+−]?\d+)?(?![\w])")
+_KEY_NUM = re.compile(r"(?<![\w.])[-−+]?\d+(?:[.,]\d+)*(?:[eE][-+−]?\d+)?(?:ms|s|x)?(?![\w])")
 _ORDER = re.compile(r"[A-Za-z]\(\d+(?:\s?,\s?\d+)*\)")
 
 
@@ -369,19 +407,27 @@ def _wording(text: str) -> str:
 
 
 def warning_lines(text: str) -> list[tuple[str, int]]:
-    """(warning text, position of the end of its line) for each warning in one printed output."""
-    out = []
+    """(warning text, position of the end of its line) for each warning in one printed output: one per line from the
+    first label (two in a printed list, each in its quotes), and the findings printed as dicts."""
+    out, used = [], set()
     for m in _LABEL.finditer(text):
         ls = text.rfind("\n", 0, m.start()) + 1
         le = text.find("\n", m.start())
         le = len(text) if le < 0 else le
         prefix = text[ls:m.start()]
-        if _CODE.search(prefix):
-            continue
         q = prefix[-1:] if prefix[-1:] in ("'", '"') else ""
+        if (ls in used and not q) or _CODE.search(prefix) or _NOT_A_WARNING.match(text, m.end(), le):
+            continue
         end = text.find(q, m.end(), le) if q else -1
+        if q and "{" in text[m.end():le]:
+            continue                                   # a format string: "WARNING: {msg}"
+        used.add(ls)
         w = text[m.start():end if end >= 0 else le].rstrip(" \t)]'\",")
         out.append((w, le))
+    for d in _DICT_FINDING.finditer(text):
+        le = text.find("\n", d.end())
+        w = f"{d.group(1).upper()}: {d.group(3)}" + (f"\naction: {d.group(5)}" if d.group(5) else "")
+        out.append((w, len(text) if le < 0 else le))
     return out
 
 
@@ -392,7 +438,7 @@ def warnings_in(printed_texts: list[str], final: str) -> list[dict]:
     seen = {}
     for t in printed_texts:
         for line, le in warning_lines(t):
-            act = _ACTION.match(t, le)
+            act = None if "\naction: " in line else _ACTION.match(t, le)
             full = line + ("\n" + act.group(1).strip() if act else "")
             w = seen.setdefault(_wording(full), {"text": full[:400], "times": 0, "numbers_in_answer": []})
             w["times"] += 1
@@ -432,12 +478,13 @@ def audit(path, all_text: bool = False) -> dict:
         if not rows:
             notes.append("the final answer has no number to audit")
     if p["requests"] >= 2:
-        notes.append(f"{p['requests']} requests typed in this session: only the answer after the last tool call is "
-                     "audited (use --all-text for the others)")
+        notes.append(f"{p['requests']} requests typed in this session (an answer to a question of the agent counts as "
+                     "one): only the answer after the last tool call is audited (use --all-text for the others)")
     counts = {c: sum(r["class"] == c for r in rows) for c in ORDER}
     return {"file": str(path), "events": p["events"], "answer_chars": len(final), "tool_calls": p["tool_calls"],
             "outputs": len(p["printed"]), "notes": notes, "counts": counts, "numbers": rows,
-            "arithmetic": arithmetic_signs(final, printed, read), "warnings": warnings_in(p["printed"], final)}
+            "arithmetic": arithmetic_signs(final, printed, read),
+            "warnings": warnings_in(p["printed"] + p["read_outputs"], final)}
 
 
 def report(a: dict) -> str:
@@ -454,7 +501,8 @@ def report(a: dict) -> str:
           + f"] {s['number']}  | {s['sentence']}" for s in a["arithmetic"]]
     wk = [r for r in a["numbers"] if r["class"] == "weak match"]
     L.append(f"\n-- weak matches ({len(wk)}): the same value as, or a rounding of, some printed value, which numbers "
-             "with this few digits also match by chance; check the ones that carry the conclusion")
+             "with this few digits also match by chance (the chance is the average over number forms; a round "
+             "number matches less often); check the ones that carry the conclusion")
     L += [f"  {r['number']:>12}  ({r['how']}, {r['sig']} digits, chance {r['chance']})" for r in wk]
     L.append(f"\n-- warnings printed ({len(a['warnings'])} distinct); a number of the warning in the answer is a hint "
              "that it was passed on, its absence a reason to look")
@@ -475,7 +523,7 @@ def main(argv=None) -> int:
     for t in a.transcripts:
         try:
             x = audit(t, a.all_text)
-        except (OSError, ValueError) as e:
+        except Exception as e:  # noqa: BLE001  (one bad file must not stop the others; review r2, S3-5)
             print(f"cannot read {t}: {e}", file=sys.stderr)
             code = 2
             continue

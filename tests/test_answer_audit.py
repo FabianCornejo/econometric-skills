@@ -452,6 +452,132 @@ h1 = aa.audit(one("A persistência é 0,99558.", printed="WARNING: persistence 0
 check("the hint is the same value, not a rounding (0,99558 against 0.9956: none)", h1["numbers_in_answer"] == [], h1)
 h2 = aa.audit(one("Cerca de 12,5% dos dias.", printed="WARNING: a share of 0.125 of the days"))["warnings"][0]
 check("a percent in the answer passes on the share of a warning (12,5% for 0.125)", h2["numbers_in_answer"] == ["0.125"], h2)
+# ------------------------------------------------------------------ 8. review r2
+fd = aa.audit(one("Nada.", printed="[{'level': 'warning', 'message': 'coverage 89.8% is below 95%', 'action': 'widen it'}, "
+                                     "{'level': 'notice', 'message': \"the model's fit is flat\"}, {'level': 'info', 'message': 'x'}]"))
+check("review r2 S2-1: findings printed as dicts are warnings, with their action; an 'info' level is not",
+      [w["text"] for w in fd["warnings"]] == ["WARNING: coverage 89.8% is below 95%\naction: widen it",
+                                              "NOTICE: the model's fit is flat"], [w["text"] for w in fd["warnings"]])
+p = transcript([("user", "go"), ("tool", "Bash", {"command": "python a.py > saida_rob.txt"}, ""),
+                ("tool", "Read", {"file_path": "C:/x/saida_rob.txt"}, "WARNING: 12 clusters: SEs unreliable"),
+                ("tool", "Read", {"file_path": "C:/u/.claude/projects/p/tool-results/b3.txt"}, "NOTICE: from a saved output"),
+                ("tool", "Read", {"file_path": "dados_notas.txt"}, "WARNING: a line of a data file"),
+                ("tool", "PowerShell", {"command": "py b.py | Out-File -Encoding utf8 C:/x/saida_b.log"}, ""),
+                ("tool", "Read", {"file_path": "C:/x/saida_b.log"}, "CAUTION: from Out-File"),
+                ("text", "Fim 0,5.")])
+check("review r2 S2-1: warnings of a script's output read back (a file a command redirected to; tool-results/) are "
+      "listed; those of another file read are not",
+      [w["text"] for w in aa.audit(p)["warnings"]] == ["WARNING: 12 clusters: SEs unreliable", "NOTICE: from a saved output",
+                                                       "CAUTION: from Out-File"],
+      [w["text"] for w in aa.audit(p)["warnings"]])
+p = transcript([("user", "go"), ("tool", "Bash", {"command": "python - <<'EOF' > \"$TEMP/o.txt\"\nmu0 = 0.137\nprint(2.413)\nEOF"}, ""),
+                ("tool", "Bash", {"command": "cat \"$TEMP/o.txt\""}, "2.413"), ("text", "Com mu0 = 0,137 o valor é 2,413.")])
+check("review r2 S2-2: a command that runs Python keeps its code as input even when its output goes to a .txt",
+      classes(p) == {"0,137": "input", "2,413": "printed"}, classes(p))
+def doc_case(step):
+    q = transcript([("user", "go"), step, ("tool", "Bash", {"command": "python a.py"}, "ok"), ("text", "Corte 0,137.")])
+    return classes(q)["0,137"]
+cases = {"echo to .md": ("tool", "Bash", {"command": "echo 0.137 > resumo.md"}, ""),
+         "append to .md": ("tool", "Bash", {"command": "printf '0.137' >> resumo.md"}, ""),
+         "tee .md": ("tool", "Bash", {"command": "echo 0.137 | tee resumo.md"}, ""),
+         "Out-File": ("tool", "PowerShell", {"command": "'0.137' | Out-File -Encoding utf8 resumo.md"}, ""),
+         "Set-Content quoted": ("tool", "PowerShell", {"command": "Set-Content -Path \"resumo.html\" -Value '0.137'"}, ""),
+         "Write .MD": ("tool", "Write", {"file_path": "C:/a/RESUMO.MD", "content": "0.137"}, "ok"),
+         "Write .rst": ("tool", "Write", {"file_path": "a.rst", "content": "0.137"}, "ok"),
+         "Write .tex": ("tool", "Write", {"file_path": "a.tex", "content": "0.137"}, "ok"),
+         "Edit .md": ("tool", "Edit", {"file_path": "resumo.md", "old_string": "x", "new_string": "0.137"}, "ok")}
+got = {k: doc_case(v) for k, v in cases.items()}
+check("review r2 S2-3: every way of writing a document takes it out of the sources (echo, >>, tee, Out-File, "
+      "Set-Content with quotes, Write in capitals, .rst, .tex, Edit)", set(got.values()) == {"no source"}, got)
+kept = {k: doc_case(v) for k, v in {
+    "Write .csv": ("tool", "Write", {"file_path": "dados.csv", "content": "0.137"}, "ok"),
+    "Write .md.py": ("tool", "Write", {"file_path": "a.md.py", "content": "c = 0.137"}, "ok"),
+    "redirect to .csv": ("tool", "Bash", {"command": "echo 0.137 > out.csv"}, "")}.items()}
+check("... and data and code stay sources (Write dados.csv, Write a.md.py, a redirect to .csv)",
+      set(kept.values()) == {"input"}, kept)
+c = classes(one("Taxa 0,25.", printed="r 0.25", code="r = 0.25"))
+check("review r2 S2-3: an input with 2 significant digits that a printed value matches is a weak match (0,25)",
+      c == {"0,25": "weak match"}, c)
+check("review r2 S2-3: 0,00 has 1 significant digit (not 0)", read_("0,00") == [("0,00", [0.0], 1, False)], read_("0,00"))
+def n_requests(*msgs, meta=()):
+    steps = [("user", m) for m in msgs] + [("tool", "Bash", {"command": "python a.py"}, "ok"), ("text", "Fim.")]
+    q = transcript(steps)
+    if meta:
+        ev = [json.loads(x) for x in q.read_text(encoding="utf-8").splitlines()]
+        for i in meta:
+            ev[i]["isMeta"] = True
+        q.write_text("\n".join(json.dumps(e) for e in ev), encoding="utf-8")
+    return aa.parts(q)["requests"]
+inj = {"skill text": n_requests("pedido", "Base directory for this skill: /x"),
+       "skill text as isMeta": n_requests("pedido", "Texto qualquer da skill", meta=(1,)),
+       "/clear": n_requests("pedido", "<command-name>/clear</command-name>"),
+       "local command": n_requests("pedido", "<local-command-stdout>ok</local-command-stdout>"),
+       "system reminder": n_requests("pedido", "<system-reminder>x</system-reminder>"),
+       "caveat": n_requests("pedido", "Caveat: the messages below were generated"),
+       "interrupted": n_requests("pedido", "[Request interrupted by user]"),
+       "! command": n_requests("pedido", "<bash-input>ls</bash-input>", "<bash-stdout>a</bash-stdout>"),
+       "notification after a line break": n_requests("pedido", "\n<task-notification>x</task-notification>"),
+       "blank": n_requests("pedido", "   ")}
+check("review r2 S3-2: none of the injected texts counts as a typed request (one request each)",
+      set(inj.values()) == {1}, inj)
+check("... and the arguments of a /command do (two requests)",
+      n_requests("pedido", "<command-name>/econometrics</command-name><command-args>analise isto</command-args>") == 2)
+lines = ("[\"WARNING: the model's fit\"]\n"
+         "    lines.append(\"NOTICE: x\")\n"
+         "    yield f\"CAUTION: y\"\n"
+         "# WARNING: a comment\n"
+         "    print(\"WARNING: plain print\")\n"
+         "{'note': 'WARNING: a printed dict'}\n"
+         "WARNING : spaced colon\n"
+         "| WARNING: | nenhum |\n"
+         "WARNING: none\n"
+         "**WARNING:** in bold in a printed summary\n"
+         "Warning: WARNING: EGARCH with 400 returns\n")
+got = [w["text"] for w in aa.audit(one("Nada.", printed=lines))["warnings"]]
+check("review r2 S2-3/S3-3/S3-7: a quoted label with an apostrophe, a printed dict, a spaced colon and one entry for "
+      "a line with two labels are warnings; append(, yield f\", a comment, print(, a table cell, 'none' and a bold "
+      "label are not", got == ["WARNING: the model's fit", "WARNING: a printed dict", "WARNING : spaced colon",
+                               "Warning: WARNING: EGARCH with 400 returns"], got)
+g3 = aa.audit(one("Nada.", printed="WARNING: slow call 500ms\nWARNING: slow call 600ms\nWARNING: ratio 1.5x\nWARNING: ratio 2x"))
+check("review r2 S3-7: a number with a unit glued to it is a number in the wording (500ms and 600ms one entry; 1.5x "
+      "and 2x one entry)", [w["times"] for w in g3["warnings"]] == [2, 2], [(w["text"], w["times"]) for w in g3["warnings"]])
+check("review r2 S3-4: IC(0,21, 0,43), exp(8,46) and média(2,35) are numbers; SARIMA(1,1,1) is not",
+      [n[0] for n in read_("IC(0,21, 0,43), exp(8,46), média(2,35), SARIMA(1,1,1)")] == ["0,21", "0,43", "8,46", "2,35"],
+      read_("IC(0,21, 0,43), exp(8,46), média(2,35), SARIMA(1,1,1)"))
+check("review r2 S2-3: thousands with a no-break space and a narrow no-break space (1\u00a0475, 1\u202f475)",
+      [n[1] for n in read_("1\u00a0475 e 1\u202f475")] == [[1475.0], [1475.0]], read_("1\u00a0475 e 1\u202f475"))
+check("review r2 S2-3: '1.8x larger' is a sign", signs("It is 1.8x larger.") == [("times", "1.8", False)],
+      signs("It is 1.8x larger."))
+check("review r2 S3-5: an exponent beyond a double is not a number (1×10^400, 2e-400)", read_("1×10^400 e 2e-400") == [],
+      read_("1×10^400 e 2e-400"))
+odd = TMP / "odd.jsonl"
+odd.write_text("\n".join(json.dumps(x) for x in [
+    {"type": ["user"], "message": {"content": "x"}},
+    {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": ["t1"], "name": "Bash", "input": {"command": "ls"}}]}},
+    {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": ["t1"], "content": "0.5"}]}},
+    {"type": "result", "result": {"not": "text"}},
+    {"type": "assistant", "message": {"content": [{"type": "text", "text": "Fim 0,512."}]}}]), encoding="utf-8")
+try:
+    ok_odd = [r["number"] for r in aa.audit(odd)["numbers"]] == ["0,512"]
+except Exception as e:  # noqa: BLE001
+    ok_odd = repr(e)
+check("review r2 S3-5: a type, an id and a tool_use_id given as lists and a result that is not text do not stop the "
+      "audit", ok_odd is True, ok_odd)
+_real_audit = aa.audit
+aa.audit = lambda t, all_text=False: (_ for _ in ()).throw(RuntimeError("boom")) if "odd" in str(t) else _real_audit(t, all_text)
+err = io.StringIO()
+with contextlib.redirect_stdout(io.StringIO()) as out_, contextlib.redirect_stderr(err):
+    code = aa.main([str(odd), str(one("Valor 0,285.", printed="0.285"))])
+aa.audit = _real_audit
+check("review r2 S3-5: an unexpected error in one file gives exit code 2 and the other files are still audited",
+      code == 2 and "cannot read" in err.getvalue() and "rounded 0, printed 1" in out_.getvalue(), (code, err.getvalue()))
+p = transcript([("user", "go"), ("text", "a" * 20), ("tool", "Bash", {"command": "python a.py"}, "0.5"),
+                ("text", "b" * 20)])
+check("the 'longer text before' note needs a strictly longer text (20 and 20: no note); with --all-text there is none",
+      not any("longer" in x for x in aa.audit(p)["notes"])
+      and not any("longer" in x for x in aa.audit(transcript([("user", "go"), ("text", "a" * 30),
+                                                              ("tool", "Bash", {"command": "x"}, "1"), ("text", "b")]),
+                                                   all_text=True)["notes"]))
 check("the chance rates in the code are the ones the docstring states (same-form replacement, review r1 S2-1)",
       aa.EXACT_CHANCE == {1: "60%", 2: "28%"} and aa.ROUND_CHANCE == {1: "73%", 2: "49%", 3: "6%"}
       and "60%, 28%, 3%\n                     and 0%" in aa.__doc__ and "73%, 49%, 6% and 1%" in aa.__doc__)
