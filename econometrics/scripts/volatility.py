@@ -761,7 +761,96 @@ def _const_fit(x, mean: str, dist: str):
         if int(f.convergence_flag) == 0 and np.isfinite(f.loglikelihood) and (best is None
                                                                               or f.loglikelihood > best.loglikelihood):
             best = f
+    if best is not None and key in best.params.index:
+        best = _refine_shape(am, best, key)
     return best
+
+
+# v2.12.13: the refined constant fit is arch's fit from the refined point when that fit reaches the refined
+# log-likelihood within this; otherwise arch's .fix() at the refined point (claude/scripts/v21213 of the development
+# repository counts how often each happens)
+_REFIT_TOL = 1e-6
+
+
+class _RefinedConst:
+    """arch's fixed result at the refined point of _refine_shape: params, loglikelihood and nobs as arch computes them
+    there, and convergence_flag 0 (the point is a maximum of the profile, not where an optimiser stopped)."""
+
+    def __init__(self, fixed):
+        self._fixed = fixed
+        self.convergence_flag = 0
+
+    def __getattr__(self, k):
+        return getattr(self._fixed, k)
+
+
+def _refine_shape(am, best, key):
+    """v2.12.13: refine nu ('t') or eta ('skewt') of the converged constant-variance fit `best` by its profile
+    likelihood: a bounded Brent search in log(shape) over arch's bounds for it, and at each shape the maximum over the
+    other parameters (the mean's, log sigma2 and, for 'skewt', atanh lambda) by L-BFGS-B from the previous solution,
+    with arch's own density (am.distribution.loglikelihood on am.resids). arch barely moves nu or eta when the
+    likelihood is flat in it, so its starts act as a grid (review r3 of v2.12.9). The refined point replaces `best` only
+    when its log-likelihood is higher; arch is then fitted again from it and that fit is returned when it reaches the
+    refined log-likelihood within _REFIT_TOL, else _RefinedConst at the refined point. Any failure returns `best`."""
+    from scipy import optimize
+    try:
+        names = list(best.params.index)
+        p = best.params.to_numpy(float).copy()
+        k_mean, i_key = int(am.num_params), names.index(key)
+        i_s2 = k_mean
+        free = [i for i in range(len(p)) if i != i_key]
+        r0 = np.asarray(am.resids(p[:k_mean]), float)
+        lo, hi = am.distribution.bounds(r0)[0]
+
+        def to_free(q):
+            return np.array([np.log(q[i]) if i == i_s2 else (np.arctanh(np.clip(q[i], -0.999999, 0.999999))
+                                                              if names[i] == "lambda" else q[i]) for i in free])
+
+        def from_free(th, shape):
+            q = p.copy()
+            q[i_key] = shape
+            for j, i in enumerate(free):
+                q[i] = np.exp(th[j]) if i == i_s2 else (np.tanh(th[j]) if names[i] == "lambda" else th[j])
+            return q
+
+        def nll(th, shape):
+            q = from_free(th, shape)
+            r = np.asarray(am.resids(q[:k_mean]), float)
+            v = -float(am.distribution.loglikelihood(q[i_s2 + 1:], r, np.full(r.shape[0], q[i_s2])))
+            return v if np.isfinite(v) else np.inf
+
+        warm = {"th": to_free(p)}
+        sol = {}
+
+        def prof(u):
+            shape = float(np.exp(u))
+            o = optimize.minimize(nll, warm["th"], args=(shape,), method="L-BFGS-B")
+            if np.isfinite(o.fun):
+                warm["th"] = o.x
+                sol[u] = (float(o.fun), o.x.copy())
+            return float(o.fun) if np.isfinite(o.fun) else np.inf
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            o = optimize.minimize_scalar(prof, bounds=(np.log(lo), np.log(hi)), method="bounded",
+                                         options={"xatol": 1e-4})
+            u_best = min(sol, key=lambda u: sol[u][0]) if sol else None
+            if u_best is None or -sol[u_best][0] <= float(best.loglikelihood):
+                return best
+            q = from_free(sol[u_best][1], float(np.exp(u_best)))
+            if not (lo <= q[i_key] <= hi):
+                return best
+            fixed = am.fix(q)
+            llf_q = float(fixed.loglikelihood)
+            if not (np.isfinite(llf_q) and llf_q > float(best.loglikelihood)):
+                return best
+            refit = am.fit(disp="off", show_warning=False, starting_values=q)
+        if (int(refit.convergence_flag) == 0 and np.isfinite(refit.loglikelihood)
+                and float(refit.loglikelihood) >= llf_q - _REFIT_TOL):
+            return refit
+        return _RefinedConst(fixed)
+    except Exception:  # noqa: BLE001 (the refinement is a polish; arch's best fit stands)
+        return best
 
 
 def garch_fit(r, vol: str = "garch", dist: str = "t", mean: str = "Constant", variance_dummies=None,
