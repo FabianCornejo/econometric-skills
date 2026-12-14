@@ -117,7 +117,17 @@ def markov_switching(y: pd.Series, k_regimes: int = 2, order: int = 0, trend: st
 # ---------------------------------------------------------------------------
 def regime_features(prices: pd.Series, vol_window: int = 20, trend_window: int = 50,
                     high: pd.Series | None = None, low: pd.Series | None = None) -> pd.DataFrame:
-    """Backward-looking features (each row uses data up to that date only)."""
+    """Backward-looking features (each row uses data up to that date only).
+
+    Columns: ret_1 (log return), ret_20 (20-day log return), vol_20 (SD of log returns over vol_window days x
+    sqrt(252); the name stays vol_20 whatever vol_window is), vol_ratio (SD over 5 days / SD over 60 days), drawdown
+    (price over its running maximum - 1), trend (price over its trend_window-day mean - 1) and, with high and low,
+    range ((high - low)/price). ret_20 and vol_ratio use fixed windows that do not follow vol_window. Rows with a
+    window not yet full are dropped, so the first row is the max(61, vol_window + 1, trend_window)-th price (the
+    61st with the defaults); rows with NaN or +-inf anywhere (a zero or missing price; 60 days without a price change,
+    where vol_ratio is 0/0) are dropped too, without a warning (v2.12.10): a zero or missing price removes every row
+    whose windows contain it (61 rows with the defaults). vol_window must be at least 2 (with 1 the SD is NaN and
+    the result is empty)."""
     p = prices.astype(float)
     r = np.log(p).diff()
     f = pd.DataFrame(index=p.index)

@@ -235,5 +235,104 @@ check("run_manifest show: the study card line and the files= notice with its act
       "study card" in out and "1 amendment(s)" in out and "NOTICE: data were hashed" in out
       and "action: pass the file(s)" in out, out)
 
+# ---------------------------------------------------------------------------------------------------------------
+# v2.12.10 (VALIDATION.md levels D/C -> A): coef_table, regression_table and rescale_hint against values written
+# here: OLS in numpy ((X'X)^-1 X'y; statsmodels' classical SE with s2 = u'u/(n - k) and t p-values; linearmodels'
+# unadjusted SE with s2 = u'u/n and normal p-values), the average marginal effect of a logit (mean of
+# p(1 - p) b), stars and number formats from the rules in the docstring, and the rescaling rule.
+# Tolerance 1e-10 relative (closed form).
+# ---------------------------------------------------------------------------------------------------------------
+import math  # noqa: E402
+import statsmodels.formula.api as _smf  # noqa: E402
+from scipy import stats as _st  # noqa: E402
+
+_g14 = np.random.default_rng(212110)
+_n14 = 80
+_d14 = pd.DataFrame({"x": _g14.normal(size=_n14), "z": _g14.normal(size=_n14)})
+_d14["y"] = 1 + 0.8 * _d14.x - 0.3 * _d14.z + _g14.normal(size=_n14)
+_X14 = np.column_stack([np.ones(_n14), _d14.x, _d14.z])
+_XtXi = np.linalg.inv(_X14.T @ _X14)
+_b14 = _XtXi @ _X14.T @ _d14.y.to_numpy()
+_u14 = _d14.y.to_numpy() - _X14 @ _b14
+_se14 = np.sqrt(np.diag(_XtXi) * (_u14 @ _u14) / (_n14 - 3))
+_p14 = 2 * _st.t.sf(np.abs(_b14 / _se14), _n14 - 3)
+_m14 = _smf.ols("y ~ x + z", _d14).fit()
+_ct14 = rp.coef_table(_m14)
+check("v2.12.10: coef_table of a statsmodels OLS equals OLS in numpy (coef, classical SE, t p-value), in the "
+      "model's order", list(_ct14.index) == ["Intercept", "x", "z"] and list(_ct14.columns) == ["coef", "se", "p"]
+      and np.allclose(_ct14["coef"], _b14, rtol=1e-10, atol=0) and np.allclose(_ct14["se"], _se14, rtol=1e-10, atol=0)
+      and np.allclose(_ct14["p"], _p14, rtol=1e-8, atol=0), _ct14)
+from linearmodels.iv import IV2SLS  # noqa: E402
+_lm14 = IV2SLS(_d14.y, _X14, None, None).fit(cov_type="unadjusted")
+_se_lm = np.sqrt(np.diag(_XtXi) * (_u14 @ _u14) / _n14)
+_ct_lm = rp.coef_table(_lm14)
+check("v2.12.10: coef_table of a linearmodels result reads std_errors: unadjusted SE with u'u/n and normal p-values "
+      "written here", np.allclose(_ct_lm["coef"], _b14, rtol=1e-10, atol=0)
+      and np.allclose(_ct_lm["se"], _se_lm, rtol=1e-10, atol=0)
+      # linearmodels 6.1 (the minimum job) computes p as 2 (1 - Phi(|t|)), exact only to ~1e-16 absolute (4.4e-16 for
+      # 4.9e-16 here); newer versions use the survival function. atol 1e-15 covers that; the p of 1.2e-3 is held at 1e-8
+      and np.allclose(_ct_lm["p"], 2 * _st.norm.sf(np.abs(_b14 / _se_lm)), rtol=1e-8, atol=1e-15)
+      and 1e-4 < _ct_lm["p"].max() < 0.01, _ct_lm)
+_d14["d"] = (_d14.x + _g14.logistic(size=_n14) > 0).astype(int)
+with contextlib.redirect_stdout(io.StringIO()):
+    _lg = _smf.logit("d ~ x + z", _d14).fit(disp=0)
+_me = _lg.get_margeff()
+_pr = 1 / (1 + np.exp(-(_X14 @ _lg.params.to_numpy())))
+_ame = np.mean(_pr * (1 - _pr)) * _lg.params.to_numpy()[1:]
+_ct_me = rp.coef_table(_me)
+_sf = _me.summary_frame()
+check("v2.12.10: coef_table of logit marginal effects: the average marginal effect mean(p(1 - p)) b written here; SE "
+      "and p are the summary frame's 'Std. Err.' and 'Pr(>|z|)' columns",
+      np.allclose(_ct_me["coef"], _ame, rtol=1e-10, atol=0) and np.array_equal(_ct_me["se"].to_numpy(), _sf["Std. Err."].to_numpy())
+      and np.array_equal(_ct_me["p"].to_numpy(), _sf["Pr(>|z|)"].to_numpy()), _ct_me)
+_df14 = pd.DataFrame({"coef": [1.0], "se": [0.5], "p": [0.04], "extra": [9]}, index=["w"])
+check("v2.12.10: coef_table of a DataFrame keeps only coef, se and p", rp.coef_table(_df14).equals(_df14[["coef", "se", "p"]]))
+
+# regression_table: p on each side of 0.01, 0.05 and 0.1 (stars are strict: p < level)
+_ps = [0.0099, 0.01, 0.0499, 0.05, 0.0999, 0.1, 0.5]
+_tb = pd.DataFrame({"coef": [0.123456, -2.5, 1e-5, 2.5e6, 0.5, 0.5, -0.5], "se": [0.01] * 7, "p": _ps},
+                   index=[f"v{i}" for i in range(7)])
+_rt = rp.regression_table({"(1)": _tb, "(2)": _tb.iloc[:2]}, digits=3)
+_cells = [_rt.iloc[2 * i]["(1)"] for i in range(7)]
+check("v2.12.10: regression_table stars: p 0.0099 ***, 0.01 **, 0.0499 **, 0.05 *, 0.0999 *, 0.1 none, 0.5 none; "
+      "numbers below 10^-digits and from 1e6 in scientific notation; SE in parentheses",
+      _cells == ["0.123***", "-2.500**", "1.00e-05**", "2.50e+06*", "0.500*", "0.500", "-0.500"]
+      and _rt.iloc[1]["(1)"] == "(0.010)" and _rt.iloc[4]["(2)"] == "" and _rt.iloc[2]["(2)"] == "-2.500**", _cells)
+_tbb = pd.DataFrame({"coef": [1e6, 999999.9, 1e-3], "se": [1.0] * 3, "p": [0.5] * 3}, index=["a", "b", "c"])
+_rtb = rp.regression_table({"(1)": _tbb}, digits=3)
+check("v2.12.10: regression_table format at the boundaries: 1e6 in scientific notation, 999999.9 not; 10^-3 with "
+      "digits 3 stays fixed (scientific only below it)",
+      [_rtb.iloc[2 * i]["(1)"] for i in range(3)] == ["1.00e+06", "999999.900", "0.001"], _rtb)
+_rt0 = rp.regression_table({"(1)": pd.DataFrame({"coef": [0.0], "se": [0.1], "p": [1.0]}, index=["zero"])}, digits=3)
+_rta = rp.regression_table({"(1)": _m14}, keep=["x"])
+check("v2.12.10 (review r1 S3-3): a coefficient of exactly 0 prints 0.000 (not in scientific notation); the "
+      "Adj. R-squared row is the model's, 3 decimals",
+      _rt0.iloc[0]["(1)"] == "0.000" and _rta.loc["Adj. R-squared", "(1)"] == f"{_m14.rsquared_adj:.3f}", _rt0)
+_rte = rp.regression_table({"(1)": _m14}, keep=["x"], labels={"x": "Preço"}, exponentiate=True, digits=4)
+check("v2.12.10: regression_table with exponentiate: exp(b) and SE exp(b) x se (delta method), the label and only "
+      "the kept row; Observations and R-squared rows from the model",
+      _rte.index[0] == "Preço" and _rte.iloc[0]["(1)"].rstrip("*") == f"{math.exp(_b14[1]):.4f}"
+      and _rte.iloc[1]["(1)"] == f"({math.exp(_b14[1]) * _se14[1]:.4f})"
+      and _rte.loc["Observations", "(1)"] == "80" and _rte.loc["R-squared", "(1)"] == f"{_m14.rsquared:.3f}"
+      and "z" not in _rte.index, _rte)
+
+# rescale_hint: the rule is on |coef| (< 1e-3 or > 1e4), k = round(-log10 |coef|); effect_of_1sd = coef x SD(x)
+_d15 = pd.DataFrame({"renda": _g14.normal(0, 1e5, 200), "idade": _g14.normal(40, 10, 200)})
+_d15["y"] = 3e-5 * _d15.renda + 0.2 * _d15.idade + _g14.normal(size=200)
+_m15 = _smf.ols("y ~ renda + idade", _d15).fit()
+_rh = rp.rescale_hint(_m15, _d15)
+_c = _m15.params["renda"]
+_k = int(round(-math.log10(abs(_c))))
+check("v2.12.10: rescale_hint flags |coef| < 1e-3 only (renda, coef ~3e-5; not idade nor the intercept), suggests "
+      "10^k with k = round(-log10 |coef|) and gives coef x SD(x) as the effect of one SD",
+      _rh["variable"].tolist() == ["renda"] and _k == 5 and f"10^{_k}" in _rh["suggest"].iloc[0]
+      and abs(_rh["effect_of_1sd"].iloc[0] / (_c * _d15.renda.std()) - 1) < 1e-12, _rh)
+_big = pd.DataFrame({"coef": [2.5e5, 1e-3, 1e4], "se": [1.0] * 3, "p": [0.1] * 3}, index=["g", "lim_lo", "lim_hi"])
+_rhb = rp.rescale_hint(_big)
+check("v2.12.10: rescale_hint: |coef| > 1e4 suggests multiplying by 10^-k (k = round(-log10 2.5e5) = -5); exactly "
+      "1e-3 and 1e4 are not flagged; without X the SD is NaN",
+      _rhb["variable"].tolist() == ["g"] and "multiply g by 10^5" in _rhb["suggest"].iloc[0]
+      and np.isnan(_rhb["sd_x"].iloc[0]), _rhb)
+
 print(f"\n{sum(results)}/{len(results)} checks passed")
 sys.exit(0 if all(results) else 1)

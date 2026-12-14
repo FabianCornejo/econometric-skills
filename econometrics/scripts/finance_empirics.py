@@ -552,7 +552,11 @@ def performance_ratios(r_p: pd.Series, r_b: pd.Series | None = None, rf=0.0, per
 def shrink_cov(rets: pd.DataFrame) -> pd.DataFrame:
     """Ledoit-Wolf shrinkage covariance: the sample covariance of many assets is noisy and its
     inverse (used by mean-variance weights) amplifies the noise. Shrinkage toward a structured
-    target gives more stable weights."""
+    target gives more stable weights.
+
+    Ledoit-Wolf (2004) through scikit-learn: rows with any NaN dropped, the data centred, and the sample covariance
+    divided by n, not n - 1, so the result is smaller than DataFrame.cov() by (n - 1)/n before shrinking (1.3% with
+    n = 80; v2.12.10). The target is the identity times the average variance; attrs["shrinkage"] is the weight on it."""
     from sklearn.covariance import LedoitWolf
     d = rets.dropna()
     lw = LedoitWolf().fit(d.to_numpy())

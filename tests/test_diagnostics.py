@@ -658,6 +658,144 @@ for lab_, idx_ in (("first two labels equal", [0, 0] + list(range(2, 300))), ("e
     check(f"v2.7.4 review r1 B3: stationarity with repeated index labels ({lab_}): runs, same numbers, no warning; a "
           "gap is counted by position", ok_, info)
 
+# ---------------------------------------------------------------------------------------------------------------
+# v2.12.10 (VALIDATION.md levels D/C -> A/B): compare_standard_errors and comparison_table against OLS written
+# here in numpy ((X'X)^-1 X'y; classical, HC3 and Bartlett HAC sandwiches from their formulas, MacKinnon-White 1985
+# and Newey-West 1987), newey_west_lags against floor(4 (n/100)^(2/9)) (Newey-West 1994), stationarity_many
+# against a known truth. Tolerance 1e-10 relative (closed-form rule).
+# ---------------------------------------------------------------------------------------------------------------
+import math  # noqa: E402
+from scipy import stats as _st  # noqa: E402
+
+
+def _ols_np(y, X, kind="classical", L=0):
+    n, k = X.shape
+    XtXi = np.linalg.inv(X.T @ X)
+    b = XtXi @ X.T @ y
+    u = y - X @ b
+    if kind == "classical":
+        V = XtXi * (u @ u) / (n - k)
+    elif kind == "HC3":
+        h = np.einsum("ij,jk,ik->i", X, XtXi, X)
+        V = XtXi @ (X.T * (u ** 2 / (1 - h) ** 2)) @ X @ XtXi
+    else:                                            # Bartlett HAC, no small-sample factor
+        S = (X * u[:, None]).T @ (X * u[:, None])
+        for l_ in range(1, L + 1):
+            G = (X[l_:] * u[l_:, None]).T @ (X[:-l_] * u[:-l_, None])
+            S += (1 - l_ / (L + 1)) * (G + G.T)
+        V = XtXi @ S @ XtXi
+    se = np.sqrt(np.diag(V))
+    return b, se, u
+
+
+_g10 = np.random.default_rng(212104)
+_n10 = 120
+_x10, _z10 = _g10.normal(size=_n10), _g10.normal(size=_n10)
+_e10 = _g10.normal(size=_n10) * (1 + np.abs(_x10))
+for _t in range(1, _n10):
+    _e10[_t] += 0.5 * _e10[_t - 1]
+_d10 = pd.DataFrame({"y": 1 + 2 * _x10 - _z10 + _e10, "x": _x10, "z": _z10})
+_X10 = np.column_stack([np.ones(_n10), _x10, _z10])
+_cse = dg.compare_standard_errors("y ~ x + z", _d10, hac_lags=4)
+_b, _sc, _u = _ols_np(_d10.y.to_numpy(), _X10)
+_, _s3, _ = _ols_np(_d10.y.to_numpy(), _X10, "HC3")
+_, _sh, _ = _ols_np(_d10.y.to_numpy(), _X10, "HAC", 4)
+_pc = 2 * _st.t.sf(np.abs(_b / _sc), _n10 - 3)
+_ph = 2 * _st.norm.sf(np.abs(_b / _sh))
+_p3 = 2 * _st.norm.sf(np.abs(_b / _s3))
+
+
+def _rel(a, b):
+    return float(np.max(np.abs(np.asarray(a, float) / np.asarray(b, float) - 1)))
+
+
+check("v2.12.10: compare_standard_errors: coefficients, classical SE and p (t with n - k df), HC3 and Bartlett "
+      "HAC(4) SE and p (normal) equal the numpy formulas; HAC has no n/(n - k) factor (the docstring says so)",
+      list(_cse.columns) == ["coef", "se_Classical", "p_Classical", "se_HC3", "p_HC3", "se_HAC(4)", "p_HAC(4)"]
+      and _rel(_cse["coef"], _b) < 1e-10 and _rel(_cse["se_Classical"], _sc) < 1e-10 and _rel(_cse["p_Classical"], _pc) < 1e-8
+      and _rel(_cse["se_HC3"], _s3) < 1e-10 and _rel(_cse["p_HC3"], _p3) < 1e-8 and _rel(_cse["se_HAC(4)"], _sh) < 1e-10 and _rel(_cse["p_HAC(4)"], _ph) < 1e-8
+      and _rel(_cse["se_HAC(4)"], _sh * math.sqrt(_n10 / (_n10 - 3))) > 0.01,
+      _cse)
+check("v2.12.10: compare_standard_errors without hac_lags has only the classical and HC3 columns",
+      list(dg.compare_standard_errors("y ~ x + z", _d10).columns) == ["coef", "se_Classical", "p_Classical", "se_HC3", "p_HC3"])
+
+check("v2.12.10 (mutants after review r2): compare_standard_errors with hac_lags=1 has the HAC(1) column, the Bartlett "
+      "sandwich with one lag", "se_HAC(1)" in dg.compare_standard_errors("y ~ x + z", _d10, hac_lags=1)
+      and _rel(dg.compare_standard_errors("y ~ x + z", _d10, hac_lags=1)["se_HAC(1)"], _ols_np(_d10.y.to_numpy(), _X10, "HAC", 1)[1]) < 1e-10)
+check("v2.12.10 (review r1 S3-3): compare_standard_errors with hac_lags=0 gives no HAC column, as with None (the "
+      "docstring says so)", list(dg.compare_standard_errors("y ~ x + z", _d10, hac_lags=0).columns)
+      == ["coef", "se_Classical", "p_Classical", "se_HC3", "p_HC3"])
+import statsmodels.formula.api as _smf  # noqa: E402
+_tab_ok, _star_ok, _seen = True, True, set()
+for _s in range(12):
+    _gs = np.random.default_rng([212105, _s])
+    _dd = pd.DataFrame({"x": _gs.normal(size=40), "z": _gs.normal(size=40)})
+    _dd["y"] = 0.4 * _dd.x + 0.25 * _dd.z + _gs.normal(size=40)
+    _m1, _m2 = _smf.ols("y ~ x", _dd).fit(), _smf.ols("y ~ x + z", _dd).fit()
+    _ct = dg.comparison_table({"(1)": _m1, "(2)": _m2}).tables[0]
+    for _col, _cols in (("(1)", ["x"]), ("(2)", ["x", "z"])):
+        _Xs = np.column_stack([np.ones(40)] + [_dd[c].to_numpy() for c in _cols])
+        _bb, _ss, _ = _ols_np(_dd.y.to_numpy(), _Xs)
+        _pp = 2 * _st.t.sf(np.abs(_bb / _ss), 40 - _Xs.shape[1])
+        for _j, _nm in enumerate(["Intercept"] + _cols):
+            _cell = str(_ct.loc[_nm, _col]) if _nm in _ct.index else ""
+            _i = list(_ct.index).index(_nm)
+            _se_cell = str(_ct.iloc[_i + 1][_col]).strip()
+            _nst = int(_pp[_j] < 0.1) + int(_pp[_j] < 0.05) + int(_pp[_j] < 0.01)
+            _seen.add(int(_nst))
+            _star_ok = _star_ok and _cell.strip() == f"{_bb[_j]:.4f}" + "*" * _nst
+            _tab_ok = _tab_ok and _se_cell == f"({_ss[_j]:.4f})"
+    _tab_ok = _tab_ok and str(_ct.loc["N", "(2)"]).strip() == "40" \
+        and str(_ct.loc["Adj. R²", "(2)"]).strip() == f"{_m2.rsquared_adj:.3f}"
+check("v2.12.10: comparison_table: each coefficient (4 decimals) and SE in parentheses equal OLS in numpy; N and "
+      "Adj. R² rows; 12 designs", _tab_ok)
+check("v2.12.10: comparison_table: stars by p < 0.1, < 0.05, < 0.01 from the numpy t test (0, 1, 2 and 3 stars all "
+      "met in the 12 designs)", _star_ok and _seen == {0, 1, 2, 3}, _seen)
+
+_nw = {n_: dg.newey_west_lags(n_) for n_ in (1, 2, 50, 100, 199, 249, 250, 1000, 5000)}
+_nw_ref = {n_: max(1, math.floor(4 * (n_ / 100) ** (2 / 9))) for n_ in _nw}
+# the integer steps 1 -> 2, 2 -> 3, 3 -> 4 and 4 -> 5 are at n = 100 (k/4)^4.5: 4.42, 27.40, 100 (exact), 272.96
+check("v2.12.10: newey_west_lags is floor(4 (n/100)^(2/9)), at least 1 (Newey-West 1994), with each integer step "
+      "on both sides",
+      _nw == _nw_ref and list(_nw.values()) == [1, 1, 3, 4, 4, 4, 4, 6, 9]
+      and [dg.newey_west_lags(n_) for n_ in (4, 5, 27, 28, 99, 100, 272, 273)] == [1, 2, 2, 3, 3, 4, 4, 5]
+      # the floor of 1 binds only at n = 0: from n = 1 the formula already gives 4 x 0.01^(2/9) = 1.43
+      and dg.newey_west_lags(0) == 1,
+      (_nw, [dg.newey_west_lags(n_) for n_ in (4, 5, 27, 28, 99, 100, 272, 273)]))
+
+_g11 = np.random.default_rng(212106)
+_ar = np.zeros(400)
+_eps = _g11.normal(size=400)
+for _t in range(1, 400):
+    _ar[_t] = 0.5 * _ar[_t - 1] + _eps[_t]
+_many = pd.DataFrame({"ruido": _g11.normal(size=400), "passeio": np.cumsum(_g11.normal(size=400)), "ar05": _ar})
+with contextlib.redirect_stdout(io.StringIO()):
+    _sm = dg.stationarity_many(_many, show=False)
+_orig_stat = dg.stationarity
+
+
+def _fake_stat(x, name, show=True, alpha=0.05):
+    t = pd.DataFrame()
+    t.attrs = {"suggested_order": "I(0)", "warnings": ["first warning", "second warning"] if name == "b" else []}
+    return t
+
+
+dg.stationarity = _fake_stat
+try:
+    _sep = dg.stationarity_many(pd.DataFrame({"a": [1.0, 2.0], "b": [3.0, 4.0]}), show=False)
+except Exception as _e_sep:                              # noqa: BLE001  (a FAIL, not a crash; review r2 S3-10)
+    _sep = pd.DataFrame({"Warnings": [f"{type(_e_sep).__name__}: {_e_sep}"]})
+finally:
+    dg.stationarity = _orig_stat
+check("v2.12.10 (review r1 S3-3): stationarity_many joins a series' warnings with ' | ' and leaves '' when there is "
+      "none (stationarity replaced in the test by one that returns two warnings)",
+      _sep["Warnings"].tolist() == ["", "first warning | second warning"], _sep)
+check("v2.12.10: stationarity_many on white noise, a random walk and an AR(0.5) (n 400): suggested orders I(0), I(1), I(0) "
+      "in the column order, each equal to stationarity()'s",
+      _sm["Series"].tolist() == ["ruido", "passeio", "ar05"] and _sm["Suggested order"].tolist() == ["I(0)", "I(1)", "I(0)"]
+      and all(_sm["Suggested order"][i] == dg.stationarity(_many[c], c, show=False).attrs["suggested_order"]
+              for i, c in enumerate(_many.columns)), _sm)
+
 passed = sum(results)
 print(f"\n{passed}/{len(results)} checks passed")
 sys.exit(0 if passed == len(results) else 1)

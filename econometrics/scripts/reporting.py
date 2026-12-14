@@ -39,7 +39,7 @@ import numpy as np
 import pandas as pd
 import _console  # noqa: F401  (Windows-safe console output, see _console.py)
 
-SKILL_VERSION = "2.12.9"
+SKILL_VERSION = "2.12.10"
 _PACKAGES = ("numpy", "pandas", "scipy", "statsmodels", "linearmodels", "arch", "scikit-learn")
 
 
@@ -170,7 +170,10 @@ def export_table(tab: pd.DataFrame, path: str):
 def rescale_hint(res, X: pd.DataFrame | None = None) -> pd.DataFrame:
     """Coefficients like 4.6e-05 are unreadable: rescale the regressor (R$ → R$ thousand,
     per capita → per 1,000 inhabitants) so the coefficient is a meaningful change.
-    Suggests the power of 10 that brings |coef × SD(x)| to a readable range."""
+    Flags a coefficient with |coef| below 1e-3 or above 1e4 (the rule is on |coef| alone, not on |coef × SD(x)|;
+    v2.12.10: the docstring said the latter) and suggests the power of 10, k = round(-log10 |coef|), that brings it
+    near 1. With X, "effect_of_1sd" is coef × SD(x) (ddof 1), the change in y for one SD of x, often the easier number
+    to read; without X, sd_x and effect_of_1sd are NaN."""
     t = coef_table(res)
     rows = []
     for nm, r in t.iterrows():

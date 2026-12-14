@@ -115,9 +115,19 @@ check("the check count of the newest CHANGELOG entry is the README's and the mar
       m_chk and m_chk.group(1))
 val = (ROOT / "VALIDATION.md").read_text(encoding="utf-8")
 lv = re.search(r"level A (\d+), level B (\d+), level C (\d+), level D (\d+)", val)
-check("the levels of the v2.12.7 entry are those of VALIDATION.md",
-      lv is not None and f"A replicated against a fixed reference: {lv.group(1)}; B known truth: {lv.group(2)}; "
-      f"C execution only: {lv.group(3)}; D no test: {lv.group(4)}" in entry, lv and lv.groups())
+# v2.12.10: the newest entry that declares the levels, not the v2.12.7 one (a historical entry compared with the
+# current file passes only while no later release moves a level; v2.12.10 moved 25)
+def _entry(h):
+    a = chg.index("## " + h + " — ")
+    b = chg.find("\n## v", a + 4)
+    return chg[a:b if b > 0 else len(chg)]
+
+
+k_lv = next(k for k, h in enumerate(heads) if "**Levels in `VALIDATION.md` after this release**" in _entry(h))
+check("the levels of the newest CHANGELOG entry that declares them (v2.12.7 or later) are those of VALIDATION.md",
+      lv is not None
+      and f"A replicated against a fixed reference: {lv.group(1)}; B known truth: {lv.group(2)}; "
+      f"C execution only: {lv.group(3)}; D no test: {lv.group(4)}" in _entry(heads[k_lv]), lv and lv.groups())
 rules = (ROOT / "econometrics" / "references" / "interpretation-rules.md").read_text(encoding="utf-8")
 sec = rules[rules.index("## Rules added in v2.12.7"):rules.index("## Rules added in v2.12.2")]
 src_vol = inspect.getsource(vo)

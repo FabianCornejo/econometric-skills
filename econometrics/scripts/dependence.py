@@ -208,7 +208,17 @@ def rank_correlations(df: pd.DataFrame, show: bool = True) -> pd.DataFrame:
 
 
 def empirical_tail_dependence(x, y, q: float = 0.05) -> dict:
-    u, v = pseudo_obs(x, y)
+    """Empirical tail dependence at level q: lambda_L = P(U <= q, V <= q)/q and lambda_U = P(U > 1 - q, V > 1 - q)/q,
+    with U and V the ranks over n + 1 (pseudo_obs); about q under independence. For comonotone data they are
+    floor(q(n + 1))/(nq) and (n - floor((1 - q)(n + 1)))/(nq): near 1 when nq is large (0.96 and 0.96 with n = 250
+    and q = 0.05), far from 1 with few points in a tail (1.05 and 0 with n = 19 and q = 0.05; v2.12.10).
+
+    Pairs where x or y is NaN are dropped first, as fit_copulas does (v2.12.10, review r1 S1-1: one NaN made every
+    rank NaN and both coefficients 0, without a word); +-inf are kept and rank first or last, so a pair (-inf, -inf)
+    counts in the lower tail and (+inf, +inf) in the upper one. x and y are flattened (a one-column array works)."""
+    x, y = np.asarray(x, float).ravel(), np.asarray(y, float).ravel()
+    keep = ~(np.isnan(x) | np.isnan(y))
+    u, v = pseudo_obs(x[keep], y[keep])
     lower = np.mean((u <= q) & (v <= q)) / q
     upper = np.mean((u > 1 - q) & (v > 1 - q)) / q
     return {"q": q, "lambda_L_emp": lower, "lambda_U_emp": upper,
@@ -459,7 +469,13 @@ def linfoot(mi: float) -> float:
 
 def mutual_information_matrix(df: pd.DataFrame, k: int = 3, normalized: bool = True) -> pd.DataFrame:
     """Symmetric kNN (Kraskov) MI matrix. Diagonal is left NaN: MI(X,X) is infinite for
-    continuous data, so setting it to 1 (a common mistake) mixes scales."""
+    continuous data, so setting it to 1 (a common mistake) mixes scales.
+
+    normalized=True gives Linfoot's coefficient sqrt(1 - exp(-2 MI)), which equals |rho| for a bivariate normal. The
+    estimated MI is cut at 0, so with independent variables the coefficient is 0 in about half the samples and
+    positive in the others: in 2000 samples of independent normals it averaged about 0.10 with n = 500 and 0.07 with
+    n = 2000, and 5% of samples were above about 0.32 and 0.23 (v2.12.10). A small value is not evidence of
+    dependence; for a test, use mi_permutation_test. Rows with a NaN in any column are dropped first."""
     cols = list(df.columns)
     M = pd.DataFrame(np.nan, index=cols, columns=cols)
     d = df.dropna()
@@ -471,6 +487,10 @@ def mutual_information_matrix(df: pd.DataFrame, k: int = 3, normalized: bool = T
 
 
 def distance_correlation(x, y) -> float:
+    """Distance correlation of Szekely, Rizzo and Bakirov (2007), V-statistic (the biased version: the population value is 0
+    only under independence, the sample value is positive even then). It does not change with the units of x or y.
+    Above 5000 observations it uses a random subsample of 5000 pairs drawn with a fixed seed (0), so the value
+    depends on those pairs (v2.12.10: written here). No p-value: for a test, permute one of the variables."""
     x = np.asarray(x, float)[:, None]
     y = np.asarray(y, float)[:, None]
     if len(x) > 5000:

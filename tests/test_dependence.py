@@ -350,5 +350,153 @@ check(f"time column next to an AR(1) of 0.5: the warning has the time-index read
       f"{rej_hac / 3:.1f}% at 5% (in 2% to 11%), the i.i.d. p {rej_iid / 3:.1f}% (above 15%)",
       mono_warn(tt.attrs["warnings"], "t") and 6 <= rej_hac <= 33 and rej_iid > 45, (rej_hac, rej_iid))
 
+# ---------------------------------------------------------------------------------------------------------------
+import math  # noqa: E402  (v2.12.10)
+# v2.12.10 (VALIDATION.md levels D/C -> A/B): pseudo_obs, empirical_tail_dependence and distance_correlation
+# against values written here (average ranks counted by hand; the tail counts; the V-statistic of Szekely, Rizzo
+# and Bakirov 2007 written with loops), and mutual_information_matrix against a known truth (bivariate normal:
+# Linfoot's coefficient equals |rho|; band measured before the check with another family of seeds,
+# claude/scripts/v21210/mede_mi_banda.py and .log in the development notes: 2000 replications, n 500, bias +1.66 SE of
+# a 200-sample lot at rho 0.8 and -0.98 at 0.5, so the band is 5 SE; the normal is built from two independent
+# normals, not with multivariate_normal, whose LAPACK route changes the draws between platforms (review r1, S3-1)).
+# ---------------------------------------------------------------------------------------------------------------
+_u, _v = dp.pseudo_obs([1, 2, 2, 3], [4, 4, 4, 1])
+check("v2.12.10: pseudo_obs gives the average rank over n + 1 with ties (1, 2, 2, 3 -> 0.2, 0.5, 0.5, 0.8; "
+      "4, 4, 4, 1 -> 0.6, 0.6, 0.6, 0.2)",
+      np.allclose(_u, [0.2, 0.5, 0.5, 0.8], rtol=1e-12, atol=0) and np.allclose(_v, [0.6, 0.6, 0.6, 0.2], rtol=1e-12, atol=0),
+      (_u, _v))
+_pdf = dp.pseudo_obs(pd.DataFrame({"a": [3.0, 1.0, 2.0], "b": [5.0, 5.0, 9.0]}))
+check("v2.12.10: pseudo_obs of a DataFrame ranks each column over n + 1 (3, 1, 2 -> 0.75, 0.25, 0.5; 5, 5, 9 -> "
+      "0.375, 0.375, 0.75)", np.allclose(_pdf.to_numpy(), [[0.75, 0.375], [0.25, 0.375], [0.5, 0.75]], rtol=1e-12, atol=0),
+      _pdf)
+_x = np.arange(100.0)
+_tc = dp.empirical_tail_dependence(_x, _x, q=0.05)
+_ta = dp.empirical_tail_dependence(_x, -_x, q=0.05)
+check("v2.12.10: empirical_tail_dependence is 1 in both tails for a comonotone pair and 0 for an antitone one "
+      "(5 of 100 pairs with both ranks/(n + 1) <= 0.05, divided by 0.05 x 100)",
+      abs(_tc["lambda_L_emp"] - 1) < 1e-12 and abs(_tc["lambda_U_emp"] - 1) < 1e-12 and _ta["lambda_L_emp"] == 0
+      and _ta["lambda_U_emp"] == 0 and _tc["independence_benchmark"] == 0.05, (_tc, _ta))
+# by hand: ranks 1..20 of x; y swaps the pairs (1,2) and (19,20) and puts 3 at the top; q 0.1 -> u <= 0.1 means rank <= 2
+_x20 = np.arange(1.0, 21.0)
+_y20 = _x20.copy(); _y20[[0, 1]] = [2.0, 1.0]; _y20[2] = 25.0
+_t20 = dp.empirical_tail_dependence(_x20, _y20, q=0.1)
+# lower: ranks/(21) <= 0.1 -> rank <= 2.1 -> pairs 1 and 2 have both ranks <= 2: count 2 -> 2/20/0.1 = 1.0
+# upper: rank/21 > 0.9 -> rank >= 19 (18.9); x ranks 19, 20 at rows 18, 19; y ranks: row 2 is 20, rows 18, 19 are 18, 19
+#        -> rows with both > 0.9: row 19 only (x 20, y rank 19) -> 1/20/0.1 = 0.5
+check("v2.12.10: empirical_tail_dependence counted by hand on 20 pairs (q 0.1: lower 2 pairs -> 1.0; upper 1 pair "
+      "-> 0.5)", abs(_t20["lambda_L_emp"] - 1.0) < 1e-12 and abs(_t20["lambda_U_emp"] - 0.5) < 1e-12, _t20)
+
+# the boundaries u = q and u = 1 - q hit exactly: n 19, q 0.1, so u = rank/20 is 0.1 at rank 2 and 0.9 at rank 18
+_x19 = np.arange(1.0, 20.0)
+_t19 = dp.empirical_tail_dependence(_x19, _x19, q=0.1)
+check("v2.12.10: empirical_tail_dependence at the boundary (n 19, q 0.1): the lower tail counts u <= q (ranks 1 and "
+      "2: 2/19/0.1), the upper tail u > 1 - q (rank 19 only, not 18: 1/19/0.1)",
+      abs(_t19["lambda_L_emp"] - 2 / 19 / 0.1) < 1e-12 and abs(_t19["lambda_U_emp"] - 1 / 19 / 0.1) < 1e-12, _t19)
+# review r1 S1-1: one NaN made every rank NaN and both tails 0; the pairs with a NaN are dropped (as fit_copulas does)
+_gt = np.random.default_rng(212112)
+_xt = _gt.normal(size=200)
+_yt = 0.7 * _xt + _gt.normal(size=200)
+_ref_t = dp.empirical_tail_dependence(np.delete(_xt, [17, 90]), np.delete(_yt, [17, 90]))
+_xn, _yn = _xt.copy(), _yt.copy()
+_xn[90] = np.nan
+_yn[17] = np.nan
+_nan_t = dp.empirical_tail_dependence(pd.Series(_xn), pd.Series(_yn))
+check("v2.12.10 (review r1 S1-1): empirical_tail_dependence drops the pairs with a NaN in x or y and equals the "
+      "result without them (both tails above 0; they were 0.0 and 0.0)",
+      _nan_t["lambda_L_emp"] == _ref_t["lambda_L_emp"] and _nan_t["lambda_U_emp"] == _ref_t["lambda_U_emp"]
+      and _ref_t["lambda_L_emp"] > 0.2 and _ref_t["lambda_U_emp"] > 0.2, (_nan_t, _ref_t))
+_xi = np.arange(1.0, 20.0)
+_xi[18] = np.inf
+_ti = dp.empirical_tail_dependence(_xi, _xi, q=0.1)
+check("v2.12.10 (review r1 S1-1): +inf is kept and ranks last (the boundary case of n 19 unchanged)",
+      _ti == _t19, (_ti, _t19))
+_x19n = np.r_[np.arange(1.0, 20.0), np.full(5, np.nan)]   # 5 NaN pairs: ranks over 20, not 25 (upper tail 0 if 25)
+_x19m = np.arange(1.0, 20.0)
+_x19m[0] = -np.inf
+check("v2.12.10 (review r2 S3-1): with 5 NaN pairs added to the n 19 case the ranks are over 20 (the result is the n 19 "
+      "one: 1.0526 and 0.5263), and a first pair (-inf, -inf) counts in the lower tail",
+      dp.empirical_tail_dependence(_x19n, _x19n[::-1][::-1], q=0.1) == _t19
+      and dp.empirical_tail_dependence(_x19m, _x19m, q=0.1) == _t19, dp.empirical_tail_dependence(_x19n, _x19n, q=0.1))
+_t19_05 = dp.empirical_tail_dependence(np.arange(19.0), np.arange(19.0), q=0.05)
+_t250 = dp.empirical_tail_dependence(np.arange(250.0), np.arange(250.0), q=0.05)
+check("v2.12.10 (review r2 S2-1): for comonotone data the tails are floor(q(n + 1))/(nq) and (n - floor((1 - q)(n + "
+      "1)))/(nq), the docstring's numbers: 1.05 and 0 with n 19 and q 0.05; 0.96 and 0.96 with n 250",
+      abs(_t19_05["lambda_L_emp"] - 1 / 0.95) < 1e-12 and _t19_05["lambda_U_emp"] == 0
+      and abs(_t250["lambda_L_emp"] - 12 / 12.5) < 1e-12 and abs(_t250["lambda_U_emp"] - 12 / 12.5) < 1e-12, (_t19_05, _t250))
+check("v2.12.10 (review r2 S3-3): a one-column array gives the same as the vector (it worked before the S1-1 fix)",
+      dp.empirical_tail_dependence(_xt.reshape(-1, 1), pd.DataFrame({"y": _yt})) == dp.empirical_tail_dependence(_xt, _yt))
+
+
+def _dcor_loops(x, y):
+    """Distance correlation, V-statistic, by the definition (double-centred distance matrices, loops)."""
+    n = len(x)
+    a = [[abs(x[i] - x[j]) for j in range(n)] for i in range(n)]
+    b = [[abs(y[i] - y[j]) for j in range(n)] for i in range(n)]
+
+    def centre(m):
+        r = [sum(m[i]) / n for i in range(n)]
+        c = [sum(m[i][j] for i in range(n)) / n for j in range(n)]
+        g = sum(r) / n
+        return [[m[i][j] - r[i] - c[j] + g for j in range(n)] for i in range(n)]
+    A, B = centre(a), centre(b)
+
+    def v2(P, Q):
+        return sum(P[i][j] * Q[i][j] for i in range(n) for j in range(n)) / n ** 2
+    return math.sqrt(v2(A, B) / math.sqrt(v2(A, A) * v2(B, B)))
+
+
+_g = np.random.default_rng(212101)
+_xd = _g.normal(size=60)
+_yd = _xd ** 2 + 0.3 * _g.normal(size=60)
+_dl = _dcor_loops(list(_xd), list(_yd))
+check("v2.12.10: distance_correlation equals the V-statistic written with loops (y = x^2 + noise, n 60; Pearson "
+      "near 0, distance correlation not)", abs(dp.distance_correlation(_xd, _yd) / _dl - 1) < 1e-10
+      and _dl > 0.3 and abs(np.corrcoef(_xd, _yd)[0, 1]) < 0.3, (dp.distance_correlation(_xd, _yd), _dl))
+check("v2.12.10: distance_correlation is 1 for y = 3x - 2 and does not change with the units of x or y",
+      abs(dp.distance_correlation(_xd, 3 * _xd - 2) - 1) < 1e-12
+      and abs(dp.distance_correlation(1e4 * _xd, _yd / 1e3) / _dl - 1) < 1e-10, dp.distance_correlation(_xd, 3 * _xd - 2))
+_xb = _g.normal(size=6000)
+_yb = _xb + _g.normal(size=6000)
+_idx = np.random.default_rng(0).choice(6000, 5000, replace=False)
+check("v2.12.10: above 5000 observations distance_correlation uses a subsample of 5000 drawn with seed 0 (the "
+      "docstring says so): the value equals that of the same 5000 pairs",
+      dp.distance_correlation(_xb, _yb) == dp.distance_correlation(_xb[_idx], _yb[_idx]))
+
+_mi_mean = {}
+for _rho in (0.0, 0.5, 0.8):
+    _vals = []
+    for _s in range(200):
+        _gs = np.random.default_rng([212102, _s])
+        _z1, _z2 = _gs.normal(size=500), _gs.normal(size=500)
+        _Z = pd.DataFrame({"a": _z1, "b": _rho * _z1 + math.sqrt(1 - _rho ** 2) * _z2})
+        _vals.append(dp.mutual_information_matrix(_Z).loc["a", "b"])
+    _mi_mean[_rho] = (np.mean(_vals), np.std(_vals, ddof=1) / math.sqrt(200), np.mean(np.asarray(_vals) == 0))
+check("v2.12.10: mutual_information_matrix (normalized) is near |rho| for a bivariate normal: mean of 200 samples "
+      "(n 500) within 5 Monte Carlo SEs of 0.5 and of 0.8",
+      all(abs(_mi_mean[r][0] - r) < 5 * _mi_mean[r][1] for r in (0.5, 0.8)), _mi_mean)
+check("v2.12.10: with independent variables the coefficient is cut at 0 in about half the samples and is never "
+      "negative, so its mean is above 0 (the docstring says so): share of zeros 0.33 to 0.67 (about 5 SE of 200 samples), "
+      "mean 0.05 to 0.17",
+      0.33 <= _mi_mean[0.0][2] <= 0.67 and 0.05 <= _mi_mean[0.0][0] <= 0.17, _mi_mean[0.0])
+_M = dp.mutual_information_matrix(pd.DataFrame(np.random.default_rng(212103).normal(size=(300, 3)), columns=list("xyz")))
+_Mr = dp.mutual_information_matrix(pd.DataFrame(np.random.default_rng(212103).normal(size=(300, 3)), columns=list("xyz")),
+                                   normalized=False)
+_Mn_src = pd.DataFrame(np.random.default_rng(212103).normal(size=(300, 3)), columns=list("xyz"))
+_Mn_nan = _Mn_src.copy()
+_Mn_nan.iloc[7, 1] = np.nan
+check("v2.12.10 (review r1 S3-3): mutual_information_matrix drops the rows with a NaN in any column (equal to the "
+      "matrix without that row)", dp.mutual_information_matrix(_Mn_nan).equals(
+          dp.mutual_information_matrix(_Mn_src.drop(index=7).reset_index(drop=True))))
+from sklearn.feature_selection import mutual_info_regression as _mir  # noqa: E402
+_xk = _Mn_src[["x", "y"]]
+_mk = [float(_mir(_xk[[a]].to_numpy(), _xk[b].to_numpy(), n_neighbors=7, random_state=0)[0]) for a, b in (("x", "y"), ("y", "x"))]
+check("v2.12.10 (mutants after review r1): mutual_information_matrix passes k on (k 7: the mean of sklearn's two "
+      "kNN estimates with 7 neighbours, contract check against the library it calls)",
+      abs(dp.mutual_information_matrix(_xk, k=7, normalized=False).loc["x", "y"] - 0.5 * sum(_mk)) < 1e-12, _mk)
+check("v2.12.10: mutual_information_matrix: NaN diagonal, symmetric, and normalized = sqrt(1 - exp(-2 MI)) of the "
+      "raw MI", np.isnan(np.diag(_M.to_numpy())).all() and np.allclose(_M, _M.T, equal_nan=True)
+      and np.allclose(_M.to_numpy()[~np.eye(3, dtype=bool)],
+                      np.sqrt(1 - np.exp(-2 * np.maximum(_Mr.to_numpy()[~np.eye(3, dtype=bool)], 0))), rtol=1e-12, atol=0), _M)
+
 print(f"\n{sum(results)}/{len(results)} checks passed")
 sys.exit(0 if all(results) else 1)

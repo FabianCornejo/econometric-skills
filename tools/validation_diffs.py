@@ -140,6 +140,8 @@ GENERIC = {
                                  "S5: Sharpe_t_HAC", "S6: Sharpe_t_HAC", "S7: Sharpe_t_HAC"]}),
     "test_dependence.py": ("same", {                         # v2.12.6
         "dependence.rank_correlations": ["K1: tau-b", "K2: tau-b", "K3: tau-b", "K4: tau-b", "K2 (n 40"]}),
+    "test_causal.py": ("same", {                             # v2.12.10
+        "causal.select_bandwidth": ["R1: select_bandwidth h (mserd)", "R2: select_bandwidth h (mserd)"]}),
     "test_bayes.py": ("same", {                              # v2.11.0
         "bayes.beta_binomial": ["beta_binomial k=", "beta_binomial predictive against R", "beta_binomial one-sided bound (k = 0, n = 30, uniform) against R"],
         "bayes.normal_mean": ["normal_mean reference prior against R t.test"]}),
