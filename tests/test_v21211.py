@@ -7,6 +7,7 @@ Run from the repository root:  python3 tests/test_v21211.py
 import hashlib
 import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -55,8 +56,9 @@ check("the entry names the tool and the two new test files, and its file count i
       and bool(n_ch) and int(n_ch.group(2)) <= n_files, (n_ch and n_ch.group(2), n_files))
 check("the entry says the skill does not change and there is no routing round, gives the measured chance rates "
       "and what the tool does not catch",
-      "**No change to the skill:**" in e and "no routing round" in e and "59%, 33%, 10% and 1%" in e
-      and "88%, 56%, 15% and 2%" in e and "**Not caught" in e and "does not judge the interpretation" in e)
+      "**No change to the skill:**" in e and "no routing round" in e and "60%, 28%, 3% and 0%" in e
+      and "73%, 49%, 6% and 1%" in e and "**Not caught" in e and "does not judge the interpretation" in e
+      and "**Independent review r1 of v2.12.11**" in e)
 check("the README lists the tool under tools/ and in the list of evals",
       "answer_audit.py: the checklist" in read("README.md") and "**Answer audit** (`python tools/answer_audit.py" in read("README.md"))
 
@@ -68,8 +70,18 @@ check("SKILL.md minus the documented pairs of later versions is the v2.12.9 file
       == "985ab05f05e8074e75f9eb7b8f7b044223c495f3603e55a095bfff20ec817f46", bad)
 if reporting.SKILL_VERSION == "2.12.11":
     h = hashlib.sha256()
-    files = sorted(p.relative_to(ROOT).as_posix() for p in (ROOT / "econometrics").rglob("*")
-                   if p.is_file() and "__pycache__" not in p.parts)
+    # the files git tracks (review r1 S3-6: a clone where the routing evals ran has econometrics/evals/results/,
+    # ignored by git); without git, every file but __pycache__ and evals/results
+    try:
+        ls = subprocess.run(["git", "-C", str(ROOT), "ls-files", "econometrics"], capture_output=True, text=True,
+                            timeout=60)
+        files = sorted(ls.stdout.split("\n")) if ls.returncode == 0 and ls.stdout.strip() else None
+        files = [f for f in files if f] if files else None
+    except (OSError, subprocess.SubprocessError):
+        files = None
+    if files is None:
+        files = sorted(p.relative_to(ROOT).as_posix() for p in (ROOT / "econometrics").rglob("*")
+                       if p.is_file() and "__pycache__" not in p.parts and "results" not in p.parts)
     for f in files:
         b = (ROOT / f).read_bytes().replace(b"\r\n", b"\n")
         if f == "econometrics/scripts/reporting.py":

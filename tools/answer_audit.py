@@ -11,26 +11,39 @@ What it reports:
   1. every number of the final answer (the assistant's text after its last tool call), in one class:
        printed       the same value, with 3 or more significant digits, in the output of a Bash or PowerShell call;
        rounded       the rounding of a printed value, with 4 or more significant digits;
-       input         in the request, in a command or in code the session wrote;
+       input         in the request, a command or code the session wrote, or text injected into the session (the
+                     skill's own text); with 1 or 2 significant digits, only when no printed value matches it either;
        weak match    the same value or a rounding of a printed one, but with too few digits to tell where it came
-                     from. In 32 validation transcripts (v2.6.10 to v2.12.10), numbers of the answers moved by 7% to
-                     25% and shown with the same digits still equalled some printed value in 59%, 33%, 10% and 1% of
-                     cases with 1, 2, 3 and 4 significant digits, and still were the rounding of one in 88%, 56%, 15%
-                     and 2%. A number worked out by hand usually has 2 digits and lands here;
+                     from. In 32 validation transcripts (v2.6.10 to v2.12.10), the numbers of the answers with their
+                     significant digits replaced at random, in the same form (same magnitude, decimals shown and
+                     trailing zeros: 1,00 -> 4,00, 0,285 -> 0,614), still equalled some printed value in 60%, 28%, 3%
+                     and 0% of cases with 1, 2, 3 and 4 significant digits, and still were the rounding of one in
+                     73%, 49%, 6% and 1% (another seed: within 1 point). A number worked out by hand usually has 2
+                     digits and lands here;
        read          only in a file or a search result the session read;
        constant      a fixed quantile (1.96, 1.645, 2.576, 1.282, 0.6745);
        year          a whole number from 1900 to 2100;
        no source     none of the above: read these first.
-     Whole numbers below 10 are not classed (counts, lags, list items). A number followed by "pp" or "p.p." is a
-     percentage.
-  2. sentences with a sign of arithmetic done in the text: "≈", "~=" or "=" with an operator, a power in superscript
-     or a square root in the 30 characters before it ("0,99⁴⁰⁰ ≈ 1,8%", "1 − 3/12 = 75%"; not "p ≈ 9×10⁻¹²"), and
-     "N vez(es)" / "N times" with a decimal N ("1,74 vez"), unless the number they give is printed, or is in a file
-     the session read, as it is with 3 or more significant digits. Each says whether a printed value rounds to it;
-  3. the WARNING, NOTICE and CAUTION lines and the library warnings ("...Warning:") the scripts printed, once per
-     wording (digits replaced by #), each with its "action:" line, and whether one of its numbers with 3 or more
-     significant digits appears in the answer (a shorter one matches by chance: "60%" of a warning met another 60%).
-     Answers are often in another language than the warnings, so a missing number is a hint to read, not a finding.
+     Significant digits do not count trailing zeros (1,00 and 100% have 1, 2.400 has 2): a round number is no rarer
+     than its short form. Whole numbers below 10 without a percent sign are not classed (counts, lags, list items).
+     A number followed by "pp", "p.p." or "pontos percentuais" is a percentage. Model orders (GARCH(1,1)) and ISO
+     dates are not numbers. Documents the session wrote (.md, .txt, .html, .rst, .tex, by Write, Edit or a redirect)
+     are not a source: a sum worked out by hand and copied into a summary is still worked out by hand.
+  2. sentences with a sign of arithmetic done in the text: "≈", "~=" or "=" with an operator (×, /, ^), a power in
+     superscript or a square root in the 30 characters before it ("0,99⁴⁰⁰ ≈ 1,8%", "1 − 3/12 = 75%"; not
+     "p ≈ 9×10⁻¹²"), "N vez(es)" / "N times" with a decimal N ("1,74 vez"), and "N,Nx maior/menor/mais/menos"; unless
+     the number they give is printed (the same value or a rounding, 3 or more significant digits) or is in a file the
+     session read as it is. Each says whether a printed value rounds to it. A sum, a difference or a function
+     ("100 + 150 = 250", "exp(8,46) ≈ 4.700") is not a sign: its number shows up as "no source" when nothing printed it;
+  3. the WARNING, NOTICE and CAUTION labels (followed by ":" or "]", anywhere on a line after a character that is not
+     part of a word: "[WARNING] x", "(WARNING: x)", a printed list of warnings, a grep -n line) and the library
+     warnings ("...Warning:", also after <stdin>:3: or sys:1:) the scripts printed, once per wording (numbers replaced
+     by #), each with its "action:" line, and whether one of its numbers with 3 or more significant digits appears in
+     the answer (a shorter one matches by chance: "60%" of a warning met another 60%). A printed line of code that
+     would print a warning (print(, warnings.warn(, an assignment of a string) is not counted. Answers are often in
+     another language than the warnings, so a missing number is a hint to read, not a finding;
+  4. notes when the audit may have looked at the wrong text: a text before the last tool call longer than the final
+     answer, a final answer with no number, two or more requests typed in the session, no event read.
 
 Not caught (measured on the same transcripts): a unit conversion with a whole result ("157 trading days, about 7
 months"), a note printed without a WARNING or NOTICE label, a difference or ratio of two numbers of the same sentence
@@ -40,7 +53,7 @@ Usage (from the repository root):
     python tools/answer_audit.py <transcript.jsonl> [more transcripts] [--json] [--all-text]
 The transcript is either the session file Claude Code keeps (~/.claude/projects/<folder>/<id>.jsonl) or the
 stream-json of `claude -p --output-format stream-json`, in UTF-8 or UTF-16. Exit code 0 when every file was read,
-2 when one could not be read. Not part of the packaged skill: someone who installs the skill never runs this.
+2 when one could not be read or held no event. Not part of the packaged skill: someone who installs the skill never runs this.
 """
 from __future__ import annotations
 
@@ -59,28 +72,37 @@ events = _ue.events                    # one reader of the transcript formats, s
 
 SHELLS = ("Bash", "PowerShell")
 CONSTANTS = (1.96, 1.645, 2.576, 1.282, 0.6745)
-# chance matches measured on 32 transcripts (see the docstring): significant digits -> share of numbers moved by 7%
-# to 25% that still equal (EXACT) or round to (ROUND) some printed value
-EXACT_CHANCE = {1: "59%", 2: "33%"}
-ROUND_CHANCE = {1: "88%", 2: "56%", 3: "15%"}
-_PP = re.compile(r"\s?(?:pp\b|p\.p\.|pontos percentuais|percentage points)")
+# chance matches measured on 32 transcripts (see the docstring): significant digits (trailing zeros not counted) ->
+# share of numbers with their significant digits replaced at random, in the same form, that still equal (EXACT) or
+# round to (ROUND) some printed value
+EXACT_CHANCE = {1: "60%", 2: "28%"}
+ROUND_CHANCE = {1: "73%", 2: "49%", 3: "6%"}
 SUP = "⁰¹²³⁴⁵⁶⁷⁸⁹"
 _SUPMAP = str.maketrans(SUP + "⁻⁺", "0123456789-+")
+_SPACES = "\u00a0\u202f\u2009 "
+_PP = re.compile(r"\s?(?:pontos percentuais|percentage points)\b")
+_DOC = r"\.(?:md|txt|html?|rst|tex)\b"                    # documents the agent writes: not a source of numbers
+_DOC_REDIRECT = re.compile(r"(?:>>?|Out-File(?:\s+-\w+)*|Set-Content(?:\s+-\w+)*|Add-Content(?:\s+-\w+)*)\s*['\"]?"
+                           r"[^\s'\"|;&>]*" + _DOC, re.I)
+_INJECTED = ("Base directory for this skill", "<task-notification", "<command-", "<local-command", "<system-reminder",
+             "Caveat:")
 
 # A number as written in an answer or an output: sign; digits with "." or "," (decimal or thousands) or groups of three
-# separated by a space; an exponent (e-07, × 10⁻⁶, ×10^-6); a percent sign; a trailing x (a ratio). It does not start
-# inside a word, a version (2.12.10), a date (02/01/2018) or a time (11:41), and does not end before a letter or digit.
+# separated by a space (also a no-break or thin space); an exponent (e-07, × 10⁻⁶, ×10^-6); a percent sign or pp; a
+# trailing x (a ratio). It does not start inside a word, a version (2.12.10), a date (02/01/2018) or a time (11:41), and
+# does not end before a letter or digit. Model orders (GARCH(1,1)) and ISO dates (2026-12-14) are masked first.
 NUM = re.compile(
     r"(?<![\w.,/\d])(?<!\d:)(?P<sign>[-−+]?)"
-    r"(?P<mant>\d{1,3}(?:[   ]\d{3})+(?:[.,]\d+)?(?![.,]?\d)|\d+(?:[.,]\d+)*)"
+    r"(?P<mant>\d{1,3}(?:[" + _SPACES + r"]\d{3})+(?:[.,]\d+)?(?![.,]?\d)|\d+(?:[.,]\d+)*)"
     r"(?P<exp>\s?[eE][-+−]?\d+|\s?[×x·]\s?10(?:\^[-−+]?\d+|[⁻⁺]?[" + SUP + r"]+))?"
-    r"(?P<pct>\s?%)?(?P<times>[x×](?![\w]))?"
+    r"(?P<pct>\s?%)?(?P<pp>\s?(?:pp|p\.p\.)(?![\w]))?(?P<times>[x×](?![\w]))?"
     r"(?![A-Za-zÀ-ÿ\d_/]|[.,]\d|:\d)")
+_MASK = re.compile(r"[A-Za-z]\(\d+(?:\s?,\s?\d+)+\)|\b\d{4}-\d{2}-\d{2}\b")
 
 
 def _readings(mant: str) -> list[tuple[str, int]]:
     """The possible readings of the digits of one number: (plain decimal string, decimals shown)."""
-    m = mant.replace(" ", " ").replace(" ", " ")
+    m = re.sub("[" + _SPACES + "]", " ", mant)
     if " " in m:                                           # 1 475 or 759 242,5: thousands with spaces
         ip, _, fp = m.replace(" ", "").partition(",") if "," in m else m.replace(" ", "").partition(".")
         return [(ip + ("." + fp if fp else ""), len(fp))]
@@ -102,6 +124,12 @@ def _readings(mant: str) -> list[tuple[str, int]]:
     return []                                              # a version or a date: not a number
 
 
+def _sig(plain: str) -> int:
+    """Significant digits of a plain decimal string, without leading or trailing zeros: 1,00 has 1, 2.400 has 2,
+    0,0025 has 2 (a round number is no rarer than its short form, so it is no stronger evidence)."""
+    return max(1, len(re.sub(r"\D", "", plain).strip("0")))
+
+
 def parse_number(m: re.Match) -> dict | None:
     """A NUM match as a number: its readings (value, half unit of the last digit shown), significant digits, %."""
     mant, exp = m.group("mant"), m.group("exp")
@@ -121,28 +149,44 @@ def parse_number(m: re.Match) -> dict | None:
     for s, d in reads:
         v = float(s) * 10.0 ** e
         out.append((-v if neg else v, 0.5 * 10.0 ** (e - d)))
-    digits = re.sub(r"\D", "", reads[0][0]).lstrip("0") or "0"
-    pct = bool(m.group("pct")) or bool(_PP.match(m.string, m.end()))
-    return {"text": m.group(0).strip(), "readings": out, "sig": len(digits), "pct": pct,
+    pct = bool(m.group("pct") or m.group("pp")) or bool(_PP.match(m.string, m.end()))
+    return {"text": m.group(0).strip(), "readings": out, "sig": min(_sig(s) for s, _ in reads), "pct": pct,
             "integer": all(h >= 0.5 for _, h in out), "start": m.start(), "end": m.end()}
 
 
 def numbers(text: str) -> list[dict]:
-    return [n for n in (parse_number(m) for m in NUM.finditer(text or "")) if n]
+    text = text or ""
+    masked = [(a.start(), a.end()) for a in _MASK.finditer(text)]
+    out = []
+    for m in NUM.finditer(text):
+        if any(a <= m.start() < b for a, b in masked):
+            continue
+        n = parse_number(m)
+        if n:
+            out.append(n)
+    return out
 
 
 # ----------------------------------------------------------------------------------------------- transcript
+def _text(x) -> str:
+    return x if isinstance(x, str) else ""
+
+
 def parts(path) -> dict:
-    """The final answer, the printed outputs, the inputs and what was read, from one transcript."""
-    seq, result_text = [], None
+    """The final answer, the printed outputs, the inputs, what was read and the documents the agent wrote."""
+    seq, result_text, n_events = [], None, 0
     for o in events(path):
+        n_events += 1
+        if not isinstance(o, dict):
+            continue
         t = o.get("type")
         if t == "result":
-            result_text = o.get("result")
+            result_text = _text(o.get("result"))
             continue
         if o.get("isSidechain"):
             continue                                       # a subagent's own conversation
-        content = (o.get("message") or {}).get("content")
+        msg = o.get("message")
+        content = msg.get("content") if isinstance(msg, dict) else None
         if isinstance(content, str):
             if t == "user":
                 seq.append(("input", content))
@@ -154,27 +198,43 @@ def parts(path) -> dict:
                 continue
             bt = b.get("type")
             if bt == "tool_use":
-                seq.append(("use", (b.get("id"), b.get("name"), b.get("input") or {})))
+                inp = b.get("input")
+                seq.append(("use", (b.get("id"), b.get("name"), inp if isinstance(inp, dict) else {})))
             elif bt == "tool_result":
                 c = b.get("content")
                 if isinstance(c, list):
-                    c = "\n".join(x.get("text", "") for x in c if isinstance(x, dict) and x.get("type") == "text")
-                seq.append(("result", (b.get("tool_use_id"), "" if c is None else str(c))))
-            elif bt == "text":
-                seq.append(("text" if t == "assistant" else "input", b.get("text", "")))
+                    c = "\n".join(_text(x.get("text")) for x in c if isinstance(x, dict) and x.get("type") == "text")
+                seq.append(("result", (b.get("tool_use_id"), _text(c))))
+            elif bt == "text":                         # other event types (attachments) are context, not requests
+                kind = {"assistant": "text", "user": "input"}.get(t, "context")
+                seq.append((kind, _text(b.get("text"))))
     names = {p[0]: p[1] for k, p in seq if k == "use"}
     last = max((i for i, (k, _) in enumerate(seq) if k == "use"), default=-1)
     final_texts = [p for k, p in seq[last + 1:] if k == "text"]
-    all_texts = [p for k, p in seq if k == "text"]
-    inputs = [p for k, p in seq if k == "input"]
+    before = [p for k, p in seq[:last + 1] if k == "text"]
+    requests = [p for k, p in seq if k == "input" and p.strip() and not p.lstrip().startswith(_INJECTED)]
+    inputs = [p for k, p in seq if k in ("input", "context")]
+    documents = []
     for k, p in seq:
-        if k == "use":
-            inp = p[2]
-            inputs += [str(inp[key]) for key in ("content", "new_string", "command", "code") if key in inp]
-    return {"final": "\n\n".join(final_texts) or (result_text or ""), "all_text": "\n\n".join(all_texts),
+        if k != "use":
+            continue
+        name, inp = p[1], p[2]
+        if name in ("Write", "Edit", "MultiEdit") and re.search(_DOC + r"$", str(inp.get("file_path", "")), re.I):
+            documents += [str(inp[key]) for key in ("content", "new_string") if key in inp]
+            continue
+        for key in ("content", "new_string", "command", "code"):
+            if key not in inp:
+                continue
+            if key == "command" and _DOC_REDIRECT.search(str(inp[key])):
+                documents.append(str(inp[key]))
+            else:
+                inputs.append(str(inp[key]))
+    return {"final": "\n\n".join(final_texts) or (result_text or ""), "all_text": "\n\n".join(before + final_texts),
+            "longest_text_before": max((len(x) for x in before), default=0), "requests": len(requests),
             "printed": [p[1] for k, p in seq if k == "result" and names.get(p[0]) in SHELLS],
             "read": [p[1] for k, p in seq if k == "result" and names.get(p[0]) not in SHELLS],
-            "inputs": inputs, "tool_calls": sum(k == "use" for k, _ in seq)}
+            "inputs": inputs, "documents": documents, "tool_calls": sum(k == "use" for k, _ in seq),
+            "events": n_events}
 
 
 # ----------------------------------------------------------------------------------------------- classes
@@ -226,10 +286,10 @@ def classify(n: dict, printed: Pool, inputs: Pool, read: Pool) -> str:
     strong = strong_print(n, printed)
     if strong:
         return strong
-    if _exact(n, inputs):
+    if n["sig"] >= 3 and _exact(n, inputs):
         return "input"
     if _rounded(n, printed):
-        return "weak match"
+        return "weak match"                    # before a short input: with 1 or 2 digits an input match is chance too
     if _rounded(n, inputs):
         return "input"
     if _rounded(n, read):
@@ -248,16 +308,17 @@ _SENT = re.compile(r"(?<=[.;!?])\s+(?=[A-ZÀ-Ý*(\"'“-])|\n+")
 _APPROX = re.compile(r"≈|~=|(?<![<>!=])=(?!=)")
 _OPERATOR = re.compile(r"[\d)][" + SUP + r"]+|√|[\d)]\s*[×/^]\s*[\d(√]")
 _SCI = re.compile(r"\d\s?[×x·]\s?10(?:\^|[⁻⁺" + SUP + r"])")
-_TIMES = re.compile(r"(?<![\w.,])(\d+[.,]\d+)\s*(?:vez(?:es)?|times)\b")
+_TIMES = re.compile(r"(?<![\w.,])(\d+[.,]\d+)(?:\s*(?:vez(?:es)?|times)\b|\s?[x×]\s+(?:maior|menor|mais|menos|larger|"
+                    r"smaller|higher|lower|bigger|greater)\b)")
 
 
 def arithmetic_signs(final: str, printed: Pool, read: Pool | None = None) -> list[dict]:
-    """Sentences that show arithmetic done in the text and give a number that no script printed, and no file the
-    session read holds, as it is (3 or more significant digits)."""
+    """Sentences that show arithmetic done in the text and give a number that no script printed (the same value, or a
+    rounding, with 3 or more significant digits) and no file the session read holds as it is."""
     read = read or Pool([])
 
     def given_as_is(n):
-        return strong_print(n, printed) == "printed" or (n["sig"] >= 3 and _exact(n, read))
+        return bool(strong_print(n, printed)) or (n["sig"] >= 3 and (_rounded(n, printed) or _exact(n, read)))
 
     out = []
     for sent in _SENT.split(final):
@@ -265,9 +326,9 @@ def arithmetic_signs(final: str, printed: Pool, read: Pool | None = None) -> lis
         if not s:
             continue
         for a in _APPROX.finditer(s):
-            before, after = s[:a.start()], s[a.end():]
-            ops = _OPERATOR.findall(_SCI.sub("", before[-30:]))
-            given = numbers(after[:40])[:1]
+            window = s[max(0, a.start() - 30):a.start()]
+            ops = _OPERATOR.findall(_SCI.sub("", window))
+            given = numbers(s[a.end():a.end() + 40])[:1]
             if ops and given and not given_as_is(given[0]):
                 out.append({"kind": "operator before " + a.group(0), "number": given[0]["text"],
                             "rounds_a_printed_value": _rounded(given[0], printed), "sentence": s[:300]})
@@ -280,28 +341,65 @@ def arithmetic_signs(final: str, printed: Pool, read: Pool | None = None) -> lis
 
 
 # ----------------------------------------------------------------------------------------------- warnings
-_WARN = re.compile(r"^[ \t]*(?:[^\n]*?\.py:\d+: )?((?:WARNING|NOTICE|CAUTION)\b[^\n]*|(?:[A-Z]\w*)?Warning:[^\n]*)$", re.M)
-_ACTION = re.compile(r"\n[ \t]*(action:[^\n]*)")      # matched at the end of the warning (no \A: it ignores pos)
+# A label anywhere on a line, after a character that is not part of a word, and followed by ":" or "]" (with an
+# optional "(name)" between): "WARNING: x", "  NOTICE: x", "[WARNING] x", "125:  WARNING: x" (grep -n),
+# "(WARNING: x)", "['WARNING: x', ...]" (a printed list). Library warnings: "...Warning:" after a path, <stdin>:3:,
+# sys:1: or a space. A line of code that would print a warning (print(, warnings.warn(, raise, an assignment of a
+# string, f"...) is not a warning: `cat script.py` or a grep of the skill's code would list every warning it can give.
+_LABEL = re.compile(r"(?<![\w])(?:(?:WARNING|NOTICE|CAUTION)(?:\s*\([^)\n]{0,60}\))?\s*[:\]]|(?:[A-Z]\w*)?Warning:)")
+_CODE = re.compile(r"\b(?:print|warn|warnings\.warn|_finding|append|format|logger\.\w+|raise\s+\w+)\s*\(|"
+                   r"\b(?:msg|message|text|w|note)\s*[+]?=\s*f?['\"]|\bf['\"]$|^\s*#|['\"]\s*\+\s*$|\{[^}]*$")
+_ACTION = re.compile(r"\n[ \t]*(action:[^\n]*)")      # matched at the end of the warning's line (no \A: it ignores pos)
+_KEY_NUM = re.compile(r"(?<![\w.])[-−+]?\d+(?:[.,]\d+)*(?:[eE][-+−]?\d+)?(?![\w])")
+_ORDER = re.compile(r"[A-Za-z]\(\d+(?:\s?,\s?\d+)*\)")
+
+
+def _wording(text: str) -> str:
+    """The text with its numbers replaced by # (not the digits of a name, x1, or of a model order, GARCH(1,1))."""
+    keep = {}
+
+    def hold(m):                               # a private-use character, no digit, stands for the order meanwhile
+        k = chr(0xE000 + len(keep))
+        keep[k] = m.group(0)
+        return k
+    t = _KEY_NUM.sub("#", _ORDER.sub(hold, text))
+    for k, v in keep.items():
+        t = t.replace(k, v)
+    return t
+
+
+def warning_lines(text: str) -> list[tuple[str, int]]:
+    """(warning text, position of the end of its line) for each warning in one printed output."""
+    out = []
+    for m in _LABEL.finditer(text):
+        ls = text.rfind("\n", 0, m.start()) + 1
+        le = text.find("\n", m.start())
+        le = len(text) if le < 0 else le
+        prefix = text[ls:m.start()]
+        if _CODE.search(prefix):
+            continue
+        q = prefix[-1:] if prefix[-1:] in ("'", '"') else ""
+        end = text.find(q, m.end(), le) if q else -1
+        w = text[m.start():end if end >= 0 else le].rstrip(" \t)]'\",")
+        out.append((w, le))
+    return out
 
 
 def warnings_in(printed_texts: list[str], final: str) -> list[dict]:
-    """Each distinct warning (digits replaced by #), how many times it was printed, and whether one of its numbers
+    """Each distinct warning (numbers replaced by #), how many times it was printed, and whether one of its numbers
     with 3 or more significant digits appears in the answer with the same value (shorter ones match by chance)."""
-    ans = Pool([final], with_pct_scaling=False)
+    ans = Pool([final])                         # 12,5% in the answer passes on 0.125 of a warning
     seen = {}
     for t in printed_texts:
-        for m in _WARN.finditer(t):
-            line = m.group(1).strip()
-            act = _ACTION.match(t, m.end())
+        for line, le in warning_lines(t):
+            act = _ACTION.match(t, le)
             full = line + ("\n" + act.group(1).strip() if act else "")
-            key = re.sub(r"\d+(?:[.,]\d+)*(?:e[-+]?\d+)?", "#", full)
-            w = seen.setdefault(key, {"text": full[:400], "times": 0, "numbers_in_answer": []})
+            w = seen.setdefault(_wording(full), {"text": full[:400], "times": 0, "numbers_in_answer": []})
             w["times"] += 1
             for n in numbers(full):
-                if n["sig"] >= 3:
-                    if any(ans.near(abs(v), 1e-9 * abs(v)) for v, _ in n["readings"]):
-                        if n["text"] not in w["numbers_in_answer"]:
-                            w["numbers_in_answer"].append(n["text"])
+                if n["sig"] >= 3 and any(ans.near(abs(v), 1e-9 * abs(v)) for v, _ in n["readings"]):
+                    if n["text"] not in w["numbers_in_answer"]:
+                        w["numbers_in_answer"].append(n["text"])
     return list(seen.values())
 
 
@@ -322,9 +420,23 @@ def audit(path, all_text: bool = False) -> dict:
             row["how"] = "same value" if ex else "rounding"
             row["chance"] = (EXACT_CHANCE if ex else ROUND_CHANCE).get(n["sig"], "")
         rows.append(row)
+    notes = []
+    if not p["events"]:
+        notes.append("no event read: not a transcript, or an encoding the reader does not know (UTF-16 without BOM?)")
+    elif not final:
+        notes.append("no final answer found (the session may have ended on a tool call)")
+    else:
+        if not all_text and p["longest_text_before"] > len(final):
+            notes.append(f"a text before the last tool call ({p['longest_text_before']} characters) is longer than the "
+                         "final answer: the answer may come before a last command (use --all-text)")
+        if not rows:
+            notes.append("the final answer has no number to audit")
+    if p["requests"] >= 2:
+        notes.append(f"{p['requests']} requests typed in this session: only the answer after the last tool call is "
+                     "audited (use --all-text for the others)")
     counts = {c: sum(r["class"] == c for r in rows) for c in ORDER}
-    return {"file": str(path), "answer_chars": len(final), "tool_calls": p["tool_calls"],
-            "outputs": len(p["printed"]), "counts": counts, "numbers": rows,
+    return {"file": str(path), "events": p["events"], "answer_chars": len(final), "tool_calls": p["tool_calls"],
+            "outputs": len(p["printed"]), "notes": notes, "counts": counts, "numbers": rows,
             "arithmetic": arithmetic_signs(final, printed, read), "warnings": warnings_in(p["printed"], final)}
 
 
@@ -333,8 +445,7 @@ def report(a: dict) -> str:
          f"answer: {a['answer_chars']} characters; {a['tool_calls']} tool calls, {a['outputs']} Bash/PowerShell outputs",
          "This is a checklist for reading the answer; it does not judge the interpretation.",
          "numbers: " + ", ".join(f"{c} {a['counts'][c]}" for c in ORDER)]
-    if not a["answer_chars"]:
-        L.append("no final answer found (the session may have ended on a tool call)")
+    L += [f"note: {x}" for x in a["notes"]]
     ns = [r for r in a["numbers"] if r["class"] == "no source"]
     L.append(f"\n-- numbers with no source ({len(ns)}): read these first")
     L += [f"  {r['number']:>12}  | ...{r['context']}..." for r in ns]
@@ -363,10 +474,15 @@ def main(argv=None) -> int:
     out, code = [], 0
     for t in a.transcripts:
         try:
-            out.append(audit(t, a.all_text))
-        except OSError as e:
+            x = audit(t, a.all_text)
+        except (OSError, ValueError) as e:
             print(f"cannot read {t}: {e}", file=sys.stderr)
             code = 2
+            continue
+        if not x["events"]:
+            print(f"cannot read {t}: no event read", file=sys.stderr)
+            code = 2
+        out.append(x)
     if a.json:
         print(json.dumps(out, ensure_ascii=False, indent=1))
     else:

@@ -35,6 +35,8 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "econometrics" / "scripts"))
+import _console  # noqa: E402,F401  (strings with non-ASCII characters; test_windows_console)
 spec = importlib.util.spec_from_file_location("answer_audit", ROOT / "tools" / "answer_audit.py")
 aa = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(aa)
@@ -57,6 +59,8 @@ def transcript(steps, fmt="session", encoding="utf-8", result=None, sidechain=()
     for s in steps:
         if s[0] == "user":
             ev.append({"type": "user", "message": {"role": "user", "content": s[1]}})
+        elif s[0] == "user_block":
+            ev.append({"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": s[1]}]}})
         elif s[0] == "text":
             ev.append({"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": s[1]}]}})
         else:
@@ -78,8 +82,15 @@ def transcript(steps, fmt="session", encoding="utf-8", result=None, sidechain=()
 
 
 def classes(path, **kw):
-    """number text -> class, for the numbers of the audited answer."""
-    return {r["number"]: r["class"] for r in aa.audit(path, **kw)["numbers"]}
+    """number text -> class, for the numbers of the audited answer (each text once: see pairs())."""
+    ps = pairs(path, **kw)
+    assert len({n for n, _ in ps}) == len(ps), ps
+    return dict(ps)
+
+
+def pairs(path, **kw):
+    """(number text, class) for each number of the audited answer, in order."""
+    return [(r["number"], r["class"]) for r in aa.audit(path, **kw)["numbers"]]
 
 
 def one(answer, printed="", code="", read=None, request="Analyse the data."):
@@ -96,10 +107,12 @@ def read_(t):
     return [(n["text"], [float(f"{v:.12g}") for v, _ in n["readings"]], n["sig"], n["pct"]) for n in aa.numbers(t)]
 
 
-check("decimal comma and point read alike, with the significant digits shown (0,285 and 0.285: 3; 1,00: 3; "
-      "0,0025: 2)", read_("0,285 0.285 1,00 0,0025") == [("0,285", [0.285], 3, False), ("0.285", [0.285], 3, False),
-                                                         ("1,00", [1.0], 3, False), ("0,0025", [0.0025], 2, False)],
-      read_("0,285 0.285 1,00 0,0025"))
+check("decimal comma and point read alike; significant digits without leading or trailing zeros (0,285 and 0.285: "
+      "3; 1,00: 1; 0,0025: 2; 2.400: 2 in both readings; 100: 1)",
+      read_("0,285 0.285 1,00 0,0025 2.400 100") == [("0,285", [0.285], 3, False), ("0.285", [0.285], 3, False),
+                                                     ("1,00", [1.0], 1, False), ("0,0025", [0.0025], 2, False),
+                                                     ("2.400", [2.4, 2400.0], 2, False), ("100", [100.0], 1, False)],
+      read_("0,285 0.285 1,00 0,0025 2.400 100"))
 check("1.475 keeps both readings (decimal and thousands); 0.475 and 1.47 only the decimal one",
       read_("1.475 0.475 1.47") == [("1.475", [1.475, 1475.0], 4, False), ("0.475", [0.475], 3, False),
                                     ("1.47", [1.47], 3, False)], read_("1.475 0.475 1.47"))
@@ -111,9 +124,17 @@ check("exponents: 3.16e-12, 1,317 × 10⁻⁶ (one reading, never thousands), 9�
       == [[3.16e-12], [1.317e-06], [9e-12], [2500.0]], read_("3.16e-12 1,317 × 10⁻⁶ 9×10⁻¹² 2,5 × 10^3"))
 check("percent (4,0%, (0,75%)), pp and p.p. are percentages; 5,8x is 5.8; the minus sign − is read",
       read_("4,0% (0,75%) −18,2 pp +1,15 p.p. 5,8x −0,21")
-      == [("4,0%", [4.0], 2, True), ("0,75%", [0.75], 2, True), ("−18,2", [-18.2], 3, True),
-          ("+1,15", [1.15], 3, True), ("5,8x", [5.8], 2, False), ("−0,21", [-0.21], 2, False)],
+      == [("4,0%", [4.0], 1, True), ("0,75%", [0.75], 2, True), ("−18,2 pp", [-18.2], 3, True),
+          ("+1,15 p.p.", [1.15], 3, True), ("5,8x", [5.8], 2, False), ("−0,21", [-0.21], 2, False)],
       read_("4,0% (0,75%) −18,2 pp +1,15 p.p. 5,8x −0,21"))
+check("pp written without a space (12,3pp), 'pontos percentuais' after a space, and a thin space as thousands "
+      "separator (1\u2009475)",
+      read_("12,3pp; 4,5 pontos percentuais; 1\u2009475") == [("12,3pp", [12.3], 3, True),
+                                                             ("4,5", [4.5], 2, True), ("1\u2009475", [1475.0], 4, False)],
+      read_("12,3pp; 4,5 pontos percentuais; 1\u2009475"))
+check("model orders and ISO dates are not numbers (GARCH(1,1), ARMA(2, 2), 2026-12-14); a number in parentheses is "
+      "((1,25))", read_("GARCH(1,1) e ARMA(2, 2) em 2026-12-14; efeito (1,25)") == [("1,25", [1.25], 3, False)],
+      read_("GARCH(1,1) e ARMA(2, 2) em 2026-12-14; efeito (1,25)"))
 check("not numbers: a version (2.12.10), a date (02/01/2018), a time (11:41:39), digits inside a word (x2, A3), "
       "superscripts and subscripts (0,99⁴⁰⁰ gives 0,99 only; λ₆₀ nothing)",
       read_("v 2.12.10, 02/01/2018 11:41:39 x2 A3 0,99⁴⁰⁰ λ₆₀") == [("0,99", [0.99], 2, False)],
@@ -127,7 +148,7 @@ check("same value printed: 3 digits is 'printed' (0,285; −0,123 against -0.123
 check("a percent is compared with the printed share (12,34% and 12,34 pp against 0.1234: printed); without % it "
       "is not (12,34: no source)",
       c.get("12,34%") == "printed" and c.get("12,34") == "no source" and
-      [r["class"] for r in aa.audit(one("Valores: 12,34 pp.", printed="share 0.1234"))["numbers"]] == ["printed"], c)
+      pairs(one("Valores: 12,34 pp.", printed="share 0.1234")) == [("12,34 pp", "printed")], c)
 c = classes(one("A: 0,2853. B: 0,285. C: 0,2854. D: 2,854.", printed="x 0.28531\ny 2.85"))
 check("a rounding of a printed value: 4 digits is 'rounded' (0,2853 from 0.28531), 3 is a 'weak match' (0,285); "
       "a 4-digit number that is not a rounding has no source (0,2854; 2,854 against 2.85)",
@@ -144,10 +165,42 @@ c = classes(one("z de 1,96 e 1,97; em 2020 e 2101; 2020,5; cerca de 4.700 dólar
 check("1,96 is a 'constant' and 1,97 is not; 2020 is a 'year', 2101 and 2020,5 are not; 4.700 with no source",
       c == {"1,96": "constant", "1,97": "no source", "2020": "year", "2101": "no source", "2020,5": "no source",
             "4.700": "no source"}, c)
-c = classes(one("Foram 7 lags, 3 grupos e 10 dias.", printed="ok"))
-check("whole numbers below 10 are not classed; 10 is", c == {"10": "no source"}, c)
+c = classes(one("Foram 7 lags, 3 grupos e 10 dias; 5% de nível.", printed="ok"))
+check("whole numbers below 10 are not classed; 10 is, and so is 5% (a percent sign)",
+      c == {"10": "no source", "5%": "no source"}, c)
 c = classes(one("Valor 0,285.", printed="0.285", code="x = 0.285"))
 check("printed wins over input when both hold the value", c == {"0,285": "printed"}, c)
+c = classes(one("Cerca de 1.400 clientes; 100% deles; 2,00 vezes; 0,123.", printed="a 1.4\nb 1\nc 2\nd 0.12300000000000001"))
+check("review r1 S2-1: round numbers are weak (1.400 against 1.4, 100% against 1, 2,00 against 2: weak match); "
+      "a value equal up to float noise is printed (0,123 against 0.12300000000000001)",
+      c == {"1.400": "weak match", "100%": "weak match", "2,00": "weak match", "0,123": "printed"}, c)
+a = aa.audit(one("Valores 0,28 e 0,29.", printed="rho 0.28\nsigma 0.2914"))
+wk = {r["number"]: (r["how"], r["chance"]) for r in a["numbers"]}
+check("a weak match says how it matched and the chance for its digits (0,28: same value, 28%; 0,29: rounding, 49%)",
+      wk == {"0,28": ("same value", "28%"), "0,29": ("rounding", "49%")}, wk)
+c = classes(one("Primeiro 0,2853; depois 0,2854.", printed="x 0.28525"))
+check("the rounding boundary is inclusive (0,2853 from 0.28525 is rounded; 0,2854 is not)",
+      c == {"0,2853": "rounded", "0,2854": "no source"}, c)
+c = classes(one("A taxa é 0,0425 e 4,25%.", printed="share 4,25%\nother 0.0429"))
+check("a printed percent is also a share (0,0425 against 4,25% printed: printed); an answer percent is compared at "
+      "its own scale (4,25% against 0.0429: not the rounding)", c == {"0,0425": "printed", "4,25%": "printed"}, c)
+c = classes(one("A taxa é 4,25%.", printed="other 0.0429"))
+check("... 4,25% against 0.0429 alone has no source (half a unit of 4,25% is 0.00005 as a share)",
+      c == {"4,25%": "no source"}, c)
+c = classes(one("Valor 0,29.", printed="sigma 0.2914", read='{"x": 0.2911}'))
+check("a weak match of the printed outputs wins over a file read (0,29)", c == {"0,29": "weak match"}, c)
+c = classes(one("Taxa 0,05 e corte 0,137.", printed="alpha 0.05", code="alpha = 0.05\ncut = 0.137"))
+check("review r1 S2-4: an input with 3 digits is input (0,137); with 1 or 2 digits a printed match comes first "
+      "(0,05: weak match)", c == {"0,05": "weak match", "0,137": "input"}, c)
+p = transcript([("user", "go"), ("tool", "Write", {"file_path": "C:/a/resumo.md", "content": "Taxa 75,0% e 0,137."}, "ok"),
+                ("tool", "Bash", {"command": "cat > nota.txt <<'E'\n0,137\nE"}, ""),
+                ("tool", "Bash", {"command": "python a.py"}, "ok"), ("text", "A taxa é 75,0% e o corte 0,137.")])
+check("review r1 S2-4: a document the session wrote (.md by Write, .txt by a redirect) is not a source "
+      "(75,0% and 0,137 have no source)", classes(p) == {"75,0%": "no source", "0,137": "no source"}, classes(p))
+p = transcript([("user", "go"), ("tool", "Write", {"file_path": "a.py", "content": "x = 0.137"}, "ok"),
+                ("tool", "Bash", {"command": "python a.py > saida.md"}, "ok"), ("text", "O corte 0,137.")])
+check("... but a script that writes its output to a .md is still code: its numbers are input (0,137)",
+      classes(p) == {"0,137": "input"}, classes(p))
 
 # ------------------------------------------------------------------ 3. which text is audited
 p = transcript([("user", "go"), ("text", "Vou calcular 0,111."), ("tool", "Bash", {"command": "python a.py"}, "0.222"),
@@ -173,10 +226,29 @@ p = transcript([("user", "go"), ("tool", "Write", {"file_path": "a.py", "content
                 ("tool", "Edit", {"file_path": "a.py", "old_string": "k = 3", "new_string": "k = 0.613"}, "ok"),
                 ("tool", "Bash", {"command": "python a.py"}, "done"), ("text", "Com k = 0,613.")])
 check("a value written with Edit is input", classes(p) == {"0,613": "input"}, classes(p))
+p = transcript([("user", "go"), ("tool", "Bash", {"command": "python a.py --q 0.125"}, "done"), ("text", "Com q = 0,125.")])
+check("a value only in a command is input", classes(p) == {"0,125": "input"}, classes(p))
+p = transcript([("user_block", "Base directory for this skill: /x\nUse 0.137 as the cut."),
+                ("tool", "Bash", {"command": "python a.py"}, "ok"), ("text", "O corte é 0,137.")])
+check("a text block in a user message (how the skill's text arrives) is input, not the answer",
+      pairs(p) == [("0,137", "input")], pairs(p))
 p = transcript([("user", "go"), ("tool", "Bash", {"command": "ls"}, "a.py")])
 a = aa.audit(p)
 check("a session that ends on a tool call has an empty answer, and the report says so",
       a["answer_chars"] == 0 and "no final answer found" in aa.report(a))
+p = transcript([("user", "go"), ("tool", "Bash", {"command": "python a.py"}, "0.512"),
+                ("text", "O efeito é 0,512, e o IC vai de 0,137 a 0,9 com o teste de permutação."),
+                ("tool", "Bash", {"command": "rm -f tmp.csv"}, ""), ("text", "Pronto, limpei.")])
+a = aa.audit(p)
+check("review r1 S3-1: an answer before a last cleanup command gives two notes (a longer text before the last call; "
+      "no number in the final answer)", any("longer than the final answer" in x for x in a["notes"])
+      and any("no number to audit" in x for x in a["notes"]), a["notes"])
+p = transcript([("user", "first question"), ("tool", "Bash", {"command": "python a.py"}, "1"), ("text", "Um."),
+                ("user", "<task-notification>done</task-notification>"), ("user", "second question"),
+                ("tool", "Bash", {"command": "python b.py"}, "0.5"), ("text", "Dois: 0,5.")])
+a = aa.audit(p)
+check("review r1 S3-1: two typed requests give a note (a task notification is not a request)",
+      any(x.startswith("2 requests typed") for x in a["notes"]), a["notes"])
 
 
 # ------------------------------------------------------------------ 4. signs of arithmetic
@@ -206,6 +278,16 @@ check("a sign whose number is printed as it is with 3 digits is dropped (1,74 ag
       "and says a printed value rounds to it (2,2 against 2.16x)",
       signs("Pesaria 1,74 vez. Cerca de 2,2 vezes.", printed="ratio 1.74\nratio 2.16x") == [("times", "2,2", True)],
       signs("Pesaria 1,74 vez. Cerca de 2,2 vezes.", printed="ratio 1.74\nratio 2.16x"))
+check("review r1 S3-3: 'N,Nx maior' is a sign; a number that rounds a printed one with 3 digits drops the sign "
+      "(4,21 from 4.213, with 1/3 in the window)",
+      signs("O erro é 1,8x maior. Em 1/3 da amostra, média ≈ 4,21.", printed="m 4.213")
+      == [("times", "1,8", False)], signs("O erro é 1,8x maior. Em 1/3 da amostra, média ≈ 4,21.", printed="m 4.213"))
+check("a sign whose number is printed or read with 1 or 2 digits stays (0,8¹² ≈ 7% with 7 printed and 7% read)",
+      signs("Seria 0,8¹² ≈ 7%.", printed="n 7", read='{"p": "7%"}') == [("operator before ≈", "7%", True)],
+      signs("Seria 0,8¹² ≈ 7%.", printed="n 7", read='{"p": "7%"}'))
+check("a round number printed in its short form does not drop a sign (√4 ≈ 2,00 with 2 printed)",
+      signs("Raiz: √4 ≈ 2,00.", printed="r 2") == [("operator before ≈", "2,00", True)],
+      signs("Raiz: √4 ≈ 2,00.", printed="r 2"))
 check("a sign whose number is in a file read, with 3 digits, is dropped (1,46 vez against a JSON read)",
       signs("Mais de 1,46 vez.", read='{"mbar": 1.46}') == [], signs("Mais de 1,46 vez.", read='{"mbar": 1.46}'))
 
@@ -216,9 +298,8 @@ out = ("  WARNING: excess kurtosis 10.30 (normal = 0): heavy tails\n    action: 
        "C:\\Users\\Some One\\x.py:12: UserWarning: the optimiser did not converge\n"
        "Warning: persistence 0.9956: shocks last for months\n"
        "a warning in lowercase inside a sentence\n"
-       "CAUTION 2 rows dropped\n")
+       "CAUTION: 2 rows dropped\n")
 a = aa.audit(one("A curtose de 10,30 indica caudas pesadas; persistência 0,9956; 7 dias faltantes.", printed=out))
-ws = {w["text"].split(":")[0].split(" ")[0]: w for w in a["warnings"]}
 check("one entry per wording (the two kurtosis lines differ only in digits: printed 2 times), with its action line",
       len([w for w in a["warnings"] if "kurtosis" in w["text"]]) == 1
       and [w for w in a["warnings"] if "kurtosis" in w["text"]][0]["times"] == 2
@@ -235,11 +316,51 @@ check("the numbers of a warning that reach the answer are listed (10.30 as 10,30
       "do not reach the answer has none; numbers with fewer than 3 significant digits (7, 0) are not used as a hint",
       k["numbers_in_answer"] == ["10.30"] and pers["numbers_in_answer"] == ["0.9956"]
       and miss["numbers_in_answer"] == [], (k, pers, miss))
-a2 = aa.audit(one("Em 60% das janelas; o erro foi 15,9.", printed="WARNING: the tolerance is 60% of the effect (SE 15.85)"))
-check("a warning number with 2 significant digits that appears in the answer is not a hint (60%); one with 3 is "
+a2 = aa.audit(one("Em 57% das janelas; o erro foi 15,9.", printed="WARNING: the tolerance is 57% of the effect (SE 15.85)"))
+check("a warning number with 2 significant digits that appears in the answer is not a hint (57%); one with 3 is "
       "(15.85 is not 15,9: none)", a2["warnings"][0]["numbers_in_answer"] == [], a2["warnings"])
-a3 = aa.audit(one("O erro foi 15,85.", printed="WARNING: the tolerance is 60% of the effect (SE 15.85)"))
+a3 = aa.audit(one("O erro foi 15,85.", printed="WARNING: the tolerance is 57% of the effect (SE 15.85)"))
 check("... and 15.85 written 15,85 in the answer is one", a3["warnings"][0]["numbers_in_answer"] == ["15.85"], a3["warnings"])
+forms = ("[WARNING] the scores are serially correlated\n"
+         "125:  WARNING: Independent routes disagree on the b\n"
+         "<stdin>:3: Pandas4Warning: copy keyword\n"
+         "sys:1: DtypeWarning: mixed types\n"
+         "['WARNING: first finding', 'NOTICE: second finding']\n"
+         "Conclusion: reject (WARNING: V_FE - V_RE is not positive definite)\n"
+         "WARNING (quantile_regression): few observations\n"
+         "    print(f\"WARNING: {msg}\")\n"
+         "    warnings.warn(\"NOTICE: slow\")\n"
+         "    msg = \"CAUTION: x\"\n"
+         "a WARNING now says so in the docs\n")
+got = [w["text"] for w in aa.audit(one("Nada.", printed=forms))["warnings"]]
+check("review r1 S2-2: a label anywhere on a line after a non-word character and before ':' or ']' is a warning "
+      "(bracketed, after grep -n, <stdin>:3:, sys:1:, two in a printed list, inside parentheses, with a (name))",
+      got == ["WARNING] the scores are serially correlated", "WARNING: Independent routes disagree on the b",
+              "Pandas4Warning: copy keyword", "DtypeWarning: mixed types", "WARNING: first finding",
+              "NOTICE: second finding", "WARNING: V_FE - V_RE is not positive definite",
+              "WARNING (quantile_regression): few observations"], got)
+check("... and printed lines of code (print(f\"WARNING ...\"), warnings.warn(...), msg = \"...\") and prose without "
+      "':' after the label are not", not any("slow" in g or "CAUTION: x" in g or "{msg}" in g or "now says" in g
+                                             for g in got), got)
+grp = aa.audit(one("Nada.", printed="WARNING: column x1 is constant\nWARNING: column x2 is constant\n"
+                                     "WARNING: GARCH(1,1) fit\nWARNING: GARCH(2,1) fit\n"
+                                     "WARNING: shift -0.5\nWARNING: shift 0.5\nWARNING: tol 1.2E-05\nWARNING: tol 0.3"))
+check("review r1 S3-4: one entry per wording: names and model orders keep their digits (x1, x2, GARCH(1,1), "
+      "GARCH(2,1): four entries); signed numbers and E exponents are numbers (two entries)",
+      [w["times"] for w in grp["warnings"]] == [1, 1, 1, 1, 2, 2], [(w["text"], w["times"]) for w in grp["warnings"]])
+dd = aa.audit(one("O valor 0,9956 e de novo 0,9956.", printed="WARNING: persistence 0.9956 and again 0.9956"))
+grp2 = aa.audit(one("Nada.", printed="Warning: the CI reaches 1 (0.9836 to 1.0114)\nWarning: the CI reaches 1 (0.9737 to 1.0033)"))
+check("numbers before a parenthesis or a bracket are numbers too (the two CI warnings are one wording)",
+      [w["times"] for w in grp2["warnings"]] == [2], grp2["warnings"])
+p = transcript([("user", "only request"), ("tool", "Bash", {"command": "python a.py"}, "0.5"), ("text", "Fim 0,5.")])
+_ev = [json.loads(x) for x in p.read_text(encoding="utf-8").splitlines()]
+_ev.insert(1, {"type": "attachment", "message": {"role": "user", "content": [{"type": "text", "text": "file text 0.75"}]}})
+p.write_text("\n".join(json.dumps(e) for e in _ev), encoding="utf-8")
+a4 = aa.audit(p)
+check("an attachment's text is context (an input), not a typed request (no 'requests typed' note)",
+      not any("requests typed" in x for x in a4["notes"]), a4["notes"])
+check("a number of a warning is listed once even when it appears twice", dd["warnings"][0]["numbers_in_answer"]
+      == ["0.9956"], dd["warnings"])
 rep = aa.report(a)
 check("the report says the warning list is a hint, not a finding, and that the tool does not judge the interpretation",
       "a number of the warning in the answer is a hint" in rep and "it does not judge the interpretation" in rep, rep[:400])
@@ -273,15 +394,67 @@ a = aa.audit(p)
 dt = time.time() - t0
 check(f"a transcript of {p.stat().st_size // 1024} kB (40000 printed rows, 3000 numbers in the answer) is audited in "
       "under 20 s", dt < 20 and len(a["numbers"]) == 3000, round(dt, 2))
+bad = TMP / "bad.jsonl"
+bad.write_text("\n".join(json.dumps(x) for x in [
+    {"type": "user", "message": "a string message"},
+    {"type": "assistant", "message": {"content": [{"type": "text", "text": None}]}},
+    {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "t1", "name": "Bash", "input": "ls"}]}},
+    {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t1", "content": "0.5"}]}},
+    {"type": "assistant", "message": {"content": [{"type": "text", "text": "Fim 0,512."}]}}]), encoding="utf-8")
+try:
+    a = aa.audit(bad)
+    fine = [r["number"] for r in a["numbers"]] == ["0,512"]
+except Exception as e:  # noqa: BLE001
+    fine = repr(e)
+check("review r1 S3-5: a string message, a null text and a string input do not stop the audit", fine is True, fine)
+empty = TMP / "empty.jsonl"
+empty.write_bytes("{\"type\": \"user\"}".encode("utf-16-le"))
+err = io.StringIO()
+with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+    code = aa.main([str(empty)])
+check("review r1 S3-5: a file with no event read (UTF-16 without BOM) gives exit code 2 and says so",
+      code == 2 and "no event read" in err.getvalue(), (code, err.getvalue()))
+t0 = time.time()
+aa.arithmetic_signs("x " + "= 1/2 " * 60000, aa.Pool([]))
+check("review r1 S3-5: many '=' in one sentence (360 kB) in under 5 s", time.time() - t0 < 5, round(time.time() - t0, 2))
 t0 = time.time()
 aa.numbers("1 " * 200000)
 aa.numbers("1," * 200000)
 aa.arithmetic_signs(("≈ " + "1/2 " * 50) * 2000, aa.Pool([]))
 check("number reading and the signs do not grow faster than the text (pathological inputs of ~400 kB in under 10 s)",
       time.time() - t0 < 10, round(time.time() - t0, 2))
-check("the chance rates in the code are the ones the docstring states",
-      aa.EXACT_CHANCE == {1: "59%", 2: "33%"} and aa.ROUND_CHANCE == {1: "88%", 2: "56%", 3: "15%"}
-      and "59%, 33%, 10% and 1%" in aa.__doc__ and "88%, 56%, 15%" in aa.__doc__)
+# ------------------------------------------------------------------ 7. from the mutants of review r1 that survived
+check("mixed separators without groups of three are not a number (1.23,4); with them they are (1.234,5)",
+      read_("1.23,4 e 1.234,5") == [("1.234,5", [1234.5], 5, False)], read_("1.23,4 e 1.234,5"))
+c = classes(one("z de −1,96; 2000% ao ano; em 1850.", printed="ok"))
+check("a negative constant is a constant (−1,96); a percent is never a year (2000%); 1850 is not a year",
+      c == {"−1,96": "constant", "2000%": "no source", "1850": "no source"}, c)
+p = transcript([("user", "go"), ("tool", "Bash", {"command": "python a.py"}, "0.444"), ("text", "Fim: 0,444.")],
+               fmt="stream", result="Outro texto 0,555.")
+check("with text after the last call, the answer is that text, not the 'result' event", pairs(p) == [("0,444", "printed")],
+      pairs(p))
+p = transcript([("user", "go"), ("tool", "Bash", {"command": "python a.py"},
+                 [{"type": "text", "text": "beta 0.321"}, {"type": "image", "source": {"data": "0.999"}}]),
+                ("text", "Beta 0,321 e 0,999.")])
+check("in a tool result given as a list, only its text blocks are output (an image's data is not)",
+      classes(p) == {"0,321": "printed", "0,999": "no source"}, classes(p))
+check("'~=' with an operator is a sign; '<=' and '>=' are not",
+      signs("Aqui 0,9^2 ~= 0,81. E 1/2 <= 0,51. E 2/3 >= 0,62.") == [("operator before ~=", "0,81", False)],
+      signs("Aqui 0,9^2 ~= 0,81. E 1/2 <= 0,51. E 2/3 >= 0,62."))
+check("a line break ends a sentence: an operator on the line before is not in the window (3/4, then = 0,42)",
+      signs("Taxa 3/4\nResultado = 0,42") == [], signs("Taxa 3/4\nResultado = 0,42"))
+check("'N vezes' does not start inside a word (v2,5 vezes)", signs("Modelo v2,5 vezes.") == [], signs("Modelo v2,5 vezes."))
+lab = [w["text"] for w in aa.audit(one("Nada.", printed="XWARNING: not a label\nWARNING: a label"))["warnings"]]
+check("a label glued to a word is not a warning (XWARNING:)", lab == ["WARNING: a label"], lab)
+blank = aa.audit(one("Nada.", printed="WARNING: first\n\n  action: not its action"))["warnings"]
+check("an action line after a blank line is not attached", [w["text"] for w in blank] == ["WARNING: first"], blank)
+h1 = aa.audit(one("A persistência é 0,99558.", printed="WARNING: persistence 0.9956"))["warnings"][0]
+check("the hint is the same value, not a rounding (0,99558 against 0.9956: none)", h1["numbers_in_answer"] == [], h1)
+h2 = aa.audit(one("Cerca de 12,5% dos dias.", printed="WARNING: a share of 0.125 of the days"))["warnings"][0]
+check("a percent in the answer passes on the share of a warning (12,5% for 0.125)", h2["numbers_in_answer"] == ["0.125"], h2)
+check("the chance rates in the code are the ones the docstring states (same-form replacement, review r1 S2-1)",
+      aa.EXACT_CHANCE == {1: "60%", 2: "28%"} and aa.ROUND_CHANCE == {1: "73%", 2: "49%", 3: "6%"}
+      and "60%, 28%, 3%\n                     and 0%" in aa.__doc__ and "73%, 49%, 6% and 1%" in aa.__doc__)
 
 print(f"\n{sum(ok)}/{len(ok)} checks passed")
 sys.exit(0 if sum(ok) == len(ok) else 1)
