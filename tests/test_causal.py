@@ -65,5 +65,14 @@ if HAS_RD:
     check("select_bandwidth (review r1 S3-4): a y = inf or an x = NaN drops that pair (rdrobust still used, the h of "
           "the data without it)", how_y == how_x == "rdrobust mserd" and hy == hd and hx == hd, (hy, hx, hd, how_y, how_x))
 
+if HAS_RD:
+    d = DAT[DAT.set == "R1"].reset_index(drop=True)
+    xi = d.x.to_numpy().copy()
+    xi[5] = np.inf
+    hxi, how_xi = ca.select_bandwidth(d.y.to_numpy(), xi, cutoff=0.0)
+    hd, _ = ca.select_bandwidth(d.y.drop(index=5).to_numpy(), d.x.drop(index=5).to_numpy(), cutoff=0.0)
+    check("select_bandwidth (mutants after review r1): an x = inf drops that pair (rdrobust itself drops only NaN)",
+          how_xi == "rdrobust mserd" and hxi == hd, (hxi, hd, how_xi))
+
 print(f"\n{sum(results)}/{len(results)} checks passed")
 sys.exit(0 if sum(results) == len(results) else 1)

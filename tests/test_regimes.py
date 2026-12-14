@@ -84,6 +84,12 @@ pz.iloc[150] = 0.0                                       # log(0): -inf returns
 fz = rg.regime_features(pz)
 check("regime_features (review r1 S3-3): rows with +-inf (a zero price) are dropped, without a warning; none left",
       np.isfinite(fz.to_numpy()).all() and pl.index[150] not in fz.index and len(fz) < len(rg.regime_features(pl)))
+hz = pl * 1.01
+hz.iloc[150] = np.inf                                     # range = inf on a row whose other columns are finite
+fh = rg.regime_features(pl, high=hz, low=pl * 0.99)
+check("regime_features (mutants after review r1): a row with an infinite high (range = inf, the other columns finite) "
+      "is dropped; every value left is finite", pl.index[150] not in fh.index and np.isfinite(fh.to_numpy()).all()
+      and len(fh) == len(rg.regime_features(pl, high=pl * 1.01, low=pl * 0.99)) - 1)
 # regime_summary -------------------------------------------------------------------------------------------------
 rr = pd.Series([0.01, -0.02, 0.03, 0.0, 0.01, -0.01, 0.02, 0.025, -0.005, -0.03, 0.01, 0.0, 0.015, 0.04])
 lab = pd.Series([0, 0, 1, 1, 1, 0, 2, 2, 2, 0, 0, 0, 0, 1])

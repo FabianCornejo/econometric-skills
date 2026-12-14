@@ -471,6 +471,12 @@ _Mn_nan.iloc[7, 1] = np.nan
 check("v2.12.10 (review r1 S3-3): mutual_information_matrix drops the rows with a NaN in any column (equal to the "
       "matrix without that row)", dp.mutual_information_matrix(_Mn_nan).equals(
           dp.mutual_information_matrix(_Mn_src.drop(index=7).reset_index(drop=True))))
+from sklearn.feature_selection import mutual_info_regression as _mir  # noqa: E402
+_xk = _Mn_src[["x", "y"]]
+_mk = [float(_mir(_xk[[a]].to_numpy(), _xk[b].to_numpy(), n_neighbors=7, random_state=0)[0]) for a, b in (("x", "y"), ("y", "x"))]
+check("v2.12.10 (mutants after review r1): mutual_information_matrix passes k on (k 7: the mean of sklearn's two "
+      "kNN estimates with 7 neighbours, contract check against the library it calls)",
+      abs(dp.mutual_information_matrix(_xk, k=7, normalized=False).loc["x", "y"] - 0.5 * sum(_mk)) < 1e-12, _mk)
 check("v2.12.10: mutual_information_matrix: NaN diagonal, symmetric, and normalized = sqrt(1 - exp(-2 MI)) of the "
       "raw MI", np.isnan(np.diag(_M.to_numpy())).all() and np.allclose(_M, _M.T, equal_nan=True)
       and np.allclose(_M.to_numpy()[~np.eye(3, dtype=bool)],
