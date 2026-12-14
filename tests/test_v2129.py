@@ -59,7 +59,10 @@ n_files = len(list((ROOT / "tests").glob("test_*.py")))
 check("the entry names test_v2129.py, and its file count is not above the number of test files",
       "`test_v2129.py`" in e and bool(n_ch) and int(n_ch.group(2)) <= n_files, (n_ch and n_ch.group(2), n_files))
 check("the entry says SKILL.md changed in section 4 only (the description unchanged) and has a line for the routing round",
-      "section 4" in e and "**Routing round:**" in e and "description and the rest of `SKILL.md` are unchanged" in e)
+      "section 4" in e and "**Routing round:**" in e and "description and the rest of `SKILL.md` are unchanged" in e
+      # the routing line carries the result of the round, not the placeholder
+      and "to be run" not in e and all(w in e for w in ("in 100% of the 32 statistical cases", "none of the 5 unrelated",
+                                                         "Baseline:", "USD 30.26")))
 
 # ------------------------------------------------------------------ 2. SKILL.md: one documented pair, section 4
 SKILL_V2128 = "f180005ecc34edccac0002001d85c32fb53c0e20ce36068a9e52112372056916"   # git show 2ddaeeb:econometrics/SKILL.md
