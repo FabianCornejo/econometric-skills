@@ -567,10 +567,31 @@ _real_audit = aa.audit
 aa.audit = lambda t, all_text=False: (_ for _ in ()).throw(RuntimeError("boom")) if "odd" in str(t) else _real_audit(t, all_text)
 err = io.StringIO()
 with contextlib.redirect_stdout(io.StringIO()) as out_, contextlib.redirect_stderr(err):
-    code = aa.main([str(odd), str(one("Valor 0,285.", printed="0.285"))])
+    try:
+        code = aa.main([str(odd), str(one("Valor 0,285.", printed="0.285"))])
+    except Exception as e:  # noqa: BLE001
+        code = repr(e)
 aa.audit = _real_audit
 check("review r2 S3-5: an unexpected error in one file gives exit code 2 and the other files are still audited",
       code == 2 and "cannot read" in err.getvalue() and "rounded 0, printed 1" in out_.getvalue(), (code, err.getvalue()))
+check("review r2 S2-3: a quoted target in a bash redirect is a document (echo 0.137 > \"resumo.md\")",
+      doc_case(("tool", "Bash", {"command": "echo 0.137 > \"resumo.md\""}, "")) == "no source")
+tl = [w["text"] for w in aa.audit(one("Nada.", printed="{'w': 'WARNING: {n} rows dropped'}\n"
+                                                      "[\"WARNING: first\", \"NOTICE: second\"]\n"
+                                                      "WARNING: AR(1) fit\nWARNING: AR(2) fit"))["warnings"]]
+check("review r2 S2-3: a quoted text template (\"WARNING: {n} rows\") is not a warning; two double-quoted warnings on "
+      "one line are two; AR(1) and AR(2) are different wordings",
+      tl == ["WARNING: first", "NOTICE: second", "WARNING: AR(1) fit", "WARNING: AR(2) fit"], tl)
+p = transcript([("user", "go"), ("tool", "Bash", {"command": "python a.py"}, "0.5")], fmt="stream", result=None)
+_ev = [json.loads(x) for x in p.read_text(encoding="utf-8").splitlines()]
+_ev[-1]["result"] = {"not": "text"}
+p.write_text("\n".join(json.dumps(e) for e in _ev), encoding="utf-8")
+try:
+    _r = aa.audit(p)
+    ok_res = _r["answer_chars"] == 0 and any("no final answer" in x for x in _r["notes"])
+except Exception as e:  # noqa: BLE001
+    ok_res = repr(e)
+check("a 'result' that is not text, with no text after the last call, is no answer (not a crash)", ok_res is True, ok_res)
 p = transcript([("user", "go"), ("text", "a" * 20), ("tool", "Bash", {"command": "python a.py"}, "0.5"),
                 ("text", "b" * 20)])
 check("the 'longer text before' note needs a strictly longer text (20 and 20: no note); with --all-text there is none",

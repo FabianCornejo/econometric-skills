@@ -477,7 +477,7 @@ def audit(path, all_text: bool = False) -> dict:
     elif not final:
         notes.append("no final answer found (the session may have ended on a tool call)")
     else:
-        if not all_text and p["longest_text_before"] > len(final):
+        if p["longest_text_before"] > len(final):      # with --all-text the answer holds that text: never
             notes.append(f"a text before the last tool call ({p['longest_text_before']} characters) is longer than the "
                          "final answer: the answer may come before a last command (use --all-text)")
         if not rows:
