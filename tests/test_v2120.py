@@ -78,9 +78,11 @@ check("SKILL.md minus the two documented v2.12.0 pairs (a routing row, the text 
       and ("2.12.0", SC.V2120) in SC.CHANGES["SKILL.md"], bad_pairs)
 desc = lambda t: re.search(r'^description: "(.*)"$', t, re.M).group(1)  # noqa: E731
 check("the description of SKILL.md is unchanged and within 1024 characters", desc(skill) == desc(undone) and len(desc(skill)) <= 1024)
-sec4 = skill[skill.index("## 4. Non-negotiable rules"):skill.index("## 5. Output contract")]
-check("section 4 (non-negotiable rules) is the v2.11.3 text, character by character",
-      hashlib.sha256(sec4.encode("utf-8")).hexdigest() == SEC4_V2113)
+# v2.12.9 changed section 4 (a documented pair): the text at v2.12.0 is the file with the later releases undone
+at_2120, bad_2120 = SC.undo_since(skill, "SKILL.md", "2.12.0")
+sec4 = at_2120[at_2120.index("## 4. Non-negotiable rules"):at_2120.index("## 5. Output contract")]
+check("section 4 (non-negotiable rules) of v2.12.0 is the v2.11.3 text, character by character",
+      not bad_2120 and hashlib.sha256(sec4.encode("utf-8")).hexdigest() == SEC4_V2113, bad_2120)
 row = next((ln for ln in skill.splitlines() if "`estimation.emm`, `indirect_inference`" in ln), "")
 check("the new routing row points to estimation-theory.md section 9, names both functions, says 'no likelihood' and "
       "warns against simulated moments through estimation.gmm; the sequential row still follows the GMM row",
