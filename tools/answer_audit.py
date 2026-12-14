@@ -59,7 +59,12 @@ months"), a note printed without a WARNING or NOTICE label, a difference or rati
 written without a marker (the search for such pairs flagged intervals and table rows far more often than real ones).
 
 Usage (from the repository root):
-    python tools/answer_audit.py <transcript.jsonl> [more transcripts] [--json] [--all-text]
+    python tools/answer_audit.py <transcript.jsonl> [more transcripts] [--json] [--all-text] [--out FILE]
+Output (v2.12.12): --out FILE writes the report in UTF-8 itself and prints nothing; use it on Windows, where a
+redirected stdout is cp1252 (a pipe such as PowerShell's `| Out-File` also re-encodes through the console code page).
+Printed to the console, a file or a pipe, the report never stops on a character the stream cannot encode (the
+skill's _console module): through a pipe a sign such as "−" may come out as "?" in the text report. --json escapes
+every non-ASCII character (\u2212), so the JSON is the same, byte for byte, through any channel and platform.
 The transcript is either the session file Claude Code keeps (~/.claude/projects/<folder>/<id>.jsonl) or the
 stream-json of `claude -p --output-format stream-json`, in UTF-8 or UTF-16. Exit code 0 when every file was read,
 2 when one could not be read or held no event. Not part of the packaged skill: someone who installs the skill never runs this.
@@ -73,6 +78,12 @@ import json
 import re
 import sys
 from pathlib import Path
+
+# v2.12.12: a redirected stdout on Windows is cp1252 and raised on the "−" of the answers (validation of v2.12.11 on
+# notebook 1). The skill's _console makes stdout and stderr tolerant when imported (a regular file becomes UTF-8).
+_cspec = importlib.util.spec_from_file_location(
+    "_console", Path(__file__).resolve().parents[1] / "econometrics" / "scripts" / "_console.py")
+_cspec.loader.exec_module(importlib.util.module_from_spec(_cspec))
 
 _spec = importlib.util.spec_from_file_location("usage_evals", Path(__file__).resolve().parent / "usage_evals.py")
 _ue = importlib.util.module_from_spec(_spec)
@@ -523,6 +534,7 @@ def main(argv=None) -> int:
     ap.add_argument("transcripts", nargs="+", type=Path)
     ap.add_argument("--json", action="store_true", help="one JSON object per transcript, as a list")
     ap.add_argument("--all-text", action="store_true", help="audit every text of the assistant, not only the final one")
+    ap.add_argument("--out", type=Path, metavar="FILE", help="write the report to FILE in UTF-8 instead of printing it")
     a = ap.parse_args(argv)
     out, code = [], 0
     for t in a.transcripts:
@@ -536,10 +548,13 @@ def main(argv=None) -> int:
             print(f"cannot read {t}: no event read", file=sys.stderr)
             code = 2
         out.append(x)
-    if a.json:
-        print(json.dumps(out, ensure_ascii=False, indent=1))
+    # ASCII JSON: the same bytes through any stream (a "−" through a cp1252 pipe would become "?"; v2.12.12)
+    text = json.dumps(out, ensure_ascii=True, indent=1) if a.json else "\n\n".join(report(x) for x in out)
+    if a.out:
+        with open(a.out, "w", encoding="utf-8", newline="\n") as f:
+            f.write(text + "\n")
     else:
-        print("\n\n".join(report(x) for x in out))
+        print(text)
     return code
 
 

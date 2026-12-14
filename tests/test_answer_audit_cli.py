@@ -1,0 +1,134 @@
+"""The command line of tools/answer_audit.py through a real stdout (v2.12.12).
+
+test_answer_audit.py calls main() with stdout redirected to a StringIO, which accepts every character: it passed on
+the four CI jobs while the tool raised UnicodeEncodeError on its first real run on Windows, where a redirected stdout
+is cp1252 and the answers hold a minus sign U+2212 (validation of v2.12.11 on notebook 1). Here the tool runs in a
+child process with PYTHONIOENCODING=cp1252 (strict, what Windows gives a redirected stdout) and its output goes to a
+regular file and to a pipe, in text and --json, and to --out.
+
+The expected values are written by hand from the transcript below: 3 minus signs in the final answer and 1 in the
+printed warning line.
+"""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "econometrics" / "scripts"))
+import _console  # noqa: E402,F401  (strings with non-ASCII characters; test_windows_console)
+
+TOOL = ROOT / "tools" / "answer_audit.py"
+ok = []
+
+
+def check(name, cond, info=""):
+    ok.append(bool(cond))
+    print(("PASS " if cond else "FAIL ") + name, info if not cond else "")
+
+
+TMP = Path(tempfile.mkdtemp(prefix="answer_audit_cli_"))
+MINUS = "−"
+ANSWER = f"O efeito é {MINUS}0,123 (IC {MINUS}0,40 a {MINUS}0,15); atenção: só 12 observações → cautela."
+ev = [{"type": "user", "message": {"role": "user", "content": "Qual o efeito?"}},
+      {"type": "assistant", "message": {"role": "assistant", "content": [
+          {"type": "tool_use", "id": "a", "name": "Bash", "input": {"command": "python x.py"}}]}},
+      {"type": "user", "message": {"role": "user", "content": [
+          {"type": "tool_result", "tool_use_id": "a",
+           "content": f"beta = -0.123\nWARNING: só 12 observações; IC {MINUS}0,40 a 0,15"}]}},
+      {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": ANSWER}]}}]
+TR = TMP / "sessão com espaço.jsonl"
+TR.write_text("\n".join(json.dumps(e, ensure_ascii=False) for e in ev) + "\n", encoding="utf-8")
+
+ENV = {k: v for k, v in os.environ.items() if k not in ("PYTHONUTF8", "PYTHONIOENCODING")}
+ENV["PYTHONIOENCODING"] = "cp1252"
+
+
+def run(args, channel):
+    """Run the tool; channel 'file' sends stdout to a regular file, 'pipe' to a pipe. Returns (rc, bytes, stderr)."""
+    cmd = [sys.executable, str(TOOL)] + args
+    if channel == "file":
+        out = TMP / f"stdout_{len(list(TMP.iterdir()))}.txt"
+        with open(out, "wb") as f:
+            r = subprocess.run(cmd, stdout=f, stderr=subprocess.PIPE, env=ENV, timeout=120)
+        return r.returncode, out.read_bytes(), r.stderr.decode("utf-8", "replace")
+    r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=ENV, timeout=120)
+    return r.returncode, r.stdout, r.stderr.decode("utf-8", "replace")
+
+
+def minus_in_json(data):
+    obj = json.loads(data.decode("ascii"))
+    return sum(json.dumps(o, ensure_ascii=False).count(MINUS) for o in obj)
+
+
+js = {}
+for ch in ("file", "pipe"):
+    rc, data, err = run(["--json", str(TR)], ch)
+    js[ch] = data
+    check(f"--json to a {ch} with cp1252 stdout: exit 0, no UnicodeEncodeError", rc == 0 and "UnicodeEncodeError" not in err,
+          f"rc={rc} {err[-200:]}")
+    check(f"--json to a {ch}: pure ASCII", rc == 0 and all(b < 128 for b in data))
+    if rc == 0:
+        obj = json.loads(data.decode("ascii"))
+        nums = [x["number"] for x in obj[0]["numbers"]]
+        check(f"--json to a {ch}: the 3 negative numbers of the answer keep their minus sign",
+              [x for x in nums if x.startswith(MINUS)] == [f"{MINUS}0,123", f"{MINUS}0,40", f"{MINUS}0,15"]
+              and not any(x.startswith("?") for x in nums), str(nums))
+        check(f"--json to a {ch}: the printed warning keeps its 1 minus sign",
+              [w["text"].count(MINUS) for w in obj[0]["warnings"]] == [1], str(obj[0]["warnings"])[:200])
+        check(f"--json to a {ch}: the accents of the warning come back (só, observações)",
+              any("observações" in json.dumps(w, ensure_ascii=False) for w in obj[0].get("warnings", [])),
+              json.dumps(obj[0].get("warnings"), ensure_ascii=False)[:200])
+check("--json gives the same bytes through a file and a pipe", js["file"] == js["pipe"])
+
+rc, data, err = run([str(TR)], "file")
+check("text report to a file with cp1252 stdout: exit 0", rc == 0 and "UnicodeEncodeError" not in err, err[-200:])
+check("text report to a file: written in UTF-8 with the minus signs (_console switches a file to UTF-8)",
+      rc == 0 and data.decode("utf-8").count(MINUS) >= 3, data[:200])
+rc, data, err = run([str(TR)], "pipe")
+check("text report to a pipe with cp1252 stdout: exit 0 (the run never stops on a character)",
+      rc == 0 and "UnicodeEncodeError" not in err, err[-200:])
+check("text report to a pipe: cp1252 text, the minus signs replaced by '?' and the accents kept (documented; use --out)",
+      rc == 0 and MINUS.encode("utf-8") not in data and b"?" in data and "observações".encode("cp1252") in data)
+
+out_txt, out_js = TMP / "relatório.txt", TMP / "relatório.json"
+rc, data, err = run([str(TR), "--out", str(out_txt)], "pipe")
+check("--out: exit 0 and nothing printed", rc == 0 and data == b"", f"rc={rc} {data[:80]!r} {err[-200:]}")
+check("--out: the file is UTF-8 with the minus signs and the accents",
+      out_txt.exists() and out_txt.read_text(encoding="utf-8").count(MINUS) >= 3
+      and "observações" in out_txt.read_text(encoding="utf-8"))
+check("--out: LF line ends on every platform", out_txt.exists() and b"\r\n" not in out_txt.read_bytes())
+rc, data, err = run(["--json", str(TR), "--out", str(out_js)], "pipe")
+check("--json --out: the same bytes as --json printed (plus nothing)",
+      rc == 0 and data == b"" and out_js.read_bytes() == js["file"].replace(b"\r\n", b"\n"),
+      f"{len(out_js.read_bytes()) if out_js.exists() else None} vs {len(js['file'])}")
+rc, data, err = run([str(TMP / "não existe.jsonl"), str(TR), "--out", str(out_txt)], "pipe")
+check("--out with one unreadable file: exit 2, the message on stderr, the readable one in the file",
+      rc == 2 and "cannot read" in err and out_txt.read_text(encoding="utf-8").count(MINUS) >= 3, f"rc={rc} {err[-200:]}")
+
+doc = TOOL.read_text(encoding="utf-8")
+check("the docstring tells Windows users to use --out", "--out FILE writes the report in UTF-8" in doc
+      and "use it on Windows" in doc)
+
+# Guard: every tool either makes its console output tolerant or is listed here with the reason it needs nothing.
+# A tool that prints text read from a transcript or an answer belongs in the first group, with a test like this one.
+TOLERANT = {"answer_audit.py": "_console", "routing_evals.py": "reconfigure("}
+NO_NEED = {"coverage_report.py": "prints function names and an em dash, which cp1252 has",
+           "mc_emm.py": "prints ASCII only",
+           "usage_evals.py": "prints the requests of usage_cases.json (cp1252 characters only) and booleans",
+           "validation_diffs.py": "prints function names; imports the skill's modules, which import _console"}
+tools = sorted(p.name for p in (ROOT / "tools").glob("*.py"))
+check("every tools/*.py is classified (tolerant output or a stated reason for none)",
+      set(tools) == set(TOLERANT) | set(NO_NEED), str(sorted(set(tools) ^ (set(TOLERANT) | set(NO_NEED)))))
+for name, marker in TOLERANT.items():
+    check(f"{name} makes its output tolerant ({marker})", marker in (ROOT / "tools" / name).read_text(encoding="utf-8"))
+cases = (ROOT / "tools" / "usage_cases.json").read_text(encoding="utf-8")
+check("usage_cases.json holds only characters cp1252 can write (the reason usage_evals.py needs nothing)",
+      not [c for c in set(cases) if ord(c) > 127 and not c.encode("cp1252", "ignore")])
+
+print(f"\n{sum(ok)}/{len(ok)} checks passed")
+sys.exit(0 if sum(ok) == len(ok) else 1)
