@@ -95,20 +95,27 @@ check("text report to a pipe with cp1252 stdout: exit 0 (the run never stops on 
 check("text report to a pipe: cp1252 text, the minus signs replaced by '?' and the accents kept (documented; use --out)",
       rc == 0 and MINUS.encode("utf-8") not in data and b"?" in data and "observações".encode("cp1252") in data)
 
+def utf8(path):
+    """The file as UTF-8 text, or "" when it is missing or not UTF-8 (a FAIL, not a crash of this file)."""
+    try:
+        return path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return ""
+
+
 out_txt, out_js = TMP / "relatório.txt", TMP / "relatório.json"
 rc, data, err = run([str(TR), "--out", str(out_txt)], "pipe")
 check("--out: exit 0 and nothing printed", rc == 0 and data == b"", f"rc={rc} {data[:80]!r} {err[-200:]}")
 check("--out: the file is UTF-8 with the minus signs and the accents",
-      out_txt.exists() and out_txt.read_text(encoding="utf-8").count(MINUS) >= 3
-      and "observações" in out_txt.read_text(encoding="utf-8"))
+      utf8(out_txt).count(MINUS) >= 3 and "observações" in utf8(out_txt))
 check("--out: LF line ends on every platform", out_txt.exists() and b"\r\n" not in out_txt.read_bytes())
 rc, data, err = run(["--json", str(TR), "--out", str(out_js)], "pipe")
 check("--json --out: the same bytes as --json printed (plus nothing)",
-      rc == 0 and data == b"" and out_js.read_bytes() == js["file"].replace(b"\r\n", b"\n"),
+      rc == 0 and data == b"" and out_js.exists() and out_js.read_bytes() == js["file"].replace(b"\r\n", b"\n"),
       f"{len(out_js.read_bytes()) if out_js.exists() else None} vs {len(js['file'])}")
 rc, data, err = run([str(TMP / "não existe.jsonl"), str(TR), "--out", str(out_txt)], "pipe")
 check("--out with one unreadable file: exit 2, the message on stderr, the readable one in the file",
-      rc == 2 and "cannot read" in err and out_txt.read_text(encoding="utf-8").count(MINUS) >= 3, f"rc={rc} {err[-200:]}")
+      rc == 2 and "cannot read" in err and utf8(out_txt).count(MINUS) >= 3, f"rc={rc} {err[-200:]}")
 
 doc = TOOL.read_text(encoding="utf-8")
 check("the docstring tells Windows users to use --out", "--out FILE writes the report in UTF-8" in doc

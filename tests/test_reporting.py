@@ -424,7 +424,7 @@ with _w.catch_warnings():
           _got == ["Standard errors in parentheses. (1): conventional (non-robust); "
                    "(2): heteroskedasticity-robust (HC3)"], _got)
     check("v2.12.12: tab.attrs['se_types'] has the type of each column",
-          _t.attrs["se_types"] == {"(1)": "conventional (non-robust)", "(2)": "heteroskedasticity-robust (HC3)"},
+          _t.attrs.get("se_types") == {"(1)": "conventional (non-robust)", "(2)": "heteroskedasticity-robust (HC3)"},
           _t.attrs)
     _got, _ = _note({"(1)": _hc3, "(2)": pd.DataFrame({"coef": [0.1], "se": [0.05], "p": [0.04]}, index=["x"])})
     check("v2.12.12: se note, a column with no recorded type is named, not hidden",
@@ -436,7 +436,7 @@ with _w.catch_warnings():
     _got, _t = _note({"(1)": _ols}, se_note="Standard errors clustered by firm in parentheses")
     check("v2.12.12: a se_note given by hand is printed as it is, and attrs still records the type",
           _got == ["Standard errors clustered by firm in parentheses"]
-          and _t.attrs["se_types"] == {"(1)": "conventional (non-robust)"}, (_got, _t.attrs))
+          and _t.attrs.get("se_types") == {"(1)": "conventional (non-robust)"}, (_got, _t.attrs))
 
     class _Bare:                                   # a linearmodels panel result whose _cov_type went away
         __module__ = "linearmodels.panel.results"
