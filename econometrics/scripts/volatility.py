@@ -797,8 +797,8 @@ class _RefinedConst:
 def _refine_shape(am, best, key):
     """v2.12.13: refine nu ('t') or eta ('skewt') of the converged constant-variance fit `best` by its profile
     likelihood: a bounded Brent search in log(shape) over arch's bounds for it, and at each shape the maximum over the
-    other parameters (the mean's, log sigma2 and, for 'skewt', atanh lambda) by L-BFGS-B from the previous solution,
-    with arch's own density (am.distribution.loglikelihood on am.resids). arch barely moves nu or eta when the
+    other parameters (the mean's, log sigma2 and, for 'skewt', atanh lambda) by L-BFGS-B from arch's best fit, with
+    arch's own density (am.distribution.loglikelihood on am.resids). arch barely moves nu or eta when the
     likelihood is flat in it, so its starts act as a grid (review r3 of v2.12.9). The refined point replaces `best` only
     when its log-likelihood is higher; arch is then fitted again from it and that fit is returned when it reaches the
     refined log-likelihood within _REFIT_TOL, else _RefinedConst at the refined point. Any failure returns `best`."""
@@ -829,27 +829,22 @@ def _refine_shape(am, best, key):
             v = -float(am.distribution.loglikelihood(q[i_s2 + 1:], r, np.full(r.shape[0], q[i_s2])))
             return v if np.isfinite(v) else np.inf
 
-        warm = {"th": to_free(p)}
+        th0 = to_free(p)
         sol = {}
 
         def prof(u):
-            shape = float(np.exp(u))
-            o = optimize.minimize(nll, warm["th"], args=(shape,), method="L-BFGS-B")
+            o = optimize.minimize(nll, th0, args=(float(np.exp(u)),), method="L-BFGS-B")
             if np.isfinite(o.fun):
-                warm["th"] = o.x
                 sol[u] = (float(o.fun), o.x.copy())
             return float(o.fun) if np.isfinite(o.fun) else np.inf
 
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            o = optimize.minimize_scalar(prof, bounds=(np.log(lo), np.log(hi)), method="bounded",
-                                         options={"xatol": 1e-4})
-            u_best = min(sol, key=lambda u: sol[u][0]) if sol else None
-            if u_best is None or -sol[u_best][0] <= float(best.loglikelihood):
+            optimize.minimize_scalar(prof, bounds=(np.log(lo), np.log(hi)), method="bounded", options={"xatol": 1e-4})
+            if not sol:
                 return best
+            u_best = min(sol, key=lambda u: sol[u][0])
             q = from_free(sol[u_best][1], float(np.exp(u_best)))
-            if not (lo <= q[i_key] <= hi):
-                return best
             fixed = am.fix(q)
             llf_q = float(fixed.loglikelihood)
             if not (np.isfinite(llf_q) and llf_q > float(best.loglikelihood)):

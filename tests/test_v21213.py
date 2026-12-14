@@ -106,6 +106,62 @@ check("the refined fit keeps arch's unrefined fit as .unrefined (the second nest
       getattr(c60, "unrefined", None) is not None and abs(llf(c60.unrefined) - llf(o60)) < 1e-9
       and getattr(csk, "unrefined", None) is not None and abs(llf(csk.unrefined) - llf(osk)) < 1e-9)
 
+check("on these series arch's refit from the refined point reaches it (as in all 412 series of M1): an arch result, "
+      "not _RefinedConst", type(c60).__name__ == "ARCHModelResult" and type(csk).__name__ == "ARCHModelResult",
+      (type(c60).__name__, type(csk).__name__))
+
+
+def hansen_rvs(eta, lam, n, g):
+    """Hansen's skewed t by construction (review r3 of v2.12.9): b z + a = -(1 - lambda)|T| with probability
+    (1 - lambda)/2, else (1 + lambda)|T|, T a t(eta) scaled to variance 1."""
+    from scipy import special
+    T = np.abs(g.standard_t(eta, n)) * np.sqrt((eta - 2) / eta)
+    neg = g.random(n) < (1 - lam) / 2
+    u = np.where(neg, -(1 - lam) * T, (1 + lam) * T)
+    lc = special.gammaln((eta + 1) / 2) - special.gammaln(eta / 2) - 0.5 * np.log(np.pi * (eta - 2))
+    a = 4 * lam * np.exp(lc) * (eta - 2) / (eta - 1)
+    return (u - a) / np.sqrt(1 + 3 * lam ** 2 - a ** 2)
+
+
+gl = np.random.default_rng(zlib.crc32(b"v21213:lam"))
+for _ in range(7):
+    xl = 0.03 + 1.2 * hansen_rvs(150.0, -0.6, 5000, gl)
+R_LAM = -7661.059072      # r/ref_lam.log (sgt; eta 124.29, lambda -0.598); the Python profile of r3 gives the same
+cl, ol = guarded(vol._const_fit, xl, "Constant", "skewt"), starts_only(xl, "Constant", "skewt")
+check("skewed t with a strong skew (data Hansen eta 150, lambda -0.6, n 5000): the refinement moves eta with |lambda| "
+      "about 0.6 and reaches R's maximum within 1e-4, where arch's starts alone stop 0.0139 below",
+      csv_sha(xl) == "c9393b8642c23f0ab2be88c356f8caaecf8f7fa9b84e0a1285b0f968e89600a6"
+      and abs(llf(cl) - R_LAM) < 1e-4 and R_LAM - llf(ol) > 0.01, (llf(cl), llf(ol), csv_sha(xl)))
+# equivariance in the scale: llf(c x) = llf(x) - n ln c, so R's maximum carries over (sigma2 far from 1 both ways)
+eq = {c_: guarded(vol._const_fit, c_ * x60, "Constant", "t") for c_ in (0.25, 4.0)}
+check("the refinement is equivariant in the scale: on 0.25 x and 4 x (sigma2 0.09 and 23) _const_fit reaches R's "
+      "maximum minus n ln c within 1e-3",
+      all(abs(llf(f) - (R_T60 - len(x60) * np.log(c_))) < 1e-3 for c_, f in eq.items()),
+      {c_: llf(f) - (R_T60 - len(x60) * np.log(c_)) for c_, f in eq.items()})
+
+# a profile that does not get above arch's best start returns that start (the same object): the inner optimiser is
+# made to report a point 0.5 away (in mean and log sigma2) and 10 below it
+import scipy.optimize as _so  # noqa: E402
+
+_real_minimize = _so.minimize
+
+
+class _Low:
+    def __init__(self, fun, x):
+        self.fun, self.x = fun, x
+
+
+x3 = x60[:3000]
+o3 = starts_only(x3, "Constant", "t")
+_so.minimize = lambda f, x0, args=(), **k: _Low(-llf(o3) + 10.0, np.asarray(x0, float) + 0.5)   # a worse point
+try:
+    c3 = guarded(vol._const_fit, x3, "Constant", "t")
+finally:
+    _so.minimize = _real_minimize
+check("a profile below arch's best start is not taken: the best start is returned unchanged (no .unrefined)",
+      hasattr(c3, "loglikelihood") and abs(llf(c3) - llf(o3)) < 1e-12 and getattr(c3, "unrefined", None) is None,
+      c3)
+
 # ------------------------------------------------------------------ 2. properties on every platform
 rng = np.random.default_rng(21213)
 higher, same_obj, n_ser = [], [], 0
