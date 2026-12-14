@@ -410,10 +410,10 @@ _xi[18] = np.inf
 _ti = dp.empirical_tail_dependence(_xi, _xi, q=0.1)
 check("v2.12.10 (review r1 S1-1): +inf is kept and ranks last (the boundary case of n 19 unchanged)",
       _ti == _t19, (_ti, _t19))
-_x19n = np.r_[np.arange(1.0, 20.0), np.nan]
+_x19n = np.r_[np.arange(1.0, 20.0), np.full(5, np.nan)]   # 5 NaN pairs: ranks over 20, not 25 (upper tail 0 if 25)
 _x19m = np.arange(1.0, 20.0)
 _x19m[0] = -np.inf
-check("v2.12.10 (review r2 S3-1): with a NaN pair added to the n 19 case the ranks are over 20 (the result is the n 19 "
+check("v2.12.10 (review r2 S3-1): with 5 NaN pairs added to the n 19 case the ranks are over 20 (the result is the n 19 "
       "one: 1.0526 and 0.5263), and a first pair (-inf, -inf) counts in the lower tail",
       dp.empirical_tail_dependence(_x19n, _x19n[::-1][::-1], q=0.1) == _t19
       and dp.empirical_tail_dependence(_x19m, _x19m, q=0.1) == _t19, dp.empirical_tail_dependence(_x19n, _x19n, q=0.1))

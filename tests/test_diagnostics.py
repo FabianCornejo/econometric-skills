@@ -719,6 +719,9 @@ check("v2.12.10: compare_standard_errors: coefficients, classical SE and p (t wi
 check("v2.12.10: compare_standard_errors without hac_lags has only the classical and HC3 columns",
       list(dg.compare_standard_errors("y ~ x + z", _d10).columns) == ["coef", "se_Classical", "p_Classical", "se_HC3", "p_HC3"])
 
+check("v2.12.10 (mutants after review r2): compare_standard_errors with hac_lags=1 has the HAC(1) column, the Bartlett "
+      "sandwich with one lag", "se_HAC(1)" in dg.compare_standard_errors("y ~ x + z", _d10, hac_lags=1)
+      and _rel(dg.compare_standard_errors("y ~ x + z", _d10, hac_lags=1)["se_HAC(1)"], _ols_np(_d10.y.to_numpy(), _X10, "HAC", 1)[1]) < 1e-10)
 check("v2.12.10 (review r1 S3-3): compare_standard_errors with hac_lags=0 gives no HAC column, as with None (the "
       "docstring says so)", list(dg.compare_standard_errors("y ~ x + z", _d10, hac_lags=0).columns)
       == ["coef", "se_Classical", "p_Classical", "se_HC3", "p_HC3"])
