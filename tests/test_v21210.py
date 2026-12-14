@@ -64,7 +64,9 @@ check("the entry names test_v21210.py and the two new module files, and its file
 check("the entry says the one behaviour change (empirical_tail_dependence with missing values, review r1 S1-1), no "
       "routing round, and lists what the tests and the review found and left unchanged",
       "One behaviour change" in e and "no routing round" in e and "**Not changed" in e and "se_note" in e
-      and "infinite Sharpe" in e and "drops the pairs with a missing value" in e and "**Independent review r1 of v2.12.10**" in e)
+      and "infinite Sharpe" in e and "drops the pairs with a missing value" in e and "**Independent review r1 of v2.12.10**" in e
+      and "**Independent review r2 of v2.12.10**" in e and "a pair (−inf, −inf) counts in the lower tail" in e
+      and "`hac_lags=0`" not in e.split("**Not changed")[1].split("\n- **")[0])
 lv = re.search(r"\*\*Levels in `VALIDATION.md` after this release\*\* \((\d+)\): A replicated against a fixed "
                r"reference: (\d+); B known truth: (\d+); C execution only: (\d+); D no test: (\d+)", e)
 vm = re.search(r"(\d+) public functions: level A (\d+), level B (\d+), level C (\d+), level D (\d+)\.", read("VALIDATION.md"))
@@ -97,9 +99,14 @@ sent = {
                                       "subsample of 5000 pairs drawn with a fixed seed (0)"],
     regimes.regime_features: ["ret_20 and vol_ratio use fixed windows that do not follow vol_window",
                               "the first row is the max(61, vol_window + 1, trend_window)-th price (the 61st with the defaults)",
-                              "rows with NaN or +-inf anywhere", "are dropped too, without a warning"],
+                              "rows with NaN or +-inf anywhere", "are dropped too, without a warning",
+                              "removes every row whose windows contain it (61 rows with the defaults)",
+                              "vol_window must be at least 2"],
     dependence.empirical_tail_dependence: ["Pairs where x or y is NaN are dropped first, as fit_copulas does",
-                                           "+-inf are kept and rank first or last"],
+                                           "+-inf are kept and rank first or last",
+                                           "a pair (-inf, -inf) counts in the lower tail",
+                                           "floor(q(n + 1))/(nq) and (n - floor((1 - q)(n + 1)))/(nq)",
+                                           "1.05 and 0 with n = 19 and q = 0.05", "a one-column array works"],
 }
 sent[forecasting.rolling_origin] = ["With a window every origin is re-estimated, and refit_every is ignored"]
 miss = [(f.__name__, s_) for f, ss in sent.items() for s_ in ss if s_ not in doc(f)]

@@ -209,11 +209,14 @@ def rank_correlations(df: pd.DataFrame, show: bool = True) -> pd.DataFrame:
 
 def empirical_tail_dependence(x, y, q: float = 0.05) -> dict:
     """Empirical tail dependence at level q: lambda_L = P(U <= q, V <= q)/q and lambda_U = P(U > 1 - q, V > 1 - q)/q,
-    with U and V the ranks over n + 1 (pseudo_obs); 1 for comonotone data, about q under independence.
+    with U and V the ranks over n + 1 (pseudo_obs); about q under independence. For comonotone data they are
+    floor(q(n + 1))/(nq) and (n - floor((1 - q)(n + 1)))/(nq): near 1 when nq is large (0.96 and 0.96 with n = 250
+    and q = 0.05), far from 1 with few points in a tail (1.05 and 0 with n = 19 and q = 0.05; v2.12.10).
 
     Pairs where x or y is NaN are dropped first, as fit_copulas does (v2.12.10, review r1 S1-1: one NaN made every
-    rank NaN and both coefficients 0, without a word); +-inf are kept and rank first or last."""
-    x, y = np.asarray(x, float), np.asarray(y, float)
+    rank NaN and both coefficients 0, without a word); +-inf are kept and rank first or last, so a pair (-inf, -inf)
+    counts in the lower tail and (+inf, +inf) in the upper one. x and y are flattened (a one-column array works)."""
+    x, y = np.asarray(x, float).ravel(), np.asarray(y, float).ravel()
     keep = ~(np.isnan(x) | np.isnan(y))
     u, v = pseudo_obs(x[keep], y[keep])
     lower = np.mean((u <= q) & (v <= q)) / q

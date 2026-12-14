@@ -84,6 +84,10 @@ pz.iloc[150] = 0.0                                       # log(0): -inf returns
 fz = rg.regime_features(pz)
 check("regime_features (review r1 S3-3): rows with +-inf (a zero price) are dropped, without a warning; none left",
       np.isfinite(fz.to_numpy()).all() and pl.index[150] not in fz.index and len(fz) < len(rg.regime_features(pl)))
+hm = pl * 1.01
+hm.iloc[150] = -np.inf                                    # range = -inf alone
+check("regime_features (review r2 S3-4): a row with -inf only in range is dropped too",
+      pl.index[150] not in rg.regime_features(pl, high=hm, low=pl * 0.99).index)
 hz = pl * 1.01
 hz.iloc[150] = np.inf                                     # range = inf on a row whose other columns are finite
 fh = rg.regime_features(pl, high=hz, low=pl * 0.99)

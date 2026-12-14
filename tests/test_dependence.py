@@ -410,6 +410,21 @@ _xi[18] = np.inf
 _ti = dp.empirical_tail_dependence(_xi, _xi, q=0.1)
 check("v2.12.10 (review r1 S1-1): +inf is kept and ranks last (the boundary case of n 19 unchanged)",
       _ti == _t19, (_ti, _t19))
+_x19n = np.r_[np.arange(1.0, 20.0), np.nan]
+_x19m = np.arange(1.0, 20.0)
+_x19m[0] = -np.inf
+check("v2.12.10 (review r2 S3-1): with a NaN pair added to the n 19 case the ranks are over 20 (the result is the n 19 "
+      "one: 1.0526 and 0.5263), and a first pair (-inf, -inf) counts in the lower tail",
+      dp.empirical_tail_dependence(_x19n, _x19n[::-1][::-1], q=0.1) == _t19
+      and dp.empirical_tail_dependence(_x19m, _x19m, q=0.1) == _t19, dp.empirical_tail_dependence(_x19n, _x19n, q=0.1))
+_t19_05 = dp.empirical_tail_dependence(np.arange(19.0), np.arange(19.0), q=0.05)
+_t250 = dp.empirical_tail_dependence(np.arange(250.0), np.arange(250.0), q=0.05)
+check("v2.12.10 (review r2 S2-1): for comonotone data the tails are floor(q(n + 1))/(nq) and (n - floor((1 - q)(n + "
+      "1)))/(nq), the docstring's numbers: 1.05 and 0 with n 19 and q 0.05; 0.96 and 0.96 with n 250",
+      abs(_t19_05["lambda_L_emp"] - 1 / 0.95) < 1e-12 and _t19_05["lambda_U_emp"] == 0
+      and abs(_t250["lambda_L_emp"] - 12 / 12.5) < 1e-12 and abs(_t250["lambda_U_emp"] - 12 / 12.5) < 1e-12, (_t19_05, _t250))
+check("v2.12.10 (review r2 S3-3): a one-column array gives the same as the vector (it worked before the S1-1 fix)",
+      dp.empirical_tail_dependence(_xt.reshape(-1, 1), pd.DataFrame({"y": _yt})) == dp.empirical_tail_dependence(_xt, _yt))
 
 
 def _dcor_loops(x, y):
@@ -460,8 +475,9 @@ check("v2.12.10: mutual_information_matrix (normalized) is near |rho| for a biva
       "(n 500) within 5 Monte Carlo SEs of 0.5 and of 0.8",
       all(abs(_mi_mean[r][0] - r) < 5 * _mi_mean[r][1] for r in (0.5, 0.8)), _mi_mean)
 check("v2.12.10: with independent variables the coefficient is cut at 0 in about half the samples and is never "
-      "negative, so its mean is above 0 (the docstring says so): share of zeros 0.4 to 0.6, mean 0.05 to 0.17",
-      0.4 <= _mi_mean[0.0][2] <= 0.6 and 0.05 <= _mi_mean[0.0][0] <= 0.17, _mi_mean[0.0])
+      "negative, so its mean is above 0 (the docstring says so): share of zeros 0.33 to 0.67 (about 5 SE of 200 samples), "
+      "mean 0.05 to 0.17",
+      0.33 <= _mi_mean[0.0][2] <= 0.67 and 0.05 <= _mi_mean[0.0][0] <= 0.17, _mi_mean[0.0])
 _M = dp.mutual_information_matrix(pd.DataFrame(np.random.default_rng(212103).normal(size=(300, 3)), columns=list("xyz")))
 _Mr = dp.mutual_information_matrix(pd.DataFrame(np.random.default_rng(212103).normal(size=(300, 3)), columns=list("xyz")),
                                    normalized=False)

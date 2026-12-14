@@ -780,6 +780,8 @@ def _fake_stat(x, name, show=True, alpha=0.05):
 dg.stationarity = _fake_stat
 try:
     _sep = dg.stationarity_many(pd.DataFrame({"a": [1.0, 2.0], "b": [3.0, 4.0]}), show=False)
+except Exception as _e_sep:                              # noqa: BLE001  (a FAIL, not a crash; review r2 S3-10)
+    _sep = pd.DataFrame({"Warnings": [f"{type(_e_sep).__name__}: {_e_sep}"]})
 finally:
     dg.stationarity = _orig_stat
 check("v2.12.10 (review r1 S3-3): stationarity_many joins a series' warnings with ' | ' and leaves '' when there is "
