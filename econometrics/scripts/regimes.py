@@ -123,7 +123,9 @@ def regime_features(prices: pd.Series, vol_window: int = 20, trend_window: int =
     sqrt(252); the name stays vol_20 whatever vol_window is), vol_ratio (SD over 5 days / SD over 60 days), drawdown
     (price over its running maximum - 1), trend (price over its trend_window-day mean - 1) and, with high and low,
     range ((high - low)/price). ret_20 and vol_ratio use fixed windows that do not follow vol_window. Rows with a
-    window not yet full are dropped, so the first row is the 61st price (v2.12.10)."""
+    window not yet full are dropped, so the first row is the max(61, vol_window + 1, trend_window)-th price (the
+    61st with the defaults); rows with NaN or +-inf anywhere (a zero or missing price; 60 days without a price change,
+    where vol_ratio is 0/0) are dropped too, without a warning (v2.12.10)."""
     p = prices.astype(float)
     r = np.log(p).diff()
     f = pd.DataFrame(index=p.index)

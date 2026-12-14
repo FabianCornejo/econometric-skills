@@ -55,5 +55,15 @@ else:
     check("select_bandwidth: h does not change with the units of y and moves with x's units (x10 and shifted, "
           "cutoff shifted with it: h x 10)", abs(h1 / h0 - 1) < 1e-8 and abs(h2 / (10 * h0) - 1) < 1e-8, (h0, h1, h2))
 
+if HAS_RD:
+    d = DAT[DAT.set == "R1"].reset_index(drop=True)
+    hy, how_y = ca.select_bandwidth(np.where(np.arange(len(d)) == 5, np.inf, d.y), d.x.to_numpy(), cutoff=0.0)
+    xn = d.x.to_numpy().copy()
+    xn[5] = np.nan
+    hx, how_x = ca.select_bandwidth(d.y.to_numpy(), xn, cutoff=0.0)
+    hd, _ = ca.select_bandwidth(d.y.drop(index=5).to_numpy(), d.x.drop(index=5).to_numpy(), cutoff=0.0)
+    check("select_bandwidth (review r1 S3-4): a y = inf or an x = NaN drops that pair (rdrobust still used, the h of "
+          "the data without it)", how_y == how_x == "rdrobust mserd" and hy == hd and hx == hd, (hy, hx, hd, how_y, how_x))
+
 print(f"\n{sum(results)}/{len(results)} checks passed")
 sys.exit(0 if sum(results) == len(results) else 1)

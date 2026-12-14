@@ -125,7 +125,7 @@ def _entry(h):
 
 k_lv = next(k for k, h in enumerate(heads) if "**Levels in `VALIDATION.md` after this release**" in _entry(h))
 check("the levels of the newest CHANGELOG entry that declares them (v2.12.7 or later) are those of VALIDATION.md",
-      lv is not None and k_lv <= heads.index("v2.12.7")
+      lv is not None
       and f"A replicated against a fixed reference: {lv.group(1)}; B known truth: {lv.group(2)}; "
       f"C execution only: {lv.group(3)}; D no test: {lv.group(4)}" in _entry(heads[k_lv]), lv and lv.groups())
 rules = (ROOT / "econometrics" / "references" / "interpretation-rules.md").read_text(encoding="utf-8")

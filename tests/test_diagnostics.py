@@ -719,6 +719,9 @@ check("v2.12.10: compare_standard_errors: coefficients, classical SE and p (t wi
 check("v2.12.10: compare_standard_errors without hac_lags has only the classical and HC3 columns",
       list(dg.compare_standard_errors("y ~ x + z", _d10).columns) == ["coef", "se_Classical", "p_Classical", "se_HC3", "p_HC3"])
 
+check("v2.12.10 (review r1 S3-3): compare_standard_errors with hac_lags=0 gives no HAC column, as with None (the "
+      "docstring says so)", list(dg.compare_standard_errors("y ~ x + z", _d10, hac_lags=0).columns)
+      == ["coef", "se_Classical", "p_Classical", "se_HC3", "p_HC3"])
 import statsmodels.formula.api as _smf  # noqa: E402
 _tab_ok, _star_ok, _seen = True, True, set()
 for _s in range(12):
@@ -765,6 +768,23 @@ for _t in range(1, 400):
 _many = pd.DataFrame({"ruido": _g11.normal(size=400), "passeio": np.cumsum(_g11.normal(size=400)), "ar05": _ar})
 with contextlib.redirect_stdout(io.StringIO()):
     _sm = dg.stationarity_many(_many, show=False)
+_orig_stat = dg.stationarity
+
+
+def _fake_stat(x, name, show=True, alpha=0.05):
+    t = pd.DataFrame()
+    t.attrs = {"suggested_order": "I(0)", "warnings": ["first warning", "second warning"] if name == "b" else []}
+    return t
+
+
+dg.stationarity = _fake_stat
+try:
+    _sep = dg.stationarity_many(pd.DataFrame({"a": [1.0, 2.0], "b": [3.0, 4.0]}), show=False)
+finally:
+    dg.stationarity = _orig_stat
+check("v2.12.10 (review r1 S3-3): stationarity_many joins a series' warnings with ' | ' and leaves '' when there is "
+      "none (stationarity replaced in the test by one that returns two warnings)",
+      _sep["Warnings"].tolist() == ["", "first warning | second warning"], _sep)
 check("v2.12.10: stationarity_many on white noise, a random walk and an AR(0.5) (n 400): suggested orders I(0), I(1), I(0) "
       "in the column order, each equal to stationarity()'s",
       _sm["Series"].tolist() == ["ruido", "passeio", "ar05"] and _sm["Suggested order"].tolist() == ["I(0)", "I(1)", "I(0)"]

@@ -711,17 +711,18 @@ import math  # noqa: E402  (v2.12.10)
 _p = pd.Series([100.0, 110.0, 99.0, 99.0, 108.9], index=pd.date_range("2024-01-01", periods=5, freq="D"))
 _sr = bt.simple_returns(_p)
 check("v2.12.10: simple_returns of 100, 110, 99, 99, 108.9 are 0.1, -0.1, 0, 0.1, the first date dropped",
-      list(_sr.index) == list(_p.index[1:]) and np.allclose(_sr.to_numpy(), [0.1, -0.1, 0.0, 0.1], rtol=1e-12, atol=0)
+      list(_sr.index) == list(_p.index[1:]) and len(_sr) == 4
+      and np.allclose(_sr.to_numpy(), [0.1, -0.1, 0.0, 0.1], rtol=1e-12, atol=0)
       and _sr.iloc[2] == 0.0, _sr.tolist())
 _lr = bt.log_returns(_p)
 check("v2.12.10: log_returns are ln(1.1), ln(0.9), 0, ln(1.1), the first date dropped",
-      list(_lr.index) == list(_p.index[1:])
+      list(_lr.index) == list(_p.index[1:]) and len(_lr) == 4
       and np.allclose(_lr.to_numpy(), [math.log(1.1), math.log(0.9), 0.0, math.log(1.1)], rtol=1e-12, atol=1e-15),
       _lr.tolist())
 _pf = pd.DataFrame({"a": [10.0, 20.0, 10.0], "b": [4.0, 5.0, 6.0]})
 _srf, _lrf = bt.simple_returns(_pf), bt.log_returns(_pf)
 check("v2.12.10: simple_returns and log_returns of a DataFrame work column by column (1, -0.5; 0.25, 0.2)",
-      np.allclose(_srf.to_numpy(), [[1.0, 0.25], [-0.5, 0.2]], rtol=1e-12, atol=0)
+      _srf.shape == (2, 2) and _lrf.shape == (2, 2) and np.allclose(_srf.to_numpy(), [[1.0, 0.25], [-0.5, 0.2]], rtol=1e-12, atol=0)
       and np.allclose(_lrf.to_numpy(), [[math.log(2), math.log(1.25)], [math.log(0.5), math.log(1.2)]],
                       rtol=1e-12, atol=0) and list(_srf.columns) == ["a", "b"], (_srf.to_numpy(), _lrf.to_numpy()))
 _r = pd.Series([0.01, -0.02, 0.03])
@@ -752,6 +753,14 @@ for _k, _s in (("A", _ra), ("B", _rb)):
         and _cmp.loc["observations", _k] == 300 and _cmp[_k].equals(bt.performance(_s, "D"))
 check("v2.12.10: compare puts each stream's performance in its column; Sharpe (mean/sd ddof 1 x sqrt 252) and "
       "total return (prod(1 + r) - 1) equal the closed forms", _ok, _cmp.loc[["Sharpe", "total_return"]])
+_rm = pd.Series(_g.normal(0.01, 0.04, 60), index=pd.date_range("2015-01-31", periods=60, freq="ME"))
+_cm = bt.compare({"M": _rm}, freq="M")
+_vm = _rm.to_numpy()
+check("v2.12.10 (review r1 S3-3): compare passes freq on: a monthly stream's Sharpe is mean/sd x sqrt(12), not sqrt(252)",
+      abs(_cm.loc["Sharpe", "M"] / (_vm.mean() / _vm.std(ddof=1) * math.sqrt(12)) - 1) < 1e-12, _cm.loc["Sharpe", "M"])
+_fn = bt.forecast_position(pd.Series([0.2, np.nan, -0.2]), threshold=0.1)
+check("v2.12.10 (review r1 S3-3): forecast_position gives 0 (flat) for a missing forecast", _fn.tolist() == [1.0, 0.0, -1.0],
+      _fn.tolist())
 _rc = pd.Series(np.r_[np.full(5, 0.01), [0.02]], index=pd.bdate_range("2021-01-01", periods=6))
 _cw = bt.compare({"curto": _rc, "A": _ra})
 _wc = _cw.attrs.get("warnings", [])

@@ -357,7 +357,8 @@ def compare_standard_errors(formula: str, data: pd.DataFrame, hac_lags: int | No
     statsmodels' conventions (v2.12.10, checked against the formulas): classical p-values from t(n - k), HC3 and HAC
     from the normal; HAC uses Bartlett weights 1 - l/(L + 1) with L = hac_lags and no small-sample factor n/(n - k)
     (Stata's newey has it: its SEs are larger by sqrt(n/(n - k)), 1.3% with n = 120 and k = 3). For L, see
-    newey_west_lags."""
+    newey_west_lags. hac_lags=None or 0 gives no HAC column (for HAC with no lags, that is White's HC0, use 0 lags in
+    statsmodels directly)."""
     import statsmodels.formula.api as smf
     versions = {"Classical": smf.ols(formula, data).fit(),
                 "HC3": smf.ols(formula, data).fit(cov_type="HC3")}

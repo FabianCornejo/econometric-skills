@@ -13,6 +13,7 @@ References do not reuse the implementation:
 Run from the repository root:  python3 tests/test_forecasting.py
 """
 import contextlib
+import warnings
 import io
 import math
 import sys
@@ -458,6 +459,42 @@ for _w, _rfe, _h in ((None, 1, 1), (20, 1, 1), (None, 3, 1), (None, 1, 3), (15, 
 check("v2.12.10: rolling_origin with the mean model: each forecast is the mean of its estimation window (expanding, "
       "window 20 and 15, refit_every 3 keeping the constant between refits, h 1, 2, 3); target date t + h - 1, origin "
       "date t - 1, actual taken at the target", _ok, _info)
+# review r1 S3-2: the mean model has no state; an AR(1) does. Between refits (refit_every 3) the forecast is
+# c + phi y_t with the parameters of the last refit, written here (SARIMAX trend "c": phi(L) y_t = c + e_t)
+from statsmodels.tsa.statespace.sarimax import SARIMAX as _SARIMAX  # noqa: E402
+_g15 = np.random.default_rng(212113)
+_ya = np.zeros(80)
+_ea = _g15.normal(size=80)
+for _t in range(1, 80):
+    _ya[_t] = 1 + 0.6 * _ya[_t - 1] + _ea[_t]
+_ya = pd.Series(_ya, index=pd.date_range("2019-01-31", periods=80, freq="ME"))
+_ok_ar, _par = True, {}
+for _h in (1, 2):
+    _ro_a = fc.rolling_origin(_ya, order=(1, 0, 0), start=60, h=_h, refit_every=3)
+    for _i, _o in enumerate(range(60, 80 - _h + 1)):
+        _last = 60 + (_i // 3) * 3
+        if _last not in _par:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                _par[_last] = _SARIMAX(_ya.iloc[:_last], order=(1, 0, 0), trend="c").fit(disp=False).params
+        _fa = _ya.iloc[_o - 1]
+        for _ in range(_h):
+            _fa = _par[_last]["intercept"] + _par[_last]["ar.L1"] * _fa
+        _ok_ar = _ok_ar and abs(_ro_a["forecast"].iloc[_i] / _fa - 1) < 1e-8
+check("v2.12.10 (review r1 S3-2): rolling_origin with an AR(1) and refit_every 3: between refits the state takes the "
+      "new observation and the forecast is c + phi y_t (h 2: iterated) with the last refit's parameters", _ok_ar)
+_rw3 = fc.rolling_origin(_ya, order=(1, 0, 0), start=60, window=30, refit_every=3)
+_rw1 = fc.rolling_origin(_ya, order=(1, 0, 0), start=60, window=30, refit_every=1)
+check("v2.12.10 (review r1 S3-2): with a window every origin is re-estimated, refit_every ignored (the docstring says "
+      "so)", _rw3.equals(_rw1) and not _rw3.equals(fc.rolling_origin(_ya, order=(1, 0, 0), start=60, refit_every=3)))
+_xe = pd.DataFrame({"x": _g15.normal(size=80)}, index=_ya.index).shift(1)
+_re = fc.rolling_origin(_ya, order=(1, 0, 0), start=50, exog=_xe)
+_re2 = fc.rolling_origin(_ya.iloc[1:], order=(1, 0, 0), start=50, exog=_xe.iloc[1:])
+# a gap in the middle of exog is dropped too, but statsmodels then refuses to forecast ("No supported index is
+# available"), with a date or an integer index: a loud error, in the Backlog (review r1 triage), not tested here
+check("v2.12.10 (review r1 S3-2): rolling_origin with a lagged exog drops its first row (missing) and equals the run "
+      "on the data without it (79 rows, 29 forecasts from position 50)", _re.equals(_re2) and len(_re) == 29,
+      (len(_re), len(_re2)))
 _ro_s = fc.rolling_origin(_yy, order=(0, 0, 0), start=0.8)
 check("v2.12.10: rolling_origin with start as a share: 0.8 of 60 is the position 48 (12 forecasts)",
       len(_ro_s) == 12 and _ro_s.index[0] == _yy.index[48], (len(_ro_s), _ro_s.index[0]))

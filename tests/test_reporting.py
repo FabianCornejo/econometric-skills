@@ -303,6 +303,11 @@ _rtb = rp.regression_table({"(1)": _tbb}, digits=3)
 check("v2.12.10: regression_table format at the boundaries: 1e6 in scientific notation, 999999.9 not; 10^-3 with "
       "digits 3 stays fixed (scientific only below it)",
       [_rtb.iloc[2 * i]["(1)"] for i in range(3)] == ["1.00e+06", "999999.900", "0.001"], _rtb)
+_rt0 = rp.regression_table({"(1)": pd.DataFrame({"coef": [0.0], "se": [0.1], "p": [1.0]}, index=["zero"])}, digits=3)
+_rta = rp.regression_table({"(1)": _m14}, keep=["x"])
+check("v2.12.10 (review r1 S3-3): a coefficient of exactly 0 prints 0.000 (not in scientific notation); the "
+      "Adj. R-squared row is the model's, 3 decimals",
+      _rt0.iloc[0]["(1)"] == "0.000" and _rta.loc["Adj. R-squared", "(1)"] == f"{_m14.rsquared_adj:.3f}", _rt0)
 _rte = rp.regression_table({"(1)": _m14}, keep=["x"], labels={"x": "Preço"}, exponentiate=True, digits=4)
 check("v2.12.10: regression_table with exponentiate: exp(b) and SE exp(b) x se (delta method), the label and only "
       "the kept row; Observations and R-squared rows from the model",

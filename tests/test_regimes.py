@@ -73,6 +73,17 @@ check("regime_features: ret_20 and vol_ratio do not follow vol_window (fixed 20 
       and np.allclose(f2["vol_ratio"], f["vol_ratio"], rtol=0, atol=0)
       and abs(f2.loc[idx[75], "vol_20"] - sd(r[66:76]) * math.sqrt(252)) < 1e-12 and "range" not in f2.columns)
 
+pl = pd.Series(100 * np.exp(np.cumsum(g.normal(0, 0.01, 250))), index=pd.bdate_range("2022-01-03", periods=250))
+firsts = {tuple(kw.items()): pl.index.get_loc(rg.regime_features(pl, **kw).index[0]) + 1
+          for kw in ({}, {"trend_window": 100}, {"vol_window": 90}, {"trend_window": 200}, {"vol_window": 30})}
+check("regime_features (review r1 S2-2): the first row is the max(61, vol_window + 1, trend_window)-th price, the "
+      "sentence of the docstring (61, 100, 91, 200, 61)",
+      list(firsts.values()) == [61, 100, 91, 200, 61], firsts)
+pz = pl.copy()
+pz.iloc[150] = 0.0                                       # log(0): -inf returns
+fz = rg.regime_features(pz)
+check("regime_features (review r1 S3-3): rows with +-inf (a zero price) are dropped, without a warning; none left",
+      np.isfinite(fz.to_numpy()).all() and pl.index[150] not in fz.index and len(fz) < len(rg.regime_features(pl)))
 # regime_summary -------------------------------------------------------------------------------------------------
 rr = pd.Series([0.01, -0.02, 0.03, 0.0, 0.01, -0.01, 0.02, 0.025, -0.005, -0.03, 0.01, 0.0, 0.015, 0.04])
 lab = pd.Series([0, 0, 1, 1, 1, 0, 2, 2, 2, 0, 0, 0, 0, 1])
@@ -87,6 +98,13 @@ for s_, runs in ((0, [2, 1, 4]), (1, [3, 1]), (2, [3])):
         and rs.loc[s_, "avg_duration"] == sum(runs) / len(runs)
 check("regime_summary: share of time, annualized mean and SD (ddof 1), Sharpe and the mean run length (label 0: "
       "runs 2, 1, 4; label 1: 3, 1; label 2: 3; means 7/3, 2, 3) counted by hand", ok, rs)
+
+lab_n = lab.astype(float).copy()
+lab_n.iloc[[1, 9]] = np.nan
+rs_n = rg.regime_summary(rr, lab_n, periods=252)
+check("regime_summary (review r1 S3-3): rows with a missing label are dropped before the shares and the runs (12 "
+      "rows left: label 0 has 5 of them, in runs 1, 1, 3)", abs(rs_n.loc[0.0, "share_time"] - 5 / 12) < 1e-12
+      and abs(rs_n["share_time"].sum() - 1) < 1e-12 and abs(rs_n.loc[0.0, "avg_duration"] - 5 / 3) < 1e-12, rs_n)
 
 # compare_labels -------------------------------------------------------------------------------------------------
 a = pd.Series(g.integers(0, 3, 200))

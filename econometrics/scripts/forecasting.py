@@ -217,7 +217,8 @@ def rolling_origin(y: pd.Series, order=(1, 0, 0), start: int | float = 0.8, h: i
     start       : first forecast origin, as an index position or a share of the sample.
     refit_every : re-estimate parameters every k origins; in between, the state is
                   updated with the new observation (res.append, refit=False). 1 = refit always.
-    window      : rolling estimation window length; None = expanding.
+    window      : rolling estimation window length; None = expanding. With a window every
+                  origin is re-estimated, and refit_every is ignored (v2.12.10: written here).
     exog        : must already be lagged (see lag_exog) so it is known at the origin;
                   for h > 1 the regressor values over the horizon are taken from exog,
                   which is only legitimate if they are lagged by >= h.

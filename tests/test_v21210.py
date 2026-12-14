@@ -19,6 +19,7 @@ sys.path.insert(0, str(ROOT / "econometrics" / "scripts"))
 sys.path.insert(0, str(ROOT / "tests"))
 import _console  # noqa: E402,F401
 import dependence  # noqa: E402
+import forecasting  # noqa: E402
 import diagnostics  # noqa: E402
 import finance_empirics  # noqa: E402
 import regimes  # noqa: E402
@@ -60,9 +61,10 @@ n_files = len(list((ROOT / "tests").glob("test_*.py")))
 check("the entry names test_v21210.py and the two new module files, and its file count is not above the number of "
       "test files", all(f"`{f}`" in e for f in ("test_v21210.py", "test_regimes.py", "test_causal.py"))
       and bool(n_ch) and int(n_ch.group(2)) <= n_files, (n_ch and n_ch.group(2), n_files))
-check("the entry says there is no behaviour change and no routing round, and lists what the new tests found and "
-      "left unchanged", "No behaviour change" in e and "no routing round" in e and "**Not changed" in e
-      and "se_note" in e and "infinite Sharpe" in e)
+check("the entry says the one behaviour change (empirical_tail_dependence with missing values, review r1 S1-1), no "
+      "routing round, and lists what the tests and the review found and left unchanged",
+      "One behaviour change" in e and "no routing round" in e and "**Not changed" in e and "se_note" in e
+      and "infinite Sharpe" in e and "drops the pairs with a missing value" in e and "**Independent review r1 of v2.12.10**" in e)
 lv = re.search(r"\*\*Levels in `VALIDATION.md` after this release\*\* \((\d+)\): A replicated against a fixed "
                r"reference: (\d+); B known truth: (\d+); C execution only: (\d+); D no test: (\d+)", e)
 vm = re.search(r"(\d+) public functions: level A (\d+), level B (\d+), level C (\d+), level D (\d+)\.", read("VALIDATION.md"))
@@ -85,17 +87,28 @@ sent = {
     finance_empirics.shrink_cov: ["divided by n, not n - 1", "(1.3% with n = 80; v2.12.10)",
                                   'attrs["shrinkage"] is the weight on it'],
     diagnostics.compare_standard_errors: ["classical p-values from t(n - k), HC3 and HAC from the normal",
-                                          "no small-sample factor n/(n - k)", "1.3% with n = 120 and k = 3"],
+                                          "no small-sample factor n/(n - k)", "1.3% with n = 120 and k = 3",
+                                          "hac_lags=None or 0 gives no HAC column"],
     dependence.mutual_information_matrix: ["the coefficient is 0 in about half the samples",
-                                           "averaged 0.107 with n = 500 and 0.077 with n = 2000",
-                                           "5% of samples were above 0.33 and 0.24", "A small value is not evidence of dependence"],
+                                           "in 2000 samples of independent normals it averaged about 0.10 with n = 500 and 0.07 with n = 2000",
+                                           "5% of samples were above about 0.32 and 0.23", "A small value is not evidence of dependence",
+                                           "Rows with a NaN in any column are dropped first"],
     dependence.distance_correlation: ["V-statistic", "does not change with the units of x or y",
                                       "subsample of 5000 pairs drawn with a fixed seed (0)"],
     regimes.regime_features: ["ret_20 and vol_ratio use fixed windows that do not follow vol_window",
-                              "the first row is the 61st price"],
+                              "the first row is the max(61, vol_window + 1, trend_window)-th price (the 61st with the defaults)",
+                              "rows with NaN or +-inf anywhere", "are dropped too, without a warning"],
+    dependence.empirical_tail_dependence: ["Pairs where x or y is NaN are dropped first, as fit_copulas does",
+                                           "+-inf are kept and rank first or last"],
 }
+sent[forecasting.rolling_origin] = ["With a window every origin is re-estimated, and refit_every is ignored"]
 miss = [(f.__name__, s_) for f, ss in sent.items() for s_ in ss if s_ not in doc(f)]
-check("the six docstrings of this release carry their sentences and numbers", not miss, miss)
+check("the docstrings of this release carry their sentences and numbers (six, the docstring of "
+      "empirical_tail_dependence and the line of rolling_origin)", not miss, miss)
+check("the mutual information and regime_features docstrings no longer carry the numbers and the sentence review r1 "
+      "found without a log or false (0.107, 0.077, 'the first row is the 61st price')",
+      "0.107" not in doc(dependence.mutual_information_matrix) and "0.077" not in doc(dependence.mutual_information_matrix)
+      and "the first row is the 61st price" not in doc(regimes.regime_features))
 check("rescale_hint's docstring no longer says the rule is on |coef × SD(x)| (the v2.12.9 sentence)",
       "brings |coef × SD(x)| to a readable range" not in doc(reporting.rescale_hint))
 

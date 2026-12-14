@@ -355,8 +355,10 @@ import math  # noqa: E402  (v2.12.10)
 # v2.12.10 (VALIDATION.md levels D/C -> A/B): pseudo_obs, empirical_tail_dependence and distance_correlation
 # against values written here (average ranks counted by hand; the tail counts; the V-statistic of Szekely, Rizzo
 # and Bakirov 2007 written with loops), and mutual_information_matrix against a known truth (bivariate normal:
-# Linfoot's coefficient equals |rho|; band measured before the check, claude/scripts/v21210 in the development
-# notes: 200 replications, n 500, means 0.4950 and 0.8005 for rho 0.5 and 0.8).
+# Linfoot's coefficient equals |rho|; band measured before the check with another family of seeds,
+# claude/scripts/v21210/mede_mi_banda.py and .log in the development notes: 2000 replications, n 500, bias +1.66 SE of
+# a 200-sample lot at rho 0.8 and -0.98 at 0.5, so the band is 5 SE; the normal is built from two independent
+# normals, not with multivariate_normal, whose LAPACK route changes the draws between platforms (review r1, S3-1)).
 # ---------------------------------------------------------------------------------------------------------------
 _u, _v = dp.pseudo_obs([1, 2, 2, 3], [4, 4, 4, 1])
 check("v2.12.10: pseudo_obs gives the average rank over n + 1 with ties (1, 2, 2, 3 -> 0.2, 0.5, 0.5, 0.8; "
@@ -390,6 +392,24 @@ _t19 = dp.empirical_tail_dependence(_x19, _x19, q=0.1)
 check("v2.12.10: empirical_tail_dependence at the boundary (n 19, q 0.1): the lower tail counts u <= q (ranks 1 and "
       "2: 2/19/0.1), the upper tail u > 1 - q (rank 19 only, not 18: 1/19/0.1)",
       abs(_t19["lambda_L_emp"] - 2 / 19 / 0.1) < 1e-12 and abs(_t19["lambda_U_emp"] - 1 / 19 / 0.1) < 1e-12, _t19)
+# review r1 S1-1: one NaN made every rank NaN and both tails 0; the pairs with a NaN are dropped (as fit_copulas does)
+_gt = np.random.default_rng(212112)
+_xt = _gt.normal(size=200)
+_yt = 0.7 * _xt + _gt.normal(size=200)
+_ref_t = dp.empirical_tail_dependence(np.delete(_xt, [17, 90]), np.delete(_yt, [17, 90]))
+_xn, _yn = _xt.copy(), _yt.copy()
+_xn[90] = np.nan
+_yn[17] = np.nan
+_nan_t = dp.empirical_tail_dependence(pd.Series(_xn), pd.Series(_yn))
+check("v2.12.10 (review r1 S1-1): empirical_tail_dependence drops the pairs with a NaN in x or y and equals the "
+      "result without them (both tails above 0; they were 0.0 and 0.0)",
+      _nan_t["lambda_L_emp"] == _ref_t["lambda_L_emp"] and _nan_t["lambda_U_emp"] == _ref_t["lambda_U_emp"]
+      and _ref_t["lambda_L_emp"] > 0.2 and _ref_t["lambda_U_emp"] > 0.2, (_nan_t, _ref_t))
+_xi = np.arange(1.0, 20.0)
+_xi[18] = np.inf
+_ti = dp.empirical_tail_dependence(_xi, _xi, q=0.1)
+check("v2.12.10 (review r1 S1-1): +inf is kept and ranks last (the boundary case of n 19 unchanged)",
+      _ti == _t19, (_ti, _t19))
 
 
 def _dcor_loops(x, y):
@@ -432,18 +452,25 @@ for _rho in (0.0, 0.5, 0.8):
     _vals = []
     for _s in range(200):
         _gs = np.random.default_rng([212102, _s])
-        _Z = _gs.multivariate_normal([0, 0], [[1, _rho], [_rho, 1]], size=500)
-        _vals.append(dp.mutual_information_matrix(pd.DataFrame(_Z, columns=["a", "b"])).loc["a", "b"])
+        _z1, _z2 = _gs.normal(size=500), _gs.normal(size=500)
+        _Z = pd.DataFrame({"a": _z1, "b": _rho * _z1 + math.sqrt(1 - _rho ** 2) * _z2})
+        _vals.append(dp.mutual_information_matrix(_Z).loc["a", "b"])
     _mi_mean[_rho] = (np.mean(_vals), np.std(_vals, ddof=1) / math.sqrt(200), np.mean(np.asarray(_vals) == 0))
 check("v2.12.10: mutual_information_matrix (normalized) is near |rho| for a bivariate normal: mean of 200 samples "
-      "(n 500) within 4 Monte Carlo SEs of 0.5 and of 0.8",
-      all(abs(_mi_mean[r][0] - r) < 4 * _mi_mean[r][1] for r in (0.5, 0.8)), _mi_mean)
+      "(n 500) within 5 Monte Carlo SEs of 0.5 and of 0.8",
+      all(abs(_mi_mean[r][0] - r) < 5 * _mi_mean[r][1] for r in (0.5, 0.8)), _mi_mean)
 check("v2.12.10: with independent variables the coefficient is cut at 0 in about half the samples and is never "
       "negative, so its mean is above 0 (the docstring says so): share of zeros 0.4 to 0.6, mean 0.05 to 0.17",
       0.4 <= _mi_mean[0.0][2] <= 0.6 and 0.05 <= _mi_mean[0.0][0] <= 0.17, _mi_mean[0.0])
 _M = dp.mutual_information_matrix(pd.DataFrame(np.random.default_rng(212103).normal(size=(300, 3)), columns=list("xyz")))
 _Mr = dp.mutual_information_matrix(pd.DataFrame(np.random.default_rng(212103).normal(size=(300, 3)), columns=list("xyz")),
                                    normalized=False)
+_Mn_src = pd.DataFrame(np.random.default_rng(212103).normal(size=(300, 3)), columns=list("xyz"))
+_Mn_nan = _Mn_src.copy()
+_Mn_nan.iloc[7, 1] = np.nan
+check("v2.12.10 (review r1 S3-3): mutual_information_matrix drops the rows with a NaN in any column (equal to the "
+      "matrix without that row)", dp.mutual_information_matrix(_Mn_nan).equals(
+          dp.mutual_information_matrix(_Mn_src.drop(index=7).reset_index(drop=True))))
 check("v2.12.10: mutual_information_matrix: NaN diagonal, symmetric, and normalized = sqrt(1 - exp(-2 MI)) of the "
       "raw MI", np.isnan(np.diag(_M.to_numpy())).all() and np.allclose(_M, _M.T, equal_nan=True)
       and np.allclose(_M.to_numpy()[~np.eye(3, dtype=bool)],

@@ -208,7 +208,14 @@ def rank_correlations(df: pd.DataFrame, show: bool = True) -> pd.DataFrame:
 
 
 def empirical_tail_dependence(x, y, q: float = 0.05) -> dict:
-    u, v = pseudo_obs(x, y)
+    """Empirical tail dependence at level q: lambda_L = P(U <= q, V <= q)/q and lambda_U = P(U > 1 - q, V > 1 - q)/q,
+    with U and V the ranks over n + 1 (pseudo_obs); 1 for comonotone data, about q under independence.
+
+    Pairs where x or y is NaN are dropped first, as fit_copulas does (v2.12.10, review r1 S1-1: one NaN made every
+    rank NaN and both coefficients 0, without a word); +-inf are kept and rank first or last."""
+    x, y = np.asarray(x, float), np.asarray(y, float)
+    keep = ~(np.isnan(x) | np.isnan(y))
+    u, v = pseudo_obs(x[keep], y[keep])
     lower = np.mean((u <= q) & (v <= q)) / q
     upper = np.mean((u > 1 - q) & (v > 1 - q)) / q
     return {"q": q, "lambda_L_emp": lower, "lambda_U_emp": upper,
@@ -463,9 +470,9 @@ def mutual_information_matrix(df: pd.DataFrame, k: int = 3, normalized: bool = T
 
     normalized=True gives Linfoot's coefficient sqrt(1 - exp(-2 MI)), which equals |rho| for a bivariate normal. The
     estimated MI is cut at 0, so with independent variables the coefficient is 0 in about half the samples and
-    positive in the others: in 200 samples of independent normals it averaged 0.107 with n = 500 and 0.077 with
-    n = 2000, and 5% of samples were above 0.33 and 0.24 (v2.12.10). A small value is not evidence of dependence; for
-    a test, use mi_permutation_test."""
+    positive in the others: in 2000 samples of independent normals it averaged about 0.10 with n = 500 and 0.07 with
+    n = 2000, and 5% of samples were above about 0.32 and 0.23 (v2.12.10). A small value is not evidence of
+    dependence; for a test, use mi_permutation_test. Rows with a NaN in any column are dropped first."""
     cols = list(df.columns)
     M = pd.DataFrame(np.nan, index=cols, columns=cols)
     d = df.dropna()
