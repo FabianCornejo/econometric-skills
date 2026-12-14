@@ -28,7 +28,8 @@ What it reports:
      "N vez(es)" / "N times" with a decimal N ("1,74 vez"), unless the number they give is printed, or is in a file
      the session read, as it is with 3 or more significant digits. Each says whether a printed value rounds to it;
   3. the WARNING, NOTICE and CAUTION lines and the library warnings ("...Warning:") the scripts printed, once per
-     wording (digits replaced by #), each with its "action:" line, and whether any of its numbers appears in the answer.
+     wording (digits replaced by #), each with its "action:" line, and whether one of its numbers with 3 or more
+     significant digits appears in the answer (a shorter one matches by chance: "60%" of a warning met another 60%).
      Answers are often in another language than the warnings, so a missing number is a hint to read, not a finding.
 
 Not caught (measured on the same transcripts): a unit conversion with a whole result ("157 trading days, about 7
@@ -104,7 +105,7 @@ def _readings(mant: str) -> list[tuple[str, int]]:
 def parse_number(m: re.Match) -> dict | None:
     """A NUM match as a number: its readings (value, half unit of the last digit shown), significant digits, %."""
     mant, exp = m.group("mant"), m.group("exp")
-    reads = _readings(mant)
+    reads = _readings(mant)[:1] if exp else _readings(mant)   # 1,317 × 10⁻⁶ is never a thousands separator
     if not reads:
         return None
     e = 0
@@ -280,12 +281,12 @@ def arithmetic_signs(final: str, printed: Pool, read: Pool | None = None) -> lis
 
 # ----------------------------------------------------------------------------------------------- warnings
 _WARN = re.compile(r"^[ \t]*(?:[^\n]*?\.py:\d+: )?((?:WARNING|NOTICE|CAUTION)\b[^\n]*|(?:[A-Z]\w*)?Warning:[^\n]*)$", re.M)
-_ACTION = re.compile(r"\A\n[ \t]*(action:[^\n]*)")
+_ACTION = re.compile(r"\n[ \t]*(action:[^\n]*)")      # matched at the end of the warning (no \A: it ignores pos)
 
 
 def warnings_in(printed_texts: list[str], final: str) -> list[dict]:
     """Each distinct warning (digits replaced by #), how many times it was printed, and whether one of its numbers
-    (two or more significant digits, or a decimal) appears in the answer with the same value."""
+    with 3 or more significant digits appears in the answer with the same value (shorter ones match by chance)."""
     ans = Pool([final], with_pct_scaling=False)
     seen = {}
     for t in printed_texts:
@@ -297,7 +298,7 @@ def warnings_in(printed_texts: list[str], final: str) -> list[dict]:
             w = seen.setdefault(key, {"text": full[:400], "times": 0, "numbers_in_answer": []})
             w["times"] += 1
             for n in numbers(full):
-                if n["sig"] >= 2 or not n["integer"]:
+                if n["sig"] >= 3:
                     if any(ans.near(abs(v), 1e-9 * abs(v)) for v, _ in n["readings"]):
                         if n["text"] not in w["numbers_in_answer"]:
                             w["numbers_in_answer"].append(n["text"])
