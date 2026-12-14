@@ -57,7 +57,8 @@ check("the entry names the two new test files, and its file count is not above t
 check("the entry states the behaviour change, the measured count and that there is no routing round",
       "no routing round" in e and "false for the 10 whose standard errors are not robust" in e
       and "In 33 kinds of result measured" in e and "Now 26 of the 33 say their type and 7 give the neutral note" in e
-      and "**Not changed (Backlog):**" in e and "--out FILE" in e and "**Independent review r1 of v2.12.12**" in e)
+      and "**Not changed (Backlog):**" in e and "--out FILE" in e and "**Independent review r1 of v2.12.12**" in e
+      and "**Independent review r2 of v2.12.12**" in e and "so their note says HC0" in e)
 check("the README tells Windows users to use --out", "on Windows use `--out`" in read("README.md"))
 
 # ------------------------------------------------------------------ 2. the skill's text unchanged

@@ -66,8 +66,10 @@ Printed to the console, a file or a pipe, the report never stops on a character 
 skill's _console module): through a pipe a sign such as "−" may come out as "?" in the text report. --json escapes
 every non-ASCII character (\u2212), so the JSON is the same, byte for byte, through any channel and platform.
 The transcript is either the session file Claude Code keeps (~/.claude/projects/<folder>/<id>.jsonl) or the
-stream-json of `claude -p --output-format stream-json`, in UTF-8 or UTF-16. Exit code 0 when every file was read,
-2 when one could not be read or held no event. Not part of the packaged skill: someone who installs the skill never runs this.
+stream-json of `claude -p --output-format stream-json`, in UTF-8 or UTF-16. Exit code 0 when every file was read and
+the report written; 2 when a transcript could not be read or held no event (the others are still reported), or when
+--out could not be written (nothing is left at that path). Not part of the packaged skill: someone who installs the
+skill never runs this.
 """
 from __future__ import annotations
 
@@ -75,6 +77,7 @@ import argparse
 import bisect
 import importlib.util
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -86,7 +89,6 @@ _spec = importlib.util.spec_from_file_location("usage_evals", Path(__file__).res
 _ue = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_ue)
 events = _ue.events                    # one reader of the transcript formats, shared with usage_evals
-tolerant_output = _ue.tolerant_output  # run once by the import above (_console)
 
 SHELLS = ("Bash", "PowerShell")
 CONSTANTS = (1.96, 1.645, 2.576, 1.282, 0.6745)
@@ -548,12 +550,21 @@ def main(argv=None) -> int:
         out.append(x)
     # ASCII JSON: the same bytes through any stream (a "−" through a cp1252 pipe would become "?"; v2.12.12)
     text = json.dumps(out, ensure_ascii=True, indent=1) if a.json else "\n\n".join(report(x) for x in out)
+    # a lone surrogate (a cut emoji, a file name that is not UTF-8) shows as \udcxx instead of stopping the report
+    # (review r2 of v2.12.12, S3-3); the JSON already escapes it
+    text = text.encode("utf-8", "backslashreplace").decode("utf-8")
     if a.out:
-        try:   # a name that is not UTF-8 (Linux, macOS) goes back as its bytes
-            with open(a.out, "w", encoding="utf-8", errors="surrogateescape", newline="\n") as f:
+        tmp = a.out.with_name(a.out.name + ".tmp")
+        try:   # written whole or not at all: a temporary file beside it, renamed at the end (review r2, S3-2)
+            with open(tmp, "w", encoding="utf-8", newline="\n") as f:
                 f.write(text + "\n")
+            os.replace(tmp, a.out)
         except OSError as e:
             print(f"cannot write {a.out}: {e}", file=sys.stderr)
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
             return 2
     else:
         print(text)

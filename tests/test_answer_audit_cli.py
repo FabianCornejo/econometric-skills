@@ -124,6 +124,29 @@ rc, data, err = run([str(TR), "--out", str(TMP)], "pipe")
 check("--out naming a folder: exit 2, no traceback", rc == 2 and "cannot write" in err and "Traceback" not in err,
       f"rc={rc} {err[-300:]}")
 
+# a lone surrogate in the answer (a cut emoji: JSON "\ud83d" with no pair) and a written --out left whole (review r2)
+sur = TMP / "surrogate.jsonl"     # the case of review r2: the cut emoji falls in the context of a listed number
+sur_ev = ev[:2] + [{"type": "user", "message": {"role": "user", "content": [
+    {"type": "tool_result", "tool_use_id": "a", "content": f"beta = -0.123\nIC {MINUS}0,40 a 0,15"}]}},
+    {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": ANSWER + " fim \ud83d"}]}}]
+sur.write_text("\n".join(json.dumps(e, ensure_ascii=True) for e in sur_ev) + "\n", encoding="utf-8")
+for ch in ("file", "pipe"):
+    rc, data, err = run([str(sur)], ch)
+    check(f"a lone surrogate in the answer: text report to a {ch}, exit 0 and no traceback (review r2 S3-3)",
+          rc == 0 and "Traceback" not in err, f"rc={rc} {err[-300:]}")
+out_sur = TMP / "surrogate.txt"
+rc, data, err = run([str(sur), "--out", str(out_sur)], "pipe")
+check("a lone surrogate in the answer with --out: exit 0, UTF-8 file with the surrogate written as the text \\ud83d",
+      rc == 0 and "fim \\ud83d" in utf8(out_sur) and utf8(out_sur).count(MINUS) >= 3, f"rc={rc} {err[-300:]}")
+rc, data, err = run(["--json", str(sur)], "pipe")
+check("a lone surrogate in the answer with --json: exit 0, ASCII", rc == 0 and all(b < 128 for b in data), err[-300:])
+check("--out leaves no temporary file beside the report", not list(TMP.glob("*.tmp")), list(TMP.glob("*.tmp")))
+blocked = TMP / "bloqueado.txt"
+blocked.mkdir()                                     # a folder where the report should go: the rename must fail
+rc, data, err = run([str(TR), "--out", str(blocked)], "pipe")
+check("--out onto a folder: exit 2, the folder untouched and no temporary file left (written whole or not at all)",
+      rc == 2 and blocked.is_dir() and not list(TMP.glob("*.tmp")), f"rc={rc} {err[-200:]} {list(TMP.glob('*.tmp'))}")
+
 # a copy of tools/ alone (without econometrics/scripts/_console.py) still runs, with a strict cp1252 stdout (r1 S3-2)
 import shutil  # noqa: E402
 lone = TMP / "só tools"
@@ -152,7 +175,9 @@ check("the docstring tells Windows users to use --out", "--out FILE writes the r
 
 # Guard: every tool either makes its console output tolerant or is listed here with the reason it needs nothing.
 # A tool that prints text read from a transcript or an answer belongs in the first group, with a test like this one.
-TOLERANT = {"answer_audit.py": "tolerant_output", "usage_evals.py": "tolerant_output()", "routing_evals.py": "reconfigure("}
+# markers on the call, not on a def or a comment (review r2 S3-4); the behaviour is tested above
+TOLERANT = {"answer_audit.py": 'spec_from_file_location("usage_evals"', "usage_evals.py": "\ntolerant_output()\n",
+            "routing_evals.py": "stream.reconfigure(errors=\"replace\")"}
 NO_NEED = {"coverage_report.py": "prints function names and an em dash, which cp1252 has",
            "mc_emm.py": "prints ASCII only",
            "validation_diffs.py": "prints function names; imports the skill's modules, which import _console"}
@@ -160,7 +185,7 @@ tools = sorted(p.name for p in (ROOT / "tools").glob("*.py"))
 check("every tools/*.py is classified (tolerant output or a stated reason for none)",
       set(tools) == set(TOLERANT) | set(NO_NEED), str(sorted(set(tools) ^ (set(TOLERANT) | set(NO_NEED)))))
 for name, marker in TOLERANT.items():
-    check(f"{name} makes its output tolerant ({marker})", marker in (ROOT / "tools" / name).read_text(encoding="utf-8"))
+    check(f"{name} makes its output tolerant ({marker!r})", marker in (ROOT / "tools" / name).read_text(encoding="utf-8"))
 
 print(f"\n{sum(ok)}/{len(ok)} checks passed")
 sys.exit(0 if sum(ok) == len(ok) else 1)

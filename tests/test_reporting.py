@@ -379,8 +379,9 @@ with _w.catch_warnings():
          "Cluster-robust standard errors in parentheses"),
         ("margins of a nonrobust Logit", _smf.logit("b ~ x", _d).fit(disp=0).get_margeff(),
          "Conventional (non-robust) standard errors in parentheses"),
-        ("margins of an HC1 Logit", _smf.logit("b ~ x", _d).fit(disp=0, cov_type="HC1").get_margeff(),
-         "Heteroskedasticity-robust (HC1) standard errors in parentheses"),
+        ("margins of an HC1 Logit (statsmodels computes HC0 there)",
+         _smf.logit("b ~ x", _d).fit(disp=0, cov_type="HC1").get_margeff(),
+         "Heteroskedasticity-robust (HC0) standard errors in parentheses"),
         ("IV2SLS unadjusted", _IV.from_formula("y ~ 1 + x + [xe ~ z]", _d).fit(cov_type="unadjusted"),
          "Conventional (non-robust) standard errors in parentheses"),
         ("IV2SLS robust", _IV.from_formula("y ~ 1 + x + [xe ~ z]", _d).fit(cov_type="robust"),
@@ -491,6 +492,30 @@ with _w.catch_warnings():
     _got, _ = _note({"(1)": _sv.cox(_d, "x", "dur", "ev", robust=False, cluster="g", show=False)[0]})
     check("v2.12.12 (r1 S3-4): se note, cox with robust=False and cluster= (the cluster sandwich is computed)",
           _got == ["Cluster-robust by g (Lin-Wei sandwich) standard errors in parentheses"], _got)
+    # review r2 of v2.12.12, S1-1: GLM and the discrete models compute HC0 for any HCk asked; the note says HC0, and the
+    # SE itself is checked against the HC0 of the same model (not against the code's table of words)
+    for _lab, _mk in (("Logit", lambda ct: _smf.logit("b ~ x", _d).fit(disp=0, cov_type=ct)),
+                      ("Probit", lambda ct: _smf.probit("b ~ x", _d).fit(disp=0, cov_type=ct)),
+                      ("Poisson", lambda ct: _smf.poisson("ev ~ x", _d).fit(disp=0, cov_type=ct)),
+                      ("GLM binomial", lambda ct: _smf.glm("b ~ x", _d, family=_sm.families.Binomial()).fit(cov_type=ct))):
+        _h0, _h3 = _mk("HC0"), _mk("HC3")
+        _got, _ = _note({"(1)": _h3})
+        check(f"v2.12.12 (r2 S1-1): {_lab} asked HC3 has the HC0 standard error and the note says HC0",
+              abs(float(_h3.bse.iloc[1]) - float(_h0.bse.iloc[1])) < 1e-12
+              and _got == ["Heteroskedasticity-robust (HC0) standard errors in parentheses"],
+              (_got, float(_h3.bse.iloc[1]), float(_h0.bse.iloc[1])))
+    _o0, _o3 = _smf.ols("y ~ x", _d).fit(cov_type="HC0"), _smf.ols("y ~ x", _d).fit(cov_type="HC3")
+    check("v2.12.12 (r2 S1-1): OLS keeps HCk: HC3 differs from HC0 and the note says HC3",
+          abs(float(_o3.bse.iloc[1]) - float(_o0.bse.iloc[1])) > 1e-6
+          and _note({"(1)": _o3})[0] == ["Heteroskedasticity-robust (HC3) standard errors in parentheses"])
+    for _lab, _res in (("GLS", _smf.gls("y ~ x", _d).fit(cov_type="HC3")),
+                       ("GLSAR", _sm.GLSAR(_d.y, _sm.add_constant(_d.x), rho=1).fit(cov_type="HC3"))):
+        _got, _ = _note({"(1)": _res})
+        check(f"v2.12.12 (r2 S3-4): se note, {_lab} HC3",
+              _got == ["Heteroskedasticity-robust (HC3) standard errors in parentheses"], _got)
+    _got, _ = _note({"(1)": _smf.ols("y ~ x", _d).fit(cov_type="hac", cov_kwds={"maxlags": 3})})
+    check("v2.12.12 (r2 S3-1): se note, cov_type 'hac' in lower case", _got == ["HAC (3 lags) standard errors in parentheses"],
+          _got)
     _empty = pd.DataFrame({"coef": [0.1], "se": [0.05], "p": [0.04]}, index=["x"])
     _empty.attrs["se_type"] = ""
     try:

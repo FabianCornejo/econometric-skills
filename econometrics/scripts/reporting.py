@@ -169,8 +169,11 @@ def _se_type(res) -> str | None:
         if not isinstance(ct, str):
             return None
         if ct.upper() in ("HC0", "HC1", "HC2", "HC3"):
-            return f"heteroskedasticity-robust ({ct.upper()})"
-        if ct == "HAC":
+            # GLM and the discrete models compute HC0 whatever HCk is asked, and keep the name asked (review r2 of
+            # v2.12.12, S1-1: a Logit asked HC1 or HC3 gives the HC0 standard error, checked by hand)
+            hc = ct.upper() if type(model) in (OLS, WLS, GLS, GLSAR) else "HC0"
+            return f"heteroskedasticity-robust ({hc})"
+        if ct.upper() == "HAC":
             lags = (getattr(res, "cov_kwds", None) or {}).get("maxlags")
             return "HAC" + (f" ({lags} lags)" if lags is not None else "")
         return _SE_WORDS_SM.get(ct.lower())
