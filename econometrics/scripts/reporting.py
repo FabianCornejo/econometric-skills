@@ -114,15 +114,19 @@ def _fit_stats(res):
     return out
 
 
-# v2.12.12: the type of standard error each result records, in words. statsmodels: cov_type (and cov_kwds for the HAC
+# v2.12.12: the type of standard error each result records, in words (_SE_WORDS: linearmodels; _SE_WORDS_SM:
+# statsmodels). statsmodels: cov_type (and cov_kwds for the HAC
 # lags); its marginal effects: the cov_type of the model they come from. linearmodels IV: cov_type and cov_config;
 # linearmodels panel models (PanelOLS, RandomEffects, PooledOLS, BetweenOLS, FirstDifferenceOLS): only the private
 # _cov_type ("kernel" is stored as "Driscoll-Kraay"). Results of the skill (survival.cox,
 # specification.standardized_coefficients) record se_type themselves, as an attribute or in DataFrame.attrs.
-_SE_WORDS = {"nonrobust": "conventional (non-robust)", "unadjusted": "conventional (non-robust)",
+_SE_WORDS = {"unadjusted": "conventional (non-robust)",
              "homoskedastic": "conventional (non-robust)",
              "robust": "heteroskedasticity-robust", "heteroskedastic": "heteroskedasticity-robust",
              "cluster": "cluster-robust", "clustered": "cluster-robust", "driscoll-kraay": "Driscoll-Kraay"}
+# statsmodels: "robust" means another sandwich in each model that uses it (GEE: by group; SARIMAX: QML), so it has no
+# word here (review r1 of v2.12.12, S1-2)
+_SE_WORDS_SM = {"nonrobust": "conventional (non-robust)", "cluster": "cluster-robust"}
 
 
 def _se_type(res) -> str | None:
@@ -152,6 +156,15 @@ def _se_type(res) -> str | None:
             return "HAC" + (f" ({det})" if det else "")
         return _SE_WORDS.get(key)
     if mod.startswith("statsmodels"):
+        # only classes whose fit() honours cov_type (review r1 of v2.12.12): QuantReg writes "nonrobust" whatever its
+        # vcov, GEE writes "robust" for a cluster sandwich, SARIMAX "robust" for a QML one. The exact class, because
+        # QuantReg is a RegressionModel and GEE a GLM; any other class gives the neutral note.
+        from statsmodels.regression.linear_model import OLS, WLS, GLS, GLSAR
+        from statsmodels.genmod.generalized_linear_model import GLM
+        from statsmodels.discrete.discrete_model import DiscreteModel
+        model = getattr(res, "model", None)
+        if not (type(model) in (OLS, WLS, GLS, GLSAR, GLM) or isinstance(model, DiscreteModel)):
+            return None
         ct = getattr(res, "cov_type", None)
         if not isinstance(ct, str):
             return None
@@ -160,7 +173,7 @@ def _se_type(res) -> str | None:
         if ct == "HAC":
             lags = (getattr(res, "cov_kwds", None) or {}).get("maxlags")
             return "HAC" + (f" ({lags} lags)" if lags is not None else "")
-        return _SE_WORDS.get(ct.lower())
+        return _SE_WORDS_SM.get(ct.lower())
     return None
 
 

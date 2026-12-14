@@ -55,8 +55,9 @@ check("the entry names the two new test files, and its file count is not above t
       all(f"`{f}`" in e for f in ("test_answer_audit_cli.py", "test_v21212.py"))
       and bool(n_ch) and int(n_ch.group(2)) <= n_files, (n_ch and n_ch.group(2), n_files))
 check("the entry states the behaviour change, the measured count and that there is no routing round",
-      "no routing round" in e and "the 9 with conventional standard errors" in e and "24 kinds of result" in e
-      and "**Not changed (Backlog):**" in e and "--out FILE" in e)
+      "no routing round" in e and "false for the 10 whose standard errors are not robust" in e
+      and "In 33 kinds of result measured" in e and "Now 26 of the 33 say their type and 7 give the neutral note" in e
+      and "**Not changed (Backlog):**" in e and "--out FILE" in e and "**Independent review r1 of v2.12.12**" in e)
 check("the README tells Windows users to use --out", "on Windows use `--out`" in read("README.md"))
 
 # ------------------------------------------------------------------ 2. the skill's text unchanged

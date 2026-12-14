@@ -80,15 +80,13 @@ import sys
 from pathlib import Path
 
 # v2.12.12: a redirected stdout on Windows is cp1252 and raised on the "−" of the answers (validation of v2.12.11 on
-# notebook 1). The skill's _console makes stdout and stderr tolerant when imported (a regular file becomes UTF-8).
-_cspec = importlib.util.spec_from_file_location(
-    "_console", Path(__file__).resolve().parents[1] / "econometrics" / "scripts" / "_console.py")
-_cspec.loader.exec_module(importlib.util.module_from_spec(_cspec))
-
+# notebook 1). Importing usage_evals runs its tolerant_output(): the skill's _console makes stdout and stderr tolerant
+# (a regular file becomes UTF-8), or errors="replace" in a copy of tools/ without it. Nothing is printed before.
 _spec = importlib.util.spec_from_file_location("usage_evals", Path(__file__).resolve().parent / "usage_evals.py")
 _ue = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_ue)
 events = _ue.events                    # one reader of the transcript formats, shared with usage_evals
+tolerant_output = _ue.tolerant_output  # run once by the import above (_console)
 
 SHELLS = ("Bash", "PowerShell")
 CONSTANTS = (1.96, 1.645, 2.576, 1.282, 0.6745)
@@ -551,8 +549,12 @@ def main(argv=None) -> int:
     # ASCII JSON: the same bytes through any stream (a "−" through a cp1252 pipe would become "?"; v2.12.12)
     text = json.dumps(out, ensure_ascii=True, indent=1) if a.json else "\n\n".join(report(x) for x in out)
     if a.out:
-        with open(a.out, "w", encoding="utf-8", newline="\n") as f:
-            f.write(text + "\n")
+        try:   # a name that is not UTF-8 (Linux, macOS) goes back as its bytes
+            with open(a.out, "w", encoding="utf-8", errors="surrogateescape", newline="\n") as f:
+                f.write(text + "\n")
+        except OSError as e:
+            print(f"cannot write {a.out}: {e}", file=sys.stderr)
+            return 2
     else:
         print(text)
     return code

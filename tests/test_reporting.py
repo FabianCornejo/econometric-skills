@@ -443,7 +443,10 @@ with _w.catch_warnings():
         params = pd.Series([1.0], index=["x"]); std_errors = pd.Series([0.1], index=["x"])
         pvalues = pd.Series([0.01], index=["x"])
     _Bare.__module__ = "linearmodels.panel.results"
-    _got, _ = _note({"(1)": _Bare()})
+    try:   # an exception here is a FAIL line, not a crash of the file (review r1 S3-4)
+        _got = _note({"(1)": _Bare()})[0]
+    except Exception as _e:  # noqa: BLE001
+        _got = f"{type(_e).__name__}: {_e}"
     check("v2.12.12: a linearmodels result without _cov_type gives the neutral note, no exception",
           _got == ["Standard errors in parentheses (type not recorded: state it in the text)"], _got)
 
@@ -451,6 +454,65 @@ with _w.catch_warnings():
     _got, _ = _note({"(1)": _sm_hacpanel})
     check("v2.12.12: a statsmodels cov_type the table does not name (hac-panel) gives the neutral note",
           _got == ["Standard errors in parentheses (type not recorded: state it in the text)"], _got)
+    # review r1 of v2.12.12: statsmodels classes whose fit() does not honour cov_type give the neutral note
+    import linear_models as _lm
+    from statsmodels.genmod.generalized_estimating_equations import GEE as _GEE
+    from statsmodels.tsa.statespace.sarimax import SARIMAX as _SX
+    _neutral = ["Standard errors in parentheses (type not recorded: state it in the text)"]
+    _qr = _smf.quantreg("y ~ x", _d)
+    for _v in ("robust", "iid"):
+        _got, _ = _note({"(1)": _qr.fit(q=0.1, vcov=_v)})
+        check(f"v2.12.12 (r1 S1-1): se note, QuantReg vcov={_v} (statsmodels writes cov_type 'nonrobust' for both)",
+              _got == _neutral, _got)
+    _qf = _lm.quantile_regression(_d, "y ~ x", taus=(0.1, 0.5), B=20, show=False)["fits"]
+    _got, _ = _note({"q10": _qf[0.1], "q50": _qf[0.5]})
+    check("v2.12.12 (r1 S1-1): se note, the fits of linear_models.quantile_regression", _got == _neutral, _got)
+    _got, _ = _note({"(1)": _GEE.from_formula("y ~ x", groups="g", data=_d).fit()})
+    check("v2.12.12 (r1 S1-2): se note, GEE with its default 'robust' (a cluster sandwich)", _got == _neutral, _got)
+    _got, _ = _note({"(1)": _SX(_d.y.iloc[:120], exog=_d[["x"]].iloc[:120], order=(1, 0, 0)).fit(
+        disp=False, cov_type="robust")})
+    check("v2.12.12 (r1 S1-2): se note, SARIMAX with cov_type='robust' (a QML sandwich)", _got == _neutral, _got)
+    _rr = _lm.robust_regression(_d, "y ~ x")
+    try:
+        _got = _note({"(1)": _rr["rlm"]})[0]
+    except Exception as _e:  # noqa: BLE001
+        _got = f"{type(_e).__name__}: {_e}"
+    check("v2.12.12 (r1 S3-4): se note, the RLM of linear_models.robust_regression (no cov_type kept)",
+          _got == _neutral, _got)
+    _got, _ = _note({"(1)": _smf.ols("y ~ x", _d).fit(cov_type="hc1")})
+    check("v2.12.12 (r1 S3-4): se note, cov_type written in lower case ('hc1')",
+          _got == ["Heteroskedasticity-robust (HC1) standard errors in parentheses"], _got)
+    _got, _ = _note({"(1)": _IV.from_formula("y ~ 1 + x + [xe ~ z]", _d).fit(cov_type="homoskedastic")})
+    check("v2.12.12 (r1 S3-4): se note, IV2SLS cov_type='homoskedastic'",
+          _got == ["Conventional (non-robust) standard errors in parentheses"], _got)
+    _got, _ = _note({"(1)": _IV.from_formula("y ~ 1 + x + [xe ~ z]", _d).fit(cov_type="heteroskedastic")})
+    check("v2.12.12 (r1 S3-4): se note, IV2SLS cov_type='heteroskedastic'",
+          _got == ["Heteroskedasticity-robust standard errors in parentheses"], _got)
+    _got, _ = _note({"(1)": _sv.cox(_d, "x", "dur", "ev", robust=False, cluster="g", show=False)[0]})
+    check("v2.12.12 (r1 S3-4): se note, cox with robust=False and cluster= (the cluster sandwich is computed)",
+          _got == ["Cluster-robust by g (Lin-Wei sandwich) standard errors in parentheses"], _got)
+    _empty = pd.DataFrame({"coef": [0.1], "se": [0.05], "p": [0.04]}, index=["x"])
+    _empty.attrs["se_type"] = ""
+    try:
+        _got = _note({"(1)": _empty})[0]
+    except Exception as _e:  # noqa: BLE001
+        _got = f"{type(_e).__name__}: {_e}"
+    check("v2.12.12 (r1 S3-4): an empty se_type counts as not recorded", _got == _neutral, _got)
+    _hc3e = _smf.ols("y ~ x", _d).fit(cov_type="HC3")
+    _hc3e.se_type = ""
+    try:
+        _got = _note({"(1)": _hc3e})[0]
+    except Exception as _e:  # noqa: BLE001
+        _got = f"{type(_e).__name__}: {_e}"
+    check("v2.12.12 (triage r1): an empty se_type attribute is ignored and cov_type is read",
+          _got == ["Heteroskedasticity-robust (HC3) standard errors in parentheses"], _got)
+    # the label of cox with robust=False and cluster= is right only if the cluster sandwich is computed: its SE is the
+    # one of cox(cluster=g) and not the model-based one
+    _se_rc = float(_sv.cox(_d, "x", "dur", "ev", robust=False, cluster="g", show=False)[1]["se"].iloc[0])
+    _se_c = float(_sv.cox(_d, "x", "dur", "ev", cluster="g", show=False)[1]["se"].iloc[0])
+    _se_m = float(_sv.cox(_d, "x", "dur", "ev", robust=False, show=False)[1]["se"].iloc[0])
+    check("v2.12.12 (triage r1): cox with robust=False and cluster= computes the cluster sandwich its label names",
+          abs(_se_rc - _se_c) < 1e-12 and abs(_se_rc - _se_m) > 1e-4, (_se_rc, _se_c, _se_m))
     _c = _sv.cox(_d, "x", "dur", "ev", cluster="g", show=False)
     check("v2.12.12: cox records the type in res.se_type and tab.attrs['se_type']",
           _c[0].se_type == "cluster-robust by g (Lin-Wei sandwich)" == _c[1].attrs["se_type"], _c[1].attrs)

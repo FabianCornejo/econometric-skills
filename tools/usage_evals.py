@@ -46,6 +46,29 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def tolerant_output() -> None:
+    """Console output that never stops on a character (v2.12.12): a redirected stdout on Windows is cp1252, and the
+    prefix, the label and the skill names read from a transcript may hold "−" or "→". Loads the skill's _console
+    (a regular file becomes UTF-8, a pipe or console gets errors="replace"); in a copy of tools/ without it, sets
+    errors="replace" on any stream that is not UTF-8."""
+    import importlib.util
+    path = ROOT / "econometrics" / "scripts" / "_console.py"
+    if path.is_file():
+        spec = importlib.util.spec_from_file_location("_console", path)
+        spec.loader.exec_module(importlib.util.module_from_spec(spec))
+        return
+    for stream in (sys.stdout, sys.stderr):
+        enc = (getattr(stream, "encoding", None) or "").replace("-", "").lower()
+        if enc not in ("utf8", "utf8sig"):
+            try:
+                stream.reconfigure(errors="replace")
+            except (AttributeError, ValueError, OSError):
+                pass
+
+
+tolerant_output()
 CASES_FILE = ROOT / "tools" / "usage_cases.json"
 PLUGIN_ID = "econometrics@econometric-skills"
 ALLOWED = ["Skill", "Read", "Glob", "Grep", "Write", "Edit", "Bash", "PowerShell"]

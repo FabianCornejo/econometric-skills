@@ -48,9 +48,9 @@ ENV = {k: v for k, v in os.environ.items() if k not in ("PYTHONUTF8", "PYTHONIOE
 ENV["PYTHONIOENCODING"] = "cp1252"
 
 
-def run(args, channel):
+def run(args, channel, tool=TOOL):
     """Run the tool; channel 'file' sends stdout to a regular file, 'pipe' to a pipe. Returns (rc, bytes, stderr)."""
-    cmd = [sys.executable, str(TOOL)] + args
+    cmd = [sys.executable, str(tool)] + args
     if channel == "file":
         out = TMP / f"stdout_{len(list(TMP.iterdir()))}.txt"
         with open(out, "wb") as f:
@@ -88,7 +88,7 @@ check("--json gives the same bytes through a file and a pipe", js["file"] == js[
 rc, data, err = run([str(TR)], "file")
 check("text report to a file with cp1252 stdout: exit 0", rc == 0 and "UnicodeEncodeError" not in err, err[-200:])
 check("text report to a file: written in UTF-8 with the minus signs (_console switches a file to UTF-8)",
-      rc == 0 and data.decode("utf-8").count(MINUS) >= 3, data[:200])
+      rc == 0 and data.decode("utf-8", "replace").count(MINUS) >= 3, data[:200])
 rc, data, err = run([str(TR)], "pipe")
 check("text report to a pipe with cp1252 stdout: exit 0 (the run never stops on a character)",
       rc == 0 and "UnicodeEncodeError" not in err, err[-200:])
@@ -113,9 +113,38 @@ rc, data, err = run(["--json", str(TR), "--out", str(out_js)], "pipe")
 check("--json --out: the same bytes as --json printed (plus nothing)",
       rc == 0 and data == b"" and out_js.exists() and out_js.read_bytes() == js["file"].replace(b"\r\n", b"\n"),
       f"{len(out_js.read_bytes()) if out_js.exists() else None} vs {len(js['file'])}")
-rc, data, err = run([str(TMP / "não existe.jsonl"), str(TR), "--out", str(out_txt)], "pipe")
+out_one = TMP / "um legível.txt"           # a new path: the file of the checks above must not answer for this one
+rc, data, err = run([str(TMP / "não existe.jsonl"), str(TR), "--out", str(out_one)], "pipe")
 check("--out with one unreadable file: exit 2, the message on stderr, the readable one in the file",
-      rc == 2 and "cannot read" in err and utf8(out_txt).count(MINUS) >= 3, f"rc={rc} {err[-200:]}")
+      rc == 2 and "cannot read" in err and utf8(out_one).count(MINUS) >= 3, f"rc={rc} {err[-200:]}")
+rc, data, err = run([str(TR), "--out", str(TMP / "pasta que não existe" / "r.txt")], "pipe")
+check("--out into a folder that does not exist: exit 2, one line on stderr, no traceback (review r1 S3-1)",
+      rc == 2 and "cannot write" in err and "Traceback" not in err, f"rc={rc} {err[-300:]}")
+rc, data, err = run([str(TR), "--out", str(TMP)], "pipe")
+check("--out naming a folder: exit 2, no traceback", rc == 2 and "cannot write" in err and "Traceback" not in err,
+      f"rc={rc} {err[-300:]}")
+
+# a copy of tools/ alone (without econometrics/scripts/_console.py) still runs, with a strict cp1252 stdout (r1 S3-2)
+import shutil  # noqa: E402
+lone = TMP / "só tools"
+shutil.copytree(ROOT / "tools", lone / "tools", ignore=shutil.ignore_patterns("__pycache__", "py_reference",
+                                                                              "r_reference"))
+for ch in ("file", "pipe"):
+    rc, data, err = run(["--json", str(TR)], ch, tool=lone / "tools" / "answer_audit.py")
+    check(f"a copy of tools/ without _console.py: --json to a {ch} with cp1252 stdout, exit 0 and the same bytes",
+          rc == 0 and data == js[ch], f"rc={rc} {err[-200:]}")
+rc, data, err = run([str(TR)], "pipe", tool=lone / "tools" / "answer_audit.py")
+check("a copy of tools/ without _console.py: text report to a pipe, exit 0", rc == 0 and "UnicodeEncodeError" not in err,
+      f"rc={rc} {err[-200:]}")
+
+# usage_evals.py prints the prefix and the label it is given and skill names read from a transcript (review r1 S2-1)
+UE = ROOT / "tools" / "usage_evals.py"
+ue_args = ["run", "--out", str(TMP / "ue"), "--label", f"rótulo {MINUS}", "--dry-run", "--runs", "1",
+           "--prefix", f"Responda com o sinal {MINUS} e setas →"]
+for ch in ("file", "pipe"):
+    rc, data, err = run(ue_args, ch, tool=UE)
+    check(f"usage_evals.py --dry-run with a prefix holding − and → to a {ch} with cp1252 stdout: exit 0",
+          rc == 0 and "UnicodeEncodeError" not in err and b"sessions" in data, f"rc={rc} {err[-300:]}")
 
 doc = TOOL.read_text(encoding="utf-8")
 check("the docstring tells Windows users to use --out", "--out FILE writes the report in UTF-8" in doc
@@ -123,19 +152,15 @@ check("the docstring tells Windows users to use --out", "--out FILE writes the r
 
 # Guard: every tool either makes its console output tolerant or is listed here with the reason it needs nothing.
 # A tool that prints text read from a transcript or an answer belongs in the first group, with a test like this one.
-TOLERANT = {"answer_audit.py": "_console", "routing_evals.py": "reconfigure("}
+TOLERANT = {"answer_audit.py": "tolerant_output", "usage_evals.py": "tolerant_output()", "routing_evals.py": "reconfigure("}
 NO_NEED = {"coverage_report.py": "prints function names and an em dash, which cp1252 has",
            "mc_emm.py": "prints ASCII only",
-           "usage_evals.py": "prints the requests of usage_cases.json (cp1252 characters only) and booleans",
            "validation_diffs.py": "prints function names; imports the skill's modules, which import _console"}
 tools = sorted(p.name for p in (ROOT / "tools").glob("*.py"))
 check("every tools/*.py is classified (tolerant output or a stated reason for none)",
       set(tools) == set(TOLERANT) | set(NO_NEED), str(sorted(set(tools) ^ (set(TOLERANT) | set(NO_NEED)))))
 for name, marker in TOLERANT.items():
     check(f"{name} makes its output tolerant ({marker})", marker in (ROOT / "tools" / name).read_text(encoding="utf-8"))
-cases = (ROOT / "tools" / "usage_cases.json").read_text(encoding="utf-8")
-check("usage_cases.json holds only characters cp1252 can write (the reason usage_evals.py needs nothing)",
-      not [c for c in set(cases) if ord(c) > 127 and not c.encode("cp1252", "ignore")])
 
 print(f"\n{sum(ok)}/{len(ok)} checks passed")
 sys.exit(0 if sum(ok) == len(ok) else 1)
