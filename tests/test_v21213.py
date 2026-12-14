@@ -1,0 +1,240 @@
+"""v2.12.13: the constant-variance fit of garch_fit (_const_fit) refines nu (t) and eta (skewed t) by the profile
+likelihood after arch's starts, and the GARCH and GJR get the nested start from both the refined and the unrefined fit.
+
+References (independent of arch and of this code; claude/scripts/v21213 of the development repository):
+- R 4.6.2 on notebook 1 (r/ref_v21213.R, r/ref_v21213.log): for the t, a profile in nu (optimize over log nu in
+  [2.05, 500], optim over location and log scale with dt); for Hansen's skewed t, sgt::dsgt with p = 2, q = eta/2
+  (equal to Hansen's density written by hand in review r3 of v2.12.9 at 21 points to 12 decimals), a profile in eta
+  in [2.05, 300]. The CSVs given to R were generated on the notebook by the generator below and have the SHA-256
+  checked here.
+- The Python profile of review r3 of v2.12.9 (EM + Nelder-Mead over scipy.stats.t; Hansen's density by hand) gave the
+  same maxima to 1e-6 (series_teste.log).
+The two series are the worst of the baseline measurement (mede_base.py, 301 series): arch's starts alone stopped 0.111
+(t) and 0.095 (skewed t) below the maximum.
+
+Run from the repository root:  python3 tests/test_v21213.py
+"""
+import hashlib
+import sys
+import warnings
+import zlib
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "econometrics" / "scripts"))
+sys.path.insert(0, str(ROOT / "tests"))
+import _console  # noqa: E402,F401  (non-ASCII text on a Windows console)
+
+import volatility as vol  # noqa: E402
+
+ok = []
+
+
+def check(name, cond, info=""):
+    ok.append(bool(cond))
+    print(("PASS " if cond else "FAIL ") + name, "" if cond else info)
+
+
+def read(rel):
+    return (ROOT / rel).read_text(encoding="utf-8").replace("\r\n", "\n")
+
+
+def series(spec, df, k, n=20000):
+    """The k-th series (0-based) of the measurement family "v21213:<spec>": 0.03 + 1.2 z, z standardized t(df) or
+    normal (df None). numpy's Generator, no LAPACK: the same draws on every platform."""
+    g = np.random.default_rng(zlib.crc32(("v21213:" + spec).encode()))
+    for _ in range(k + 1):
+        z = g.standard_normal(n) if df is None else g.standard_t(df, n) / np.sqrt(df / (df - 2))
+        x = 0.03 + 1.2 * z
+    return x
+
+
+def csv_sha(x):
+    return hashlib.sha256(("x\n" + "".join(f"{v:.17g}\n" for v in x)).encode()).hexdigest()
+
+
+def quiet(f, *a, **k):
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        return f(*a, **k)
+
+
+def guarded(f, *a, **k):
+    """f(*a, **k), or the exception as a value (a check that reads it then fails with FAIL, not a traceback)."""
+    try:
+        return quiet(f, *a, **k)
+    except Exception as e:  # noqa: BLE001
+        return e
+
+
+def starts_only(x, mean, dist):
+    """_const_fit with the refinement switched off: arch's five (four) starts, as in v2.12.12."""
+    real = vol._refine_shape
+    vol._refine_shape = lambda am, best, key: best
+    try:
+        return guarded(vol._const_fit, x, mean, dist)
+    finally:
+        vol._refine_shape = real
+
+
+# ------------------------------------------------------------------ 1. the two series against R
+R_T60, R_SKN = -32114.602698, -31896.554749          # r/ref_v21213.log (profile; nu 78.648, eta 172.16)
+x60 = series("t:t60:20000:Constant", 60.0, 4)
+xsk = series("skewt:normal:20000:Constant", None, 3)
+check("the series are the ones given to R (SHA-256 of the CSV text, 17 significant digits, LF)",
+      csv_sha(x60) == "1f31f8359a752595d965488f39ca5d95a7f2ddb4d57c7608dc5c98379d48a9c8"
+      and csv_sha(xsk) == "bcea922fe19561f27eeacfe6c5c34543dea16a63ae3aaad2c65b23b329f363f5",
+      (csv_sha(x60), csv_sha(xsk)))
+c60, csk = guarded(vol._const_fit, x60, "Constant", "t"), guarded(vol._const_fit, xsk, "Constant", "skewt")
+o60, osk = starts_only(x60, "Constant", "t"), starts_only(xsk, "Constant", "skewt")
+llf = lambda f: float(f.loglikelihood) if hasattr(f, "loglikelihood") else np.nan  # noqa: E731
+check("t, n 20000 (data t(60)): _const_fit reaches R's profile maximum within 1e-3, where arch's starts alone stop more "
+      "than 0.05 below it (0.111 in the measurement)",
+      abs(llf(c60) - R_T60) < 1e-3 and R_T60 - llf(o60) > 0.05, (llf(c60), llf(o60), R_T60))
+check("skewed t, n 20000 (normal data): _const_fit reaches R's profile maximum (sgt) within 1e-3, where arch's starts "
+      "alone stop more than 0.05 below it (0.095 in the measurement)",
+      abs(llf(csk) - R_SKN) < 1e-3 and R_SKN - llf(osk) > 0.05, (llf(csk), llf(osk), R_SKN))
+check("the refined nu and eta are inside arch's bounds and near R's (78.648 and 172.16, within 2: the likelihood is "
+      "flat there)", hasattr(c60, "params") and hasattr(csk, "params")
+      and 2.05 <= float(c60.params["nu"]) <= 500 and abs(float(c60.params["nu"]) - 78.648) < 2
+      and 2.05 <= float(csk.params["eta"]) <= 300 and abs(float(csk.params["eta"]) - 172.16) < 2,
+      (getattr(c60, "params", None), getattr(csk, "params", None)))
+check("the refined fit keeps arch's unrefined fit as .unrefined (the second nested start), the starts-only one",
+      getattr(c60, "unrefined", None) is not None and abs(llf(c60.unrefined) - llf(o60)) < 1e-9
+      and getattr(csk, "unrefined", None) is not None and abs(llf(csk.unrefined) - llf(osk)) < 1e-9)
+
+# ------------------------------------------------------------------ 2. properties on every platform
+rng = np.random.default_rng(21213)
+higher, same_obj, n_ser = [], [], 0
+for dist, z in (("t", lambda: rng.standard_t(6, 800) / np.sqrt(1.5)), ("t", lambda: rng.standard_normal(1500)),
+                ("skewt", lambda: rng.standard_normal(1200)), ("t", lambda: rng.standard_t(4, 300) / np.sqrt(2.0))):
+    for _ in range(3):
+        x = 0.1 + 0.9 * z()
+        a, b = guarded(vol._const_fit, x, "Constant", dist), starts_only(x, "Constant", dist)
+        n_ser += 1
+        higher.append(llf(a) >= llf(b) - 1e-9)
+        same_obj.append(getattr(a, "unrefined", None) is None or llf(a) > llf(a.unrefined))
+check(f"the refined fit is never below arch's best start, and it carries .unrefined only when it is higher ({n_ser} "
+      "series: t(6), normal and t(4) data with t errors, normal data with skewed t errors)",
+      all(higher) and all(same_obj), (higher, same_obj))
+xn = 0.1 + 0.9 * rng.standard_normal(600)
+cn = guarded(vol._const_fit, xn, "Constant", "normal")
+check("normal errors: no shape parameter, nothing refined (no .unrefined), the closed-form maximum",
+      getattr(cn, "unrefined", "absent") in ("absent", None)
+      and abs(llf(cn) + len(xn) / 2 * (np.log(2 * np.pi * np.mean((xn - xn.mean()) ** 2)) + 1)) < 1e-6 * len(xn),
+      llf(cn))
+cz = guarded(vol._const_fit, x60[:5000], "Zero", "t")
+check("mean 'Zero': refined too (no mean parameter in the profile), at least arch's best start",
+      hasattr(cz, "params") and "mu" not in cz.params.index
+      and llf(cz) >= llf(starts_only(x60[:5000], "Zero", "t")) - 1e-9, getattr(cz, "params", cz))
+
+# a failure inside the refinement returns arch's best fit (the same object)
+calls = []
+
+
+def _boom(am, best, key):
+    calls.append(key)
+    am.resids = None          # the first use inside raises TypeError
+    return _real_refine(am, best, key)
+
+
+_real_refine = vol._refine_shape
+vol._refine_shape = _boom
+try:
+    cb_ = guarded(vol._const_fit, x60[:3000], "Constant", "t")
+finally:
+    vol._refine_shape = _real_refine
+check("an exception inside the refinement returns arch's best start, unchanged (no .unrefined)",
+      calls == ["nu"] and hasattr(cb_, "loglikelihood")
+      and abs(llf(cb_) - llf(starts_only(x60[:3000], "Constant", "t"))) < 1e-9
+      and getattr(cb_, "unrefined", None) is None, (calls, cb_))
+
+# D2: when arch's refit from the refined point does not reach it, arch's .fix() at the refined point is returned
+real_tol = vol._REFIT_TOL
+vol._REFIT_TOL = -np.inf          # no refit is ever accepted
+try:
+    cf_ = guarded(vol._const_fit, x60, "Constant", "t")
+    gf_ = guarded(vol.garch_fit, pd.Series(x60[:4000]), vol="garch", dist="t", show=False)
+finally:
+    vol._REFIT_TOL = real_tol
+check("D2: a refit that does not reach the refined point gives _RefinedConst: convergence_flag 0, the refined "
+      "log-likelihood (R's maximum within 1e-3), arch's fixed result underneath, the unrefined fit kept",
+      type(cf_).__name__ == "_RefinedConst" and int(cf_.convergence_flag) == 0 and abs(llf(cf_) - R_T60) < 1e-3
+      and type(cf_._fixed).__name__ == "ARCHModelFixedResult" and cf_.unrefined is not None, cf_)
+check("garch_fit runs on a _RefinedConst nested model: const_llf finite, 5 starts (both nested starts)",
+      isinstance(gf_, dict) and gf_.get("const_llf") is not None and np.isfinite(gf_["const_llf"])
+      and gf_["starts"]["tried"] in (4, 5), gf_ if not isinstance(gf_, dict) else gf_.get("starts"))
+
+# ------------------------------------------------------------------ 3. the two nested starts of garch_fit
+seen = []
+_orig_msf = vol._multi_start_fit
+
+
+def _rec(am, v_, x_, nested=None, nested_alt=None):
+    seen.append((nested, nested_alt))
+    return _orig_msf(am, v_, x_, nested, nested_alt)
+
+
+vol._multi_start_fit = _rec
+try:
+    g60 = guarded(vol.garch_fit, pd.Series(x60), vol="garch", dist="t", show=False)
+finally:
+    vol._multi_start_fit = _orig_msf
+n_, a_ = seen[-1] if seen else (None, None)
+check("garch_fit passes the refined constant fit as the nested model and arch's unrefined one as nested_alt; 5 starts",
+      isinstance(g60, dict) and n_ is not None and a_ is not None and abs(llf(n_) - R_T60) < 1e-3
+      and abs(llf(a_) - llf(o60)) < 1e-9 and g60["starts"]["tried"] == 5,
+      g60 if not isinstance(g60, dict) else g60["starts"])
+check("const_llf of garch_fit is the refined one (R's maximum within 1e-3, in the units of r)",
+      isinstance(g60, dict) and abs(g60["const_llf"] - R_T60) < 1e-3, g60 if not isinstance(g60, dict) else g60["const_llf"])
+
+# the starting values of the two nested starts (captured; the nested model is a fake with known parameters)
+from arch import arch_model  # noqa: E402
+
+xs = x60[:2000]
+am_ = arch_model(xs, vol="GARCH", p=1, q=1, dist="t")
+sv_ = []
+_fit0 = am_.fit
+
+
+def _cap(*a, **k):
+    sv_.append(k.get("starting_values"))
+    return _fit0(*a, **k)
+
+
+am_.fit = _cap
+
+
+class _Fake:
+    def __init__(self, mu, s2, nu, llf_):
+        self.params = pd.Series({"mu": mu, "sigma2": s2, "nu": nu})
+        self.loglikelihood, self.convergence_flag = llf_, 0
+
+
+fa, fb = _Fake(0.03, 1.44, 78.6, -1e9), _Fake(0.031, 1.45, 100.0, -1e9)
+quiet(vol._multi_start_fit, am_, "garch", xs, nested=fa, nested_alt=fb)
+check("the two nested starts: mu and nu of each constant fit, omega = 0.98 sigma2, alpha = beta = 0.01; the refined "
+      "one first, then the unrefined one (the last two of 5 starts)",
+      len(sv_) == 5 and sv_[3] is not None and sv_[4] is not None
+      and np.allclose(sv_[3], [0.03, 0.98 * 1.44, 0.01, 0.01, 78.6]) and np.allclose(sv_[4], [0.031, 0.98 * 1.45, 0.01, 0.01, 100.0]),
+      sv_)
+sv_.clear()
+quiet(vol._multi_start_fit, am_, "garch", xs, nested=fa, nested_alt=None)
+check("without nested_alt (nothing was refined): 4 starts, as in v2.12.12", len(sv_) == 4, len(sv_))
+
+# the series of M3 where the refined start alone fell below the v2.12.12 fit (m3b.py, caso_warning_m3.log)
+g37 = np.random.default_rng(zlib.crc32(b"m3:iid:garch:skewt:20000"))
+for _ in range(38):
+    r37 = 0.03 + 1.2 * g37.standard_normal(20000)
+f37 = guarded(vol.garch_fit, pd.Series(r37), vol="garch", dist="skewt", show=False)
+check("the GARCH-skewed t of M3's series 37 (n 20000) is not below the v2.12.12 fit (-31913.304790, persistence "
+      "0.656) and has no WARNING; from the refined nested start alone it stopped 0.042 lower, below the nested model",
+      isinstance(f37, dict) and f37["llf"] >= -31913.304790 - 1e-3
+      and not any("constant-variance model with the same mean" in str(w) for w in f37["warnings"]),
+      f37 if not isinstance(f37, dict) else (f37["llf"], f37["starts"]))
+
+print(f"\n{sum(ok)}/{len(ok)} checks passed")
+sys.exit(0 if all(ok) else 1)
