@@ -354,13 +354,13 @@ gnn = guarded(vol.garch_fit, pd.Series(xn), vol="garch", dist="skewt", show=Fals
 gsk = guarded(vol.garch_fit, pd.Series(xsk[:3000]), vol="garch", dist="skewt", show=False)
 _nt = "NOTICE: the constant-variance model with skewed t errors has lambda = "
 check("review r1, S2-1 (user decision): with the constant skewed t at |lambda| >= 0.97 a NOTICE says its maximum is not "
-      "reliably found there (0.84) and how to read the LR; none with lambda near 0",
+      "reliably found there (0.89) and how to read the LR; none with lambda near 0",
       isinstance(gnn, dict) and sum(str(w).startswith(_nt) for w in gnn["warnings"]) == 1
-      and any("up to 0.84 below it" in str(w) and "do not read a small LR" in str(w) for w in gnn["warnings"])
+      and any("up to 0.89 below it" in str(w) and "do not read a small LR" in str(w) for w in gnn["warnings"])
       and isinstance(gsk, dict) and not any(str(w).startswith(_nt) for w in gsk["warnings"]),
       gnn if not isinstance(gnn, dict) else gnn["warnings"])
-check("the NOTICE's edge is 0.97 (mede_notice.py: all 19 series more than 1e-3 below with |lambda| 0.97 to 0.999, none "
-      "of 270 with |lambda| of 0.95 or less)", vol._LAMBDA_EDGE == 0.97)
+check("the NOTICE's edge is 0.97 (mede_pecas_final.py: all 28 series more than 1e-3 below with |lambda| 0.97 to 0.999; "
+      "mede_notice.py: none of 270 with |lambda| of 0.95 or less)", vol._LAMBDA_EDGE == 0.97)
 # eta has its own bounds: on normal data the skewed t's eta goes to its bound of 300 (nu's is 500)
 xe = 0.03 + 1.2 * np.random.default_rng(zlib.crc32(b"v21213:eta300")).standard_normal(5000)
 ce = guarded(vol._const_fit, xe, "Constant", "skewt")

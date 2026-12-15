@@ -733,9 +733,9 @@ def _multi_start_fit(am, vol: str, x, nested=None, nested_alt=None):
 
 _CONST_STARTS = {"nu": (499.0, 30.0, 100.0, 200.0), "eta": (299.0, 30.0, 100.0)}
 # v2.12.13 (review r1, S2-1): with the constant skewed t at |lambda| of 0.97 or more, garch_fit prints a NOTICE; there the
-# refined fit still stayed more than 1e-3 below the maximum in 19 of 110 series with |lambda| 0.97 to 0.999 (up to 0.84),
-# and the NOTICE came in all 19; it came in none of 270 series with |lambda| of 0.95 or less or ordinary data
-# (claude/scripts/v21213/mede_notice.py)
+# refined fit still stayed more than 1e-3 below the best of several routes in 28 of 110 series with |lambda| 0.97 to
+# 0.999 (up to 0.89), and the NOTICE came in all 28 (the worst deficit without it: 7.8e-6); it came in none of 270
+# series with |lambda| of 0.95 or less or ordinary data (claude/scripts/v21213/mede_pecas_final.py, mede_notice.py)
 _LAMBDA_EDGE = 0.97
 
 
@@ -1019,7 +1019,7 @@ def garch_fit(r, vol: str = "garch", dist: str = "t", mean: str = "Constant", va
                 # v2.12.13 (review r1, S2-1): near |lambda| = 1 the constant skewed t's maximum is not reliably found
                 warn.append(f"NOTICE: the constant-variance model with skewed t errors has lambda = {lam_c:.3f}, at or "
                             f"above {_LAMBDA_EDGE} in size: near |lambda| = 1 its maximum is not reliably found (const_llf "
-                            "was up to 0.84 below it with |lambda| of 0.98 to 0.999 in the measurement of v2.12.13), so "
+                            "was up to 0.89 below it with |lambda| of 0.97 to 0.999 in the measurement of v2.12.13), so "
                             "the check against it and an LR against constant variance from const_llf can be off by up to "
                             "about that; do not read a small LR or the absence of the WARNING as settled")
             if const_fit is None:
