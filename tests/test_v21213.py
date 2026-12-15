@@ -466,10 +466,11 @@ check("review r2, S2-2: where arch's constant skewed t ran off to mu about 1e12 
       "moments brings _const_fit within 0.01 of the reviewer's maximum (-668.688733), mu of the order of the data",
       hasattr(c22, "params") and abs(llf(c22) + 668.688733) < 0.01 and abs(float(c22.params["mu"])) < 10,
       (llf(c22), getattr(c22, "params", None)))
-check("review r2 triage: the fit returned keeps v2.12.12's (the best before the start from the sample moments, here the "
-      "run-off one) as .unrefined, the second nested start of garch_fit",
-      getattr(c22, "unrefined", None) is not None and llf(c22.unrefined) < llf(c22) - 1000
-      and abs(float(c22.unrefined.params["mu"])) > 1e6, llf(getattr(c22, "unrefined", None)))
+o22_12 = v12_fit(x22, "Constant", "skewt")
+check("review r2 triage: a fit returned that is not v2.12.12's keeps v2.12.12's (the best before the start from the "
+      "sample moments, by arch directly; the run-off one with arch 9.0 here, not in the CI) as .unrefined, the second "
+      "nested start", abs(llf(getattr(c22, "unrefined", None) or c22) - llf(o22_12)) < 1e-9,
+      (llf(getattr(c22, "unrefined", None)), llf(c22), llf(o22_12)))
 # S2-3: arch's other names for the same errors
 gsx = {d: guarded(vol.garch_fit, pd.Series(x93), vol="garch", dist=d, show=False) for d in ("skewstudent", "SkewT")}
 check("review r2, S2-3: dist='skewstudent' and 'SkewT' get the refined const_llf too (R's maximum within 1e-3; before, "
