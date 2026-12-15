@@ -843,28 +843,53 @@ def _refine_shape(am, best, key):
             return v if np.isfinite(v) else np.inf
 
         th0 = to_free(p)
+        starts = [th0]
+        # review r1 of v2.12.13 (S2-1): with |lambda| of 0.97 or more, the inner search from th0 alone stopped up to 0.2
+        # below the conditional maximum at some values of the shape, and Brent settled on a false peak. Also from
+        # lambda = 0.99 (with its sign) when arch's lambda is 0.9 or more in size, from the solution at the nearest
+        # shape already evaluated, and with tighter tolerances; the best of them is kept
+        if "lambda" in names and abs(float(p[names.index("lambda")])) >= 0.9:
+            th_hi = th0.copy()
+            th_hi[free.index(names.index("lambda"))] = np.arctanh(0.99 * np.sign(p[names.index("lambda")]))
+            starts.append(th_hi)
         sol = {}
 
         def prof(u):
-            o = optimize.minimize(nll, th0, args=(float(np.exp(u)),), method="L-BFGS-B")
-            if np.isfinite(o.fun):
-                sol[u] = (float(o.fun), o.x.copy())
-            return float(o.fun) if np.isfinite(o.fun) else np.inf
+            cands = list(starts)
+            if sol:
+                cands.append(sol[min(sol, key=lambda v: abs(v - u))][1])
+            best_o = None
+            for t0 in cands:
+                o = optimize.minimize(nll, t0, args=(float(np.exp(u)),), method="L-BFGS-B",
+                                      options={"ftol": 1e-12, "gtol": 1e-8})
+                if np.isfinite(o.fun) and (best_o is None or o.fun < best_o.fun):
+                    best_o = o
+            if best_o is None:
+                return np.inf
+            sol[u] = (float(best_o.fun), best_o.x.copy())
+            return float(best_o.fun)
 
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             optimize.minimize_scalar(prof, bounds=(np.log(lo), np.log(hi)), method="bounded", options={"xatol": 1e-4})
             if not sol:
                 return best
-            u_best = min(sol, key=lambda u: sol[u][0])
+            order = sorted(sol, key=lambda u: sol[u][0])
+            u_best = order[0]
             q = from_free(sol[u_best][1], float(np.exp(u_best)))
             fixed = am.fix(q)
             llf_q = float(fixed.loglikelihood)
             if not (np.isfinite(llf_q) and llf_q > float(best.loglikelihood)):
                 return best
-            refit = am.fit(disp="off", show_warning=False, starting_values=q)
-        if (int(refit.convergence_flag) == 0 and np.isfinite(refit.loglikelihood)
-                and float(refit.loglikelihood) >= llf_q - _REFIT_TOL):
+            # arch refitted from the refined point and (review r1, S2-1) from the second best shape evaluated; the
+            # highest converged refit is returned when it reaches the refined log-likelihood within _REFIT_TOL
+            refits = [am.fit(disp="off", show_warning=False, starting_values=q)]
+            if len(order) > 1:
+                refits.append(am.fit(disp="off", show_warning=False,
+                                     starting_values=from_free(sol[order[1]][1], float(np.exp(order[1])))))
+        conv = [f for f in refits if int(f.convergence_flag) == 0 and np.isfinite(f.loglikelihood)]
+        refit = max(conv, key=lambda f: float(f.loglikelihood)) if conv else None
+        if refit is not None and float(refit.loglikelihood) >= llf_q - _REFIT_TOL:
             return refit
         return _RefinedConst(fixed)
     except Exception:  # noqa: BLE001 (the refinement is a polish; arch's best fit stands)
