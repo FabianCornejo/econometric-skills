@@ -534,6 +534,32 @@ for (eta_, lam_, n_, k_, pfx), ref_ in (((15.0, 0.97, 250, 1, "div"), -328.7286)
 check("review r3, S2-1: n 250, where the best start was interior (lambda about 0.88) and the maximum at lambda = 1 up to "
       "1.30 higher, _const_fit reaches the reviewer's maximum within 0.01, and garch_fit is not below const_llf by more "
       "than 0.001 without the WARNING", all(all(v) for v in ok_r3.values()), ok_r3)
+# the hint passed to the refinement: the largest |lambda| of arch's converged constant fits (recorded), not only the best's
+_res_h, _hints = [], []
+_rs_real = vol._refine_shape
+
+
+def _rec_fit(self, *a, **k):
+    r_ = _fit_real(self, *a, **k)
+    _res_h.append(r_)
+    return r_
+
+
+def _rec_rs(am_, best_, key_, lam_hint=0.0):
+    _hints.append((float(best_.params["lambda"]), lam_hint, len(_res_h)))
+    return _rs_real(am_, best_, key_, lam_hint)
+
+
+_ab.ARCHModel.fit, vol._refine_shape = _rec_fit, _rec_rs
+try:
+    guarded(vol._const_fit, xr, "Constant", "skewt")   # the last series of review r3's S2-1
+finally:
+    _ab.ARCHModel.fit, vol._refine_shape = _fit_real, _rs_real
+_conv = [abs(float(r_.params["lambda"])) for r_ in _res_h[:_hints[0][2]] if int(r_.convergence_flag) == 0
+         and np.isfinite(r_.loglikelihood)] if _hints else []
+check("review r3, S2-1: the refinement gets as hint the largest |lambda| of arch's converged constant fits (every call "
+      "of _refine_shape)", bool(_hints) and all(abs(h_ - max(_conv)) < 1e-12 for _, h_, _ in _hints)
+      and max(_conv) >= max(abs(b_) for b_, _, _ in _hints), (_hints, _conv))
 # S2-3: arch's other names for the same errors
 gsx = {d: guarded(vol.garch_fit, pd.Series(x93), vol="garch", dist=d, show=False) for d in ("skewstudent", "SkewT")}
 check("review r2, S2-3: dist='skewstudent' and 'SkewT' get the refined const_llf too (R's maximum within 1e-3; before, "
