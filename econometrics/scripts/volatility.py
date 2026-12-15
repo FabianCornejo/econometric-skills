@@ -1061,12 +1061,12 @@ def garch_fit(r, vol: str = "garch", dist: str = "t", mean: str = "Constant", va
     with the constant skewed t at |lambda| of 0.97 or more a NOTICE says it can stay up to 0.66 below, a lower
     bound), and the nested start is tried from that fit and from v2.12.12's (5 starts for 'garch' and 'gjr' when they
     differ): from the refined one alone the fit stopped more than 1e-3 below the v2.12.12 fit in 25 of 620 series
-    without ARCH. Against v2.12.12 (claude/scripts/v21213/m3f.py, 7,280 series in 38 cells): no fit
+    without ARCH. Against v2.12.12 (claude/scripts/v21213/m3g.py, 7,280 series in 38 cells): no fit
     more than 1e-3 lower, 197 higher; the numbers change in 0.5% to 77.5% of series without ARCH with t or skewed t
     errors (the most with n 20000), in 0% to 0.5% with ARCH and in none with normal errors; the WARNING came in 2
     series (4 in v2.12.12), one of them new and true: with n 20000 the fit was 0.0015 below the refined nested model,
-    where v2.12.12's was 0.0030 below and its low "const_llf" hid it. 29% to 47% more time with t or skewed t errors
-    (tempo_r2.py, 30 series per cell), none with normal errors."""
+    where v2.12.12's was 0.0030 below and its low "const_llf" hid it. 29% to 50% more time with t or skewed t errors
+    (tempo_r3.py, 30 series per cell), none with normal errors."""
     from statsmodels.stats.diagnostic import acorr_ljungbox
     s = _returns(r)
     dist = str(dist).lower()      # arch takes "SkewT" or "StudentsT"; the checks below compare lower-case names

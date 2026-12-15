@@ -728,7 +728,7 @@ check("version 2.12.13 or later in reporting.py and the marketplace; the v2.12.1
       and tuple(int(v) for v in mk["version"].split(".")) >= (2, 12, 13) and entry != ""
       and cl.index("## v2.12.13 — ") < cl.index("## v2.12.12 — "), (reporting.SKILL_VERSION, mk["version"], newest))
 _cw = ("56 of 301", "0.111", "0.095", "47 of 190", "up to 210 below", "within 6.6e-5", "in 412 series", "within 2.7e-5",
-       "25 of 620", "7,280 series in 38 cells", "197 higher", "up to 0.083", "0.5% to 77.5%", "29% to 47%", "0.0015 below",
+       "25 of 620", "7,280 series in 38 cells", "197 higher", "up to 0.083", "0.5% to 77.5%", "29% to 50%", "0.0015 below",
        "0.0030 below", "in 37, more than 0.05 in 17, up to 0.66", "in all 37", "in 87 of the 110", "none of 175",
        "none of 320", "up to 12 of 20", "4 of 7,280 series (up to 1.55", "945 strongly skewed series")
 check("the CHANGELOG entry gives the measured numbers (counted, each once where it is one claim), those of the triage of "
@@ -749,7 +749,7 @@ check("garch_fit's docstring: the refined nested model, the two nested starts (5
       "and the time; the old 'so a deficit under that is not caught' is gone",
       all(gdoc.count(w) == 1 for w in ("Refined nested model (v2.12.13)", "5 starts for 'garch' and 'gjr'", "25 of 620",
                                         "7,280 series", "197 higher", "0.5% to 77.5%", "0% to 0.5% with ARCH",
-                                        "0.0015 below", "0.0030 below", "29% to 47% more time", "0.111 with n 20000", "up to 0.66 below"))
+                                        "0.0015 below", "0.0030 below", "29% to 50% more time", "0.111 with n 20000", "up to 0.66 below"))
       and "so a deficit under that is not caught" not in gdoc)
 check("_const_fit's docstring: 2 of 301 more than 0.05 below (0.111, 0.095), 56 more than 1e-3, |lambda| = 1 up to 210 "
       "below in 47 of 190, lambda within |0.95|, 6.6e-5 in 412 series, 2.7e-5 in the 210 skewed ones, .unrefined",
