@@ -755,12 +755,16 @@ def _const_fit(x, mean: str, dist: str):
     0.095, skewed t on normal data, both n 20000; more than 1e-3 below in 56), and with a strong skew arch's skewed t
     fit stopped at its bound |lambda| = 1, up to 210 below the maximum (47 of 190 series with |lambda| of 0.9 to 0.97,
     eta 5 to 300, n 1000 and 3000; none of 20 with lambda 0.6).
-    The best start is now refined by the profile likelihood in nu or eta (_refine_shape), which starts lambda within
-    |0.95|: against an independent profile (scipy's t and Hansen's density written by hand, review r3 of v2.12.9; R
-    with sgt on three series, the same to 1e-6) the fit was within 6.6e-5 of the maximum in 412 series (n 250 to 50000,
-    nu 3 to normal data, lambda -0.8 to 0.5, means 'Constant' and 'Zero') and within 2.5e-4 in those 210 skewed ones
-    (claude/scripts/v21213 of the development repository). A refined fit keeps arch's unrefined one as .unrefined, the
-    second nested start of garch_fit."""
+    The best start is now refined by the profile likelihood in nu or eta (_refine_shape): the inner search starts from
+    arch's point (lambda within |0.95|), from lambda = 0.99 with its sign when arch's |lambda| is 0.9 or more and from the
+    solution at the nearest shape evaluated (review r1 of v2.12.13). Against an independent profile (scipy's t and
+    Hansen's density written by hand, review r3 of v2.12.9; R with sgt on four series, the same to 1e-6) the fit was
+    within 6.6e-5 of the maximum in 412 series (n 250 to 50000, nu 3 to normal data, lambda -0.8 to 0.5, means
+    'Constant' and 'Zero') and within 2.7e-5 in 210 with |lambda| of 0.6 to 0.97. Near |lambda| = 1 it is not reliable:
+    with |lambda| of 0.97 to 0.999 (110 series, n 1000 and 3000) it stayed more than 1e-3 below the best of several
+    routes in 28, up to 0.89, all of them with the fitted |lambda| at 0.97 or more, where garch_fit prints a NOTICE
+    (_LAMBDA_EDGE) (claude/scripts/v21213 of the development repository). A refined fit keeps arch's unrefined one as
+    .unrefined, the second nested start of garch_fit."""
     from arch import arch_model
     best = None
     try:
@@ -974,14 +978,16 @@ def garch_fit(r, vol: str = "garch", dist: str = "t", mean: str = "Constant", va
     likelihood of a short sample can have two modes far apart. One more fit and five constant fits: 13% to 87% more
     time in series without ARCH.
     Refined nested model (v2.12.13): "const_llf" is the profile-refined maximum of the constant-variance model (see
-    _const_fit: within 6.6e-5 of an independent maximum in 412 series, 2.5e-4 in 210 strongly skewed ones (|lambda| 0.6 to 0.97)), and the
-    nested start is tried from the refined fit and from arch's unrefined one (5 starts for 'garch' and 'gjr' when the
+    _const_fit: within 6.6e-5 of an independent maximum in 412 series and 2.7e-5 in 210 with |lambda| of 0.6 to 0.97;
+    with the constant skewed t at |lambda| of 0.97 or more a NOTICE says it can stay up to 0.89 below), and the nested
+    start is tried from the refined fit and from arch's unrefined one (5 starts for 'garch' and 'gjr' when the
     refinement moved nu or eta): from the refined one alone the fit stopped more than 1e-3 below the v2.12.12 fit in
-    25 of 620 series without ARCH. Against v2.12.12 (claude/scripts/v21213/m3c.py, 7,280 series in 38 cells): no fit
-    more than 1e-3 lower, 187 higher; the numbers change in 1.5% to 85% of series without ARCH with t or skewed t
+    25 of 620 series without ARCH. Against v2.12.12 (claude/scripts/v21213/m3d.py, 7,280 series in 38 cells): no fit
+    more than 1e-3 lower, 197 higher; the numbers change in 0.5% to 77.5% of series without ARCH with t or skewed t
     errors (the most with n 20000), in 0% to 0.5% with ARCH and in none with normal errors; the WARNING came in 2
-    series (4 in v2.12.12), one of them new and true: with n 20000 the fit was 0.0016 below the refined nested model,
-    where v2.12.12's was 0.0031 below and its low "const_llf" hid it. 10% to 24% more time with t or skewed t errors."""
+    series (4 in v2.12.12), one of them new and true: with n 20000 the fit was 0.0015 below the refined nested model,
+    where v2.12.12's was 0.0030 below and its low "const_llf" hid it. 15% to 46% more time with t or skewed t errors
+    (tempo_final.py, 30 series per cell), none with normal errors."""
     from statsmodels.stats.diagnostic import acorr_ljungbox
     s = _returns(r)
     dist = str(dist).lower()      # arch takes "SkewT" or "StudentsT"; the checks below compare lower-case names

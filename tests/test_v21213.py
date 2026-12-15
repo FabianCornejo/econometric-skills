@@ -443,35 +443,35 @@ check("version 2.12.13 or later in reporting.py and the marketplace; the v2.12.1
       and tuple(int(v) for v in mk["version"].split(".")) >= (2, 12, 13) and entry != ""
       and cl.index("## v2.12.13 — ") < cl.index("## v2.12.12 — "), (reporting.SKILL_VERSION, mk["version"], newest))
 check("the CHANGELOG entry gives the measured numbers (counted, each once where it is one claim): 56 of 301, 0.111, 0.095, "
-      "47 of 190, 210 below, 6.6e-5 in 412 series, 2.5e-4, 25 of 620, 7,280 series, 187 higher, 0.083, 1.5% to 85%, "
-      "10% to 24%",
+      "47 of 190, 210 below, 6.6e-5 in 412 series, 2.7e-5, 28 more than 1e-3 below and 0.89 near |lambda| = 1, 25 of "
+      "620, 7,280 series, 197 higher, 0.083, 0.5% to 77.5%, 15% to 46%",
       all(entry.count(w) == 1 for w in ("56 of 301", "0.111", "0.095", "47 of 190", "up to 210 below", "within 6.6e-5",
-                                         "in 412 series", "within 2.5e-4", "25 of 620", "7,280 series", "187 higher",
-                                         "up to 0.083", "1.5% to 85%", "10% to 24%", "0.0016 below", "0.0031 below")),
+                                         "in 412 series", "within 2.7e-5", "25 of 620", "7,280 series", "197 higher",
+                                         "up to 0.083", "0.5% to 77.5%", "15% to 46%", "0.0015 below", "0.0030 below")),
       [w for w in ("56 of 301", "0.111", "0.095", "47 of 190", "up to 210 below", "within 6.6e-5", "in 412 series",
-                   "within 2.5e-4", "25 of 620", "7,280 series", "187 higher", "up to 0.083", "1.5% to 85%",
-                   "10% to 24%", "0.0016 below", "0.0031 below") if entry.count(w) != 1])
+                   "within 2.7e-5", "25 of 620", "7,280 series", "197 higher", "up to 0.083", "0.5% to 77.5%",
+                   "15% to 46%", "0.0015 below", "0.0030 below") if entry.count(w) != 1])
 ir = read("econometrics/references/interpretation-rules.md")
 check("the v2.12.9 rule says const_llf is refined since v2.12.13, with the measured range, and that a const_llf of "
       "v2.12.9 to v2.12.12 on a skewed t with |lambda| of 0.9 or more is not to be used; the old 0.023 and 0.037 are gone "
       "from it", ir.count("refined by the profile likelihood since v2.12.13") == 1
-      and all(w in ir for w in ("within 6.6e-5 of an independent maximum in 412 series", "2.5e-4 in 210",
+      and all(w in ir for w in ("within 6.6e-5 of an independent maximum in 412 series", "2.7e-5 in 210 with |lambda| of 0.6 to 0.97", "up to 0.89 below", "a NOTICE says so",
                                 "up to 0.111 below with n 20000", "up to 210 below", "|lambda| is 0.9 or more",
                                 "is not to be used", "more than 0.001 below `const_llf`"))
       and "0.037 with n 20000" not in ir and "up to 0.023 in the measurement" not in ir)
 gdoc, cdoc = " ".join(vol.garch_fit.__doc__.split()), " ".join(vol._const_fit.__doc__.split())
 check("garch_fit's docstring: the refined nested model, the two nested starts (5 when nu or eta moved), 25 of 620, the "
-      "comparison with v2.12.12 (7,280 series, 187 higher, 1.5% to 85%, 0% to 0.5%, 2 WARNINGs and 4, 0.0016 and 0.0031) "
+      "comparison with v2.12.12 (7,280 series, 197 higher, 0.5% to 77.5%, 0% to 0.5%, 2 WARNINGs and 4, 0.0015 and 0.0030) "
       "and the time; the old 'so a deficit under that is not caught' is gone",
       all(gdoc.count(w) == 1 for w in ("Refined nested model (v2.12.13)", "5 starts for 'garch' and 'gjr'", "25 of 620",
-                                        "7,280 series", "187 higher", "1.5% to 85%", "0% to 0.5% with ARCH",
-                                        "0.0016 below", "0.0031 below", "10% to 24% more time", "0.111 with n 20000"))
+                                        "7,280 series", "197 higher", "0.5% to 77.5%", "0% to 0.5% with ARCH",
+                                        "0.0015 below", "0.0030 below", "15% to 46% more time", "0.111 with n 20000", "up to 0.89 below"))
       and "so a deficit under that is not caught" not in gdoc)
 check("_const_fit's docstring: 2 of 301 more than 0.05 below (0.111, 0.095), 56 more than 1e-3, |lambda| = 1 up to 210 "
-      "below in 47 of 190, lambda within |0.95|, 6.6e-5 in 412 series, 2.5e-4 in the 210 skewed ones, .unrefined",
+      "below in 47 of 190, lambda within |0.95|, 6.6e-5 in 412 series, 2.7e-5 in the 210 skewed ones, .unrefined",
       all(cdoc.count(w) == 1 for w in ("2 of 301", "(0.111", "0.095", "more than 1e-3 below in 56", "47 of 190",
                                         "up to 210 below", "within |0.95|", "within 6.6e-5", "in 412 series",
-                                        "2.5e-4", ".unrefined")))
+                                        "2.7e-5", ".unrefined", "up to 0.89", "in 28")))
 va = read("VALIDATION.md")
 check("VALIDATION.md: the garch_fit row names test_v21213.py and the references in R (dt; sgt with p = 2, q = eta/2)",
       va.count("test_v21213.py (v2.12.13)") == 1 and "sgt::dsgt with p = 2 and q = eta/2" in va)
