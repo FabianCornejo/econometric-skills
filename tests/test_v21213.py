@@ -532,6 +532,17 @@ best_s34 = {k_: (llf(guarded(vol._refine_shape, *v_, "eta")), -min(c[4] for c in
             for k_, v_ in fits_s34.items()}
 check("review r2, S3-2: the refined fit is the best point the two searches reached (arch's .fix chooses between them), "
       "never below it", all(r_ >= m_ - 1e-6 for r_, m_ in best_s34.values()), best_s34)
+_io_real = vol._INNER_OPTS
+vol._INNER_OPTS = {"maxiter": 1}    # the first search crippled: the second (scipy's defaults) must be the one returned
+try:
+    rec_cr = _record(m93, f93)
+    r_cr = guarded(vol._refine_shape, m93, f93, "eta")
+finally:
+    vol._INNER_OPTS = _io_real
+m_cr = [-min(c[4] for c in rec_cr if c[2] == o_ and np.isfinite(c[4])) for o_ in ({"maxiter": 1}, {})]
+check("review r2, S3-2: with the first search crippled (one iteration), the refinement returns the second search's "
+      "point (arch's .fix decides between them)", m_cr[1] > m_cr[0] + 1e-3 and llf(r_cr) >= m_cr[1] - 1e-6,
+      (m_cr, llf(r_cr)))
 check("review r2, S2-3: _const_fit itself takes 'SkewT' (any case) and refines it (R's maximum within 1e-3)",
       abs(llf(guarded(vol._const_fit, x93, "Constant", "SkewT")) - R_L93) < 1e-3)
 
