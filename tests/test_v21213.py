@@ -384,8 +384,8 @@ check("review r1, S2-1 (user decision): with the constant skewed t at |lambda| >
               and "nor an LR against constant variance" in str(w) for w in gnn["warnings"])
       and isinstance(gsk, dict) and not any(str(w).startswith(_nt) for w in gsk["warnings"]),
       gnn if not isinstance(gnn, dict) else gnn["warnings"])
-check("the NOTICE's edge is 0.97 (mede_110_r2.py: all 39 series more than 1e-3 below with |lambda| 0.97 to 0.999; "
-      "mede_notice_r2.py: none of 255 with |lambda| of 0.95 or less, n 1000 and 3000)", vol._LAMBDA_EDGE == 0.97)
+check("the NOTICE's edge is 0.97 (mede_110_r3.py: all 37 series more than 1e-3 below with |lambda| 0.97 to 0.999; "
+      "mede_notice_r3.py: none of 175 with |lambda| of 0.9 to 0.95, n 1000 and 3000)", vol._LAMBDA_EDGE == 0.97)
 # eta has its own bounds: on normal data the skewed t's eta goes to its bound of 300 (nu's is 500)
 xe = 0.03 + 1.2 * np.random.default_rng(zlib.crc32(b"v21213:eta300")).standard_normal(5000)
 ce = guarded(vol._const_fit, xe, "Constant", "skewt")
@@ -729,17 +729,17 @@ check("version 2.12.13 or later in reporting.py and the marketplace; the v2.12.1
       and cl.index("## v2.12.13 — ") < cl.index("## v2.12.12 — "), (reporting.SKILL_VERSION, mk["version"], newest))
 _cw = ("56 of 301", "0.111", "0.095", "47 of 190", "up to 210 below", "within 6.6e-5", "in 412 series", "within 2.7e-5",
        "25 of 620", "7,280 series in 38 cells", "197 higher", "up to 0.083", "0.5% to 77.5%", "29% to 47%", "0.0015 below",
-       "0.0030 below", "in 39, more than 0.05 in 17, up to 0.66", "in all 39", "in 87 of the 110", "none of 255",
-       "none of 300", "up to 9 of 20", "4 of 7,280 series (up to 1.55")
+       "0.0030 below", "in 37, more than 0.05 in 17, up to 0.66", "in all 37", "in 87 of the 110", "none of 175",
+       "none of 320", "up to 12 of 20", "4 of 7,280 series (up to 1.55", "945 strongly skewed series")
 check("the CHANGELOG entry gives the measured numbers (counted, each once where it is one claim), those of the triage of "
-      "review r2 included (39, 17 and 0.66 near |lambda| = 1; the NOTICE in 39, 87 of 110, none of 255 and of 300, up to "
-      "9 of 20; 4 of 7,280 below v2.12.12 before the second nested start was v2.12.12's fit)",
+      "reviews r2 and r3 included (37, 17 and 0.66 near |lambda| = 1; the NOTICE in 37, 87 of 110, none of 175 and of 320, up to "
+      "12 of 20; 945 series of review r3; 4 of 7,280 below v2.12.12 before the second nested start was v2.12.12's fit)",
       all(entry.count(w) == 1 for w in _cw), [w for w in _cw if entry.count(w) != 1])
 ir = read("econometrics/references/interpretation-rules.md")
 check("the v2.12.9 rule says const_llf is refined since v2.12.13, with the measured range, and that a const_llf of "
       "v2.12.9 to v2.12.12 on a skewed t with |lambda| of 0.9 or more is not to be used; the old 0.023 and 0.037 are gone "
       "from it", ir.count("refined by the profile likelihood since v2.12.13") == 1
-      and all(w in ir for w in ("within 6.6e-5 of an independent maximum in 412 series", "2.7e-5 in 210 with |lambda| of 0.6 to 0.97", "up to 0.66 below", "a NOTICE says so",
+      and all(w in ir for w in ("within 6.6e-5 of an independent maximum in 412 series", "2.7e-5 in 210 with |lambda| of 0.6 to 0.97 (n 1000 and 3000)", "up to 0.66 below", "the only range measured", "a NOTICE says so",
                                 "up to 0.111 below with n 20000", "up to 210 below", "|lambda| is 0.9 or more",
                                 "is not to be used", "more than 0.001 below `const_llf`"))
       and "0.037 with n 20000" not in ir and "up to 0.023 in the measurement" not in ir)
@@ -755,7 +755,8 @@ check("_const_fit's docstring: 2 of 301 more than 0.05 below (0.111, 0.095), 56 
       "below in 47 of 190, lambda within |0.95|, 6.6e-5 in 412 series, 2.7e-5 in the 210 skewed ones, .unrefined",
       all(cdoc.count(w) == 1 for w in ("2 of 301", "(0.111", "0.095", "more than 1e-3 below in 56", "47 of 190",
                                         "up to 210 below", "within |0.95|", "within 6.6e-5", "in 412 series",
-                                        "2.7e-5", ".unrefined", "up to 0.66", "in 39", "(shape 10, lambda 0)", "(up to 1.55")))
+                                        "2.7e-5", ".unrefined", "up to 0.66", "in 37", "(shape 10, lambda 0)", "(up to 1.55",
+                                        "(_STRONG_LAMBDA)")))
 va = read("VALIDATION.md")
 check("VALIDATION.md: the garch_fit row names test_v21213.py and the references in R (dt; sgt with p = 2, q = eta/2)",
       va.count("test_v21213.py (v2.12.13)") == 1 and "sgt::dsgt with p = 2 and q = eta/2" in va)
