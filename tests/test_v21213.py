@@ -132,6 +132,21 @@ check("skewed t with a strong skew (data Hansen eta 150, lambda -0.6, n 5000): t
       "about 0.6 and reaches R's maximum within 1e-4, where arch's starts alone stop 0.0139 below",
       csv_sha(xl) == "c9393b8642c23f0ab2be88c356f8caaecf8f7fa9b84e0a1285b0f968e89600a6"
       and abs(llf(cl) - R_LAM) < 1e-4 and R_LAM - llf(ol) > 0.01, (llf(cl), llf(ol), csv_sha(xl)))
+# arch's skewed t constant fit stopped at its bound |lambda| = 1 (mede_lambda1.py: 1 to 5 of 20 series with |lambda|
+# of 0.9 or more, up to 150 below the maximum; a defect older than this release); the refinement starts lambda within
+# |0.95|, since from atanh(0.999999) = 7.25 the profile did not move
+g93 = np.random.default_rng(zlib.crc32(b"v21213:busca_lambda"))
+for e_, l_, k_ in ((150.0, -0.9, 4), (150.0, -0.95, 4), (80.0, 0.93, 2)):
+    for _ in range(k_):
+        x93 = 0.03 + 1.2 * hansen_rvs(e_, l_, 3000, g93)
+R_L93 = -4269.966904     # r/ref_lam93.log (sgt; eta 116.79, lambda 0.921); the Python profile of r3 gives the same
+c93, o93 = guarded(vol._const_fit, x93, "Constant", "skewt"), starts_only(x93, "Constant", "skewt")
+check("skewed t with lambda 0.93 (n 3000): arch's starts stop at lambda = 1, more than 90 below R's maximum; the "
+      "refinement reaches it within 1e-3, with lambda inside (-1, 1)",
+      csv_sha(x93) == "6ee8ac3e5c727f90038eccd25963f07d9d6928dcd4e5cb2636424fe88aca137f"
+      and hasattr(o93, "params") and abs(float(o93.params["lambda"])) > 0.9999 and R_L93 - llf(o93) > 90
+      and abs(llf(c93) - R_L93) < 1e-3 and hasattr(c93, "params") and abs(float(c93.params["lambda"])) < 0.99,
+      (llf(c93), llf(o93), getattr(o93, "params", None)))
 # equivariance in the scale: llf(c x) = llf(x) - n ln c, so R's maximum carries over (sigma2 far from 1 both ways)
 eq = {c_: guarded(vol._const_fit, c_ * x60, "Constant", "t") for c_ in (0.25, 4.0)}
 check("the refinement is equivariant in the scale: on 0.25 x and 4 x (sigma2 0.09 and 23) _const_fit reaches R's "
