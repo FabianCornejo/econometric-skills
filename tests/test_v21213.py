@@ -534,6 +534,47 @@ check("review r3, S2-1 (a): when v2.12.12's fit is not the best one it is refine
       "returned (the first refinement switched off; one call only where the two fits coincide, as in the CI)",
       len(_outs) == 1 or (len(_outs) == 2 and abs(llf(c_a) - max(llf(o_) for o_ in _outs)) < 1e-9),
       ([llf(o_) for o_ in _outs], llf(c_a)))
+# review r4 (S2-1, S3-2): the hint and the refinement from v2.12.12's fit with fake fits, on every platform. arch's five
+# constant fits are replaced by fixed results: default (lambda 0.5, -100), eta 299 (0.9, -200), eta 30 (0.99, not
+# converged, -50), eta 100 (0.6, -110), moments (-0.97, -90). The best is the moments fit, v2.12.12's the default one,
+# and the hint must be 0.97 (in size, converged fits only, the moments fit included).
+
+
+class _FakeRes:
+    def __init__(self, lam, llf_, flag=0):
+        self.params = pd.Series({"mu": 0.0, "sigma2": 1.0, "eta": 8.0, "lambda": lam})
+        self.loglikelihood, self.convergence_flag = llf_, flag
+
+
+_fakes = [_FakeRes(0.5, -100.0), _FakeRes(0.9, -200.0), _FakeRes(0.99, -50.0, 1), _FakeRes(0.6, -110.0),
+          _FakeRes(-0.97, -90.0)]
+_n_fit, _rs_calls = [0], []
+
+
+def _fake_fit(self, *a, **k):
+    _n_fit[0] += 1
+    return _fakes[_n_fit[0] - 1]
+
+
+def _fake_rs(am_, best_, key_, lam_hint=0.0):
+    out_ = _FakeRes(float(best_.params["lambda"]), -80.0 if best_ is _fakes[4] else -70.0)
+    _rs_calls.append((best_, lam_hint, out_))
+    return out_
+
+
+_rs_keep = vol._refine_shape
+_ab.ARCHModel.fit, vol._refine_shape = _fake_fit, _fake_rs
+try:
+    c_fake = guarded(vol._const_fit, x22, "Constant", "skewt")
+finally:
+    _ab.ARCHModel.fit, vol._refine_shape = _fit_real, _rs_keep
+check("review r4, S2-1 and S3-2 (fake fits): the refinement runs from the best fit and then from v2.12.12's, both with "
+      "the hint 0.97 (the largest |lambda| of the converged fits, in size, the moments one included, the unconverged "
+      "0.99 left out); the higher result is returned and keeps v2.12.12's fit as .unrefined",
+      len(_rs_calls) == 2 and _rs_calls[0][0] is _fakes[4] and _rs_calls[1][0] is _fakes[0]
+      and all(abs(h_ - 0.97) < 1e-12 for _, h_, _ in _rs_calls) and c_fake is _rs_calls[1][2]
+      and getattr(c_fake, "unrefined", None) is _fakes[0],
+      [(round(float(b_.params["lambda"]), 2), h_, o_.loglikelihood) for b_, h_, o_ in _rs_calls])
 c_ex, cl_ex = _sv_calls(x22, "Constant", raise_on_moments=True)
 check("review r3, S3-2: a failure of the fit from the sample moments keeps v2.12.12's fits (_const_fit is not None, at "
       "least v2.12.12's fit)", hasattr(c_ex, "loglikelihood") and llf(c_ex) >= llf(o22_12) - 1e-9 and len(cl_ex) >= 5,
@@ -650,13 +691,16 @@ _IN = {"ftol": 1e-12, "gtol": 1e-8}
 m93n = _am93(-x93, mean="Constant", vol="Constant", dist="skewt")
 fits_s34 = {"1": (m93, f93), "-0.95": (m93n, quiet(m93n.fix, np.array([-0.11, 2.09, 10.0, -0.95]))),
             "0.85": (m93, quiet(m93.fix, np.array([0.11, 2.09, 10.0, 0.85]))),
-            "0.7": (m93, quiet(m93.fix, np.array([0.11, 2.09, 10.0, 0.7])))}
+            "0.7": (m93, quiet(m93.fix, np.array([0.11, 2.09, 10.0, 0.7]))),
+            "0.8": (m93, quiet(m93.fix, np.array([0.11, 2.09, 10.0, 0.8]))),
+            "0.7999": (m93, quiet(m93.fix, np.array([0.11, 2.09, 10.0, 0.7999])))}
 recs = {k_: _record(*v_) for k_, v_ in fits_s34.items()}
 recs["0.7 hint 0.85"] = _record(*fits_s34["0.7"], 0.85)   # review r3: another converged fit had |lambda| 0.85
 ok_s34 = {}
 for nm, (first, k_fixed, single) in {"1": ([0.95, 0.99], 2, True), "-0.95": ([-0.95, -0.99], 2, True),
                                      "0.85": ([0.85, 0.99], 2, True), "0.7": ([0.7], 1, False),
-                                     "0.7 hint 0.85": ([0.7, 0.99], 2, True)}.items():
+                                     "0.7 hint 0.85": ([0.7, 0.99], 2, True), "0.8": ([0.8, 0.99], 2, True),
+                                     "0.7999": ([0.7999], 1, False)}.items():
     gi = _groups(recs[nm], _IN)
     g0 = _groups(recs[nm], {})
     ok_s34[nm] = (len(gi) > 3 and all(_lam0(g)[:k_fixed] == first for g in gi) and _neighbour_ok(gi, k_fixed)
@@ -666,7 +710,8 @@ check("review r2, S3-4 and review r3, S2-1: the inner search starts from arch's 
       "and, when |lambda| of this fit or of another converged one (the hint) is 0.8 or more, then from lambda = 0.99 with "
       "its sign; from the second shape on, also from the solution at the nearest log(shape) evaluated; ftol 1e-12 and "
       "gtol 1e-8; then the single-start search of review r1 runs too, with scipy's defaults (lambda 1, -0.95, 0.85; "
-      "0.7 without and with a hint of 0.85)", all(ok_s34.values()), ok_s34)
+      "0.7 without and with a hint of 0.85; the edge _STRONG_LAMBDA = 0.8 from 0.8 and 0.7999, review r4)",
+      all(ok_s34.values()), ok_s34)
 best_s34 = {k_: (llf(guarded(vol._refine_shape, *v_, "eta")), -min(c[4] for c in recs[k_] if np.isfinite(c[4])))
             for k_, v_ in fits_s34.items()}
 check("review r2, S3-2: the refined fit is the best point the two searches reached (arch's .fix chooses between them), "
@@ -739,7 +784,7 @@ ir = read("econometrics/references/interpretation-rules.md")
 check("the v2.12.9 rule says const_llf is refined since v2.12.13, with the measured range, and that a const_llf of "
       "v2.12.9 to v2.12.12 on a skewed t with |lambda| of 0.9 or more is not to be used; the old 0.023 and 0.037 are gone "
       "from it", ir.count("refined by the profile likelihood since v2.12.13") == 1
-      and all(w in ir for w in ("within 6.6e-5 of an independent maximum in 412 series", "2.7e-5 in 210 with |lambda| of 0.6 to 0.97 (n 1000 and 3000)", "up to 0.66 below", "the only range measured", "a NOTICE says so",
+      and all(w in ir for w in ("within 6.6e-5 of an independent maximum in 412 series", "2.7e-5 in 210 with |lambda| of 0.6 to 0.97 (n 1000 and 3000)", "up to 0.66 below", "does not settle `const_llf` either", "up to 0.26 below", "a NOTICE says so",
                                 "up to 0.111 below with n 20000", "up to 210 below", "|lambda| is 0.9 or more",
                                 "is not to be used", "more than 0.001 below `const_llf`"))
       and "0.037 with n 20000" not in ir and "up to 0.023 in the measurement" not in ir)

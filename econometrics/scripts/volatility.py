@@ -739,9 +739,10 @@ _CONST_STARTS = {"nu": (499.0, 30.0, 100.0, 200.0), "eta": (299.0, 30.0, 100.0)}
 # 0.999, n 1000 and 3000 (more than 0.05 in 17, up to 0.66), and the NOTICE came in all 37 (the worst deficit without
 # it: 7.8e-6). It came in none of 175 series with |lambda| of 0.9 to 0.95 (n 1000 and 3000) and none of 320 with
 # normal, t(5) or lambda 0.6 data (n 250 to 2000), but with |lambda| of 0.9 to 0.94 and n 250 or 500 in up to 12 of 20
-# series. In 945 strongly skewed series of review r3 (|lambda| 0.9 to 0.99, n 250 to 1000) no fit without the NOTICE
-# was more than 1e-3 below the best of four versions of the code (claude/scripts/v21213/mede_110_r3.py,
-# mede_notice_r3.py, notice_n_r3.py, r3/scan_r3.py of the development repository)
+# series (and with n 1000 and |lambda| 0.94 in 2 of 60 of review r3's). Its absence is not a guarantee: against an
+# independent maximum one series with n 500 stayed 0.093 below without it (fitted |lambda| 0.967), and with n 100 up to
+# 0.26 below even with lambda -0.6, in every version (review r4) (claude/scripts/v21213/mede_110_r3.py,
+# mede_notice_r3.py, notice_n_r3.py, r3/scan_r3.py, rev4/ of the development repository)
 _LAMBDA_EDGE = 0.97
 # v2.12.13 (review r3, S2-1): the starts and the second search for a strong skew (_refine_shape) when any converged
 # constant fit has |lambda| of this or more (0.9 on the best fit alone missed an optimum at lambda = 1, up to 1.30
