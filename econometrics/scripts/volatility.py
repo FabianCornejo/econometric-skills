@@ -813,7 +813,10 @@ def _refine_shape(am, best, key):
         lo, hi = am.distribution.bounds(r0)[0]
 
         def to_free(q):
-            return np.array([np.log(q[i]) if i == i_s2 else (np.arctanh(np.clip(q[i], -0.999999, 0.999999))
+            # lambda starts within |0.95|: arch's skewed t constant fit stopped at its bound |lambda| = 1 up to 150 below
+            # the maximum with |lambda| of 0.9 or more (claude/scripts/v21213/mede_lambda1.py), and from atanh(0.999999)
+            # = 7.25, where tanh is flat, L-BFGS-B does not move
+            return np.array([np.log(q[i]) if i == i_s2 else (np.arctanh(np.clip(q[i], -0.95, 0.95))
                                                               if names[i] == "lambda" else q[i]) for i in free])
 
         def from_free(th, shape):
