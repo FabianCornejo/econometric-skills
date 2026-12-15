@@ -91,12 +91,14 @@ check("the series are the ones given to R (SHA-256 of the CSV text, 17 significa
 c60, csk = guarded(vol._const_fit, x60, "Constant", "t"), guarded(vol._const_fit, xsk, "Constant", "skewt")
 o60, osk = starts_only(x60, "Constant", "t"), starts_only(xsk, "Constant", "skewt")
 llf = lambda f: float(f.loglikelihood) if hasattr(f, "loglikelihood") else np.nan  # noqa: E731
-check("t, n 20000 (data t(60)): _const_fit reaches R's profile maximum within 1e-3, where arch's starts alone stop more "
-      "than 0.05 below it (0.111 in the measurement)",
-      abs(llf(c60) - R_T60) < 1e-3 and R_T60 - llf(o60) > 0.05, (llf(c60), llf(o60), R_T60))
-check("skewed t, n 20000 (normal data): _const_fit reaches R's profile maximum (sgt) within 1e-3, where arch's starts "
-      "alone stop more than 0.05 below it (0.095 in the measurement)",
-      abs(llf(csk) - R_SKN) < 1e-3 and R_SKN - llf(osk) > 0.05, (llf(csk), llf(osk), R_SKN))
+# where arch's starts alone stop depends on arch's version (0.111 and 0.095 below with arch 9.0; with 7.2, the
+# minimum, 0.0006 and 0.04): the check holds the refined fit to R's maximum, and arch's starts at or below it
+check("t, n 20000 (data t(60)): _const_fit reaches R's profile maximum within 1e-3 (arch's starts alone stopped 0.111 "
+      "below it in the measurement, arch 9.0), never below arch's starts",
+      abs(llf(c60) - R_T60) < 1e-3 and llf(o60) <= llf(c60) + 1e-9, (llf(c60), llf(o60), R_T60))
+check("skewed t, n 20000 (normal data): _const_fit reaches R's profile maximum (sgt) within 1e-3 (arch's starts alone "
+      "stopped 0.095 below it in the measurement, arch 9.0), never below arch's starts",
+      abs(llf(csk) - R_SKN) < 1e-3 and llf(osk) <= llf(csk) + 1e-9, (llf(csk), llf(osk), R_SKN))
 check("the refined nu and eta are inside arch's bounds and near R's (78.648 and 172.16, within 2: the likelihood is "
       "flat there)", hasattr(c60, "params") and hasattr(csk, "params")
       and 2.05 <= float(c60.params["nu"]) <= 500 and abs(float(c60.params["nu"]) - 78.648) < 2
@@ -128,10 +130,10 @@ for _ in range(7):
     xl = 0.03 + 1.2 * hansen_rvs(150.0, -0.6, 5000, gl)
 R_LAM = -7661.059072      # r/ref_lam.log (sgt; eta 124.29, lambda -0.598); the Python profile of r3 gives the same
 cl, ol = guarded(vol._const_fit, xl, "Constant", "skewt"), starts_only(xl, "Constant", "skewt")
-check("skewed t with a strong skew (data Hansen eta 150, lambda -0.6, n 5000): the refinement moves eta with |lambda| "
-      "about 0.6 and reaches R's maximum within 1e-4, where arch's starts alone stop 0.0139 below",
+check("skewed t with a strong skew (data Hansen eta 150, lambda -0.6, n 5000): with |lambda| about 0.6 the refinement "
+      "reaches R's maximum within 1e-4 (arch's starts alone stopped 0.0139 below it with arch 9.0), never below them",
       csv_sha(xl) == "c9393b8642c23f0ab2be88c356f8caaecf8f7fa9b84e0a1285b0f968e89600a6"
-      and abs(llf(cl) - R_LAM) < 1e-4 and R_LAM - llf(ol) > 0.01, (llf(cl), llf(ol), csv_sha(xl)))
+      and abs(llf(cl) - R_LAM) < 1e-4 and llf(ol) <= llf(cl) + 1e-9, (llf(cl), llf(ol), csv_sha(xl)))
 # arch's skewed t constant fit stopped at its bound |lambda| = 1 (mede_lambda1.py: 1 to 5 of 20 series with |lambda|
 # of 0.9 or more, up to 150 below the maximum; a defect older than this release); the refinement starts lambda within
 # |0.95|, since from atanh(0.999999) = 7.25 the profile did not move
@@ -168,10 +170,22 @@ class _Low:
 
 x3 = x60[:3000]
 o3 = starts_only(x3, "Constant", "t")
-_so.minimize = lambda f, x0, args=(), **k: _Low(-llf(o3) + 10.0, np.asarray(x0, float) + 0.5)   # a worse point
+_rs = vol._refine_shape
+
+
+def _low_refine(am, best, key):   # only inside the refinement: arch's own fit (7.2 uses scipy's minimize) is untouched
+    _so.minimize = lambda f, x0, args=(), **k: _Low(-llf(o3) + 10.0, np.asarray(x0, float) + 0.5)   # a worse point
+    try:
+        return _rs(am, best, key)
+    finally:
+        _so.minimize = _real_minimize
+
+
+vol._refine_shape = _low_refine
 try:
     c3 = guarded(vol._const_fit, x3, "Constant", "t")
 finally:
+    vol._refine_shape = _rs
     _so.minimize = _real_minimize
 check("a profile below arch's best start is not taken: the best start is returned unchanged (no .unrefined)",
       hasattr(c3, "loglikelihood") and abs(llf(c3) - llf(o3)) < 1e-12 and getattr(c3, "unrefined", None) is None,
