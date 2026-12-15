@@ -136,10 +136,48 @@ def var_ewma(r: pd.Series, alpha: float = 0.01, lam: float = 0.94, method: str =
     return pd.DataFrame({"VaR": -sig * qz, "ES": -sig * esz, "sigma": sig})
 
 
+def _fitted_q_es(dist: str, alpha: float, params) -> tuple:
+    """(alpha-quantile, E[Z | Z <= quantile]) of the fitted unit-variance error distribution of an arch model; dist is
+    volatility._dist_name's name. Normal and t by the closed forms above; skewed t (Hansen) and GED from arch's own
+    distribution objects (ppf and the first partial moment), checked in tests/test_risk.py against a numerical
+    integration of the density written there (v2.12.14)."""
+    if dist == "normal":
+        return _q("normal", alpha), _es_factor("normal", alpha)
+    if dist == "t":
+        nu = float(params["nu"])
+        return _q("t", alpha, nu), _es_factor("t", alpha, nu)
+    from arch.univariate.distribution import GeneralizedError, SkewStudent
+    D, th = ((SkewStudent(), [float(params["eta"]), float(params["lambda"])]) if dist == "skewt"
+             else (GeneralizedError(), [float(params["nu"])]))
+    q = float(np.asarray(D.ppf(alpha, th)).ravel()[0])
+    return q, float(D.partial_moment(1, q, th)) / alpha
+
+
+def _rescaled_start(params: pd.Series, ratio: float) -> np.ndarray:
+    """The parameters of a GARCH/GJR fitted to c0·r, written for c1·r (ratio = c1 / c0): the mean intercept times the
+    ratio, omega times its square, the rest unchanged."""
+    th = params.astype(float).copy()
+    for nm in th.index:
+        if nm in ("mu", "Const"):
+            th[nm] *= ratio
+        elif nm == "omega":
+            th[nm] *= ratio ** 2
+    return th.to_numpy()
+
+
 def var_garch(r: pd.Series, alpha: float = 0.01, window: int = 1000, refit_every: int = 20,
               vol: str = "GARCH", o: int = 0, dist: str = "t", mean: str = "Constant",
-              scale: float | None = None, expanding: bool = False) -> pd.DataFrame:
+              scale: float | None = None, expanding: bool = False, show: bool = True) -> pd.DataFrame:
     """Rolling one-step-ahead GARCH VaR and ES.
+
+    Returns a DataFrame indexed like r, columns ["VaR", "ES", "sigma", "nu"] (positive losses in the units of r; NaN in
+    the first `window` rows and in the blocks whose refit did not converge; "nu" is the fitted nu of "t" and "ged" errors,
+    NaN otherwise), with
+      attrs["warnings"]  list of dicts with keys ["level", "message", "action"] (v2.12.14)
+      attrs["used"]      dict with keys ["alpha", "window", "refit_every", "expanding", "vol", "o", "dist", "mean",
+                         "scale", "scales", "n_refits", "n_not_converged", "not_converged_at", "n_start_switched",
+                         "max_start_gap", "starts_per_refit", "last_params", "skill_version"]
+    Example (g = the result): g["VaR"]; g.attrs["warnings"]; g.attrs["used"]["n_not_converged"]
 
     Parameters are re-estimated every `refit_every` days on the last `window`
     returns (or all past returns if expanding=True); between refits the filter
@@ -151,31 +189,109 @@ def var_garch(r: pd.Series, alpha: float = 0.01, window: int = 1000, refit_every
     in percent give the same VaR; arch's fit with t errors fails far from unit scale (measured for garch_fit: with
     SD ~0.01 the fit matched the one in percent in 2% to 42% of series).
     o=1 gives GJR-GARCH (leverage effect).
-    """
+    dist (v2.12.14): any of arch's error distributions, by any of its names ("normal", "t" or "StudentsT", "skewt",
+    "ged"); the VaR quantile and the ES factor are those of the fitted distribution. Before, every name but the exact
+    "t" got the normal quantile.
+    __VG_QUANTILE_TEXT__
+    Several starts (v2.12.14, vol="GARCH" with o 0 or 1): each refit is run from arch's default start, from beta 0.5 and
+    0.9 (volatility.garch_fit's starts), from the parameters kept at the previous refit, and from the optimum of the
+    constant-variance model fitted to the same window; another start replaces the default only when its log-likelihood
+    is more than 0.05 higher (volatility._multi_start_fit's rule), so the numbers of earlier versions stay where no
+    start is better.
+    __VG_STARTS_TEXT__
+    The start from the previous refit uses only past returns (no look-ahead), but it makes a refit depend on the one
+    before: two runs that begin at different dates can stop at different optima on the same window.
+    Convergence (v2.12.14): a refit whose kept fit did not converge gives no number: VaR, ES and sigma are NaN until
+    the next refit, and a WARNING says how many and where (before, the VaR of that fit was returned in silence).
+    __VG_CONV_TEXT__
+    show=True prints the findings (nothing when there is none)."""
     from arch import arch_model
-    from volatility import _unit_scale
+    from reporting import SKILL_VERSION, _finding, _print_findings
+    from volatility import _dist_name, _multi_start_fit, _unit_scale
+    dist = _dist_name(dist)
     r = r.astype(float)
     n = len(r)
     out = pd.DataFrame(index=r.index, columns=["VaR", "ES", "sigma", "nu"], dtype=float)
-    params, c = None, 1.0
+    kind = ("gjr" if o else "garch") if str(vol).lower() == "garch" and o in (0, 1) else None
+    params, c, ok, first = None, 1.0, False, True
+    warm, warm_c = None, 1.0
+    refits, bad_at, bad_scale, switched, gaps, scales, n_starts = 0, [], 0, 0, [], [], []
     for t in range(window, n):
         lo = 0 if expanding else t - window
-        if params is None or (t - window) % refit_every == 0:
-            c = float(scale) if scale is not None else _unit_scale(r.iloc[lo:t].dropna())
-            am = arch_model(r.iloc[lo:t] * c, mean=mean, vol=vol, p=1, o=o, q=1, dist=dist)
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore")
-                params = am.fit(disp="off", show_warning=False).params
+        if first or (t - window) % refit_every == 0:
+            first = False
+            x = r.iloc[lo:t]
+            c = float(scale) if scale is not None else _unit_scale(x.dropna())
+            sd = float(np.nanstd(x.to_numpy() * c, ddof=1))
+            bad_scale += int(scale is not None and np.isfinite(sd) and not 1 <= sd < 10)
+            am = arch_model(x * c, mean=mean, vol=vol, p=1, o=o, q=1, dist=dist)
+            if kind is None:        # another volatility model of arch: its default start only
+                with warnings.catch_warnings():
+                    warnings.simplefilter("ignore")
+                    res = am.fit(disp="off", show_warning=False)
+                info = {"tried": 1, "chosen": -1, "gap": 0.0}
+            else:
+                with warnings.catch_warnings():
+                    warnings.simplefilter("ignore")
+                    try:
+                        nested = arch_model(x * c, mean=mean, vol="Constant", dist=dist).fit(disp="off", show_warning=False)
+                        nested = nested if int(nested.convergence_flag) == 0 else None
+                    except Exception:  # noqa: BLE001 (the nested start is one start among several)
+                        nested = None
+                extra = [_rescaled_start(warm, c / warm_c)] if warm is not None else []
+                res, info = _multi_start_fit(am, kind, x * c, nested=nested, extra=extra)
+            params = res.params
+            ok = int(res.convergence_flag) == 0 and bool(np.all(np.isfinite(params.to_numpy(float))))
+            refits += 1
+            scales.append(c)
+            n_starts.append(int(info["tried"]))
+            if ok:
+                warm, warm_c = params.copy(), c
+                if info["chosen"] != -1:
+                    switched += 1
+                    gaps.append(float(info["gap"]))
+            else:
+                bad_at.append(r.index[t])
+        if not ok:
+            continue
         # filter returns up to t-1 with fixed parameters (in the unit c of the last refit); the 1-step forecast is for
         # day t
         am = arch_model(r.iloc[lo:t] * c, mean=mean, vol=vol, p=1, o=o, q=1, dist=dist)
         fr = am.fix(params).forecast(horizon=1, reindex=False)
         mu = float(fr.mean.iloc[0, 0])
         s = float(np.sqrt(fr.variance.iloc[0, 0]))
-        nu = float(params["nu"]) if "nu" in params else None
-        d = "t" if dist == "t" else "normal"
-        out.iloc[t] = [-(mu + s * _q(d, alpha, nu)) / c, -(mu + s * _es_factor(d, alpha, nu)) / c,
-                       s / c, nu if nu else np.nan]
+        qz, esz = _fitted_q_es(dist, alpha, params)
+        out.iloc[t] = [-(mu + s * qz) / c, -(mu + s * esz) / c, s / c,
+                       float(params["nu"]) if "nu" in params else np.nan]
+    warns = []
+    if bad_at:
+        warns.append(_finding(
+            "warning", f"{len(bad_at)} of the {refits} refits did not converge (the first at {bad_at[0]}): VaR, ES and "
+            f"sigma are NaN from each of them to the next refit ({int(out['VaR'].iloc[window:].isna().sum())} days)",
+            "do not fill those days with another model's VaR in silence; "
+            + ("drop scale= (the default picks the scale from each window); " if scale is not None else "")
+            + "try a longer window or simpler errors (dist='normal'), and say how many days have no VaR"))
+    if bad_scale:
+        warns.append(_finding(
+            "warning", f"scale={scale:g} leaves the SD of the returns outside [1, 10) in {bad_scale} of the {refits} "
+            "refit windows, where arch's optimiser fails often (__VG_SCALE_TEXT__)",
+            "call var_garch with scale=None (the default), which picks the scale from each window"))
+    if switched:
+        warns.append(_finding(
+            "notice", f"in {switched} of the {refits} refits arch's default start stopped below another start (by up to "
+            f"{max(gaps):.3g} in the log-likelihood), and the higher fit is used there",
+            "nothing to do; with one start (v2.12.13 and earlier) those blocks had the VaR of a local optimum"))
+    out.attrs["warnings"] = warns
+    out.attrs["used"] = {"alpha": alpha, "window": window, "refit_every": refit_every, "expanding": expanding,
+                         "vol": vol, "o": o, "dist": dist, "mean": mean, "scale": scale, "scales": sorted(set(scales)),
+                         "n_refits": refits, "n_not_converged": len(bad_at), "not_converged_at": bad_at,
+                         "n_start_switched": switched, "max_start_gap": (max(gaps) if gaps else 0.0),
+                         "starts_per_refit": (max(n_starts) if n_starts else 0),
+                         "last_params": (params.to_dict() if params is not None and ok else None),
+                         "skill_version": SKILL_VERSION}
+    if show and warns:
+        print("var_garch:")
+        _print_findings(warns)
     return out
 
 
