@@ -262,13 +262,17 @@ check("_const_fit's docstring: the starts in nu, 57% and 0.5% (mede_const.log), 
 # review r2, S3-4: the numbers of the rule, the CHANGELOG and VALIDATION.md come from the same logs
 check("the numbers of the v2.12.9 rule, the CHANGELOG entry and VALIDATION.md are those of the logs (m2b, m2d, "
       "constref_entregue): five starts, up to 0.023, 24.5%, 1 of 4,800 with 5 WARNINGs, 1.5% to 60.5%, 13% to 87%",
-      all(w in sec_v[1] for w in ("five starts in nu (four in eta for the skewed t)", "up to 0.023", "0.037 with n 20000",
-                                   "24.5%", "18%"))
+      all(w in sec_v[1] for w in ("five starts in nu (four in eta for the skewed t)", "24.5%", "18%"))
+      # v2.12.13 replaced the rule's "up to 0.023 ..., 0.037 with n 20000" by the refined const_llf (the rule's new
+      # numbers are checked in tests/test_v21213.py); before v2.12.13 the rule must still have them
+      and (all(w in sec_v[1] for w in ("up to 0.023", "0.037 with n 20000"))
+           or "refined by the profile likelihood since v2.12.13" in sec_v[1])
       and all(w in e for w in ("none of 660 series", "1 of 4,800", "5 WARNINGs", "1.5% to 60.5%", "13% to 87%",
                                "0.149", "3 of 2,000", "8 more by less than 1e-3", "in all three", "in series without ARCH",
                                "Mutants: 52, 30 caught"))
       # review r3, S3-5: every occurrence counted, so changing one of two is caught
-      and e.count("up to 0.023") == 2 and sec_v[1].count("up to 0.023") == 1
+      and e.count("up to 0.023") == 2
+      and (sec_v[1].count("up to 0.023") == 1 or "refined by the profile likelihood since v2.12.13" in sec_v[1])
       and " ".join(volatility.garch_fit.__doc__.split()).count("up to 0.023") == 1
       and " ".join(volatility._const_fit.__doc__.split()).count("up to 0.023") == 1
       and all(w in read("VALIDATION.md") for w in ("five starts in nu (four in eta", "none of 660 series", "up to 0.023",
