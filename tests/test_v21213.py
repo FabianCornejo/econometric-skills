@@ -611,15 +611,14 @@ check("version 2.12.13 or later in reporting.py and the marketplace; the v2.12.1
       "v2.12.12's", tuple(int(v) for v in reporting.SKILL_VERSION.split(".")) >= (2, 12, 13)
       and tuple(int(v) for v in mk["version"].split(".")) >= (2, 12, 13) and entry != ""
       and cl.index("## v2.12.13 — ") < cl.index("## v2.12.12 — "), (reporting.SKILL_VERSION, mk["version"], newest))
-check("the CHANGELOG entry gives the measured numbers (counted, each once where it is one claim): 56 of 301, 0.111, 0.095, "
-      "47 of 190, 210 below, 6.6e-5 in 412 series, 2.7e-5, 28 more than 1e-3 below and 0.89 near |lambda| = 1, 25 of "
-      "620, 7,280 series, 197 higher, 0.083, 0.5% to 77.5%, 15% to 46%",
-      all(entry.count(w) == 1 for w in ("56 of 301", "0.111", "0.095", "47 of 190", "up to 210 below", "within 6.6e-5",
-                                         "in 412 series", "within 2.7e-5", "25 of 620", "7,280 series", "197 higher",
-                                         "up to 0.083", "0.5% to 77.5%", "15% to 46%", "0.0015 below", "0.0030 below")),
-      [w for w in ("56 of 301", "0.111", "0.095", "47 of 190", "up to 210 below", "within 6.6e-5", "in 412 series",
-                   "within 2.7e-5", "25 of 620", "7,280 series", "197 higher", "up to 0.083", "0.5% to 77.5%",
-                   "15% to 46%", "0.0015 below", "0.0030 below") if entry.count(w) != 1])
+_cw = ("56 of 301", "0.111", "0.095", "47 of 190", "up to 210 below", "within 6.6e-5", "in 412 series", "within 2.7e-5",
+       "25 of 620", "7,280 series in 38 cells", "197 higher", "up to 0.083", "0.5% to 77.5%", "29% to 47%", "0.0015 below",
+       "0.0030 below", "in 39, more than 0.05 in 17, up to 0.66", "in all 39", "in 87 of the 110", "none of 255",
+       "none of 300", "up to 9 of 20", "4 of 7,280 series (up to 1.55")
+check("the CHANGELOG entry gives the measured numbers (counted, each once where it is one claim), those of the triage of "
+      "review r2 included (39, 17 and 0.66 near |lambda| = 1; the NOTICE in 39, 87 of 110, none of 255 and of 300, up to "
+      "9 of 20; 4 of 7,280 below v2.12.12 before the second nested start was v2.12.12's fit)",
+      all(entry.count(w) == 1 for w in _cw), [w for w in _cw if entry.count(w) != 1])
 ir = read("econometrics/references/interpretation-rules.md")
 check("the v2.12.9 rule says const_llf is refined since v2.12.13, with the measured range, and that a const_llf of "
       "v2.12.9 to v2.12.12 on a skewed t with |lambda| of 0.9 or more is not to be used; the old 0.023 and 0.037 are gone "
@@ -634,7 +633,7 @@ check("garch_fit's docstring: the refined nested model, the two nested starts (5
       "and the time; the old 'so a deficit under that is not caught' is gone",
       all(gdoc.count(w) == 1 for w in ("Refined nested model (v2.12.13)", "5 starts for 'garch' and 'gjr'", "25 of 620",
                                         "7,280 series", "197 higher", "0.5% to 77.5%", "0% to 0.5% with ARCH",
-                                        "0.0015 below", "0.0030 below", "15% to 46% more time", "0.111 with n 20000", "up to 0.66 below"))
+                                        "0.0015 below", "0.0030 below", "29% to 47% more time", "0.111 with n 20000", "up to 0.66 below"))
       and "so a deficit under that is not caught" not in gdoc)
 check("_const_fit's docstring: 2 of 301 more than 0.05 below (0.111, 0.095), 56 more than 1e-3, |lambda| = 1 up to 210 "
       "below in 47 of 190, lambda within |0.95|, 6.6e-5 in 412 series, 2.7e-5 in the 210 skewed ones, .unrefined",
