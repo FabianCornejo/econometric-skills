@@ -458,28 +458,76 @@ c60s = guarded(vol._const_fit, x60, "Constant", "studentst")
 check("review r2, S2-3: dist='studentst' is refined like 't' (R's maximum within 1e-3)",
       abs(llf(c60s) - R_T60) < 1e-3, llf(c60s))
 # S3-4: what the refinement passes to L-BFGS-B, recorded (independent of where an optimiser stops)
-_calls = []
 _rmin = _so.minimize
 
 
-def _rec_min(f, x0, args=(), **k):
-    _calls.append((np.asarray(x0, float).copy(), dict(k.get("options") or {})))
-    return _rmin(f, x0, args=args, **k)
+def _record(am_, fit_):
+    """The inner L-BFGS-B calls of one refinement: (start, shape, options, solution, objective), in order."""
+    calls = []
+
+    def rec(f, x0, args=(), **k):
+        o = _rmin(f, x0, args=args, **k)
+        calls.append((np.asarray(x0, float).copy(), float(args[0]), dict(k.get("options") or {}),
+                      np.asarray(o.x, float).copy(), float(o.fun)))
+        return o
+    _so.minimize = rec
+    try:
+        guarded(vol._refine_shape, am_, fit_, "eta")
+    finally:
+        _so.minimize = _rmin
+    return calls
 
 
-_so.minimize = _rec_min
-try:
-    p93 = f93.params.to_numpy(float).copy()         # the fit at lambda = 1 made by hand
-    guarded(vol._refine_shape, m93, f93, "eta")
-finally:
-    _so.minimize = _rmin
-lam_starts = sorted({round(float(np.tanh(x0[-1])), 6) for x0, _ in _calls})
-opts = [o for _, o in _calls]
-check("review r2, S3-4: the inner search starts lambda at 0.95 (arch's 1 clipped) and at 0.99 (|lambda| >= 0.9), also "
-      "from solutions already found (other values), with ftol 1e-12 and gtol 1e-8; the single-start search of review r1 "
-      "runs too, with scipy's defaults",
-      0.95 in lam_starts and 0.99 in lam_starts and len(lam_starts) > 2
-      and {"ftol": 1e-12, "gtol": 1e-8} in opts and {} in opts, (lam_starts[:8], opts[:3]))
+def _groups(calls, opts):
+    """The profile evaluations of the search with these options: [(shape, [calls])], in order."""
+    out = []
+    for c in calls:
+        if c[2] != opts:
+            continue
+        if out and out[-1][0] == c[1]:
+            out[-1][1].append(c)
+        else:
+            out.append((c[1], [c]))
+    return out
+
+
+def _lam0(g):
+    return [round(float(np.tanh(c[0][-1])), 6) for c in g[1]]
+
+
+def _neighbour_ok(groups, k_fixed):
+    """From the second evaluation on, the start after the fixed ones is the solution at the nearest log(shape) evaluated."""
+    seen = {}
+    for u, cs in groups:
+        if seen:
+            near = min(seen, key=lambda v: abs(np.log(v) - np.log(u)))
+            if len(cs) != k_fixed + 1 or not np.allclose(cs[k_fixed][0], seen[near]):
+                return False
+        elif len(cs) != k_fixed:
+            return False
+        fin = [c for c in cs if np.isfinite(c[4])]
+        seen[u] = min(fin, key=lambda c: c[4])[3]
+    return True
+
+
+_IN = {"ftol": 1e-12, "gtol": 1e-8}
+# lambda = 1 (the fit made by hand; arch's 1 is clipped to 0.95), lambda = -0.95 (the data mirrored) and lambda = 0.85
+m93n = _am93(-x93, mean="Constant", vol="Constant", dist="skewt")
+recs = {"1": _record(m93, f93),
+        "-0.95": _record(m93n, quiet(m93n.fix, np.array([-0.11, 2.09, 10.0, -0.95]))),
+        "0.85": _record(m93, quiet(m93.fix, np.array([0.11, 2.09, 10.0, 0.85])))}
+ok_s34 = {}
+for nm, (first, k_fixed, single) in {"1": ([0.95, 0.99], 2, True), "-0.95": ([-0.95, -0.99], 2, True),
+                                     "0.85": ([0.85], 1, False)}.items():
+    gi = _groups(recs[nm], _IN)
+    g0 = _groups(recs[nm], {})
+    ok_s34[nm] = (len(gi) > 3 and all(_lam0(g)[:k_fixed] == first for g in gi) and _neighbour_ok(gi, k_fixed)
+                  and (all(len(g[1]) == 1 and _lam0(g) == first[:1] for g in g0) and len(g0) > 3 if single else not g0)
+                  and len(recs[nm]) == sum(len(g[1]) for g in gi + g0))
+check("review r2, S3-4: the inner search starts from arch's point (lambda clipped to 0.95 in size) and, when |lambda| "
+      ">= 0.9, then from lambda = 0.99 with its sign; from the second shape on, also from the solution at the nearest "
+      "log(shape) evaluated; ftol 1e-12 and gtol 1e-8; with |lambda| >= 0.9 the single-start search of review r1 runs "
+      "too, with scipy's defaults (lambda 1, -0.95 and 0.85)", all(ok_s34.values()), ok_s34)
 
 
 def _cf_lam(lam):
