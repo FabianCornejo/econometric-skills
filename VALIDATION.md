@@ -30,7 +30,7 @@ For the level-A rows whose reference is outside the Python scientific stack the 
 
 ## Summary
 
-315 public functions: level A 149, level B 150, level C 9, level D 7.
+315 public functions: level A 151, level B 148, level C 9, level D 7.
 
 | module | A | B | C | D |
 |---|---|---|---|---|
@@ -52,7 +52,7 @@ For the level-A rows whose reference is outside the Python scientific stack the 
 | `multivariate` | 4 | 4 | 0 | 0 |
 | `regimes` | 4 | 3 | 1 | 0 |
 | `reporting` | 3 | 4 | 0 | 0 |
-| `risk` | 7 | 11 | 0 | 0 |
+| `risk` | 9 | 9 | 0 | 0 |
 | `segments` | 1 | 3 | 1 | 0 |
 | `sequential` | 7 | 0 | 0 | 0 |
 | `simulation` | 2 | 24 | 0 | 1 |
@@ -369,10 +369,10 @@ For the level-A rows whose reference is outside the Python scientific stack the 
 | `risk.expected_shortfall_historical` | A | values written by hand in the test (−1..−100 shuffled at 5%: 98; −1..−250 at 1%: 249) | 1e-12 absolute | not measured (closed form in the test) | test_risk.py: expected_shortfall_historical, -1..-100 shuffled; test_risk.py: expected_shortfall_historical, -1..-250 | v2.12.7 (D → A): the mean of the window's returns at or below its linearly interpolated quantile, for the next day (shift 1); how many enter depends on the interpolation (3 of 250 at 1%) |
 | `risk.var_parametric` | B | simulated GARCH-t returns | static normal VaR violations cluster (Christoffersen p below the GARCH-t one) | — | test_financial_modules.py: Static normal VaR violations cluster or exceed |  |
 | `risk.var_ewma` | B | simulated heavy-tailed returns | EWMA-normal fails Kupiec (p < 0.05) | — | test_evt_es.py: conditional EVT passes Kupiec and Christoffersen |  |
-| `risk.var_garch` | B | simulated GARCH-t returns | Kupiec p > 0.05; ES >= VaR | — | test_financial_modules.py: GARCH-t VaR has correct coverage; test_v2124.py: var_garch with the default scale (None) | v2.12.4: scale=None chooses the power of ten as garch_fit does, from each window (no look-ahead; was 100, which assumed decimals); decimals and percent give the same VaR (1e-4) |
+| `risk.var_garch` | A | the one-start rolling loop of v2.12.13 rewritten in the test (arch's fit, fix and forecast, closed-form t quantile); Hansen's skewed-t density and scipy's gennorm integrated numerically for the quantile and the ES; GARCH data with skewed-t(5, -0.5) errors | VaR, ES and sigma 1e-10 (relative) where no start wins; quantile 1e-7 and ES 1e-5 against the integrated density; 14 to 46 violations in 3,000 days at 1% | not measured (closed form in the test) | test_risk.py: var_garch (window 1000, t errors, a series where no start beats arch's default); test_risk.py: var_garch dist='skewt'; test_financial_modules.py: GARCH-t VaR has correct coverage; test_v2124.py: var_garch with the default scale (None) | v2.12.14: the quantile and the ES factor of the fitted distribution for every error distribution of arch (before, the normal quantile for every name but the exact 't'); five starts per refit; a refit that does not converge gives NaN and a WARNING; attrs warnings and used. v2.12.4: scale=None chooses the power of ten as garch_fit does, from each window (no look-ahead) |
 | `risk.kupiec_pof` | A | brute force over every hit count of Binomial(n, alpha) in the test; the LR rewritten from Kupiec (1995) | 1e-12 absolute | not measured (closed form in the test) | test_financial_modules.py: Kupiec: 10 hits in 1000 at 1%; test_risk.py: p_uc, p_ind and p_cc exact equal brute force; test_risk.py: Kupiec, 250 days at 99% | v2.12.7 (B → A): p_uc exact (the binomial mass of the counts whose LR is at least the observed one); the chi2 p as p_uc_chi2, whose size at 5% is 9.5% with 250 days at 99% (exact sum in the test) |
 | `risk.christoffersen` | A | brute force over all 2^n hit sequences (n 6, 9, 13) in the test, each with its Bernoulli probability; uniform placements of the violations (200000 draws, n 250) | 1e-12 absolute (brute force); 4 Monte Carlo SEs (placements) | not measured (closed form in the test) | test_risk.py: p_uc, p_ind and p_cc exact equal brute force; test_risk.py: LR_uc and LR_ind as in Christoffersen (1998); test_evt_es.py: DQ test detects a static historical VaR | v2.12.7 (C → A): p_ind exact given the number of violations, p_cc exact over Binomial(n, alpha); chi2 p as *_chi2; exact sizes at 5% (sums over the null law; n 100 to 2500, alpha 1% to 5%; claude/scripts/v2127/tamanho_exato.py of the development repository): chi2 p_ind 0.4% to 8.2%, exact p_ind 0.4% to 4.1%, exact p_cc 2.0% to 5.0% |
-| `risk.dq_test` | B | true VaR (size) and static VaR on GARCH data (power) | size 2%–9% at 5%; power > 85% | — | test_evt_es.py: DQ test size with the true VaR |  |
+| `risk.dq_test` | A | the DQ quadratic form by numpy's least squares written in the test (statistic and rank); a null simulation written in the test with another generator (4,000 draws); true conditional VaR of a GARCH (size) and static VaR on GARCH data (power) | DQ 1e-9 (relative); simulated p within 4 simulation SEs; size at 5% at most 8.3% in 400 samples (99% VaR, 250 days); power > 85% | not measured (closed form in the test) | test_risk.py: dq_test: DQ is the quadratic form computed here by least squares; test_risk.py: dq_test size at 5%; test_evt_es.py: DQ test size with the true VaR | v2.12.14: p_dq simulated under H0 (999 draws, seed 0), p_dq_chi2 keeps the chi2 p, df is the rank (5 with a constant VaR), NaN with a notice when the hits used are constant. The chi2 p rejected a correct 99% VaR in 10.0% of 250-day samples at 5% |
 | `risk.basel_traffic_light` | A | Basel Committee (1996) zones for 250 days at 99%: 0–4 green, 5–9 yellow, 10+ red; v2.12.8: "n/a" off the 99% VaR | exact | 0 (exact) | test_financial_modules.py: Basel: 4 viol green, 5 yellow, 10 red; test_v2128.py: basel_traffic_light at 99% and 250 days; test_v2128.py: basel_traffic_light off the 99% VaR |  |
 | `risk.backtest_var` | B | simulated returns with correct and wrong VaR models | verdicts per model | — | test_evt_es.py: conditional EVT passes Kupiec and Christoffersen |  |
 | `risk.mean_excess` | B | t(4) and normal samples | slope > 0.1 and < 0 | — | test_evt_es.py: mean excess |  |

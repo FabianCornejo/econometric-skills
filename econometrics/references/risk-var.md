@@ -25,7 +25,7 @@ Use for market-risk questions: "how much can this position lose in a day/month a
 
 Implementation notes:
 - `ewma_volatility` seeds the recursion with the variance of the first 30 observations and returns NaN before that, so the seed never leaks out of sample. Using the full-sample variance as the seed (a common shortcut) uses future data.
-- `var_garch` re-estimates every `refit_every` days and filters with fixed parameters in between: almost identical results to daily refitting at a fraction of the time. Returns are scaled by 100 internally for the optimizer.
+- `var_garch` re-estimates every `refit_every` days and filters with fixed parameters in between: almost identical results to daily refitting at a fraction of the time. For the optimizer the returns are multiplied by the power of ten that puts each window's SD in [1, 10) (v2.12.4; `scale=None`), so decimals and percent give the same VaR. Since v2.12.14: `dist` takes any of arch's error distributions (`"t"`, `"skewt"`, `"ged"`, `"normal"`, by any of their names) and the VaR quantile and ES factor are those of the fitted distribution (before, every name but the exact `"t"` got the normal quantile: a VaR 12% to 30% too low on t, GED and skewed-t data); each refit is run from several starts; a refit that does not converge gives NaN for its block, with a WARNING in `attrs["warnings"]` (relay it and say how many days have no VaR).
 - The Student-t quantile must be rescaled to unit variance: `t.ppf(α, ν)·√((ν−2)/ν)`. Forgetting it overstates VaR for small ν.
 
 ### 2.1 Extreme value theory for the far tail
@@ -47,7 +47,7 @@ For 99.5%–99.9% VaR, stress losses or "how bad is a 1-in-1000-days loss?", the
 | Kupiec POF (LR_uc ~ χ²₁) | violation rate = α | Too many violations: risk underestimated. Too few: capital wasted |
 | Christoffersen independence (LR_ind ~ χ²₁) | violations are not clustered | Rejection: the model reacts too slowly to volatility (typical of historical and static models) |
 | Conditional coverage (LR_cc ~ χ²₂) | both | Overall verdict |
-| Dynamic quantile, Engle-Manganelli (`dq_test`, column `p_dq`) | hits not predictable by past hits or by the VaR level | Much more power than LR_ind against slow models: in the skill's tests, 97% vs 23% for a static historical VaR on GARCH returns |
+| Dynamic quantile, Engle-Manganelli (`dq_test`, column `p_dq`) | hits not predictable by past hits or by the VaR level | Much more power than LR_ind against slow models: 95% vs 25% for a static historical VaR on GARCH returns (2,000 days at 99%, 300 series). `p_dq` is simulated under H0 since v2.12.14 (the χ² p, kept as `p_dq_chi2` in `dq_test`, rejected a correct 99% VaR in 10% of 250-day samples at the 5% level) |
 | Basel traffic light (last 250 days, 99%) | — | Green 0–4 violations, yellow 5–9, red 10+ |
 
 Also reported: P(violation | violation yesterday), which should be close to α; values of 5–10% reveal clustering.

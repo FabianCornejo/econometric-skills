@@ -505,7 +505,7 @@ def dq_test(r: pd.Series, var: pd.Series, alpha: float = 0.01, lags: int = 4, n_
     Size at 5% with the true conditional VaR of a GARCH (violations independent at the right rate; alpha 1% to 5%, n 100
     to 2500): the chi2 p rejected 4.9% to 17.5% (10.0% with 250 days at alpha 1%, the Basel case; 4,000 samples per cell),
     the simulated p 3.1% to 6.4% (1,000 to 2,000 samples per cell; the three highest cells measured again with 2,000 to
-    8,000 samples gave 4.1% to 5.8%), also with a VaR that reacts strongly to its own violations (3.2% to 4.5%) and
+    8,000 samples gave 4.0% to 5.8%), also with a VaR that reacts strongly to its own violations (3.2% to 4.5%) and
     with a constant VaR, where it is exact (the VaR path does not depend on the violations; elsewhere it does, and the
     simulated law is an approximation). The price of the right level is power: against a 250-day historical VaR on GARCH-t
     data at alpha 1% it rejected 34% (n 500) and 62% (n 1000) where the chi2 p, at its inflated level, rejected 60% and
