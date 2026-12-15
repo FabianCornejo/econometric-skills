@@ -71,13 +71,28 @@ def guarded(f, *a, **k):
 
 
 def starts_only(x, mean, dist):
-    """_const_fit with the refinement switched off: arch's five (four) starts, as in v2.12.12."""
+    """_const_fit with the refinement switched off: arch's starts (since review r2 also the one from the sample moments)."""
     real = vol._refine_shape
     vol._refine_shape = lambda am, best, key: best
     try:
         return guarded(vol._const_fit, x, mean, dist)
     finally:
         vol._refine_shape = real
+
+
+def v12_fit(x, mean, dist):
+    """v2.12.12's constant fit, by arch directly: the default start and nu (eta) at 499, 30, 100, 200 (299, 30, 100)."""
+    from arch import arch_model as _am
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        m_ = _am(x, mean=mean, vol="Constant", dist=dist)
+        fs = [m_.fit(disp="off", show_warning=False)]
+        k_ = "nu" if dist == "t" else "eta"
+        for v0 in ((499.0, 30.0, 100.0, 200.0) if dist == "t" else (299.0, 30.0, 100.0)):
+            p_ = fs[0].params.copy()
+            p_[k_] = v0
+            fs.append(m_.fit(disp="off", show_warning=False, starting_values=p_.to_numpy(float)))
+    return max((f for f in fs if int(f.convergence_flag) == 0), key=lambda f: float(f.loglikelihood))
 
 
 # ------------------------------------------------------------------ 1. the two series against R
@@ -104,9 +119,12 @@ check("the refined nu and eta are inside arch's bounds and near R's (78.648 and 
       and 2.05 <= float(c60.params["nu"]) <= 500 and abs(float(c60.params["nu"]) - 78.648) < 2
       and 2.05 <= float(csk.params["eta"]) <= 300 and abs(float(csk.params["eta"]) - 172.16) < 2,
       (getattr(c60, "params", None), getattr(csk, "params", None)))
-check("the refined fit keeps arch's unrefined fit as .unrefined (the second nested start), the starts-only one",
-      getattr(c60, "unrefined", None) is not None and abs(llf(c60.unrefined) - llf(o60)) < 1e-9
-      and getattr(csk, "unrefined", None) is not None and abs(llf(csk.unrefined) - llf(osk)) < 1e-9)
+o60_12, osk_12 = v12_fit(x60, "Constant", "t"), v12_fit(xsk, "Constant", "skewt")
+check("the refined fit keeps v2.12.12's fit as .unrefined (the second nested start; review r2 triage: not the best "
+      "unrefined one), by arch directly",
+      getattr(c60, "unrefined", None) is not None and abs(llf(c60.unrefined) - llf(o60_12)) < 1e-9
+      and getattr(csk, "unrefined", None) is not None and abs(llf(csk.unrefined) - llf(osk_12)) < 1e-9,
+      (llf(getattr(c60, "unrefined", None)), llf(o60_12), llf(getattr(csk, "unrefined", None)), llf(osk_12)))
 
 check("on these series arch's refit from the refined point reaches it (as in all 412 series of M1): an arch result, "
       "not _RefinedConst", type(c60).__name__ == "ARCHModelResult" and type(csk).__name__ == "ARCHModelResult",
@@ -281,9 +299,9 @@ try:
 finally:
     vol._multi_start_fit = _orig_msf
 n_, a_ = seen[-1] if seen else (None, None)
-check("garch_fit passes the refined constant fit as the nested model and arch's unrefined one as nested_alt; 5 starts",
+check("garch_fit passes the refined constant fit as the nested model and v2.12.12's as nested_alt; 5 starts",
       isinstance(g60, dict) and n_ is not None and a_ is not None and abs(llf(n_) - R_T60) < 1e-3
-      and abs(llf(a_) - llf(o60)) < 1e-9 and g60["starts"]["tried"] == 5,
+      and abs(llf(a_) - llf(o60_12)) < 1e-9 and g60["starts"]["tried"] == 5,
       g60 if not isinstance(g60, dict) else g60["starts"])
 check("const_llf of garch_fit is the refined one (R's maximum within 1e-3, in the units of r)",
       isinstance(g60, dict) and abs(g60["const_llf"] - R_T60) < 1e-3, g60 if not isinstance(g60, dict) else g60["const_llf"])
@@ -360,14 +378,14 @@ gnn = guarded(vol.garch_fit, pd.Series(xn), vol="garch", dist="skewt", show=Fals
 gsk = guarded(vol.garch_fit, pd.Series(xsk[:3000]), vol="garch", dist="skewt", show=False)
 _nt = "NOTICE: the constant-variance model with skewed t errors has lambda = "
 check("review r1, S2-1 (user decision): with the constant skewed t at |lambda| >= 0.97 a NOTICE says its maximum is not "
-      "reliably found there (0.89) and how to read the LR; none with lambda near 0",
+      "reliably found there (0.66) and how to read the LR; none with lambda near 0",
       isinstance(gnn, dict) and sum(str(w).startswith(_nt) for w in gnn["warnings"]) == 1
-      and any("up to 0.89 below it" in str(w) and "that is not a bound" in str(w)
+      and any("up to 0.66 below it" in str(w) and "that is not a bound" in str(w)
               and "nor an LR against constant variance" in str(w) for w in gnn["warnings"])
       and isinstance(gsk, dict) and not any(str(w).startswith(_nt) for w in gsk["warnings"]),
       gnn if not isinstance(gnn, dict) else gnn["warnings"])
-check("the NOTICE's edge is 0.97 (mede_pecas_final.py: all 28 series more than 1e-3 below with |lambda| 0.97 to 0.999; "
-      "mede_notice.py: none of 270 with |lambda| of 0.95 or less)", vol._LAMBDA_EDGE == 0.97)
+check("the NOTICE's edge is 0.97 (mede_110_r2.py: all 39 series more than 1e-3 below with |lambda| 0.97 to 0.999; "
+      "mede_notice_r2.py: none of 255 with |lambda| of 0.95 or less, n 1000 and 3000)", vol._LAMBDA_EDGE == 0.97)
 # eta has its own bounds: on normal data the skewed t's eta goes to its bound of 300 (nu's is 500)
 xe = 0.03 + 1.2 * np.random.default_rng(zlib.crc32(b"v21213:eta300")).standard_normal(5000)
 ce = guarded(vol._const_fit, xe, "Constant", "skewt")
@@ -448,6 +466,10 @@ check("review r2, S2-2: where arch's constant skewed t ran off to mu about 1e12 
       "moments brings _const_fit within 0.01 of the reviewer's maximum (-668.688733), mu of the order of the data",
       hasattr(c22, "params") and abs(llf(c22) + 668.688733) < 0.01 and abs(float(c22.params["mu"])) < 10,
       (llf(c22), getattr(c22, "params", None)))
+check("review r2 triage: the fit returned keeps v2.12.12's (the best before the start from the sample moments, here the "
+      "run-off one) as .unrefined, the second nested start of garch_fit",
+      getattr(c22, "unrefined", None) is not None and llf(c22.unrefined) < llf(c22) - 1000
+      and abs(float(c22.unrefined.params["mu"])) > 1e6, llf(getattr(c22, "unrefined", None)))
 # S2-3: arch's other names for the same errors
 gsx = {d: guarded(vol.garch_fit, pd.Series(x93), vol="garch", dist=d, show=False) for d in ("skewstudent", "SkewT")}
 check("review r2, S2-3: dist='skewstudent' and 'SkewT' get the refined const_llf too (R's maximum within 1e-3; before, "
@@ -574,7 +596,7 @@ check("review r2, S2-1: the rule's three sentences on const_llf are whole, once,
       ir_full.count("`const_llf` is refined by the profile likelihood since v2.12.13: ") == 1
       and ir_full.count("is not to be used.") == 1 and "not to be used.9" not in ir_full
       and ir_full.count("so a small negative LR without the WARNING") == 1
-      and "(up to 0.89 below in the measurement, n 1000 and 3000; not a bound)" in ir_full)
+      and "(up to 0.66 below in the measurement, n 1000 and 3000; not a bound)" in ir_full)
 
 # ------------------------------------------------------------------ 4. version, texts, the rest of the package
 import json  # noqa: E402
@@ -601,7 +623,7 @@ ir = read("econometrics/references/interpretation-rules.md")
 check("the v2.12.9 rule says const_llf is refined since v2.12.13, with the measured range, and that a const_llf of "
       "v2.12.9 to v2.12.12 on a skewed t with |lambda| of 0.9 or more is not to be used; the old 0.023 and 0.037 are gone "
       "from it", ir.count("refined by the profile likelihood since v2.12.13") == 1
-      and all(w in ir for w in ("within 6.6e-5 of an independent maximum in 412 series", "2.7e-5 in 210 with |lambda| of 0.6 to 0.97", "up to 0.89 below", "a NOTICE says so",
+      and all(w in ir for w in ("within 6.6e-5 of an independent maximum in 412 series", "2.7e-5 in 210 with |lambda| of 0.6 to 0.97", "up to 0.66 below", "a NOTICE says so",
                                 "up to 0.111 below with n 20000", "up to 210 below", "|lambda| is 0.9 or more",
                                 "is not to be used", "more than 0.001 below `const_llf`"))
       and "0.037 with n 20000" not in ir and "up to 0.023 in the measurement" not in ir)
@@ -611,13 +633,13 @@ check("garch_fit's docstring: the refined nested model, the two nested starts (5
       "and the time; the old 'so a deficit under that is not caught' is gone",
       all(gdoc.count(w) == 1 for w in ("Refined nested model (v2.12.13)", "5 starts for 'garch' and 'gjr'", "25 of 620",
                                         "7,280 series", "197 higher", "0.5% to 77.5%", "0% to 0.5% with ARCH",
-                                        "0.0015 below", "0.0030 below", "15% to 46% more time", "0.111 with n 20000", "up to 0.89 below"))
+                                        "0.0015 below", "0.0030 below", "15% to 46% more time", "0.111 with n 20000", "up to 0.66 below"))
       and "so a deficit under that is not caught" not in gdoc)
 check("_const_fit's docstring: 2 of 301 more than 0.05 below (0.111, 0.095), 56 more than 1e-3, |lambda| = 1 up to 210 "
       "below in 47 of 190, lambda within |0.95|, 6.6e-5 in 412 series, 2.7e-5 in the 210 skewed ones, .unrefined",
       all(cdoc.count(w) == 1 for w in ("2 of 301", "(0.111", "0.095", "more than 1e-3 below in 56", "47 of 190",
                                         "up to 210 below", "within |0.95|", "within 6.6e-5", "in 412 series",
-                                        "2.7e-5", ".unrefined", "up to 0.89", "in 28")))
+                                        "2.7e-5", ".unrefined", "up to 0.66", "in 39", "(shape 10, lambda 0)", "(up to 1.55")))
 va = read("VALIDATION.md")
 check("VALIDATION.md: the garch_fit row names test_v21213.py and the references in R (dt; sgt with p = 2, q = eta/2)",
       va.count("test_v21213.py (v2.12.13)") == 1 and "sgt::dsgt with p = 2 and q = eta/2" in va)

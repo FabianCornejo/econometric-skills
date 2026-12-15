@@ -732,17 +732,20 @@ def _multi_start_fit(am, vol: str, x, nested=None, nested_alt=None):
 
 
 _CONST_STARTS = {"nu": (499.0, 30.0, 100.0, 200.0), "eta": (299.0, 30.0, 100.0)}
-# v2.12.13 (review r1, S2-1): with the constant skewed t at |lambda| of 0.97 or more, garch_fit prints a NOTICE; there the
-# refined fit still stayed more than 1e-3 below the best of several routes in 28 of 110 series with |lambda| 0.97 to
-# 0.999 (up to 0.89), and the NOTICE came in all 28 (the worst deficit without it: 7.8e-6); it came in none of 270
-# series with |lambda| of 0.95 or less or ordinary data (claude/scripts/v21213/mede_pecas_final.py, mede_notice.py)
+# v2.12.13 (review r1, S2-1; counted again on the code after review r2): with the constant skewed t at |lambda| of 0.97
+# or more, garch_fit prints a NOTICE; there the refined fit still stayed more than 1e-3 below the best of several routes
+# (review r2's own maximisation included, so a lower bound of the gap) in 39 of 110 series with |lambda| 0.97 to 0.999
+# (more than 0.05 in 17, up to 0.66), and the NOTICE came in all 39 (the worst deficit without it: 7.8e-6). It came in
+# none of 255 series with |lambda| of 0.95 or less (n 1000 and 3000) and none of 300 with normal, t(5) or lambda 0.6 data
+# (n 250 to 2000), but with |lambda| of 0.9 to 0.94 and n 250 or 500 in up to 9 of 20 series (claude/scripts/v21213/
+# mede_110_r2.py, mede_notice_r2.py, notice_n_r2.py of the development repository)
 _LAMBDA_EDGE = 0.97
 
 
 def _const_fit(x, mean: str, dist: str):
     """The constant-variance model with the given mean and errors, fitted by arch from its default start and, for t and
-    skewed t errors, from nu = 499, 30, 100 and 200 (eta 299, 30 and 100 for 'skewt'); returns the highest converged fit,
-    or None.
+    skewed t errors (any of arch's names for them), from nu = 499, 30, 100 and 200 (eta 299, 30 and 100 for 'skewt') and
+    from the sample moments (shape 10, lambda 0); returns the highest converged fit, refined (below), or None.
     v2.12.9: with nearly normal data the likelihood is flat in nu and arch's default start stopped more than 0.01 below
     the maximum within the bound in 57% of iid normal series (n 1000; up to 0.475; nu near 123 at the median, review r1),
     at points that differ between platforms (-1588.191 here, -1588.528 in the CI on one series); with the start at the
@@ -762,11 +765,17 @@ def _const_fit(x, mean: str, dist: str):
     within 6.6e-5 of the maximum in 412 series (n 250 to 50000, nu 3 to normal data, lambda -0.8 to 0.5, means
     'Constant' and 'Zero') and within 2.7e-5 in 210 with |lambda| of 0.6 to 0.97. Near |lambda| = 1 it is not reliable:
     with |lambda| of 0.97 to 0.999 (110 series, n 1000 and 3000) it stayed more than 1e-3 below the best of several
-    routes in 28, up to 0.89, all of them with the fitted |lambda| at 0.97 or more, where garch_fit prints a NOTICE
-    (_LAMBDA_EDGE) (claude/scripts/v21213 of the development repository). A refined fit keeps arch's unrefined one as
-    .unrefined, the second nested start of garch_fit."""
+    routes in 39, up to 0.66 (a lower bound: the true maximum may be higher), all of them with the fitted |lambda| at
+    0.97 or more, where garch_fit prints a NOTICE (_LAMBDA_EDGE) (claude/scripts/v21213 of the development repository).
+    Review r2 of v2.12.13: with a strong skew and n of a few hundred every start ran off to mu about 1e12 (13,245 below
+    the maximum) until the start from the sample moments; with |lambda| of 0.9 or more the single-start search of
+    review r1 runs next to the one with more starts, and arch's .fix() picks the higher.
+    When the fit returned is not v2.12.12's (the refinement moved nu or eta, or the start from the sample moments was
+    higher), it keeps v2.12.12's fit (the best of arch's default start and the starts above, before the sample moments)
+    as .unrefined, the second nested start of garch_fit: from the best unrefined fit instead, the GARCH stopped below
+    v2.12.12's fit in 4 of 7,280 series (up to 1.55; claude/scripts/v21213/m3e.py, m3e_diag.py, review r2 triage)."""
     from arch import arch_model
-    best = None
+    best = n12 = None
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
@@ -784,6 +793,7 @@ def _const_fit(x, mean: str, dist: str):
                 # review r2 of v2.12.13 (S2-2): with a strong skew and n of a few hundred every start above ran off to
                 # mu about 1e12 and "converged" there, 13,245 below the maximum; one more start from the sample moments
                 # (mean, variance, shape 10, lambda 0) reaches it
+                n12 = len(fits)   # the fits of v2.12.12 (default start and _CONST_STARTS)
                 pm = fits[0].params.copy()
                 if "mu" in pm.index:
                     pm["mu"] = float(np.mean(x))
@@ -793,15 +803,21 @@ def _const_fit(x, mean: str, dist: str):
                 fits.append(am.fit(disp="off", show_warning=False, starting_values=pm.to_numpy(float)))
     except Exception:  # noqa: BLE001 (no nested model then; the caller says so)
         return None
-    for f in fits:
-        if int(f.convergence_flag) == 0 and np.isfinite(f.loglikelihood) and (best is None
-                                                                              or f.loglikelihood > best.loglikelihood):
-            best = f
+
+    def top(fs):
+        b = None
+        for f in fs:
+            if int(f.convergence_flag) == 0 and np.isfinite(f.loglikelihood) and (b is None
+                                                                                  or f.loglikelihood > b.loglikelihood):
+                b = f
+        return b
+    best = top(fits)
     if best is not None and key in best.params.index:
-        refined = _refine_shape(am, best, key)
-        if refined is not best:
-            refined.unrefined = best   # v2.12.13: the nested start from it too (_multi_start_fit, nested_alt)
-            return refined
+        best12 = top(fits[:n12]) if n12 is not None else best   # v2.12.12's fit (None when none of those converged)
+        out = _refine_shape(am, best, key)
+        if best12 is not None and out is not best12:
+            out.unrefined = best12   # v2.12.13: the nested start from it too (_multi_start_fit, nested_alt)
+        return out
     return best
 
 
@@ -1005,7 +1021,7 @@ def garch_fit(r, vol: str = "garch", dist: str = "t", mean: str = "Constant", va
     time in series without ARCH.
     Refined nested model (v2.12.13): "const_llf" is the profile-refined maximum of the constant-variance model (see
     _const_fit: within 6.6e-5 of an independent maximum in 412 series and 2.7e-5 in 210 with |lambda| of 0.6 to 0.97;
-    with the constant skewed t at |lambda| of 0.97 or more a NOTICE says it can stay up to 0.89 below), and the nested
+    with the constant skewed t at |lambda| of 0.97 or more a NOTICE says it can stay up to 0.66 below, a lower bound), and the nested
     start is tried from the refined fit and from arch's unrefined one (5 starts for 'garch' and 'gjr' when the
     refinement moved nu or eta): from the refined one alone the fit stopped more than 1e-3 below the v2.12.12 fit in
     25 of 620 series without ARCH. Against v2.12.12 (claude/scripts/v21213/m3d.py, 7,280 series in 38 cells): no fit
@@ -1051,7 +1067,7 @@ def garch_fit(r, vol: str = "garch", dist: str = "t", mean: str = "Constant", va
                 # v2.12.13 (review r1, S2-1): near |lambda| = 1 the constant skewed t's maximum is not reliably found
                 warn.append(f"NOTICE: the constant-variance model with skewed t errors has lambda = {lam_c:.3f}, at or "
                             f"above {_LAMBDA_EDGE} in size: near |lambda| = 1 its maximum is not reliably found (const_llf "
-                            "was up to 0.89 below it with |lambda| of 0.97 to 0.999, n 1000 and 3000, in the measurement "
+                            "was up to 0.66 below it with |lambda| of 0.97 to 0.999, n 1000 and 3000, in the measurement "
                             "of v2.12.13; that is not a bound), so neither the absence of the WARNING against it nor an "
                             "LR against constant variance from const_llf is settled")
             if const_fit is None:
