@@ -307,5 +307,79 @@ check("the GARCH-skewed t of M3's series 37 (n 20000) is not below the v2.12.12 
       and not any("constant-variance model with the same mean" in str(w) for w in f37["warnings"]),
       f37 if not isinstance(f37, dict) else (f37["llf"], f37["starts"]))
 
+# ------------------------------------------------------------------ 4. version, texts, the rest of the package
+import json  # noqa: E402
+import reporting  # noqa: E402
+
+mk = json.loads(read(".claude-plugin/marketplace.json"))["plugins"][0]
+cl = read("CHANGELOG.md")
+entry = cl.split("## v2.12.13 — ", 1)[1].split("\n## v2.12.12 — ", 1)[0] if "## v2.12.13 — " in cl else ""
+newest = cl.split("\n## ")[1].split(" — ")[0] if "\n## " in cl else ""
+check("version 2.12.13 or later in reporting.py and the marketplace; the v2.12.13 entry of the CHANGELOG exists, before "
+      "v2.12.12's", tuple(int(v) for v in reporting.SKILL_VERSION.split(".")) >= (2, 12, 13)
+      and tuple(int(v) for v in mk["version"].split(".")) >= (2, 12, 13) and entry != ""
+      and cl.index("## v2.12.13 — ") < cl.index("## v2.12.12 — "), (reporting.SKILL_VERSION, mk["version"], newest))
+check("the CHANGELOG entry gives the measured numbers (counted, each once where it is one claim): 56 of 301, 0.111, 0.095, "
+      "47 of 190, 210 below, 6.6e-5 in 412 series, 2.5e-4, 17 of 620, 7,280 series, 187 higher, 0.083, 1.5% to 85%, "
+      "10% to 24%",
+      all(entry.count(w) == 1 for w in ("56 of 301", "0.111", "0.095", "47 of 190", "up to 210 below", "within 6.6e-5",
+                                         "in 412 series", "within 2.5e-4", "17 of 620", "7,280 series", "187 higher",
+                                         "up to 0.083", "1.5% to 85%", "10% to 24%", "0.0016 below", "0.0031 below")),
+      [w for w in ("56 of 301", "0.111", "0.095", "47 of 190", "up to 210 below", "within 6.6e-5", "in 412 series",
+                   "within 2.5e-4", "17 of 620", "7,280 series", "187 higher", "up to 0.083", "1.5% to 85%",
+                   "10% to 24%", "0.0016 below", "0.0031 below") if entry.count(w) != 1])
+ir = read("econometrics/references/interpretation-rules.md")
+check("the v2.12.9 rule says const_llf is refined since v2.12.13, with the measured range, and that a const_llf of "
+      "v2.12.9 to v2.12.12 on a skewed t with |lambda| of 0.9 or more is not to be used; the old 0.023 and 0.037 are gone "
+      "from it", ir.count("refined by the profile likelihood since v2.12.13") == 1
+      and all(w in ir for w in ("within 6.6e-5 of an independent maximum in 412 series", "2.5e-4 in 210",
+                                "up to 0.111 below with n 20000", "up to 210 below", "|lambda| is 0.9 or more",
+                                "is not to be used", "more than 0.001 below `const_llf`"))
+      and "0.037 with n 20000" not in ir and "up to 0.023 in the measurement" not in ir)
+gdoc, cdoc = " ".join(vol.garch_fit.__doc__.split()), " ".join(vol._const_fit.__doc__.split())
+check("garch_fit's docstring: the refined nested model, the two nested starts (5 when nu or eta moved), 17 of 620, the "
+      "comparison with v2.12.12 (7,280 series, 187 higher, 1.5% to 85%, 0% to 0.5%, 2 WARNINGs and 4, 0.0016 and 0.0031) "
+      "and the time; the old 'so a deficit under that is not caught' is gone",
+      all(gdoc.count(w) == 1 for w in ("Refined nested model (v2.12.13)", "5 starts for 'garch' and 'gjr'", "17 of 620",
+                                        "7,280 series", "187 higher", "1.5% to 85%", "0% to 0.5% with ARCH",
+                                        "0.0016 below", "0.0031 below", "10% to 24% more time", "0.111 with n 20000"))
+      and "so a deficit under that is not caught" not in gdoc)
+check("_const_fit's docstring: 2 of 301 more than 0.05 below (0.111, 0.095), 56 more than 1e-3, |lambda| = 1 up to 210 "
+      "below in 47 of 190, lambda within |0.95|, 6.6e-5 in 412 series, 2.5e-4 in the 210 skewed ones, .unrefined",
+      all(cdoc.count(w) == 1 for w in ("2 of 301", "(0.111", "0.095", "more than 1e-3 below in 56", "47 of 190",
+                                        "up to 210 below", "within |0.95|", "within 6.6e-5", "in 412 series",
+                                        "2.5e-4", ".unrefined")))
+va = read("VALIDATION.md")
+check("VALIDATION.md: the garch_fit row names test_v21213.py and the references in R (dt; sgt with p = 2, q = eta/2)",
+      va.count("test_v21213.py (v2.12.13)") == 1 and "sgt::dsgt with p = 2 and q = eta/2" in va)
+
+# SKILL.md and every file of econometrics/ but volatility.py, interpretation-rules.md and reporting.py (the version)
+# equal v2.12.12's (a6ceba7; hashed from git there, LF)
+CHANGED = {"econometrics/scripts/volatility.py", "econometrics/scripts/reporting.py",
+           "econometrics/references/interpretation-rules.md"}
+if reporting.SKILL_VERSION == "2.12.13":
+    import subprocess  # noqa: E402
+    try:
+        ls = subprocess.run(["git", "ls-files", "econometrics"], cwd=ROOT, capture_output=True, text=True, timeout=60)
+        files = [f for f in ls.stdout.split("\n") if f] if ls.returncode == 0 and ls.stdout.strip() else None
+    except (OSError, subprocess.SubprocessError):
+        files = None
+    if files is None:
+        files = [p.relative_to(ROOT).as_posix() for p in (ROOT / "econometrics").rglob("*")
+                 if p.is_file() and "__pycache__" not in p.parts and "results" not in p.parts]
+    files = sorted(f for f in files if f not in CHANGED)
+    h = hashlib.sha256()
+    for f in files:
+        h.update(f.encode() + b"\0" + hashlib.sha256((ROOT / f).read_bytes().replace(b"\r\n", b"\n")).digest())
+    check("every file of econometrics/ but volatility.py, interpretation-rules.md and reporting.py (174) equals v2.12.12's "
+          "(SKILL.md included: no routing round)",
+          len(files) == 174 and h.hexdigest() == "41534f9bd4f28a565db4108fa3a15e5c392e7d6620842bbd3df56f5142d49021",
+          (len(files), h.hexdigest()))
+    check("reporting.py differs from v2.12.12's only by the version line",
+          hashlib.sha256((ROOT / "econometrics/scripts/reporting.py").read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+          == "89993fcdc89ca1b60e45afc973051fa98f9fb090c4a15eac435af3602612ab4f")
+else:
+    print("SKIP the econometrics/ tree checks: they hold only while 2.12.13 is the current version")
+
 print(f"\n{sum(ok)}/{len(ok)} checks passed")
 sys.exit(0 if all(ok) else 1)
