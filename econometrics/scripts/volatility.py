@@ -741,6 +741,10 @@ _CONST_STARTS = {"nu": (499.0, 30.0, 100.0, 200.0), "eta": (299.0, 30.0, 100.0)}
 # (n 250 to 2000), but with |lambda| of 0.9 to 0.94 and n 250 or 500 in up to 9 of 20 series (claude/scripts/v21213/
 # mede_110_r2.py, mede_notice_r2.py, notice_n_r2.py of the development repository)
 _LAMBDA_EDGE = 0.97
+# v2.12.13 (review r3, S2-1): the starts and the second search for a strong skew (_refine_shape) when any converged
+# constant fit has |lambda| of this or more (0.9 on the best fit alone missed an optimum at lambda = 1, up to 1.30
+# higher, where the best fit was interior with lambda about 0.88, n 250)
+_STRONG_LAMBDA = 0.8
 
 
 def _const_fit(x, mean: str, dist: str):
@@ -795,15 +799,28 @@ def _const_fit(x, mean: str, dist: str):
                 # mu about 1e12 and "converged" there, 13,245 below the maximum; one more start from the sample moments
                 # (mean, variance, shape 10, lambda 0) reaches it
                 n12 = len(fits)   # the fits of v2.12.12 (default start and _CONST_STARTS)
+    except Exception:  # noqa: BLE001 (no nested model then; the caller says so)
+        return None
+    if n12 is not None:
+        # review r3 (S3-1, S3-2): every mean parameter 0 but the constant ('mu', or 'Const' of 'AR', 'HAR', 'ARX'), at
+        # the sample mean; sigma2 the variance around it (mean(x**2) without a constant); its own try, so that a failure
+        # here keeps v2.12.12's fits
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
                 pm = fits[0].params.copy()
-                if "mu" in pm.index:
-                    pm["mu"] = float(np.mean(x))
-                pm["sigma2"], pm[key] = float(np.var(x)), 10.0
+                k_mean = int(am.num_params)
+                pm.iloc[:k_mean] = 0.0
+                const = [c for c in ("mu", "Const") if c in pm.index[:k_mean]]
+                for c in const:
+                    pm[c] = float(np.mean(x))
+                pm["sigma2"] = float(np.var(x)) if const else float(np.mean(np.asarray(x, float) ** 2))
+                pm[key] = 10.0
                 if "lambda" in pm.index:
                     pm["lambda"] = 0.0
                 fits.append(am.fit(disp="off", show_warning=False, starting_values=pm.to_numpy(float)))
-    except Exception:  # noqa: BLE001 (no nested model then; the caller says so)
-        return None
+        except Exception:  # noqa: BLE001 (v2.12.12's fits stand)
+            pass
 
     def top(fs):
         b = None
@@ -815,7 +832,17 @@ def _const_fit(x, mean: str, dist: str):
     best = top(fits)
     if best is not None and key in best.params.index:
         best12 = top(fits[:n12]) if n12 is not None else best   # v2.12.12's fit (None when none of those converged)
-        out = _refine_shape(am, best, key)
+        # review r3 (S2-1): the starts and the second search for a strong skew when any converged fit has |lambda| of
+        # _STRONG_LAMBDA or more, not only the best one; and the refinement from v2.12.12's fit too when it is not the
+        # best (the start from the sample moments found an interior optimum, lambda about 0.88, while the maximum was
+        # at lambda = 1, up to 1.30 higher, with n 250)
+        lam_max = max([abs(float(f.params["lambda"])) for f in fits if "lambda" in f.params.index
+                       and int(f.convergence_flag) == 0 and np.isfinite(f.loglikelihood)] or [0.0])
+        out = _refine_shape(am, best, key, lam_max)
+        if best12 is not None and best12 is not best:
+            out12 = _refine_shape(am, best12, key, lam_max)
+            if float(out12.loglikelihood) > float(out.loglikelihood):
+                out = out12
         if best12 is not None and out is not best12:
             out.unrefined = best12   # v2.12.13: the nested start from it too (_multi_start_fit, nested_alt)
         return out
@@ -843,7 +870,7 @@ class _RefinedConst:
         return getattr(self._fixed, k)
 
 
-def _refine_shape(am, best, key):
+def _refine_shape(am, best, key, lam_hint=0.0):
     """v2.12.13: refine nu ('t') or eta ('skewt') of the converged constant-variance fit `best` by its profile
     likelihood: a bounded Brent search in log(shape) over arch's bounds for it, and at each shape the maximum over the
     other parameters (the mean's, log sigma2 and, for 'skewt', atanh lambda) by L-BFGS-B from arch's best fit, with
@@ -883,7 +910,7 @@ def _refine_shape(am, best, key):
 
         th0 = to_free(p)
         starts = [th0]
-        strong = "lambda" in names and abs(float(p[names.index("lambda")])) >= 0.9
+        strong = "lambda" in names and max(abs(float(p[names.index("lambda")])), lam_hint) >= _STRONG_LAMBDA
         # review r1 of v2.12.13 (S2-1): with |lambda| of 0.97 or more, the inner search from th0 alone stopped up to 0.2
         # below the conditional maximum at some values of the shape, and Brent settled on a false peak. Also from
         # lambda = 0.99 (with its sign) when arch's lambda is 0.9 or more in size, from the solution at the nearest

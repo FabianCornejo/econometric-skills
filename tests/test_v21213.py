@@ -73,7 +73,7 @@ def guarded(f, *a, **k):
 def starts_only(x, mean, dist):
     """_const_fit with the refinement switched off: arch's starts (since review r2 also the one from the sample moments)."""
     real = vol._refine_shape
-    vol._refine_shape = lambda am, best, key: best
+    vol._refine_shape = lambda am, best, key, *a: best
     try:
         return guarded(vol._const_fit, x, mean, dist)
     finally:
@@ -203,7 +203,7 @@ o3 = starts_only(x3, "Constant", "t")
 _rs = vol._refine_shape
 
 
-def _low_refine(am, best, key):   # only inside the refinement: arch's own fit (7.2 uses scipy's minimize) is untouched
+def _low_refine(am, best, key, *a):   # only inside the refinement: arch's own fit (7.2 uses scipy's minimize) is untouched
     _so.minimize = lambda f, x0, args=(), **k: _Low(-llf(o3) + 10.0, np.asarray(x0, float) + 0.5)   # a worse point
     try:
         return _rs(am, best, key)
@@ -250,7 +250,7 @@ check("mean 'Zero': refined too (no mean parameter in the profile), at least arc
 calls = []
 
 
-def _boom(am, best, key):
+def _boom(am, best, key, *a):
     calls.append(key)
     am.resids = None          # the first use inside raises TypeError
     return _real_refine(am, best, key)
@@ -478,6 +478,62 @@ check("review r2 triage: with the refinement off, a fit from the sample moments 
       "as .unrefined (where they are the same, nothing to keep)",
       abs(llf(u22) - llf(o22_12)) < 1e-9 or abs(llf(getattr(u22, "unrefined", None)) - llf(o22_12)) < 1e-9,
       (llf(u22), llf(getattr(u22, "unrefined", None)), llf(o22_12)))
+# review r3 of v2.12.13
+import arch.univariate.base as _ab  # noqa: E402
+
+_fit_real = _ab.ARCHModel.fit
+
+
+def _sv_calls(x, mean, raise_on_moments=False):
+    """_const_fit with arch's fit recorded: the starting values of each call (None for the default start)."""
+    calls = []
+
+    def rec(self, *a, **k):
+        sv = k.get("starting_values")
+        calls.append(None if sv is None else np.asarray(sv, float).copy())
+        if raise_on_moments and sv is not None and len(calls) == 5:
+            raise RuntimeError("moments start")
+        return _fit_real(self, *a, **k)
+    _ab.ARCHModel.fit = rec
+    try:
+        out = guarded(vol._const_fit, x, mean, "skewt")
+    finally:
+        _ab.ARCHModel.fit = _fit_real
+    return out, calls
+
+
+ok_mom = {}
+for mean_, k_mean in (("Constant", 1), ("Zero", 0), ("AR", 1)):
+    _, cl = _sv_calls(x22, mean_)
+    sv = cl[4] if len(cl) > 4 else None     # the 5th fit: default start, eta 299, 30, 100, then the moments
+    want = ([float(np.mean(x22))] if k_mean else []) + [float(np.var(x22)) if k_mean else float(np.mean(x22 ** 2)),
+                                                         10.0, 0.0]
+    ok_mom[mean_] = sv is not None and np.allclose(sv, want, rtol=0, atol=1e-12)
+check("review r3, S3-3: the start from the sample moments, recorded: the constant ('mu', or 'Const' with mean 'AR') at "
+      "mean(x), sigma2 var(x) (mean(x**2) with mean 'Zero'), eta 10, lambda 0", all(ok_mom.values()), ok_mom)
+c_ex, cl_ex = _sv_calls(x22, "Constant", raise_on_moments=True)
+check("review r3, S3-2: a failure of the fit from the sample moments keeps v2.12.12's fits (_const_fit is not None, at "
+      "least v2.12.12's fit)", hasattr(c_ex, "loglikelihood") and llf(c_ex) >= llf(o22_12) - 1e-9 and len(cl_ex) >= 5,
+      (c_ex, llf(o22_12)))
+c_ar = guarded(vol._const_fit, x22, "AR", "skewt")
+check("review r3, S3-1: with mean 'AR' (the constant is 'Const') the run-off series of review r2 is fitted like with "
+      "'Constant' (within 0.05 of the reviewer's maximum, -668.688733)",
+      hasattr(c_ar, "params") and abs(llf(c_ar) + 668.688733) < 0.05 and abs(float(c_ar.params["Const"])) < 10,
+      (llf(c_ar), getattr(c_ar, "params", None)))
+# S2-1: the three series of review r3 (the reviewer's seeds; his maxima by ref_mine and ref_box, evaluated by arch's .fix)
+ok_r3 = {}
+for (eta_, lam_, n_, k_, pfx), ref_ in (((15.0, 0.97, 250, 1, "div"), -328.7286), ((10.0, 0.95, 250, 9, "trap"), -345.9872),
+                                        ((8.0, 0.94, 250, 15, "div"), -320.0342)):
+    g_ = np.random.default_rng(zlib.crc32(f"rev21213r3:{pfx}:{eta_}:{lam_}:{n_}".encode()))
+    for _ in range(k_ + 1):
+        xr = 0.03 + 1.2 * hansen_rvs(eta_, lam_, n_, g_)
+    cr = guarded(vol._const_fit, xr, "Constant", "skewt")
+    gr = guarded(vol.garch_fit, pd.Series(xr), vol="garch", dist="skewt", show=False)
+    ok_r3[f"{eta_}:{lam_}:{k_}"] = (llf(cr) >= ref_ - 0.01, isinstance(gr, dict) and (
+        gr["llf"] >= gr["const_llf"] - 1e-3 or any(str(w).startswith("WARNING: this fit") for w in gr["warnings"])))
+check("review r3, S2-1: n 250, where the best start was interior (lambda about 0.88) and the maximum at lambda = 1 up to "
+      "1.30 higher, _const_fit reaches the reviewer's maximum within 0.01, and garch_fit is not below const_llf by more "
+      "than 0.001 without the WARNING", all(all(v) for v in ok_r3.values()), ok_r3)
 # S2-3: arch's other names for the same errors
 gsx = {d: guarded(vol.garch_fit, pd.Series(x93), vol="garch", dist=d, show=False) for d in ("skewstudent", "SkewT")}
 check("review r2, S2-3: dist='skewstudent' and 'SkewT' get the refined const_llf too (R's maximum within 1e-3; before, "
@@ -491,7 +547,7 @@ check("review r2, S2-3: dist='studentst' is refined like 't' (R's maximum within
 _rmin = _so.minimize
 
 
-def _record(am_, fit_):
+def _record(am_, fit_, hint=0.0):
     """The inner L-BFGS-B calls of one refinement: (start, shape, options, solution, objective), in order."""
     calls = []
 
@@ -502,7 +558,7 @@ def _record(am_, fit_):
         return o
     _so.minimize = rec
     try:
-        guarded(vol._refine_shape, am_, fit_, "eta")
+        guarded(vol._refine_shape, am_, fit_, "eta", hint)
     finally:
         _so.minimize = _rmin
     return calls
@@ -544,20 +600,24 @@ _IN = {"ftol": 1e-12, "gtol": 1e-8}
 # lambda = 1 (the fit made by hand; arch's 1 is clipped to 0.95), lambda = -0.95 (the data mirrored) and lambda = 0.85
 m93n = _am93(-x93, mean="Constant", vol="Constant", dist="skewt")
 fits_s34 = {"1": (m93, f93), "-0.95": (m93n, quiet(m93n.fix, np.array([-0.11, 2.09, 10.0, -0.95]))),
-            "0.85": (m93, quiet(m93.fix, np.array([0.11, 2.09, 10.0, 0.85])))}
+            "0.85": (m93, quiet(m93.fix, np.array([0.11, 2.09, 10.0, 0.85]))),
+            "0.7": (m93, quiet(m93.fix, np.array([0.11, 2.09, 10.0, 0.7])))}
 recs = {k_: _record(*v_) for k_, v_ in fits_s34.items()}
+recs["0.7 hint 0.85"] = _record(*fits_s34["0.7"], 0.85)   # review r3: another converged fit had |lambda| 0.85
 ok_s34 = {}
 for nm, (first, k_fixed, single) in {"1": ([0.95, 0.99], 2, True), "-0.95": ([-0.95, -0.99], 2, True),
-                                     "0.85": ([0.85], 1, False)}.items():
+                                     "0.85": ([0.85, 0.99], 2, True), "0.7": ([0.7], 1, False),
+                                     "0.7 hint 0.85": ([0.7, 0.99], 2, True)}.items():
     gi = _groups(recs[nm], _IN)
     g0 = _groups(recs[nm], {})
     ok_s34[nm] = (len(gi) > 3 and all(_lam0(g)[:k_fixed] == first for g in gi) and _neighbour_ok(gi, k_fixed)
                   and (all(len(g[1]) == 1 and _lam0(g) == first[:1] for g in g0) and len(g0) > 3 if single else not g0)
                   and len(recs[nm]) == sum(len(g[1]) for g in gi + g0))
-check("review r2, S3-4: the inner search starts from arch's point (lambda clipped to 0.95 in size) and, when |lambda| "
-      ">= 0.9, then from lambda = 0.99 with its sign; from the second shape on, also from the solution at the nearest "
-      "log(shape) evaluated; ftol 1e-12 and gtol 1e-8; with |lambda| >= 0.9 the single-start search of review r1 runs "
-      "too, with scipy's defaults (lambda 1, -0.95 and 0.85)", all(ok_s34.values()), ok_s34)
+check("review r2, S3-4 and review r3, S2-1: the inner search starts from arch's point (lambda clipped to 0.95 in size) "
+      "and, when |lambda| of this fit or of another converged one (the hint) is 0.8 or more, then from lambda = 0.99 with "
+      "its sign; from the second shape on, also from the solution at the nearest log(shape) evaluated; ftol 1e-12 and "
+      "gtol 1e-8; then the single-start search of review r1 runs too, with scipy's defaults (lambda 1, -0.95, 0.85; "
+      "0.7 without and with a hint of 0.85)", all(ok_s34.values()), ok_s34)
 best_s34 = {k_: (llf(guarded(vol._refine_shape, *v_, "eta")), -min(c[4] for c in recs[k_] if np.isfinite(c[4])))
             for k_, v_ in fits_s34.items()}
 check("review r2, S3-2: the refined fit is the best point the two searches reached (arch's .fix chooses between them), "
