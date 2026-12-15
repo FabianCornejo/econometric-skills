@@ -471,6 +471,11 @@ check("review r2 triage: a fit returned that is not v2.12.12's keeps v2.12.12's 
       "sample moments, by arch directly; the run-off one with arch 9.0 here, not in the CI) as .unrefined, the second "
       "nested start", abs(llf(getattr(c22, "unrefined", None) or c22) - llf(o22_12)) < 1e-9,
       (llf(getattr(c22, "unrefined", None)), llf(c22), llf(o22_12)))
+u22 = starts_only(x22, "Constant", "skewt")    # the refinement off: the start from the sample moments decides alone
+check("review r2 triage: with the refinement off, a fit from the sample moments above v2.12.12's still keeps v2.12.12's "
+      "as .unrefined (where they are the same, nothing to keep)",
+      abs(llf(u22) - llf(o22_12)) < 1e-9 or abs(llf(getattr(u22, "unrefined", None)) - llf(o22_12)) < 1e-9,
+      (llf(u22), llf(getattr(u22, "unrefined", None)), llf(o22_12)))
 # S2-3: arch's other names for the same errors
 gsx = {d: guarded(vol.garch_fit, pd.Series(x93), vol="garch", dist=d, show=False) for d in ("skewstudent", "SkewT")}
 check("review r2, S2-3: dist='skewstudent' and 'SkewT' get the refined const_llf too (R's maximum within 1e-3; before, "
