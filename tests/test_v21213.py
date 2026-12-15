@@ -511,6 +511,29 @@ for mean_, k_mean in (("Constant", 1), ("Zero", 0), ("AR", 1)):
     ok_mom[mean_] = sv is not None and np.allclose(sv, want, rtol=0, atol=1e-12)
 check("review r3, S3-3: the start from the sample moments, recorded: the constant ('mu', or 'Const' with mean 'AR') at "
       "mean(x), sigma2 var(x) (mean(x**2) with mean 'Zero'), eta 10, lambda 0", all(ok_mom.values()), ok_mom)
+# (a) of the triage: the refinement from v2.12.12's fit too, when it is not the best; the first refinement crippled
+_outs = []
+_rs_a = vol._refine_shape
+
+
+def _rs_first_off(am_, best_, key_, lam_hint=0.0):
+    o_ = best_ if not _outs else _rs_a(am_, best_, key_, lam_hint)
+    _outs.append(o_)
+    return o_
+
+
+g_a = np.random.default_rng(zlib.crc32(b"rev21213r3:div:15.0:0.97:250"))
+for _ in range(2):
+    x_a = 0.03 + 1.2 * hansen_rvs(15.0, 0.97, 250, g_a)   # review r3's S2-1 series: interior best, maximum at lambda 1
+vol._refine_shape = _rs_first_off
+try:
+    c_a = guarded(vol._const_fit, x_a, "Constant", "skewt")
+finally:
+    vol._refine_shape = _rs_a
+check("review r3, S2-1 (a): when v2.12.12's fit is not the best one it is refined too, and the higher result is "
+      "returned (the first refinement switched off; one call only where the two fits coincide, as in the CI)",
+      len(_outs) == 1 or (len(_outs) == 2 and abs(llf(c_a) - max(llf(o_) for o_ in _outs)) < 1e-9),
+      ([llf(o_) for o_ in _outs], llf(c_a)))
 c_ex, cl_ex = _sv_calls(x22, "Constant", raise_on_moments=True)
 check("review r3, S3-2: a failure of the fit from the sample moments keeps v2.12.12's fits (_const_fit is not None, at "
       "least v2.12.12's fit)", hasattr(c_ex, "loglikelihood") and llf(c_ex) >= llf(o22_12) - 1e-9 and len(cl_ex) >= 5,
