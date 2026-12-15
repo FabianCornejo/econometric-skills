@@ -773,13 +773,24 @@ def _const_fit(x, mean: str, dist: str):
             am = arch_model(x, mean=mean, dist=dist, vol="Constant")
             fits = [am.fit(disp="off", show_warning=False)]
             p0 = fits[0].params.copy()
-            key = {"t": "nu", "skewt": "eta"}.get(dist)
+            # review r2 of v2.12.13 (S2-3): arch's other names for the same errors, which garch_fit accepts
+            key = {"t": "nu", "studentst": "nu", "skewt": "eta", "skewstudent": "eta"}.get(str(dist).lower())
             if key in p0.index:
                 # v2.12.9 (review r2, S2-1): the bound, and inside the range, where a flat interior maximum (data t(80),
                 # t(150), n 5000) left the bound start up to 0.149 below; one fit each, cheap for a constant variance
                 for v0 in _CONST_STARTS[key]:
                     p0[key] = v0
                     fits.append(am.fit(disp="off", show_warning=False, starting_values=p0.to_numpy(float)))
+                # review r2 of v2.12.13 (S2-2): with a strong skew and n of a few hundred every start above ran off to
+                # mu about 1e12 and "converged" there, 13,245 below the maximum; one more start from the sample moments
+                # (mean, variance, shape 10, lambda 0) reaches it
+                pm = fits[0].params.copy()
+                if "mu" in pm.index:
+                    pm["mu"] = float(np.mean(x))
+                pm["sigma2"], pm[key] = float(np.var(x)), 10.0
+                if "lambda" in pm.index:
+                    pm["lambda"] = 0.0
+                fits.append(am.fit(disp="off", show_warning=False, starting_values=pm.to_numpy(float)))
     except Exception:  # noqa: BLE001 (no nested model then; the caller says so)
         return None
     for f in fits:
@@ -798,6 +809,8 @@ def _const_fit(x, mean: str, dist: str):
 # log-likelihood within this; otherwise arch's .fix() at the refined point (claude/scripts/v21213 of the development
 # repository counts how often each happens)
 _REFIT_TOL = 1e-6
+# v2.12.13 (review r1, S2-1): the inner search's tolerances (scipy's defaults stopped up to 0.2 below with |lambda| near 1)
+_INNER_OPTS = {"ftol": 1e-12, "gtol": 1e-8}
 
 
 class _RefinedConst:
@@ -853,39 +866,52 @@ def _refine_shape(am, best, key):
 
         th0 = to_free(p)
         starts = [th0]
+        strong = "lambda" in names and abs(float(p[names.index("lambda")])) >= 0.9
         # review r1 of v2.12.13 (S2-1): with |lambda| of 0.97 or more, the inner search from th0 alone stopped up to 0.2
         # below the conditional maximum at some values of the shape, and Brent settled on a false peak. Also from
         # lambda = 0.99 (with its sign) when arch's lambda is 0.9 or more in size, from the solution at the nearest
         # shape already evaluated, and with tighter tolerances; the best of them is kept
-        if "lambda" in names and abs(float(p[names.index("lambda")])) >= 0.9:
+        if strong:
             th_hi = th0.copy()
             th_hi[free.index(names.index("lambda"))] = np.arctanh(0.99 * np.sign(p[names.index("lambda")]))
             starts.append(th_hi)
-        sol = {}
+        def search(starts_, nearest, opts):
+            """A bounded Brent search over log(shape) of the profile; returns the best point evaluated or None."""
+            sol = {}
 
-        def prof(u):
-            cands = list(starts)
-            if sol:
-                cands.append(sol[min(sol, key=lambda v: abs(v - u))][1])
-            best_o = None
-            for t0 in cands:
-                o = optimize.minimize(nll, t0, args=(float(np.exp(u)),), method="L-BFGS-B",
-                                      options={"ftol": 1e-12, "gtol": 1e-8})
-                if np.isfinite(o.fun) and (best_o is None or o.fun < best_o.fun):
-                    best_o = o
-            if best_o is None:
-                return np.inf
-            sol[u] = (float(best_o.fun), best_o.x.copy())
-            return float(best_o.fun)
+            def prof(u):
+                cands = list(starts_)
+                if nearest and sol:
+                    cands.append(sol[min(sol, key=lambda v: abs(v - u))][1])
+                best_o = None
+                for t0 in cands:
+                    o = optimize.minimize(nll, t0, args=(float(np.exp(u)),), method="L-BFGS-B", options=opts)
+                    if np.isfinite(o.fun) and (best_o is None or o.fun < best_o.fun):
+                        best_o = o
+                if best_o is None:
+                    return np.inf
+                sol[u] = (float(best_o.fun), best_o.x.copy())
+                return float(best_o.fun)
+
+            optimize.minimize_scalar(prof, bounds=(np.log(lo), np.log(hi)), method="bounded", options={"xatol": 1e-4})
+            if not sol:
+                return None
+            u_b = min(sol, key=lambda u: sol[u][0])
+            return from_free(sol[u_b][1], float(np.exp(u_b)))
 
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            optimize.minimize_scalar(prof, bounds=(np.log(lo), np.log(hi)), method="bounded", options={"xatol": 1e-4})
-            if not sol:
+            qs = [search(starts, True, _INNER_OPTS)]
+            # review r2 of v2.12.13 (S3-2): with a strong skew the profile is jagged and any change of path leads Brent to
+            # another peak; the single-start search of review r1 is run too, and arch's .fix() decides between them
+            if strong:
+                qs.append(search([th0], False, {}))
+            qs = [q_ for q_ in qs if q_ is not None]
+            if not qs:
                 return best
-            u_best = min(sol, key=lambda u: sol[u][0])
-            q = from_free(sol[u_best][1], float(np.exp(u_best)))
-            fixed = am.fix(q)
+            fx = [am.fix(q_) for q_ in qs]
+            k_b = int(np.nanargmax([float(f.loglikelihood) if np.isfinite(f.loglikelihood) else -np.inf for f in fx]))
+            q, fixed = qs[k_b], fx[k_b]
             llf_q = float(fixed.loglikelihood)
             if not (np.isfinite(llf_q) and llf_q > float(best.loglikelihood)):
                 return best
@@ -1025,9 +1051,9 @@ def garch_fit(r, vol: str = "garch", dist: str = "t", mean: str = "Constant", va
                 # v2.12.13 (review r1, S2-1): near |lambda| = 1 the constant skewed t's maximum is not reliably found
                 warn.append(f"NOTICE: the constant-variance model with skewed t errors has lambda = {lam_c:.3f}, at or "
                             f"above {_LAMBDA_EDGE} in size: near |lambda| = 1 its maximum is not reliably found (const_llf "
-                            "was up to 0.89 below it with |lambda| of 0.97 to 0.999 in the measurement of v2.12.13), so "
-                            "the check against it and an LR against constant variance from const_llf can be off by up to "
-                            "about that; do not read a small LR or the absence of the WARNING as settled")
+                            "was up to 0.89 below it with |lambda| of 0.97 to 0.999, n 1000 and 3000, in the measurement "
+                            "of v2.12.13; that is not a bound), so neither the absence of the WARNING against it nor an "
+                            "LR against constant variance from const_llf is settled")
             if const_fit is None:
                 warn.append("NOTICE: the check against the constant-variance model (nested in this one) could not be "
                             "run: arch's fit of it did not converge")

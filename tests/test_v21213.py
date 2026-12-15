@@ -362,7 +362,8 @@ _nt = "NOTICE: the constant-variance model with skewed t errors has lambda = "
 check("review r1, S2-1 (user decision): with the constant skewed t at |lambda| >= 0.97 a NOTICE says its maximum is not "
       "reliably found there (0.89) and how to read the LR; none with lambda near 0",
       isinstance(gnn, dict) and sum(str(w).startswith(_nt) for w in gnn["warnings"]) == 1
-      and any("up to 0.89 below it" in str(w) and "do not read a small LR" in str(w) for w in gnn["warnings"])
+      and any("up to 0.89 below it" in str(w) and "that is not a bound" in str(w)
+              and "nor an LR against constant variance" in str(w) for w in gnn["warnings"])
       and isinstance(gsk, dict) and not any(str(w).startswith(_nt) for w in gsk["warnings"]),
       gnn if not isinstance(gnn, dict) else gnn["warnings"])
 check("the NOTICE's edge is 0.97 (mede_pecas_final.py: all 28 series more than 1e-3 below with |lambda| 0.97 to 0.999; "
@@ -435,6 +436,80 @@ finally:
     _arch.arch_model = _am_real
 check("review r1, S3-3: arch's refits 0.01 below the refined point give _RefinedConst at it (R's maximum within 1e-3)",
       type(cl_).__name__ == "_RefinedConst" and abs(llf(cl_) - R_T60) < 1e-3, (type(cl_).__name__, llf(cl_)))
+
+# ------------------------------------------------------------------ 3c. review r2 of v2.12.13
+# S2-2: arch's constant skewed t ran off to mu about 1e12 from every start (Hansen eta 8, lambda 0.94, n 500); the
+# start from the sample moments reaches the maximum (the reviewer's reference: -668.688733, arch's .fix at his point)
+g22 = np.random.default_rng(zlib.crc32("rev21213r2:lam09:('sk', 8, 0.94, 500):skewt:Constant".encode()))
+for _ in range(7):
+    x22 = 0.03 + 1.2 * hansen_rvs(8.0, 0.94, 500, g22)
+c22 = guarded(vol._const_fit, x22, "Constant", "skewt")
+check("review r2, S2-2: where arch's constant skewed t ran off to mu about 1e12 (13,245 below), the start from the sample "
+      "moments brings _const_fit within 0.01 of the reviewer's maximum (-668.688733), mu of the order of the data",
+      hasattr(c22, "params") and abs(llf(c22) + 668.688733) < 0.01 and abs(float(c22.params["mu"])) < 10,
+      (llf(c22), getattr(c22, "params", None)))
+# S2-3: arch's other names for the same errors
+gsx = {d: guarded(vol.garch_fit, pd.Series(x93), vol="garch", dist=d, show=False) for d in ("skewstudent", "SkewT")}
+check("review r2, S2-3: dist='skewstudent' and 'SkewT' get the refined const_llf too (R's maximum within 1e-3; before, "
+      "94.7 below and an LR of 191.6 instead of 2.4)",
+      all(isinstance(g_, dict) and abs(g_["const_llf"] - R_L93) < 1e-3 for g_ in gsx.values()),
+      {d: (g_["const_llf"] if isinstance(g_, dict) else g_) for d, g_ in gsx.items()})
+c60s = guarded(vol._const_fit, x60, "Constant", "studentst")
+check("review r2, S2-3: dist='studentst' is refined like 't' (R's maximum within 1e-3)",
+      abs(llf(c60s) - R_T60) < 1e-3, llf(c60s))
+# S3-4: what the refinement passes to L-BFGS-B, recorded (independent of where an optimiser stops)
+_calls = []
+_rmin = _so.minimize
+
+
+def _rec_min(f, x0, args=(), **k):
+    _calls.append((np.asarray(x0, float).copy(), dict(k.get("options") or {})))
+    return _rmin(f, x0, args=args, **k)
+
+
+_so.minimize = _rec_min
+try:
+    p93 = f93.params.to_numpy(float).copy()         # the fit at lambda = 1 made by hand
+    guarded(vol._refine_shape, m93, f93, "eta")
+finally:
+    _so.minimize = _rmin
+lam_starts = sorted({round(float(np.tanh(x0[-1])), 6) for x0, _ in _calls})
+opts = [o for _, o in _calls]
+check("review r2, S3-4: the inner search starts lambda at 0.95 (arch's 1 clipped) and at 0.99 (|lambda| >= 0.9), also "
+      "from solutions already found (other values), with ftol 1e-12 and gtol 1e-8; the single-start search of review r1 "
+      "runs too, with scipy's defaults",
+      0.95 in lam_starts and 0.99 in lam_starts and len(lam_starts) > 2
+      and {"ftol": 1e-12, "gtol": 1e-8} in opts and {} in opts, (lam_starts[:8], opts[:3]))
+
+
+def _cf_lam(lam):
+    """_const_fit with the lambda of its result set to lam (the fit kept as it is), to put the NOTICE on its edge."""
+    real = vol._const_fit
+
+    def f(x, mean, dist):
+        r = real(x, mean, dist)
+        if r is not None and "lambda" in r.params.index:
+            r = _Shift(r, 0.0)
+            r.params = r._r.params.copy()
+            r.params["lambda"] = lam
+        return r
+    return real, f
+
+
+for lam_, want in ((0.97, True), (-0.97, True), (0.9699999, False)):
+    real_cf, vol._const_fit = _cf_lam(lam_)
+    try:
+        g_ = guarded(vol.garch_fit, pd.Series(xsk[:3000]), vol="garch", dist="skewt", show=False)
+    finally:
+        vol._const_fit = real_cf
+    check(f"the NOTICE's edge: lambda {lam_} of the constant fit {'gives' if want else 'does not give'} it",
+          isinstance(g_, dict) and any(str(w).startswith(_nt) for w in g_["warnings"]) == want)
+ir_full = read("econometrics/references/interpretation-rules.md")
+check("review r2, S2-1: the rule's three sentences on const_llf are whole, once, with no tail of the old sentence",
+      ir_full.count("`const_llf` is refined by the profile likelihood since v2.12.13: ") == 1
+      and ir_full.count("is not to be used.") == 1 and "not to be used.9" not in ir_full
+      and ir_full.count("so a small negative LR without the WARNING") == 1
+      and "(up to 0.89 below in the measurement, n 1000 and 3000; not a bound)" in ir_full)
 
 # ------------------------------------------------------------------ 4. version, texts, the rest of the package
 import json  # noqa: E402
