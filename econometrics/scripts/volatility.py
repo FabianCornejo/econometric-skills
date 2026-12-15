@@ -654,7 +654,7 @@ def _multi_start_fit(am, vol: str, x, nested=None, nested_alt=None):
     stopped below that nested model in 2% to 8% of series without ARCH (claude/scripts/v2129/mede_v2.py).
     nested_alt (v2.12.13): arch's constant-variance fit before _refine_shape moved nu or eta (None when it did not move
     them); one more start at its optimum, built the same way (chosen len(_STARTS[vol]) + 1). From the refined point alone
-    the fit stopped more than 1e-3 below the v2.12.12 fit in 17 of 620 series without ARCH (claude/scripts/v21213/m3b.py
+    the fit stopped more than 1e-3 below the v2.12.12 fit in 25 of 620 series without ARCH (claude/scripts/v21213/m3b.py
     of the development repository); the check against the nested model still uses `nested`."""
     def fit(sv):
         with warnings.catch_warnings():
@@ -732,6 +732,11 @@ def _multi_start_fit(am, vol: str, x, nested=None, nested_alt=None):
 
 
 _CONST_STARTS = {"nu": (499.0, 30.0, 100.0, 200.0), "eta": (299.0, 30.0, 100.0)}
+# v2.12.13 (review r1, S2-1): with the constant skewed t at |lambda| of 0.97 or more, garch_fit prints a NOTICE; there the
+# refined fit still stayed more than 1e-3 below the maximum in 19 of 110 series with |lambda| 0.97 to 0.999 (up to 0.84),
+# and the NOTICE came in all 19; it came in none of 270 series with |lambda| of 0.95 or less or ordinary data
+# (claude/scripts/v21213/mede_notice.py)
+_LAMBDA_EDGE = 0.97
 
 
 def _const_fit(x, mean: str, dist: str):
@@ -977,7 +982,7 @@ def garch_fit(r, vol: str = "garch", dist: str = "t", mean: str = "Constant", va
     _const_fit: within 6.6e-5 of an independent maximum in 412 series, 2.5e-4 in 210 strongly skewed ones (|lambda| 0.6 to 0.97)), and the
     nested start is tried from the refined fit and from arch's unrefined one (5 starts for 'garch' and 'gjr' when the
     refinement moved nu or eta): from the refined one alone the fit stopped more than 1e-3 below the v2.12.12 fit in
-    17 of 620 series without ARCH. Against v2.12.12 (claude/scripts/v21213/m3c.py, 7,280 series in 38 cells): no fit
+    25 of 620 series without ARCH. Against v2.12.12 (claude/scripts/v21213/m3c.py, 7,280 series in 38 cells): no fit
     more than 1e-3 lower, 187 higher; the numbers change in 1.5% to 85% of series without ARCH with t or skewed t
     errors (the most with n 20000), in 0% to 0.5% with ARCH and in none with normal errors; the WARNING came in 2
     series (4 in v2.12.12), one of them new and true: with n 20000 the fit was 0.0016 below the refined nested model,
@@ -1013,6 +1018,15 @@ def garch_fit(r, vol: str = "garch", dist: str = "t", mean: str = "Constant", va
                                        nested_alt=getattr(const_fit, "unrefined", None))
         const_llf = None if const_fit is None else float(const_fit.loglikelihood) + float(res.nobs) * np.log(c)
         if vol in ("garch", "gjr"):
+            lam_c = (float(const_fit.params["lambda"]) if const_fit is not None and "lambda" in const_fit.params.index
+                     else np.nan)
+            if np.isfinite(lam_c) and abs(lam_c) >= _LAMBDA_EDGE:
+                # v2.12.13 (review r1, S2-1): near |lambda| = 1 the constant skewed t's maximum is not reliably found
+                warn.append(f"NOTICE: the constant-variance model with skewed t errors has lambda = {lam_c:.3f}, at or "
+                            f"above {_LAMBDA_EDGE} in size: near |lambda| = 1 its maximum is not reliably found (const_llf "
+                            "was up to 0.84 below it with |lambda| of 0.98 to 0.999 in the measurement of v2.12.13), so "
+                            "the check against it and an LR against constant variance from const_llf can be off by up to "
+                            "about that; do not read a small LR or the absence of the WARNING as settled")
             if const_fit is None:
                 warn.append("NOTICE: the check against the constant-variance model (nested in this one) could not be "
                             "run: arch's fit of it did not converge")

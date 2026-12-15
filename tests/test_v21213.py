@@ -261,9 +261,9 @@ check("D2: a refit that does not reach the refined point gives _RefinedConst: co
       "log-likelihood (R's maximum within 1e-3), arch's fixed result underneath, the unrefined fit kept",
       type(cf_).__name__ == "_RefinedConst" and int(cf_.convergence_flag) == 0 and abs(llf(cf_) - R_T60) < 1e-3
       and type(cf_._fixed).__name__ == "ARCHModelFixedResult" and cf_.unrefined is not None, cf_)
-check("garch_fit runs on a _RefinedConst nested model: const_llf finite, 5 starts (both nested starts)",
+check("garch_fit runs on a _RefinedConst nested model: const_llf finite, 5 starts (both nested starts; review r1, S3-6)",
       isinstance(gf_, dict) and gf_.get("const_llf") is not None and np.isfinite(gf_["const_llf"])
-      and gf_["starts"]["tried"] in (4, 5), gf_ if not isinstance(gf_, dict) else gf_.get("starts"))
+      and gf_["starts"]["tried"] == 5, gf_ if not isinstance(gf_, dict) else gf_.get("starts"))
 
 # ------------------------------------------------------------------ 3. the two nested starts of garch_fit
 seen = []
@@ -333,6 +333,103 @@ check("the GARCH-skewed t of M3's series 37 (n 20000) is not below the v2.12.12 
       and not any("constant-variance model with the same mean" in str(w) for w in f37["warnings"]),
       f37 if not isinstance(f37, dict) else (f37["llf"], f37["starts"]))
 
+# ------------------------------------------------------------------ 3b. review r1 of v2.12.13
+gb = np.random.default_rng(zlib.crc32(b"rev21213r1:lamb:80.0:0.97:1000"))
+for _ in range(4):
+    xb3 = 0.03 + 1.2 * hansen_rvs(80.0, 0.97, 1000, gb)
+gb4 = np.random.default_rng(zlib.crc32(b"rev21213r1:lamb:80.0:-0.99:3000"))
+for _ in range(5):
+    xb4 = 0.03 + 1.2 * hansen_rvs(80.0, -0.99, 3000, gb4)
+# references: the reviewer's joint maximisation in a closed box (Hansen's density by hand, many starts; scripts
+# rev1/ref_box.py), its point evaluated by arch's .fix (rev1/lam_verify.log; mede_r1_lam.py, r1lam_*.log)
+cb3, cb4 = guarded(vol._const_fit, xb3, "Constant", "skewt"), guarded(vol._const_fit, xb4, "Constant", "skewt")
+check("review r1, S2-1: lambda 0.97 (n 1000) and -0.99 (n 3000): the refined fit is within 1e-3 of the reference "
+      "(-1443.709422 and -4156.369663; the inner search from one start stopped 0.045 below the first, lambda without "
+      "tanh 1.5 below the second)",
+      abs(llf(cb3) + 1443.709422) < 1e-3 and abs(llf(cb4) + 4156.369663) < 1e-3, (llf(cb3), llf(cb4)))
+gn = np.random.default_rng(zlib.crc32(b"v21213:r1lam:80.0:0.98:1000"))
+for _ in range(3):
+    xn = 0.03 + 1.2 * hansen_rvs(80.0, 0.98, 1000, gn)
+gnn = guarded(vol.garch_fit, pd.Series(xn), vol="garch", dist="skewt", show=False)
+gsk = guarded(vol.garch_fit, pd.Series(xsk[:3000]), vol="garch", dist="skewt", show=False)
+_nt = "NOTICE: the constant-variance model with skewed t errors has lambda = "
+check("review r1, S2-1 (user decision): with the constant skewed t at |lambda| >= 0.97 a NOTICE says its maximum is not "
+      "reliably found there (0.84) and how to read the LR; none with lambda near 0",
+      isinstance(gnn, dict) and sum(str(w).startswith(_nt) for w in gnn["warnings"]) == 1
+      and any("up to 0.84 below it" in str(w) and "do not read a small LR" in str(w) for w in gnn["warnings"])
+      and isinstance(gsk, dict) and not any(str(w).startswith(_nt) for w in gsk["warnings"]),
+      gnn if not isinstance(gnn, dict) else gnn["warnings"])
+check("the NOTICE's edge is 0.97 (mede_notice.py: all 19 series more than 1e-3 below with |lambda| 0.97 to 0.999, none "
+      "of 270 with |lambda| of 0.95 or less)", vol._LAMBDA_EDGE == 0.97)
+# eta has its own bounds: on normal data the skewed t's eta goes to its bound of 300 (nu's is 500)
+xe = 0.03 + 1.2 * np.random.default_rng(zlib.crc32(b"v21213:eta300")).standard_normal(5000)
+ce = guarded(vol._const_fit, xe, "Constant", "skewt")
+check("review r1, S3-4: on normal data the refined eta stays within arch's bound for eta (300), not nu's (500)",
+      hasattr(ce, "params") and float(ce.params["eta"]) <= 300.0, getattr(ce, "params", ce))
+
+
+# review r1, S3-3: the switch below the nested model uses the refined nested fit, not nested_alt (fake fits)
+class _FF:
+    def __init__(self, llf_, names):
+        self.loglikelihood, self.convergence_flag = llf_, 0
+        self.params = pd.Series(np.ones(len(names)), index=names)
+
+
+_nm = ["mu", "omega", "alpha[1]", "beta[1]", "nu"]
+
+
+class _FAm:
+    def __init__(self):
+        self.n = 0
+
+    def fit(self, *a, **k):
+        self.n += 1
+        return _FF(-100.0 if self.n == 1 else -99.99, _nm)    # the default, then every start 0.01 higher
+
+
+_ref = type("R", (), {"params": pd.Series({"mu": 0.0, "sigma2": 1.0, "nu": 8.0}), "loglikelihood": -99.5,
+                      "convergence_flag": 0})()
+_alt = type("A", (), {"params": pd.Series({"mu": 0.0, "sigma2": 1.0, "nu": 9.0}), "loglikelihood": -101.0,
+                      "convergence_flag": 0})()
+_res, _inf = quiet(vol._multi_start_fit, _FAm(), "garch", np.ones(10), nested=_ref, nested_alt=_alt)
+check("review r1, S3-3: the default (-100) kept by the 0.05 rule is below the refined nested model (-99.5): the higher "
+      "start is kept (-99.99); the unrefined one (-101) does not decide that",
+      _res.loglikelihood == -99.99 and _inf["below_nested_switch"] and _inf["tried"] == 5, _inf)
+
+
+# review r1, S3-3: a converged refit 0.01 below the refined point is not taken (_REFIT_TOL is 1e-6)
+class _Shift:
+    def __init__(self, r_, d):
+        self._r, self.loglikelihood = r_, float(r_.loglikelihood) + d
+
+    def __getattr__(self, k):
+        return getattr(self._r, k)
+
+
+def _am_low_refit(*a, **k):
+    m = _am_real(*a, **k)
+    if k.get("vol") == "Constant":
+        f0, cnt = m.fit, [0]
+
+        def _f(*aa, **kk):
+            cnt[0] += 1
+            r_ = f0(*aa, **kk)
+            return _Shift(r_, -0.01) if cnt[0] > 5 else r_     # after arch's five starts: the refits
+        m.fit = _f
+    return m
+
+
+import arch as _arch  # noqa: E402
+
+_am_real = _arch.arch_model
+_arch.arch_model = _am_low_refit
+try:
+    cl_ = guarded(vol._const_fit, x60, "Constant", "t")
+finally:
+    _arch.arch_model = _am_real
+check("review r1, S3-3: arch's refits 0.01 below the refined point give _RefinedConst at it (R's maximum within 1e-3)",
+      type(cl_).__name__ == "_RefinedConst" and abs(llf(cl_) - R_T60) < 1e-3, (type(cl_).__name__, llf(cl_)))
+
 # ------------------------------------------------------------------ 4. version, texts, the rest of the package
 import json  # noqa: E402
 import reporting  # noqa: E402
@@ -346,13 +443,13 @@ check("version 2.12.13 or later in reporting.py and the marketplace; the v2.12.1
       and tuple(int(v) for v in mk["version"].split(".")) >= (2, 12, 13) and entry != ""
       and cl.index("## v2.12.13 — ") < cl.index("## v2.12.12 — "), (reporting.SKILL_VERSION, mk["version"], newest))
 check("the CHANGELOG entry gives the measured numbers (counted, each once where it is one claim): 56 of 301, 0.111, 0.095, "
-      "47 of 190, 210 below, 6.6e-5 in 412 series, 2.5e-4, 17 of 620, 7,280 series, 187 higher, 0.083, 1.5% to 85%, "
+      "47 of 190, 210 below, 6.6e-5 in 412 series, 2.5e-4, 25 of 620, 7,280 series, 187 higher, 0.083, 1.5% to 85%, "
       "10% to 24%",
       all(entry.count(w) == 1 for w in ("56 of 301", "0.111", "0.095", "47 of 190", "up to 210 below", "within 6.6e-5",
-                                         "in 412 series", "within 2.5e-4", "17 of 620", "7,280 series", "187 higher",
+                                         "in 412 series", "within 2.5e-4", "25 of 620", "7,280 series", "187 higher",
                                          "up to 0.083", "1.5% to 85%", "10% to 24%", "0.0016 below", "0.0031 below")),
       [w for w in ("56 of 301", "0.111", "0.095", "47 of 190", "up to 210 below", "within 6.6e-5", "in 412 series",
-                   "within 2.5e-4", "17 of 620", "7,280 series", "187 higher", "up to 0.083", "1.5% to 85%",
+                   "within 2.5e-4", "25 of 620", "7,280 series", "187 higher", "up to 0.083", "1.5% to 85%",
                    "10% to 24%", "0.0016 below", "0.0031 below") if entry.count(w) != 1])
 ir = read("econometrics/references/interpretation-rules.md")
 check("the v2.12.9 rule says const_llf is refined since v2.12.13, with the measured range, and that a const_llf of "
@@ -363,10 +460,10 @@ check("the v2.12.9 rule says const_llf is refined since v2.12.13, with the measu
                                 "is not to be used", "more than 0.001 below `const_llf`"))
       and "0.037 with n 20000" not in ir and "up to 0.023 in the measurement" not in ir)
 gdoc, cdoc = " ".join(vol.garch_fit.__doc__.split()), " ".join(vol._const_fit.__doc__.split())
-check("garch_fit's docstring: the refined nested model, the two nested starts (5 when nu or eta moved), 17 of 620, the "
+check("garch_fit's docstring: the refined nested model, the two nested starts (5 when nu or eta moved), 25 of 620, the "
       "comparison with v2.12.12 (7,280 series, 187 higher, 1.5% to 85%, 0% to 0.5%, 2 WARNINGs and 4, 0.0016 and 0.0031) "
       "and the time; the old 'so a deficit under that is not caught' is gone",
-      all(gdoc.count(w) == 1 for w in ("Refined nested model (v2.12.13)", "5 starts for 'garch' and 'gjr'", "17 of 620",
+      all(gdoc.count(w) == 1 for w in ("Refined nested model (v2.12.13)", "5 starts for 'garch' and 'gjr'", "25 of 620",
                                         "7,280 series", "187 higher", "1.5% to 85%", "0% to 0.5% with ARCH",
                                         "0.0016 below", "0.0031 below", "10% to 24% more time", "0.111 with n 20000"))
       and "so a deficit under that is not caught" not in gdoc)

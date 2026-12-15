@@ -1288,7 +1288,7 @@ finally:
 # review r3, S3-6: the tolerance of the WARNING pinned between 0.0009 and 0.002 (a mutant at 0.03 lived)
 for _gap, _want in ((0.002, True), (0.0009, False)):
     vol._multi_start_fit = (lambda g: lambda am, v_, x_, nested=None, nested_alt=None: (lambda rr: (_Below(rr[0], float(nested.loglikelihood) - g),
-                                                                                  rr[1]))(_ms(am, v_, x_, nested)))(_gap)
+                                                                                  rr[1]))(_ms(am, v_, x_, nested, nested_alt)))(_gap)
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
