@@ -244,5 +244,446 @@ check("backtest_var: with a violation after the first 4 days p_dq is a number (t
       np.isfinite(tm.loc["m", "p_dq"]) and abs(tm.loc["m", "p_dq"] - risk.dq_test(pd.Series(r_m),
       pd.Series(np.full(250, 2.0)), 0.01)["p_dq"]) < 1e-12, tm.loc["m", "p_dq"])
 
+# =====================================================================================================================
+# v2.12.14: var_garch (the fitted distribution's quantile, several starts, convergence read) and dq_test (simulated
+# null law, rank as df). References written here: Hansen's skewed-t density and the GED (scipy's gennorm) integrated
+# numerically; the rolling loop of v2.12.13 rewritten from arch's fit, fix and forecast; the DQ quadratic form by
+# least squares; fits replaced by fixed fakes where a check must not depend on where arch's optimiser stops.
+# =====================================================================================================================
+import contextlib  # noqa: E402
+import io  # noqa: E402
+
+from arch import arch_model  # noqa: E402
+from scipy import integrate, optimize, special  # noqa: E402
+
+import volatility as vol  # noqa: E402
+
+
+def hansen_pdf(z, eta, lam):
+    c = math.gamma((eta + 1) / 2) / (math.sqrt(math.pi * (eta - 2)) * math.gamma(eta / 2))
+    a = 4 * lam * c * (eta - 2) / (eta - 1)
+    b = math.sqrt(1 + 3 * lam ** 2 - a ** 2)
+    side = (1 - lam) if z < -a / b else (1 + lam)
+    return b * c * (1 + ((b * z + a) / side) ** 2 / (eta - 2)) ** (-(eta + 1) / 2)
+
+
+def q_es_numeric(pdf, alpha, lo=-60.0):
+    """alpha-quantile and E[Z | Z <= q] of a density, by quadrature and root finding."""
+    cdf = lambda x: integrate.quad(pdf, lo, x, epsabs=1e-13, epsrel=1e-12, limit=400)[0]
+    q = optimize.brentq(lambda x: cdf(x) - alpha, -30.0, 0.0, xtol=1e-13, rtol=1e-13)
+    es = integrate.quad(lambda x: x * pdf(x), lo, q, epsabs=1e-13, epsrel=1e-12, limit=400)[0] / alpha
+    return q, es
+
+
+# --- names
+check("_dist_name maps arch's names and their case to the skill's four ('StudentsT' -> 't', 'SkewStudent' -> 'skewt', "
+      "'Gaussian' -> 'normal', 'Generalized Error' -> 'ged') and each name to itself",
+      [vol._dist_name(d) for d in ("StudentsT", "T", "t", "SkewStudent", "SKEWT", "Gaussian", "normal",
+                                   "Generalized Error", "ged", " t ")]
+      == ["t", "t", "t", "skewt", "skewt", "normal", "normal", "ged", "ged", "t"])
+try:
+    vol._dist_name("laplace")
+    _dn = ""
+except ValueError as e_:
+    _dn = str(e_)
+check("_dist_name refuses a name arch does not have, with the names it takes", "laplace" in _dn and "skewt" in _dn
+      and "studentst" in _dn, _dn)
+
+# --- the quantile and the ES factor of the fitted distribution, against densities integrated here
+for a_ in (0.01, 0.025, 0.05):
+    qn, en = risk._fitted_q_es("normal", a_, pd.Series(dtype=float))
+    check(f"_fitted_q_es normal at {a_}: the normal quantile and -pdf/alpha",
+          abs(qn - stats.norm.ppf(a_)) < 1e-14 and abs(en + stats.norm.pdf(stats.norm.ppf(a_)) / a_) < 1e-14)
+    for nu_ in (4.0, 9.5):
+        qt, et = risk._fitted_q_es("t", a_, pd.Series({"nu": nu_}))
+        sc_ = math.sqrt((nu_ - 2) / nu_)
+        qr, er = q_es_numeric(lambda x: stats.t.pdf(x / sc_, nu_) / sc_, a_, lo=-2000.0)
+        check(f"_fitted_q_es t({nu_}) at {a_}: quantile and ES of the unit-variance t integrated here",
+              abs(qt - qr) < 1e-8 and abs(et - er) < 1e-6, (qt, qr, et, er))
+    for eta_, lam_ in ((5.0, -0.5), (12.0, 0.3), (4.2, -0.9)):
+        qs, es_ = risk._fitted_q_es("skewt", a_, pd.Series({"eta": eta_, "lambda": lam_}))
+        qr, er = q_es_numeric(lambda x: hansen_pdf(x, eta_, lam_), a_, lo=-3000.0)
+        check(f"_fitted_q_es skewt(eta {eta_}, lambda {lam_}) at {a_}: Hansen's density integrated here",
+              abs(qs - qr) < 1e-7 and abs(es_ - er) < 1e-5, (qs, qr, es_, er))
+    for nu_ in (1.2, 2.0, 1.7):
+        qg, eg = risk._fitted_q_es("ged", a_, pd.Series({"nu": nu_}))
+        gsc = math.sqrt(special.gamma(1 / nu_) / special.gamma(3 / nu_))
+        qr, er = q_es_numeric(lambda x: stats.gennorm.pdf(x, nu_, scale=gsc), a_, lo=-80.0)
+        check(f"_fitted_q_es ged({nu_}) at {a_}: scipy's gennorm with unit variance integrated here",
+              abs(qg - qr) < 1e-7 and abs(eg - er) < 1e-5, (qg, qr, eg, er))
+qg2, _ = risk._fitted_q_es("ged", 0.01, pd.Series({"nu": 2.0}))
+check("the GED with nu = 2 is the normal: same 1% quantile", abs(qg2 - stats.norm.ppf(0.01)) < 1e-9, qg2)
+
+
+# --- data
+def garch_sim(seed, n, innov, a=0.08, b=0.87, burn=500):
+    rng_ = np.random.default_rng(seed)
+    z = innov(rng_, n + burn)
+    s2, e = 1.44, np.empty(n + burn)
+    for t_ in range(n + burn):
+        if t_:
+            s2 = 1.44 * (1 - a - b) + a * e[t_ - 1] ** 2 + b * s2
+        e[t_] = math.sqrt(s2) * z[t_]
+    return pd.Series(0.05 + e[burn:])
+
+
+t6 = lambda g, n: g.standard_t(6, n) * math.sqrt(4 / 6)
+x14 = garch_sim(2121401, 1260, t6)
+
+
+def loop_v21213(r, alpha, window, refit_every, dist="t", o=0):
+    """The rolling loop of v2.12.13 for t errors, rewritten: arch's default start only, fix + forecast every day, the
+    closed-form t quantile."""
+    out = np.full((len(r), 3), np.nan)
+    par = None
+    for t_ in range(window, len(r)):
+        if par is None or (t_ - window) % refit_every == 0:
+            par = arch_model(r.iloc[t_ - window:t_], mean="Constant", vol="GARCH", p=1, o=o, q=1, dist=dist).fit(
+                disp="off", show_warning=False).params
+        fr = arch_model(r.iloc[t_ - window:t_], mean="Constant", vol="GARCH", p=1, o=o, q=1, dist=dist).fix(
+            par).forecast(horizon=1, reindex=False)
+        mu_, s_ = float(fr.mean.iloc[0, 0]), math.sqrt(float(fr.variance.iloc[0, 0]))
+        nu_ = float(par["nu"])
+        qz = stats.t.ppf(alpha, nu_) * math.sqrt((nu_ - 2) / nu_)
+        tq = stats.t.ppf(alpha, nu_)
+        ez = -(stats.t.pdf(tq, nu_) / alpha) * (nu_ + tq ** 2) / (nu_ - 1) * math.sqrt((nu_ - 2) / nu_)
+        out[t_] = [-(mu_ + s_ * qz), -(mu_ + s_ * ez), s_]
+    return out
+
+
+buf14 = io.StringIO()
+with contextlib.redirect_stdout(buf14):
+    g14 = risk.var_garch(x14, 0.01, window=1000, refit_every=65)
+ref14 = loop_v21213(x14, 0.01, 1000, 65)
+u14 = g14.attrs["used"]
+check("var_garch (window 1000, t errors, a series where no start beats arch's default): VaR, ES and sigma equal the "
+      "one-start loop of v2.12.13 rewritten here; nothing is printed and there is no finding",
+      u14["n_start_switched"] == 0 and np.allclose(g14[["VaR", "ES", "sigma"]].to_numpy()[1000:], ref14[1000:],
+                                                    rtol=1e-10, atol=0)
+      and g14["VaR"].iloc[:1000].isna().all() and g14.attrs["warnings"] == [] and buf14.getvalue() == "",
+      (u14, buf14.getvalue()))
+check("var_garch attrs['used'] records the call and the refits (4 refits of 5 starts, none failed, the scale 1, the "
+      "skill's name of the distribution, the last parameters, the version)",
+      u14["n_refits"] == 4 and u14["starts_per_refit"] == 5 and u14["n_not_converged"] == 0
+      and u14["not_converged_at"] == [] and u14["scales"] == [1.0] and u14["dist"] == "t" and u14["window"] == 1000
+      and u14["refit_every"] == 65 and u14["alpha"] == 0.01 and u14["max_start_gap"] == 0.0
+      and set(u14["last_params"]) == {"mu", "omega", "alpha[1]", "beta[1]", "nu"}
+      and u14["skill_version"] == __import__("reporting").SKILL_VERSION, u14)
+g14b = risk.var_garch(x14, 0.01, window=1000, refit_every=65, dist="StudentsT", show=False)
+g14c = risk.var_garch(x14, 0.01, window=1000, refit_every=65, dist="T", show=False)
+gn14 = risk.var_garch(x14, 0.01, window=1000, refit_every=65, dist="normal", show=False)
+check("var_garch: dist 'StudentsT' and 'T' give the numbers of 't' (in v2.12.13 they got the normal quantile: a VaR "
+      "12% lower with t(4) data), and they differ from dist='normal'",
+      g14b.equals(g14) and g14c.equals(g14) and g14b.attrs["used"]["dist"] == "t"
+      and (g14["VaR"].iloc[1000:] > 1.02 * gn14["VaR"].iloc[1000:]).all(),
+      (g14b["VaR"].iloc[1000], g14["VaR"].iloc[1000], gn14["VaR"].iloc[1000]))
+
+# skewed t and GED: the VaR is mu + sigma times the quantile of the FITTED distribution, integrated here
+skw = lambda g, n: np.asarray(__import__("arch").univariate.distribution.SkewStudent().ppf(g.random(n), [5.0, -0.5]))
+xs14 = garch_sim(2121402, 4000, skw)
+gs14 = risk.var_garch(xs14, 0.01, window=1000, refit_every=250, dist="skewt", show=False)
+lp = gs14.attrs["used"]["last_params"]
+qr, er = q_es_numeric(lambda x: hansen_pdf(x, lp["eta"], lp["lambda"]), 0.01, lo=-3000.0)
+last = gs14.iloc[-1]
+check("var_garch dist='skewt': on the last day (VaR - (-mu)) / sigma is minus the 1% quantile of Hansen's density at "
+      "the fitted eta and lambda, integrated here, and the ES its tail mean; the column nu is NaN",
+      abs((last["VaR"] + lp["mu"]) / last["sigma"] + qr) < 1e-6 and abs((last["ES"] + lp["mu"]) / last["sigma"] + er) < 1e-4
+      and qr < stats.norm.ppf(0.01) - 0.3 and gs14["nu"].isna().all(), (last.to_dict(), lp, qr, er))
+viol_s = int((xs14.iloc[1000:] < -gs14["VaR"].iloc[1000:]).sum())
+check("var_garch dist='skewt' on GARCH data with skewed-t(5, -0.5) errors, 3,000 days at 1%: 14 to 46 violations "
+      "(30 expected, a band of 3 binomial SDs fixed before the run; the normal quantile of v2.12.13 gave 2.65 times "
+      "the expected number on such data)", 14 <= viol_s <= 46, viol_s)
+ged_i = lambda g, n: stats.gennorm.rvs(1.2, scale=math.sqrt(special.gamma(1 / 1.2) / special.gamma(3 / 1.2)), size=n,
+                                       random_state=g)
+xg14 = garch_sim(2121403, 1100, ged_i)
+gg14 = risk.var_garch(xg14, 0.01, window=1000, refit_every=100, dist="ged", show=False)
+lpg = gg14.attrs["used"]["last_params"]
+gsc = math.sqrt(special.gamma(1 / lpg["nu"]) / special.gamma(3 / lpg["nu"]))
+qr, er = q_es_numeric(lambda x: stats.gennorm.pdf(x, lpg["nu"], scale=gsc), 0.01, lo=-80.0)
+lastg = gg14.iloc[-1]
+check("var_garch dist='ged': VaR and ES from the fitted GED's quantile and tail mean (gennorm integrated here); the "
+      "column nu is the fitted nu",
+      abs((lastg["VaR"] + lpg["mu"]) / lastg["sigma"] + qr) < 1e-6
+      and abs((lastg["ES"] + lpg["mu"]) / lastg["sigma"] + er) < 1e-4 and abs(lastg["nu"] - lpg["nu"]) < 1e-12,
+      (lastg.to_dict(), lpg, qr, er))
+
+
+# --- the starts of each refit: what var_garch hands to _multi_start_fit, recorded
+class FakeFit:
+    def __init__(self, params, flag=0, llf=-1000.0):
+        self.params, self.convergence_flag, self.loglikelihood = params, flag, llf
+
+
+_orig_msf = vol._multi_start_fit
+calls = []
+
+
+def recorder(am, kind, x, nested=None, nested_alt=None, extra=()):
+    res, info = _orig_msf(am, kind, x, nested=nested, nested_alt=nested_alt, extra=extra)
+    calls.append({"kind": kind, "nested": nested, "extra": [np.asarray(e, float) for e in extra], "res": res,
+                  "tried": info["tried"], "sd": float(np.std(np.asarray(x, float), ddof=1))})
+    return res, info
+
+
+vol._multi_start_fit = recorder
+try:
+    gr14 = risk.var_garch(x14 / 100, 0.01, window=1000, refit_every=130, o=1, show=False)
+finally:
+    vol._multi_start_fit = _orig_msf
+check("var_garch (o=1, returns in decimals): each refit goes to _multi_start_fit as a 'gjr' on the window in unit scale "
+      "(SD in [1, 10)), with the converged constant-variance fit of that window as nested (sigma2 among its parameters)",
+      len(calls) == 2 and all(c_["kind"] == "gjr" and 1 <= c_["sd"] < 10 and c_["nested"] is not None
+                              and "sigma2" in c_["nested"].params.index and "gamma[1]" in c_["res"].params.index
+                              for c_ in calls), [(c_["kind"], c_["sd"]) for c_ in calls])
+check("var_garch: the first refit has no start from a previous refit; the second has one, the parameters kept at the "
+      "first (same scale), and so tries one more start (5, then 6 with the gamma of the GJR)",
+      len(calls[0]["extra"]) == 0 and len(calls[1]["extra"]) == 1
+      and np.array_equal(calls[1]["extra"][0], calls[0]["res"].params.to_numpy(float))
+      and calls[1]["tried"] == calls[0]["tried"] + 1, (calls[0]["tried"], calls[1]["tried"]))
+check("_rescaled_start: parameters fitted to c0·r written for c1·r: mu times the ratio, omega times its square, the "
+      "rest unchanged",
+      np.allclose(risk._rescaled_start(pd.Series({"mu": 0.2, "omega": 0.5, "alpha[1]": 0.1, "beta[1]": 0.8, "nu": 6.0}),
+                                       10.0), [2.0, 50.0, 0.1, 0.8, 6.0], rtol=1e-15)
+      and np.allclose(risk._rescaled_start(pd.Series({"Const": 0.2, "omega": 0.5, "gamma[1]": 0.3}), 0.1),
+                      [0.02, 0.005, 0.3], rtol=1e-15))
+
+# _multi_start_fit's extra starts, with fakes: an extra start that is more than 0.05 higher is kept; within 0.05 the
+# default stays
+class FakeModel:
+    def __init__(self, llfs):
+        self.llfs, self.svs = list(llfs), []
+
+    def fit(self, disp="off", show_warning=False, starting_values=None):
+        self.svs.append(None if starting_values is None else np.asarray(starting_values, float))
+        p0 = pd.Series({"mu": 0.0, "omega": 0.1, "alpha[1]": 0.1, "beta[1]": 0.8, "nu": 8.0})
+        if starting_values is not None:
+            p0 = pd.Series(np.asarray(starting_values, float), index=p0.index)
+        return FakeFit(p0, 0, self.llfs[len(self.svs) - 1])
+
+
+ex = np.array([0.3, 0.2, 0.07, 0.9, 5.0])
+fm = FakeModel([-100.0, -100.0, -100.0, -99.9])
+rk, ik = vol._multi_start_fit(fm, "garch", np.ones(50), extra=[ex])
+fm2 = FakeModel([-100.0, -100.0, -100.0, -99.96])
+rk2, ik2 = vol._multi_start_fit(fm2, "garch", np.ones(50), extra=[ex])
+fm3 = FakeModel([-100.0, -100.0, -100.0])
+rk3, ik3 = vol._multi_start_fit(fm3, "garch", np.ones(50), extra=[np.array([1.0, np.nan, 0.1, 0.8, 5.0]), np.ones(3)])
+check("_multi_start_fit(extra=...): an extra start is tried after the others, at the vector given; 0.1 above the "
+      "default it is kept (chosen 2, gap 0.1), 0.04 above it is not (the 0.05 rule); a vector with NaN or of another "
+      "length is skipped",
+      ik["tried"] == 4 and np.array_equal(fm.svs[3], ex) and ik["chosen"] == 2 and abs(ik["gap"] - 0.1) < 1e-12
+      and np.array_equal(rk.params.to_numpy(), ex) and ik2["chosen"] == -1 and ik2["gap"] == 0.0
+      and ik3["tried"] == 3 and len(fm3.svs) == 3, (ik, ik2, ik3))
+
+
+# --- what var_garch does with the fit it gets back: fakes in place of _multi_start_fit
+p_a = pd.Series({"mu": 0.05, "omega": 0.06, "alpha[1]": 0.08, "beta[1]": 0.87, "nu": 6.0})
+p_b = pd.Series({"mu": 0.02, "omega": 0.30, "alpha[1]": 0.20, "beta[1]": 0.50, "nu": 9.0})
+seq = [(p_a, 0, -1, 0.0), (p_b, 0, 4, 0.31), (p_a, 1, -1, 0.0), (p_a, 0, -1, 0.0)]
+got_extra = []
+
+
+def fake_msf(am, kind, x, nested=None, nested_alt=None, extra=()):
+    par, flag, chosen, gap = seq[len(got_extra)]
+    got_extra.append([np.asarray(e, float) for e in extra])
+    return FakeFit(par, flag), {"tried": 5 + len(extra), "chosen": chosen, "gap": gap}
+
+
+vol._multi_start_fit = fake_msf
+buf_f = io.StringIO()
+try:
+    with contextlib.redirect_stdout(buf_f):
+        gf = risk.var_garch(x14.iloc[:1080], 0.01, window=1000, refit_every=20)
+finally:
+    vol._multi_start_fit = _orig_msf
+
+
+def var_fixed(r, t_, par, alpha=0.01, window=1000):
+    fr = arch_model(r.iloc[t_ - window:t_], mean="Constant", vol="GARCH", p=1, o=0, q=1, dist="t").fix(par).forecast(
+        horizon=1, reindex=False)
+    nu_ = float(par["nu"])
+    return -(float(fr.mean.iloc[0, 0]) + math.sqrt(float(fr.variance.iloc[0, 0])) * stats.t.ppf(alpha, nu_)
+             * math.sqrt((nu_ - 2) / nu_))
+
+
+check("var_garch uses the fit _multi_start_fit returns: with the parameters of a fake fit in each block, the VaR of "
+      "days 1000, 1019, 1020, 1039 and 1060 is the fixed-parameter forecast computed here with that block's parameters",
+      all(abs(gf["VaR"].iloc[t_] - var_fixed(x14, t_, par)) < 1e-10
+          for t_, par in ((1000, p_a), (1019, p_a), (1020, p_b), (1039, p_b), (1060, p_a), (1079, p_a))),
+      gf["VaR"].iloc[[1000, 1020, 1060]].tolist())
+check("a refit whose kept fit did not converge gives no number: VaR, ES and sigma are NaN on its 20 days and only "
+      "there, and the next block has numbers again",
+      gf[["VaR", "ES", "sigma"]].iloc[1040:1060].isna().all().all()
+      and gf[["VaR", "ES", "sigma"]].iloc[1000:1040].notna().all().all()
+      and gf[["VaR", "ES", "sigma"]].iloc[1060:1080].notna().all().all(), gf.iloc[1038:1062])
+wf = gf.attrs["warnings"]
+uf = gf.attrs["used"]
+check("that refit is a WARNING with the count, the date and the days without a VaR, and an action; attrs['used'] has "
+      "the count and the place",
+      [w["level"] for w in wf] == ["warning", "notice"]
+      and "1 of the 4 refits did not converge (the first at 1040)" in wf[0]["message"] and "(20 days)" in wf[0]["message"]
+      and "NaN from each of them to the next refit" in wf[0]["message"] and "say how many days have no VaR" in wf[0]["action"]
+      and "drop scale=" not in wf[0]["action"] and uf["n_not_converged"] == 1 and uf["not_converged_at"] == [1040]
+      and uf["n_refits"] == 4, wf)
+check("a refit where another start replaced arch's default is a NOTICE with the count and the largest gap; "
+      "attrs['used'] counts it",
+      "in 1 of the 4 refits arch's default start stopped below another start (by up to 0.31 in the log-likelihood)"
+      in wf[1]["message"] and uf["n_start_switched"] == 1 and abs(uf["max_start_gap"] - 0.31) < 1e-12, wf[1])
+check("the start from the previous refit is the last CONVERGED fit kept: none at the first refit, the first block's "
+      "parameters at the second, the second's at the third and, after the refit that failed, still the second's",
+      [len(e) for e in got_extra] == [0, 1, 1, 1] and np.array_equal(got_extra[1][0], p_a.to_numpy())
+      and np.array_equal(got_extra[2][0], p_b.to_numpy()) and np.array_equal(got_extra[3][0], p_b.to_numpy()), got_extra)
+out_f = buf_f.getvalue()
+check("show=True prints the findings with level and action (and show=False prints nothing)",
+      out_f.startswith("var_garch:") and out_f.count("WARNING: 1 of the 4 refits did not converge") == 1
+      and out_f.count("NOTICE: in 1 of the 4 refits") == 1 and out_f.lower().count("action:") == 2, out_f)
+
+# end to end: arch stopped at one iteration in every start is a real fit that did not converge
+import arch.univariate.base as _ab  # noqa: E402
+
+_orig_fit = _ab.ARCHModel.fit
+_ab.ARCHModel.fit = lambda self, *a, **k: _orig_fit(self, *a, **{**k, "options": {"maxiter": 1}})
+buf_m = io.StringIO()
+try:
+    with contextlib.redirect_stdout(buf_m):
+        gm = risk.var_garch(x14.iloc[:1040], 0.01, window=1000, refit_every=20)
+finally:
+    _ab.ARCHModel.fit = _orig_fit
+check("with arch stopped after one iteration in every start (a real fit that did not converge), every block is NaN "
+      "and the WARNING counts 2 of 2 refits and 40 days",
+      gm[["VaR", "ES", "sigma"]].iloc[1000:].isna().all().all() and gm.attrs["used"]["n_not_converged"] == 2
+      and "2 of the 2 refits did not converge" in gm.attrs["warnings"][0]["message"]
+      and "(40 days)" in gm.attrs["warnings"][0]["message"] and gm.attrs["used"]["last_params"] is None,
+      (gm.attrs["warnings"], buf_m.getvalue()))
+
+# an explicit scale that leaves the SD far from unit scale
+buf_s = io.StringIO()
+with contextlib.redirect_stdout(buf_s):
+    gsc14 = risk.var_garch(x14.iloc[:1040] / 100, 0.01, window=1000, refit_every=20, scale=1.0)
+ws = [w for w in gsc14.attrs["warnings"] if "outside [1, 10)" in w["message"]]
+g_ok = risk.var_garch(x14.iloc[:1040] / 100, 0.01, window=1000, refit_every=20, scale=100.0, show=False)
+check("scale=1 on returns in decimals: a WARNING says the SD is outside [1, 10) in 2 of the 2 refit windows and to use "
+      "scale=None; scale=100 on the same returns (SD in range) has no such warning",
+      len(ws) == 1 and ws[0]["level"] == "warning" and "scale=1 leaves the SD" in ws[0]["message"]
+      and "in 2 of the 2 refit windows" in ws[0]["message"] and "scale=None" in ws[0]["action"]
+      and "__" not in ws[0]["message"]
+      and not any("outside [1, 10)" in w["message"] for w in g_ok.attrs["warnings"]), (ws, g_ok.attrs["warnings"]))
+
+# another volatility model of arch keeps one start, with convergence read
+vol._multi_start_fit = fake_msf
+try:
+    n_before = len(got_extra)
+    ge14 = risk.var_garch(x14.iloc[:1020], 0.01, window=1000, refit_every=20, vol="EGARCH", o=1, show=False)
+finally:
+    vol._multi_start_fit = _orig_msf
+check("vol='EGARCH' does not go through the GARCH/GJR starts (one start, recorded in attrs['used']) and still has a VaR",
+      len(got_extra) == n_before and ge14.attrs["used"]["starts_per_refit"] == 1 and ge14["VaR"].iloc[1000:].notna().all(),
+      ge14.attrs["used"])
+
+
+# --- dq_test
+def dq_ref(r, v, alpha, lags=4):
+    """The DQ statistic by least squares (numpy's lstsq, which also gives the rank), written from Engle-Manganelli."""
+    hit = (np.asarray(r) < -np.asarray(v)).astype(float) - alpha
+    T = len(hit)
+    X = np.column_stack([np.ones(T - lags)] + [hit[lags - k:T - k] for k in range(1, lags + 1)]
+                        + [np.asarray(v, float)[lags:] / np.max(np.abs(v))])
+    b, _, rank, _ = np.linalg.lstsq(X, hit[lags:], rcond=None)
+    return float(hit[lags:] @ (X @ b) / (alpha * (1 - alpha))), int(rank)
+
+
+rng14 = np.random.default_rng(2121404)
+zz = rng14.standard_normal(900)
+sg = np.exp(0.4 * np.sin(np.arange(900) / 25))
+r_dq, v_dq = pd.Series(sg * zz), pd.Series(-sg * stats.norm.ppf(0.05))
+d1 = risk.dq_test(r_dq, v_dq, 0.05)
+dqr, rkr = dq_ref(r_dq, v_dq, 0.05)
+check("dq_test: DQ is the quadratic form computed here by least squares, df the rank (6 with a VaR that varies), "
+      "p_dq_chi2 the chi2(6) tail of earlier versions, and the keys are the documented ones",
+      abs(d1["DQ"] - dqr) < 1e-9 * max(1.0, dqr) and d1["df"] == rkr == 6
+      and abs(d1["p_dq_chi2"] - stats.chi2.sf(dqr, 6)) < 1e-9 and d1["n"] == 896 and d1["lags"] == 4
+      and list(d1) == ["DQ", "df", "p_dq", "p_dq_chi2", "n", "lags", "n_sim", "seed", "warnings"] and d1["warnings"] == [],
+      (d1, dqr, rkr))
+# the simulated p, by a simulation written here with another generator and 4000 draws
+g_ref = np.random.default_rng(99)
+sims_ref = []
+for _ in range(4000):
+    hsim = g_ref.random(900) < 0.05
+    r_sim = np.where(hsim, -v_dq.to_numpy() - 1.0, 0.0)          # a return below -VaR exactly on the drawn days
+    sims_ref.append(dq_ref(r_sim, v_dq.to_numpy(), 0.05)[0])
+p_ref = float(np.mean(np.array(sims_ref) >= d1["DQ"]))
+band = 4 * math.sqrt(max(p_ref * (1 - p_ref), 0.01) * (1 / 999 + 1 / 4000))
+check("dq_test: p_dq is the share of null draws (violations independent with probability alpha, the VaR path kept) "
+      "with a DQ at least as large: within 4 simulation SEs of a simulation written here with 4000 draws; it is "
+      "(1 + count) / 1000, the same with the same seed, and another seed gives another draw",
+      abs(d1["p_dq"] - p_ref) < band and abs(d1["p_dq"] * 1000 - round(d1["p_dq"] * 1000)) < 1e-9
+      and d1["p_dq"] >= 1 / 1000 and risk.dq_test(r_dq, v_dq, 0.05)["p_dq"] == d1["p_dq"]
+      and d1["n_sim"] == 999 and d1["seed"] == 0
+      and risk.dq_test(r_dq, v_dq, 0.05, n_sim=199, seed=3)["n_sim"] == 199
+      and abs(risk.dq_test(r_dq, v_dq, 0.05, n_sim=199, seed=3)["p_dq"] * 200
+              - round(risk.dq_test(r_dq, v_dq, 0.05, n_sim=199, seed=3)["p_dq"] * 200)) < 1e-9, (d1["p_dq"], p_ref, band))
+d1u = risk.dq_test(r_dq / 100, v_dq / 100, 0.05)
+check("dq_test does not depend on the unit of the returns: decimals and percent give the same DQ, rank and p",
+      abs(d1u["DQ"] - d1["DQ"]) < 1e-9 * max(1.0, d1["DQ"]) and d1u["df"] == d1["df"] and d1u["p_dq"] == d1["p_dq"], d1u)
+r_k = pd.Series(rng14.standard_normal(600))
+v_k = pd.Series(np.full(600, -stats.norm.ppf(0.05)))
+dk = risk.dq_test(r_k, v_k, 0.05)
+dkr, rkk = dq_ref(r_k, v_k, 0.05)
+check("dq_test with a constant VaR (collinear with the constant): df is the rank, 5, not 6 as before v2.12.14, "
+      "p_dq_chi2 is the chi2(5) tail and DQ the least-squares value",
+      dk["df"] == rkk == 5 and abs(dk["DQ"] - dkr) < 1e-8 * max(1.0, dkr)
+      and abs(dk["p_dq_chi2"] - stats.chi2.sf(dkr, 5)) < 1e-8 and 0 < dk["p_dq"] <= 1, (dk, dkr, rkk))
+r_n = np.zeros(300)
+r_n[[1, 2]] = -3.0
+dn = risk.dq_test(pd.Series(r_n), pd.Series(np.full(300, 2.0)), 0.01)
+check("dq_test with no violation after the first 4 days: p_dq and p_dq_chi2 are NaN and a notice says the DQ is then "
+      "a fixed number, not a test",
+      np.isnan(dn["p_dq"]) and np.isnan(dn["p_dq_chi2"]) and len(dn["warnings"]) == 1
+      and dn["warnings"][0]["level"] == "notice"
+      and "no violation after the first 4 days" in dn["warnings"][0]["message"]
+      and "not a test" in dn["warnings"][0]["message"] and "kupiec_pof" in dn["warnings"][0]["action"], dn)
+try:
+    risk.dq_test(pd.Series(np.zeros(6)), pd.Series(np.ones(6)), 0.01)
+    _short = ""
+except ValueError as e_:
+    _short = str(e_)
+check("dq_test with 6 common days or fewer (lags + 2) raises with the count", "more than lags + 2 = 6" in _short
+      and "got 6" in _short, _short)
+
+
+# size at 5% with the true conditional VaR of a GARCH, 99% VaR on 250 days (the Basel case): 400 samples. Measured
+# before on other seeds (claude/scripts/v21214/m4 of the development repository): simulated p 4.75% of 2000, chi2 9.6%
+def garch_var(seed, n, alpha, a=0.08, b=0.87):
+    g_ = np.random.default_rng(seed)
+    z_ = g_.standard_normal(n + 300)
+    s2 = np.empty(n + 300)
+    s2[0] = 1.0
+    for t_ in range(1, n + 300):
+        s2[t_] = (1 - a - b) + a * s2[t_ - 1] * z_[t_ - 1] ** 2 + b * s2[t_ - 1]
+    s_ = np.sqrt(s2[300:])
+    return pd.Series(s_ * z_[300:]), pd.Series(-s_ * stats.norm.ppf(alpha))
+
+
+rej_mc, rej_chi = [], []
+for i_ in range(400):
+    rr_, vv_ = garch_var(7_140_000 + i_, 250, 0.01)
+    d_ = risk.dq_test(rr_, vv_, 0.01, seed=i_)
+    rej_mc.append(bool(d_["p_dq"] < 0.05))            # NaN (not testable) counts as no rejection
+    rej_chi.append(bool(d_["p_dq_chi2"] < 0.05))
+check("dq_test size at 5%, true 99% VaR on 250 days, 400 samples: the simulated p rejects in at most 8.3% (5% plus 3 "
+      "SEs, fixed before the run) and the chi2 p of earlier versions in more than 6% and more often than it",
+      np.mean(rej_mc) <= 0.083 and np.mean(rej_chi) > 0.06 and np.mean(rej_chi) > np.mean(rej_mc),
+      (np.mean(rej_mc), np.mean(rej_chi)))
+
+# backtest_var uses the simulated p and says so
+buf_b = io.StringIO()
+with contextlib.redirect_stdout(buf_b):
+    tb14 = risk.backtest_var(r_dq, {"m": v_dq}, alpha=0.05)
+check("backtest_var: p_dq is dq_test's simulated p (seed 0), and the header says p_dq is simulated under H0, no longer "
+      "'asymptotic'",
+      tb14.loc["m", "p_dq"] == d1["p_dq"] and "p_dq simulated under H0 (v2.12.14)" in buf_b.getvalue()
+      and "asymptotic" not in buf_b.getvalue(), buf_b.getvalue()[:300])
+
+
 print(f"\n{sum(results)}/{len(results)} checks passed")
 sys.exit(0 if all(results) else 1)

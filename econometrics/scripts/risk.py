@@ -12,12 +12,14 @@ ewma_volatility(r, lam)                      RiskMetrics EWMA sigma_t (uses r up
 var_historical(r, alpha, window)             rolling empirical quantile
 var_parametric(r, alpha, window, dist)       rolling normal or Student-t VaR
 var_ewma(r, alpha, lam, dist)                EWMA sigma x quantile (filtered-historical option)
-var_garch(r, alpha, window, refit_every)     rolling GARCH/GJR one-step VaR and ES
+var_garch(r, alpha, window, refit_every)     rolling GARCH/GJR one-step VaR and ES (any arch error distribution;
+                                             several starts per refit and convergence read, v2.12.14)
 expected_shortfall_historical(...)           rolling empirical ES
 kupiec_pof(r, var, alpha)                    unconditional coverage (LR_uc)
 christoffersen(r, var, alpha)                independence (LR_ind) and conditional coverage (LR_cc)
 basel_traffic_light(n_viol, n=250)           green / yellow / red zone for 99% VaR
-dq_test(r, var, alpha, lags=4)               Engle-Manganelli (2004) dynamic quantile test (hits predictable?)
+dq_test(r, var, alpha, lags=4)               Engle-Manganelli (2004) dynamic quantile test (hits predictable?),
+                                             p simulated under H0 (v2.12.14)
 backtest_var(r, var_dict, alpha)             one table for several VaR models
 
 Extreme value theory (v2.2)
@@ -192,18 +194,29 @@ def var_garch(r: pd.Series, alpha: float = 0.01, window: int = 1000, refit_every
     dist (v2.12.14): any of arch's error distributions, by any of its names ("normal", "t" or "StudentsT", "skewt",
     "ged"); the VaR quantile and the ES factor are those of the fitted distribution. Before, every name but the exact
     "t" got the normal quantile.
-    __VG_QUANTILE_TEXT__
+    Measured on GARCH data, 15,000 days at 1% (150 violations expected; claude/scripts/v21214/m2_quantil.py of the
+    development repository): with t(4) errors, dist="StudentsT" gave 250 violations against 173 with "t" (a VaR 12% lower
+    and an ES 27% lower); with skewed-t(5, -0.5) errors, dist="skewt" gave 398 (VaR 30% lower, ES 41% lower); with
+    GED(1.2) errors, dist="ged" gave 265 (VaR 12% lower).
     Several starts (v2.12.14, vol="GARCH" with o 0 or 1): each refit is run from arch's default start, from beta 0.5 and
     0.9 (volatility.garch_fit's starts), from the parameters kept at the previous refit, and from the optimum of the
     constant-variance model fitted to the same window; another start replaces the default only when its log-likelihood
     is more than 0.05 higher (volatility._multi_start_fit's rule), so the numbers of earlier versions stay where no
     start is better.
-    __VG_STARTS_TEXT__
+    Measured (GARCH and GJR data; 3,000 refit windows; m1 and m5 of the same folder): the one start of earlier versions
+    stopped more than 0.05 below the best of all the routes tried in 56 windows (36 of the 800 windows of 250 returns
+    with t errors, 14 of the 800 of 500, none of the 800 of 1,000, the default), and there the VaR of a day differed by
+    up to 140% from that of the higher fit (more than 5% on 517 of 48,000 days; the count of violations barely moved,
+    559 against 562). With the starts used now, 2 of the 3,000 windows stayed more than 0.05 below, none was below the
+    one start, and the VaR was bit-identical in the 2,352 windows compared where no start won. garch_fit's full search
+    left 11. Cost: var_garch takes 2.1 to 2.9 times as long (m6).
     The start from the previous refit uses only past returns (no look-ahead), but it makes a refit depend on the one
     before: two runs that begin at different dates can stop at different optima on the same window.
     Convergence (v2.12.14): a refit whose kept fit did not converge gives no number: VaR, ES and sigma are NaN until
     the next refit, and a WARNING says how many and where (before, the VaR of that fit was returned in silence).
-    __VG_CONV_TEXT__
+    With the scale chosen from the window no refit failed in the 3,000 windows of m5. With scale=1 on returns in
+    decimals arch's default start did not converge in 8% to 40% of windows (m1b), and after the starts 0 to 33 of 100
+    refits still had no converged fit (m6): a WARNING then says to drop scale=.
     show=True prints the findings (nothing when there is none)."""
     from arch import arch_model
     from reporting import SKILL_VERSION, _finding, _print_findings
@@ -274,7 +287,7 @@ def var_garch(r: pd.Series, alpha: float = 0.01, window: int = 1000, refit_every
     if bad_scale:
         warns.append(_finding(
             "warning", f"scale={scale:g} leaves the SD of the returns outside [1, 10) in {bad_scale} of the {refits} "
-            "refit windows, where arch's optimiser fails often (__VG_SCALE_TEXT__)",
+            "refit windows, where arch's optimiser fails often (with scale=1 on returns in decimals arch's default start did not converge in 8% to 40% of windows, v2.12.14)",
             "call var_garch with scale=None (the default), which picks the scale from each window"))
     if switched:
         warns.append(_finding(
@@ -489,7 +502,15 @@ def dq_test(r: pd.Series, var: pd.Series, alpha: float = 0.01, lags: int = 4, n_
     the same seed gives the same p. p_dq_chi2 is the asymptotic chi2(df) p of earlier versions, df the rank of the
     regressors (lags + 2, or one less with a constant VaR, which is collinear with the constant; before v2.12.14 the
     df was always lags + 2).
-    __DQ_SIZE_TEXT__
+    Size at 5% with the true conditional VaR of a GARCH (violations independent at the right rate; alpha 1% to 5%, n 100
+    to 2500): the chi2 p rejected 4.9% to 17.5% (10.0% with 250 days at alpha 1%, the Basel case; 4,000 samples per cell),
+    the simulated p 3.1% to 6.4% (1,000 to 2,000 samples per cell; the three highest cells measured again with 2,000 to
+    8,000 samples gave 4.1% to 5.8%), also with a VaR that reacts strongly to its own violations (3.2% to 4.5%) and
+    with a constant VaR, where it is exact (the VaR path does not depend on the violations; elsewhere it does, and the
+    simulated law is an approximation). The price of the right level is power: against a 250-day historical VaR on GARCH-t
+    data at alpha 1% it rejected 34% (n 500) and 62% (n 1000) where the chi2 p, at its inflated level, rejected 60% and
+    80% (500 samples). Cost: 0.03 s with n 250, up to 0.28 s with n 2500 (claude/scripts/v21214 of the development
+    repository, m3 and m4).
     When the hits the regression uses (after the first `lags` days) are constant (no violation, or one every day),
     DQ is a fixed number of n, not a test: p_dq and p_dq_chi2 are NaN and a notice says so."""
     from reporting import _finding
@@ -552,7 +573,8 @@ def backtest_var(r: pd.Series, var_dict: dict[str, pd.Series], alpha: float = 0.
 
     Returns a DataFrame indexed by model, columns ["n", "violations", "expected", "rate", "p_uc", "p_ind", "p_cc", "p_dq",
     "P(viol | viol yesterday)", "avg_VaR", "traffic_light_last_250"]; p_uc, p_ind and p_cc are exact (v2.12.7);
-    p_dq is NaN when the hits the DQ test uses (after its first DQ_LAGS = 4 days) are constant: no violation, one every
+    p_dq is dq_test's p simulated under H0 with seed 0 (v2.12.14; the chi2 p of earlier versions rejected a correct 99%
+    VaR too often, see dq_test); it is NaN when the hits the DQ test uses (after its first DQ_LAGS = 4 days) are constant: no violation, one every
     day, or violations only in those first days (the DQ statistic is then a fixed number, not a test; review r3).
       attrs["warnings"]  dict {model: list of dicts with keys ["level", "message", "action"]} (v2.12.7; e.g. that
                          independence cannot be tested without violations)
@@ -584,7 +606,7 @@ def backtest_var(r: pd.Series, var_dict: dict[str, pd.Series], alpha: float = 0.
                                 "P(viol | viol yesterday)", "avg_VaR", "traffic_light_last_250"]]
     if show:
         print(f"\nVaR backtest at {100 * (1 - alpha):.1f}% ({len(common)} common days; p_uc, p_ind and p_cc exact, "
-              "v2.12.7; p_dq asymptotic)")
+              "v2.12.7; p_dq simulated under H0 (v2.12.14))")
         print(tab.to_string(float_format=lambda v: f"{v:.4f}"))
         for k in rows:
             msgs = []
