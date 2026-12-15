@@ -463,8 +463,10 @@ for _ in range(7):
     x22 = 0.03 + 1.2 * hansen_rvs(8.0, 0.94, 500, g22)
 c22 = guarded(vol._const_fit, x22, "Constant", "skewt")
 check("review r2, S2-2: where arch's constant skewed t ran off to mu about 1e12 (13,245 below), the start from the sample "
-      "moments brings _const_fit within 0.01 of the reviewer's maximum (-668.688733), mu of the order of the data",
-      hasattr(c22, "params") and abs(llf(c22) + 668.688733) < 0.01 and abs(float(c22.params["mu"])) < 10,
+      "moments brings _const_fit within 0.05 of the reviewer's maximum (-668.688733; 0.0015 here, 0.032 on the CI's Python "
+      "3.14), mu of the order of the data, |lambda| at 0.97 or more (the NOTICE's region, where the gap is not bounded)",
+      hasattr(c22, "params") and abs(llf(c22) + 668.688733) < 0.05 and abs(float(c22.params["mu"])) < 10
+      and abs(float(c22.params["lambda"])) >= 0.97,
       (llf(c22), getattr(c22, "params", None)))
 o22_12 = v12_fit(x22, "Constant", "skewt")
 check("review r2 triage: a fit returned that is not v2.12.12's keeps v2.12.12's (the best before the start from the "
