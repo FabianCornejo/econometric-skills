@@ -328,27 +328,84 @@ def christoffersen(r: pd.Series, var: pd.Series, alpha: float = 0.01) -> dict:
             "P(viol | viol yesterday)": pi11, "warnings": warns}
 
 
-def dq_test(r: pd.Series, var: pd.Series, alpha: float = 0.01, lags: int = 4) -> dict:
+DQ_SIMS = 999     # draws of dq_test's simulated null law
+
+
+def _dq_design(hit01, v, alpha: float, lags: int):
+    """The DQ regression of one or several 0-1 hit sequences (rows of hit01) on a constant, `lags` lags of the centred
+    hit and the VaR: returns (DQ, rank), DQ an array with one value per row. The VaR column is divided by its largest
+    absolute value (a column's scale does not change a projection, and the rank is then decided in the same units
+    whatever the unit of the returns). Solved by the pseudo-inverse of X'X, so a collinear column (a constant VaR, or
+    lagged hits that never vary) lowers the rank instead of giving an arbitrary number."""
+    H = np.atleast_2d(np.asarray(hit01, float)) - alpha
+    T = H.shape[1]
+    vv = np.asarray(v, float)[lags:]
+    m = np.max(np.abs(vv)) if vv.size else 0.0
+    vv = vv / m if m > 0 and np.isfinite(m) else vv
+    X = np.empty((H.shape[0], T - lags, lags + 2))
+    X[:, :, 0] = 1.0
+    for k in range(1, lags + 1):
+        X[:, :, k] = H[:, lags - k:T - k]
+    X[:, :, lags + 1] = vv
+    h = H[:, lags:]
+    G = np.einsum("bti,btj->bij", X, X)
+    g = np.einsum("bti,bt->bi", X, h)
+    # eigenvalues below 1e-10 of the largest are a collinear direction (X'X squares the columns' 1e-5); a design this
+    # close to collinear without being so is a VaR that varies by less than 1e-5 of its level
+    w, U = np.linalg.eigh(G)
+    keep = w > 1e-10 * w[:, -1:]
+    proj = np.einsum("bij,bi->bj", U, g)
+    dq = np.sum(np.where(keep, proj ** 2 / np.where(keep, w, 1.0), 0.0), axis=1) / (alpha * (1 - alpha))
+    return dq, keep.sum(axis=1)
+
+
+def dq_test(r: pd.Series, var: pd.Series, alpha: float = 0.01, lags: int = 4, n_sim: int = DQ_SIMS,
+            seed: int = 0) -> dict:
     """Engle & Manganelli (2004) dynamic quantile test, out-of-sample version.
     Hit_t = 1{r_t < -VaR_t} - alpha is regressed on a constant, Hit_{t-1..t-lags} and VaR_t;
-    DQ = Hit'X (X'X)^-1 X'Hit / (alpha (1 - alpha)) ~ chi2(lags + 2) under a correct model.
-    It detects violations that are predictable from past violations or from the VaR level
-    itself (dependence of higher order than Christoffersen's first-order Markov test)."""
+    DQ = Hit'X (X'X)^-1 X'Hit / (alpha (1 - alpha)). It detects violations that are predictable from past violations
+    or from the VaR level itself (dependence of higher order than Christoffersen's first-order Markov test).
+
+    Returns a dict with keys ["DQ", "df", "p_dq", "p_dq_chi2", "n", "lags", "n_sim", "seed", "warnings"] (warnings: a
+    list of dicts with keys ["level", "message", "action"]).
+    p_dq (v2.12.14) is simulated under H0: the violations are drawn independent with probability alpha, n_sim times,
+    with the VaR path kept as observed, and p_dq = (1 + the number of draws with a DQ at least as large) / (n_sim + 1);
+    the same seed gives the same p. p_dq_chi2 is the asymptotic chi2(df) p of earlier versions, df the rank of the
+    regressors (lags + 2, or one less with a constant VaR, which is collinear with the constant; before v2.12.14 the
+    df was always lags + 2).
+    __DQ_SIZE_TEXT__
+    When the hits the regression uses (after the first `lags` days) are constant (no violation, or one every day),
+    DQ is a fixed number of n, not a test: p_dq and p_dq_chi2 are NaN and a notice says so."""
+    from reporting import _finding
     df = pd.concat([pd.Series(r).rename("r"), pd.Series(var).rename("v")], axis=1).dropna()
-    hit = (df["r"] < -df["v"]).astype(float).to_numpy() - alpha
+    hit01 = (df["r"] < -df["v"]).astype(float).to_numpy()
     v = df["v"].to_numpy()
-    T = len(hit)
-    rows = [np.ones(T - lags)] + [hit[lags - k:T - k] for k in range(1, lags + 1)] + [v[lags:]]
-    X = np.column_stack(rows)
-    h = hit[lags:]
-    XtX = X.T @ X
-    try:
-        b = np.linalg.solve(XtX, X.T @ h)
-    except np.linalg.LinAlgError:
-        b = np.linalg.lstsq(X, h, rcond=None)[0]
-    dq = float(h @ X @ b / (alpha * (1 - alpha)))
-    k = X.shape[1]
-    return {"DQ": dq, "df": k, "p_dq": float(stats.chi2.sf(dq, k)), "n": T - lags, "lags": lags}
+    T = len(hit01)
+    if T <= lags + 2:
+        raise ValueError(f"dq_test needs more than lags + 2 = {lags + 2} common days of returns and VaR; got {T}")
+    dq_, rank_ = _dq_design(hit01, v, alpha, lags)
+    dq, k = float(dq_[0]), int(rank_[0])
+    out = {"DQ": dq, "df": k, "p_dq": np.nan, "p_dq_chi2": np.nan, "n": T - lags, "lags": lags, "n_sim": int(n_sim),
+           "seed": seed, "warnings": []}
+    used = hit01[lags:]
+    if used.min() == used.max():
+        out["warnings"].append(_finding(
+            "notice", f"{'no violation' if used.max() == 0 else 'a violation every day'} after the first {lags} days: "
+            "the DQ statistic is then a fixed number, not a test (p_dq is NaN)",
+            "do not report DQ for this model; quote the coverage test (kupiec_pof) and a longer sample"))
+        return out
+    out["p_dq_chi2"] = float(stats.chi2.sf(dq, k))
+    rng = np.random.default_rng(seed)
+    ge, done = 0, 0
+    step = max(1, int(2_000_000 // (T * (lags + 2))))       # about 16 MB of regressors per block
+    while done < n_sim:
+        b = min(step, n_sim - done)
+        sims = (rng.random((b, T)) < alpha).astype(float)
+        ds, _ = _dq_design(sims, v, alpha, lags)
+        ge += int(np.sum(ds >= dq - 1e-9 * max(1.0, abs(dq))))
+        done += b
+    out["p_dq"] = float((1 + ge) / (n_sim + 1))
+    return out
 
 
 def basel_traffic_light(n_viol: int, n: int = 250, alpha: float = 0.01) -> str:
