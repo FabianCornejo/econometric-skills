@@ -513,9 +513,9 @@ def _neighbour_ok(groups, k_fixed):
 _IN = {"ftol": 1e-12, "gtol": 1e-8}
 # lambda = 1 (the fit made by hand; arch's 1 is clipped to 0.95), lambda = -0.95 (the data mirrored) and lambda = 0.85
 m93n = _am93(-x93, mean="Constant", vol="Constant", dist="skewt")
-recs = {"1": _record(m93, f93),
-        "-0.95": _record(m93n, quiet(m93n.fix, np.array([-0.11, 2.09, 10.0, -0.95]))),
-        "0.85": _record(m93, quiet(m93.fix, np.array([0.11, 2.09, 10.0, 0.85])))}
+fits_s34 = {"1": (m93, f93), "-0.95": (m93n, quiet(m93n.fix, np.array([-0.11, 2.09, 10.0, -0.95]))),
+            "0.85": (m93, quiet(m93.fix, np.array([0.11, 2.09, 10.0, 0.85])))}
+recs = {k_: _record(*v_) for k_, v_ in fits_s34.items()}
 ok_s34 = {}
 for nm, (first, k_fixed, single) in {"1": ([0.95, 0.99], 2, True), "-0.95": ([-0.95, -0.99], 2, True),
                                      "0.85": ([0.85], 1, False)}.items():
@@ -528,6 +528,12 @@ check("review r2, S3-4: the inner search starts from arch's point (lambda clippe
       ">= 0.9, then from lambda = 0.99 with its sign; from the second shape on, also from the solution at the nearest "
       "log(shape) evaluated; ftol 1e-12 and gtol 1e-8; with |lambda| >= 0.9 the single-start search of review r1 runs "
       "too, with scipy's defaults (lambda 1, -0.95 and 0.85)", all(ok_s34.values()), ok_s34)
+best_s34 = {k_: (llf(guarded(vol._refine_shape, *v_, "eta")), -min(c[4] for c in recs[k_] if np.isfinite(c[4])))
+            for k_, v_ in fits_s34.items()}
+check("review r2, S3-2: the refined fit is the best point the two searches reached (arch's .fix chooses between them), "
+      "never below it", all(r_ >= m_ - 1e-6 for r_, m_ in best_s34.values()), best_s34)
+check("review r2, S2-3: _const_fit itself takes 'SkewT' (any case) and refines it (R's maximum within 1e-3)",
+      abs(llf(guarded(vol._const_fit, x93, "Constant", "SkewT")) - R_L93) < 1e-3)
 
 
 def _cf_lam(lam):
@@ -544,13 +550,13 @@ def _cf_lam(lam):
     return real, f
 
 
-for lam_, want in ((0.97, True), (-0.97, True), (0.9699999, False)):
+for lam_, want, vv in ((0.97, True, "garch"), (-0.97, True, "garch"), (0.9699999, False, "garch"), (0.97, True, "gjr")):
     real_cf, vol._const_fit = _cf_lam(lam_)
     try:
-        g_ = guarded(vol.garch_fit, pd.Series(xsk[:3000]), vol="garch", dist="skewt", show=False)
+        g_ = guarded(vol.garch_fit, pd.Series(xsk[:3000]), vol=vv, dist="skewt", show=False)
     finally:
         vol._const_fit = real_cf
-    check(f"the NOTICE's edge: lambda {lam_} of the constant fit {'gives' if want else 'does not give'} it",
+    check(f"the NOTICE's edge: lambda {lam_} of the constant fit {'gives' if want else 'does not give'} it ({vv})",
           isinstance(g_, dict) and any(str(w).startswith(_nt) for w in g_["warnings"]) == want)
 ir_full = read("econometrics/references/interpretation-rules.md")
 check("review r2, S2-1: the rule's three sentences on const_llf are whole, once, with no tail of the old sentence",
