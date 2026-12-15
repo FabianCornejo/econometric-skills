@@ -1428,11 +1428,12 @@ finally:
     _arch.arch_model = _am_real
 check("v2.12.9 (review r2, S2-1 and S3-4): _const_fit starts from arch's default and from nu = 499, 30, 100, 200 (t) and "
       "eta = 299, 30, 100 (skewed t); normal errors have no third parameter and one start. v2.12.13: on this series the "
-      "refinement moves nu and eta, so arch is fitted once more from the refined point (inside arch's bounds)",
-      _rec_sv.get("t", [])[:5] == [None, 499.0, 30.0, 100.0, 200.0] and len(_rec_sv.get("t", [])) == 6
-      and 2.05 <= _rec_sv["t"][5] <= 500.0
-      and _rec_sv.get("skewt", [])[:4] == [None, 299.0, 30.0, 100.0] and len(_rec_sv.get("skewt", [])) == 5
-      and 2.05 <= _rec_sv["skewt"][4] <= 300.0
+      "refinement moves nu and eta (here; on the CI's Python 3.13 it did not move eta), and arch is then fitted once more "
+      "from the refined point (inside arch's bounds)",
+      _rec_sv.get("t", [])[:5] == [None, 499.0, 30.0, 100.0, 200.0] and len(_rec_sv.get("t", [])) in (5, 6)
+      and all(2.05 <= v <= 500.0 for v in _rec_sv["t"][5:])
+      and _rec_sv.get("skewt", [])[:4] == [None, 299.0, 30.0, 100.0] and len(_rec_sv.get("skewt", [])) in (4, 5)
+      and all(2.05 <= v <= 300.0 for v in _rec_sv["skewt"][4:])
       and len(_rec_sv.get("normal", [])) == 1, _rec_sv)
 _arch.arch_model = _const_nc
 try:

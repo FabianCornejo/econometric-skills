@@ -327,11 +327,17 @@ g37 = np.random.default_rng(zlib.crc32(b"m3:iid:garch:skewt:20000"))
 for _ in range(38):
     r37 = 0.03 + 1.2 * g37.standard_normal(20000)
 f37 = guarded(vol.garch_fit, pd.Series(r37), vol="garch", dist="skewt", show=False)
-check("the GARCH-skewed t of M3's series 37 (n 20000) is not below the v2.12.12 fit (-31913.304790, persistence "
-      "0.656) and has no WARNING; from the refined nested start alone it stopped 0.042 lower, below the nested model",
-      isinstance(f37, dict) and f37["llf"] >= -31913.304790 - 1e-3
-      and not any("constant-variance model with the same mean" in str(w) for w in f37["warnings"]),
-      f37 if not isinstance(f37, dict) else (f37["llf"], f37["starts"]))
+# whether the refinement moves eta on this series depends on where arch's own constant fit stopped, which differs
+# between platforms (CI of 50ae4c9, Python 3.13 latest: it did not move, 4 starts, and the GARCH stopped at
+# -31913.3428 there, as v2.12.12 does on that platform): the v2.12.12 fit of this container is required only when the
+# refinement moved eta (5 starts); the two nested starts themselves are checked above with fake fits
+_w37 = isinstance(f37, dict) and any("constant-variance model with the same mean" in str(w) for w in f37["warnings"])
+check("the GARCH-skewed t of M3's series 37 (n 20000): with the refinement moving eta (5 starts) it is not below the "
+      "v2.12.12 fit of this container (-31913.304790; from the refined nested start alone it stopped 0.042 lower), and "
+      "on every platform it is not below const_llf by more than 0.001 without the WARNING",
+      isinstance(f37, dict) and (f37["starts"]["tried"] == 4 or f37["llf"] >= -31913.304790 - 1e-3)
+      and (_w37 or f37["llf"] >= f37["const_llf"] - 1e-3),
+      f37 if not isinstance(f37, dict) else (f37["llf"], f37["const_llf"], f37["starts"]))
 
 # ------------------------------------------------------------------ 3b. review r1 of v2.12.13
 gb = np.random.default_rng(zlib.crc32(b"rev21213r1:lamb:80.0:0.97:1000"))
