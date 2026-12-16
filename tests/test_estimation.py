@@ -1555,14 +1555,13 @@ check("v2.12.15 nls, a residual of one unit in the last place of y (2e-16 relati
 _xs15 = np.arange(9.0)
 try:
     est.nls(lambda t, x: t[0] * x + 0 * t[1], [1.0, 0.1], 2.0 * _xs15 + np.sin(_xs15), args=(_xs15,))
-    _msg15 = "no error"
-except ValueError as _e:
-    _msg15 = str(_e)
-except Exception as _e:  # noqa: BLE001
-    _msg15 = f"{type(_e).__name__}: {_e}"
+    _msg15, _typ15 = "no error", None
+except Exception as _e:  # noqa: BLE001   (numpy's LinAlgError is itself a ValueError: the exact type is checked)
+    _msg15, _typ15 = str(_e), type(_e)
 check("v2.12.15 nls, a parameter that does not enter f: ValueError of the skill (J'J singular, not identified), not "
-      "numpy's LinAlgError", _msg15.startswith("nls: J'J is singular at the solution") and "not identified" in _msg15,
-      _msg15)
+      "numpy's LinAlgError (a subclass of ValueError: the type must be ValueError itself)",
+      _typ15 is ValueError and _msg15.startswith("nls: J'J is singular at the solution") and "not identified" in _msg15,
+      (_typ15, _msg15))
 _yl15 = 1.0 + 0.5 * _x15 + _e15
 _lin15 = lambda t, x: t[0] + t[1] * x
 check("v2.12.15: the tables record the kind of standard error (nls classical and HC1; mle hessian, opg, sandwich)",
@@ -1607,12 +1606,28 @@ check("v2.12.15 gmm with the variance of its first parameter made negative: that
       and np.isfinite(_gm15["table"].loc["b", "se"]) and len(_gw15) == 1 and _gw15[0]["level"] == "warning"
       and "variance of a is zero or negative" in _gw15[0]["message"] and "variance of a is zero or negative" in _og15,
       (_gm15["table"], _gw15))
+def _gmm_type15(**kw):
+    try:
+        return _out15(est.gmm, _mom15, [0.0, 0.0], args=(_yg15, _z15), names=["a", "b"], **kw)[0]["table"].attrs.get("se_type")
+    except Exception as e:  # noqa: BLE001
+        return f"{type(e).__name__}: {e}"
+
+
 _gok15, _ = _out15(est.gmm, _mom15, [0.0, 0.0], args=(_yg15, _z15), names=["a", "b"])
-check("v2.12.15 gmm untouched: no such finding, and the table records its kind of standard error",
-      not any("zero or negative" in w["message"] for w in _gok15["warnings"])
-      and _gok15["table"].attrs["se_type"] == "GMM sandwich, heteroskedasticity-robust moments"
-      and _out15(est.gmm, _mom15, [0.0, 0.0], args=(_yg15, _z15), hac_lags=2)[0]["table"].attrs["se_type"]
-      == "GMM sandwich, HAC (2 lags, bartlett kernel)", _gok15["table"].attrs)
+check("v2.12.15 gmm untouched: no such finding, and the table records its kind of standard error (without and with "
+      "HAC lags)", not any("zero or negative" in w["message"] for w in _gok15["warnings"])
+      and _gmm_type15() == "GMM sandwich, heteroskedasticity-robust moments"
+      and _gmm_type15(hac_lags=2) == "GMM sandwich, HAC (2 lags, bartlett kernel)", (_gmm_type15(), _gmm_type15(hac_lags=2)))
+est._table = _zero_first15
+try:
+    _nz15 = est.nls(_lin15, [0.0, 0.0], _yl15, args=(_x15,), names=["a", "b"])
+finally:
+    est._table = _orig15
+check("v2.12.15 nls with the variance of its first parameter made negative (a fit that is not exact): that row is NaN, "
+      "the other keeps its standard error, and one warning names 'a' with the action",
+      _nz15["table"].loc["a", ["se", "t", "p", "ci_low", "ci_high"]].isna().all() and np.isfinite(_nz15["table"].loc["b", "se"])
+      and sum("variance of a is zero or negative" in w and "do not report a p-value" in w for w in _nz15["warnings"]) == 1
+      and not any("exact to rounding" in w for w in _nz15["warnings"]), (_nz15["table"], _nz15["warnings"]))
 
 print(f"\n{sum(ok)}/{len(ok)} checks passed")
 sys.exit(0 if all(ok) else 1)
