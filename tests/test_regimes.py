@@ -291,10 +291,10 @@ check("v2.12.15 kmeans_regimes prints the silhouette without the verdict '>0.5 s
 check("v2.12.15 SILHOUETTE_NOTE carries the measured values, each once",
       all(rg.SILHOUETTE_NOTE.count(w) == 1 for w in (
           "0.53 to 0.56 with one feature", "0.31 to 0.35 with two", "0.22 to 0.25 with three", "0.13 to 0.15 with five",
-          "0.07 to 0.09 with ten", "no cut-off for strong structure", "WITHOUT groups", "That is a floor",
-          "Independent normal features", "regime_features of a random walk: 0.16 to 0.28",
+          "0.07 to 0.09 with ten", "no cut-off for strong structure", "WITHOUT groups", "gives about this much",
+          "fat tails: 0.02 to 0.06 less", "Independent normal features", "regime_features of a random walk: 0.16 to 0.28",
           "five features correlated at 0.9: 0.41", "lognormal ones: 0.41", "not evidence of regimes"))
-      and "Read the silhouette against" not in rg.SILHOUETTE_NOTE,
+      and "Read the silhouette against" not in rg.SILHOUETTE_NOTE and "floor" not in rg.SILHOUETTE_NOTE,
       rg.SILHOUETTE_NOTE)
 _s1 = [rg.kmeans_regimes(pd.DataFrame({"vol": np.random.default_rng(900 + _i).normal(size=500)}), 2, seed=_i,
                          show=False)["scores"]["silhouette"] for _i in range(8)]
@@ -311,11 +311,20 @@ _Pm = np.array([[0.9, 0.1], [0.2, 0.8]])
 _a1 = np.array([0.5 * 0.5, 0.5 * 0.5]) / 0.5                                    # Bayes at t = 0 with prior (.5, .5)
 _p2 = _a1 @ _Pm
 _a2 = _p2 * np.array([0.2, 0.8]) / (_p2 @ np.array([0.2, 0.8]))
-_ff = rg.forward_filter(_ll, np.array([0.3, 0.3]), _Pm)
+def _ffil(*a):
+    """forward_filter, or a table of NaN if it refuses: a refusal of valid inputs must be a FAIL line (review r2)."""
+    try:
+        return rg.forward_filter(*a)
+    except Exception as e:  # noqa: BLE001
+        print("   forward_filter raised:", type(e).__name__, str(e)[:160])
+        return np.full((np.shape(a[0])[0], np.shape(a[0])[1]), np.nan)
+
+
+_ff = _ffil(_ll, np.array([0.3, 0.3]), _Pm)
 check("v2.12.15 forward_filter: weights (0.3, 0.3) are normalised to (0.5, 0.5); the first two rows equal Bayes' rule "
       "written out, and a list for pi0 gives the same",
       np.allclose(_ff[0], _a1, atol=1e-15) and np.allclose(_ff[1], _a2, atol=1e-15)
-      and np.allclose(_ff, rg.forward_filter(_ll, [0.5, 0.5], _Pm), atol=1e-15), _ff)
+      and np.allclose(_ff, _ffil(_ll, [0.5, 0.5], _Pm), atol=1e-15), _ff)
 _fe = {"negative pi0": _err(rg.forward_filter, _ll, np.array([1.5, -0.5]), _Pm),
        "pi0 of zeros": _err(rg.forward_filter, _ll, np.array([0.0, 0.0]), _Pm),
        "pi0 with NaN": _err(rg.forward_filter, _ll, np.array([np.nan, 1.0]), _Pm),
@@ -334,7 +343,7 @@ _want = {"negative pi0": "pi0 must be weights", "pi0 of zeros": "pi0 must be wei
 check("v2.12.15 forward_filter refuses what is not a probability with its own message (10 cases: before, "
       "'probabilities' of 5 and -4, rows of NaN, or no error)",
       all(_want[k] in v for k, v in _fe.items()) and len(_fe) == 10, _fe)
-_ok0 = rg.forward_filter(np.array([[0.0, -np.inf], [0.0, 0.0]]), np.array([0.5, 0.5]), _Pm)
+_ok0 = _ffil(np.array([[0.0, -np.inf], [0.0, 0.0]]), np.array([0.5, 0.5]), _Pm)
 check("v2.12.15 forward_filter: an impossible value under one state only (-inf) is still filtered: (1, 0), then the "
       "first row of P", np.allclose(_ok0, [[1.0, 0.0], [0.9, 0.1]], atol=1e-15), _ok0)
 
@@ -385,7 +394,7 @@ for _key, (_m, _d, _lo, _hi) in {"0.09": (5e-4, 0.09, 125, 125), "0.11": (5e-4, 
 check("v2.12.15 (r1) regime_summary, NOTICE for SD <= 0.1 |mean| in a regime of 5 rows or more (NEAR_FLAT_VOL, "
       "NEAR_FLAT_MIN): SD/|mean| 0.0902 is flagged and 0.1102 is not; a negative mean counts by its size; 4 rows are "
       "not flagged and 5 are; the Sharpe is kept in every case",
-      rg.NEAR_FLAT_VOL == 0.1 and rg.NEAR_FLAT_MIN == 5
+      getattr(rg, "NEAR_FLAT_VOL", None) == 0.1 and getattr(rg, "NEAR_FLAT_MIN", None) == 5
       and _nf == {"0.09": (["notice"], True), "0.11": ([], True), "negative mean": (["notice"], True),
                   "4 rows": ([], True), "5 rows": (["notice"], True)}, _nf)
 _pr = {}
@@ -437,12 +446,31 @@ _f7, _f32 = _try(rg.forward_filter, _ll, [0.5, 0.5], _P7), _try(rg.forward_filte
 _f3 = _try(rg.forward_filter, _ll, [0.5, 0.5], np.array([[0.667, 0.333], [0.143, 0.857]]) + 0.0)
 _e4 = _err(rg.forward_filter, _ll, [0.5, 0.5], _P4)
 _e3 = _err(rg.forward_filter, _ll, [0.5, 0.5], np.array([[0.667, 0.334], [0.143, 0.857]]))
+_g6 = np.random.default_rng(66)
+_six = {}
+for _k6 in (3, 5, 10, 20):                    # transition matrices typed with 6 decimals (review r2: a third were refused)
+    _n6 = 0
+    for _ in range(40):
+        _P6 = np.round(_g6.dirichlet(np.ones(_k6), size=_k6), 6)
+        _l6 = _g6.normal(size=(4, _k6))
+        _a6 = _try(rg.forward_filter, _l6, np.ones(_k6) / _k6, _P6)
+        _b6 = _try(rg.forward_filter, _l6, np.ones(_k6) / _k6, _P6 / _P6.sum(axis=1, keepdims=True))
+        _n6 += int(isinstance(_a6, np.ndarray) and isinstance(_b6, np.ndarray) and np.allclose(_a6, _b6, atol=1e-4))
+    _six[_k6] = _n6
+check("v2.12.15 (r2) forward_filter: every transition matrix rounded to 6 decimals is filtered, with 3, 5, 10 and 20 "
+      "states (40 each), and the result equals that of the rows renormalised (1e-4)",
+      _six == {3: 40, 5: 40, 10: 40, 20: 40}, _six)
+_en = _err(rg.forward_filter, _ll, [0.5, 0.5], np.array([[np.nan, 1.0], [0.2, 0.8]]))
+_eg = _err(rg.forward_filter, _ll, [0.5, 0.5], np.array([[1.2, -0.2], [0.2, 0.8]]))
 check("v2.12.15 (r1) forward_filter: rows of P that miss 1 by 1e-7, or a float32 matrix, are filtered (equal to the "
-      "exact matrix to 1e-6; P_ROW_TOL = 1e-6); a row off by 1e-4 or by 0.001 is refused and the message gives the gap",
-      rg.P_ROW_TOL == 1e-6 and all(isinstance(v, np.ndarray) and np.allclose(v, _ff, atol=1e-6) for v in (_f7, _f32))
+      "exact matrix to 1e-6; P_ROW_TOL = 1e-5 since review r2); a row off by 1e-4 or by 0.001 is refused and the "
+      "message gives the gap; a NaN entry and a negative entry are each named as the cause",
+      getattr(rg, "P_ROW_TOL", None) == 1e-5
+      and all(isinstance(v, np.ndarray) and np.allclose(v, _ff, atol=1e-6) for v in (_f7, _f32))
       and isinstance(_f3, np.ndarray)
-      and "within 1e-06" in _e4 and "largest |row sum - 1| here is 0.0001" in _e4
-      and "largest |row sum - 1| here is 0.001" in _e3, (_e4, _e3, _f7 if isinstance(_f7, str) else "", _f32 if isinstance(_f32, str) else ""))
+      and "(up to 1e-05 is accepted)" in _e4 and "largest |row sum - 1| here is 0.0001" in _e4
+      and "largest |row sum - 1| here is 0.001" in _e3
+      and _en.endswith("it has an entry that is NaN or infinite") and _eg.endswith("it has a negative entry (-0.2)"), (_e4, _e3, _f7 if isinstance(_f7, str) else "", _f32 if isinstance(_f32, str) else ""))
 
 # F8: the floor is a floor: correlated features without any group give far more than the independent ones
 _C9 = np.full((5, 5), 0.9) + 0.1 * np.eye(5)
@@ -452,6 +480,24 @@ _sc = [rg.kmeans_regimes(pd.DataFrame(np.random.default_rng(970 + _i).normal(siz
 check("v2.12.15 (r1) one normal cloud, five features correlated at 0.9, no group: every silhouette is above 0.3 (the "
       "note says 0.41; independent features give 0.13 to 0.15), so the values of the note are a floor",
       min(_sc) > 0.3 and max(_sc) < 0.5, _sc)
+
+# ---- review r2 of v2.12.15: the three findings in one table, each regime in exactly one of them ----------------
+_five = pd.Series(np.r_[np.full(6, 0.002),                                  # 0: flat
+                        np.tile([5e-4 * 0.99, 5e-4 * 1.01], 5),             # 1: near-flat, positive mean
+                        np.tile([-5e-4 * 0.99, -5e-4 * 1.01], 5),           # 2: near-flat, negative mean
+                        np.random.default_rng(12).normal(5e-4, 0.01, 40),   # 3: ordinary
+                        [0.01]])                                            # 4: one row
+_lab5 = pd.Series(np.r_[np.zeros(6), np.ones(10), np.full(10, 2), np.full(40, 3), [4]]).astype(int)
+_t5 = _try(rg.regime_summary, _five, _lab5)
+_w5 = _t5.attrs.get("warnings", _NOATTR) if isinstance(_t5, pd.DataFrame) else _NOATTR
+_m5 = {w["level"] + ": " + w["message"].split(":")[0]: w["message"] for w in _w5}
+check("v2.12.15 (r2) regime_summary, a flat, two near-flat (means of both signs), an ordinary and a one-row regime in "
+      "one table: three findings, each regime in exactly one (0: WARNING, Sharpe NaN; 1 and 2: NOTICE, Sharpe kept, "
+      "+ and -; 4: NOTICE one row; 3: none), and the notice says 'above 10 in size'",
+      isinstance(_t5, pd.DataFrame) and sorted(_m5) == ["notice: regime(s) 1, 2", "notice: regime(s) 4", "warning: regime(s) 0"]
+      and "above 10 in size per period" in _m5["notice: regime(s) 1, 2"] and "one row only" in _m5["notice: regime(s) 4"]
+      and bool(np.isnan(_t5.loc[0, "sharpe"])) and _t5.loc[1, "sharpe"] > 1000 and _t5.loc[2, "sharpe"] < -1000
+      and abs(_t5.loc[3, "sharpe"]) < 20 and bool(np.isnan(_t5.loc[4, "sharpe"])), (_t5, sorted(_m5)))
 
 print(f"\n{sum(results)}/{len(results)} checks passed")
 sys.exit(0 if sum(results) == len(results) else 1)

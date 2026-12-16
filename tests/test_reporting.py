@@ -789,6 +789,48 @@ check("v2.12.15 (r1) coef_table: a frame with both coef and estimate is read by 
             and list(rp.coef_table(_F15()).coef) == [1.0, 2.0, 3.0]
             and list(rp.coef_table(_F15b()).index) == [0, 1, 2]), _try15(lambda: rp.coef_table(_F15())))
 
+# ---- review r2 of v2.12.15 ---------------------------------------------------------------------------------
+_d2 = pd.DataFrame({"coef": [1.0, 2.0, 0.5], "se": [np.inf, 0.2, 0.3], "p": [0.5, np.nan, 0.2]}, index=["a", "b", "c"])
+_t2 = _try15(lambda: rp.regression_table({"m": _d2, "n": _d2}, fe_rows={"FE": pd.Index(["Y", "N"]), "Rng": range(2),
+                                                                      "Arr": np.array(["u", "v"]),
+                                                                      "Ser": pd.Series(["s1", "s2"], index=[7, 3])},
+                                         extra_rows={"Vals": {"x": 1, "y": 2}.values()}, se_note=("note 1", "note 2")))
+check("v2.12.15 (r2) regression_table: an infinite se prints '(inf)' (it was '()') and a NaN p with a finite se "
+      "prints the se, neither with the '(n/a)' note; fe_rows and extra_rows as an Index, a range, an array, a Series "
+      "(by position) and dict values give one cell per model; se_note as a tuple gives one row per text",
+      _ok15(lambda: _t2.iloc[1]["m"] == "(inf)" and _t2.iloc[3]["m"] == "(0.200)" and "n/a" not in _t2.to_string()
+            and list(_t2.loc["FE"]) == ["Y", "N"] and list(_t2.loc["Rng"]) == [0, 1] and list(_t2.loc["Arr"]) == ["u", "v"]
+            and list(_t2.loc["Ser"]) == ["s1", "s2"] and list(_t2.loc["Vals"]) == [1, 2]
+            and list(_t2.index[-3:-1]) == ["note 1", "note 2"]
+            and "read by position" in " ".join(rp.regression_table.__doc__.split())),
+      None if _t2 is None else _t2.to_string())
+_d3 = pd.DataFrame({"coef": [0.0, np.nan], "se": [np.nan, 0.3], "p": [np.nan, 0.2]}, index=["a", "c"])
+_t3 = _try15(lambda: rp.regression_table({"m": _d3}, exponentiate=True))
+check("v2.12.15 (r2) regression_table with exponentiate: '(n/a)' and its note go by the standard error as estimated "
+      "(row a: exp(0) = 1.000 over '(n/a)'); a NaN coefficient with a standard error (row c) is blank, not '(n/a)'",
+      _ok15(lambda: _t3.iloc[0]["m"] == "1.000" and _t3.iloc[1]["m"] == "(n/a)" and _t3.iloc[2]["m"] == ""
+            and _t3.iloc[3]["m"] == "" and _t3.to_string().count("(n/a)") == 2),
+      None if _t3 is None else _t3.to_string())
+with _w.catch_warnings():
+    _w.simplefilter("ignore")
+    from statsmodels.tsa.exponential_smoothing.ets import ETSModel as _ETS15
+    _yb2 = _g15.integers(0, 2, 300)
+    _mb = _sm15.MNLogit(_yb2, _Xa).fit(disp=0)
+    _mbp = _sm15.MNLogit(pd.Series(_yb2, name="y"), pd.DataFrame(_Xa, columns=["c", "a", "b"])).fit(disp=0)
+    _lg = _sm15.Logit(_yb2, _Xa).fit(disp=0)
+    _ets = _ETS15(pd.Series(np.cumsum(_g15.normal(size=120)) + 50.0), trend="add").fit(disp=0)
+check("v2.12.15 (r2) coef_table: a binary MNLogit (params with one column) gives its three rows with their names and "
+      "the coefficients of the Logit on the same data (1e-6; it was refused as 'one set per equation'); an ETSModel "
+      "fitted on a Series has its parameter names (the rows were 0 to 3); a params that is a number is refused",
+      _ok15(lambda: list(rp.coef_table(_mb).index) == ["const", "x1", "x2"]
+            and list(rp.coef_table(_mbp).index) == ["c", "a", "b"]
+            and np.allclose(rp.coef_table(_mb)["coef"], np.asarray(_lg.params), atol=1e-6)
+            and np.allclose(rp.coef_table(_mb)["se"], np.asarray(_lg.bse), atol=1e-6)
+            and list(rp.coef_table(_ets).index) == list(_ets.model.param_names)
+            and np.allclose(rp.coef_table(_ets)["coef"], np.asarray(_ets.params))
+            and "(params is a single number)" in _err15(rp.coef_table, type("One", (), {"params": 1.0, "bse": 0.1, "pvalues": 0.5})())),
+      _try15(lambda: rp.coef_table(_ets)))
+
 import card_names_v282 as _cn15  # noqa: E402
 _sug = {n: rp._card_target(n) for n in _cn15.EXPECT_V21215}
 check("v2.12.15 study card: the six plain plurals mean their field, and x_var, w_vars, z_var, mdes, windows and "

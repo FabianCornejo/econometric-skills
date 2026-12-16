@@ -242,14 +242,19 @@ check("(estimate, se) as two arrays of one number each gives the row of the pair
               for k in ("array of one", "se None")), rd)
 bad2 = {"texts in a pair": err(dgp, {"e": lambda d: ("1.5", "0.2")}, R=5),
         "text as se": err(dgp, {"e": lambda d: (1.5, "0.2")}, R=5),
-        "bool": err(dgp, {"e": lambda d: True}, R=5),
+        "bool as estimate in a pair": err(dgp, {"e": lambda d: (True, 0.1)}, R=5),
+        "bool as se": err(dgp, {"e": lambda d: (0.1, np.True_)}, R=5),
         "vector as estimate": err(dgp, {"e": lambda d: (np.array([1.0, 2.0]), 0.1)}, R=5)}
-check("texts inside a pair, a bool and a vector as the estimate are refused with the estimator's name (texts in a pair "
-      "were read as numbers)",
+check("texts inside a pair, a bool inside a pair and a vector as the estimate are refused with the estimator's name "
+      "(texts in a pair were read as numbers)",
       all(v.startswith("estimator 'e' returned ") and "both numbers" in v for v in bad2.values()), bad2)
 badt = {repr(v): err(dgp, {"m": mean_se}, R=5, truth=v) for v in (float("nan"), float("inf"), "1.0", [1.0, 2.0], True,
                                                                     np.array([1.0, 1.0]))}
 ti = attempt(dgp, {"m": mean_se}, R=20, truth=1)
+t0d = attempt(dgp, {"m": mean_se}, R=20, truth=np.array(1.0))
+check("truth as a 0-d array (what np.squeeze gives) is taken like the number (review r2: it was refused)",
+      not isinstance(t0d, str) and not isinstance(ti, str) and t0d[0].equals(ti[0])
+      and t0d[0].attrs.get("used", {}).get("truth") == 1.0, t0d)
 check("truth must be one finite number: NaN, inf, a text, a list, a bool and an array are refused with its own message "
       "(NaN and inf printed a coverage of 0 without a word); an integer is taken, and attrs['used'] keeps it as a float",
       all(v.startswith("truth must be None or one finite number") for v in badt.values()) and len(badt) == 6
@@ -260,6 +265,43 @@ check("every interval covers (se 100): coverage 1 and coverage_mcse 0, and the d
       "seen', not 'exact'",
       not isinstance(tw, str) and tw[0].loc["wide", "coverage"] == 1.0 and tw[0].loc["wide", "coverage_mcse"] == 0.0
       and 'which says "no miss seen in n_ci", not "exact"' in " ".join(sim.monte_carlo.__doc__.split()), tw)
+
+# ---- review r2 of v2.12.15 -----------------------------------------------------------------------------------------
+rej = attempt(dgp, {"rejects": lambda d: abs(d.mean() - MU) / (d.std(ddof=1) / math.sqrt(N)) > Z,
+                    "python bool": lambda d: bool(d.mean() > MU)}, R=400, seed=6)
+g = np.random.default_rng(6)
+d6 = np.array([mean_se(g.normal(MU, SIGMA, N)) for _ in range(400)])
+rate6 = float(np.mean(np.abs(d6[:, 0] - MU) / d6[:, 1] > Z))
+check("an estimator that returns True or False (did the test reject?) is read as 1 or 0, as on v2.12.14: 'mean' is the "
+      "rejection rate counted here on the same replications, and mean_mcse its binomial error with ddof 1 (review r2: "
+      "the bool was refused)",
+      not isinstance(rej, str) and abs(rej[0].loc["rejects", "mean"] - rate6) < 1e-15
+      and abs(rej[0].loc["rejects", "mean_mcse"] - math.sqrt(rate6 * (1 - rate6) / 399)) < 1e-12
+      and abs(rej[0].loc["python bool", "mean"] - float(np.mean(d6[:, 0] > MU))) < 1e-15
+      and "A bare True or False is read as 1 or 0" in " ".join(sim.monte_carlo.__doc__.split()), rej)
+
+
+def alternating():
+    state = {"i": 0}
+
+    def f(d):
+        state["i"] += 1
+        e, s = mean_se(d)
+        return (e, s) if state["i"] % 2 == 1 else e      # a pair in replications 1, 3, 5, ...; a number in the others
+    return f
+
+
+ral = attempt(dgp, {"alt": alternating(), "third is a text": lambda d: (*mean_se(d), "label")}, R=400, truth=MU, seed=6)
+odd = np.arange(400) % 2 == 0
+hit6 = np.abs(d6[:, 0] - MU) <= Z * d6[:, 1]
+check("an estimator that returns a pair in half of the replications and a number in the others: coverage over the 200 "
+      "with a pair (counted here), n_ci 200, and the warning says 200 of the 400; a third element that is not a "
+      "number is ignored, as the docstring says",
+      not isinstance(ral, str) and ral[0].loc["alt", "n_ci"] == 200
+      and abs(ral[0].loc["alt", "coverage"] - hit6[odd].mean()) < 1e-15
+      and [w["message"][:44] for w in ral[0].attrs.get("warnings", NOATTR)] == ["alt: 200 of the 400 replications with an est"]
+      and ral[0].loc["third is a text", "n_ci"] == 400
+      and abs(ral[0].loc["third is a text", "coverage"] - hit6.mean()) < 1e-15, ral)
 
 # the demos that use monte_carlo keep working and carry the new columns ------------------------------------------
 with contextlib.redirect_stdout(io.StringIO()):

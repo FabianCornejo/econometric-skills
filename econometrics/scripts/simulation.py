@@ -106,7 +106,8 @@ def monte_carlo(dgp, estimators: dict, R: int = 1000, truth: float | None = None
     estimator: an exact t interval at n = 25 covers 93.8% by this measure, P(|t24| <= 1.96), so with a small n compare
     with that number and not with 95%. An estimator may return a list or an array instead of a tuple; elements after
     the second are ignored, a second element of None means "no se", and each element may be a number or an array of
-    one number.
+    one number. A bare True or False is read as 1 or 0 (return test.pvalue < 0.05 and "mean" is the rejection rate,
+    with its mean_mcse); inside a pair a bool is refused.
 
     v2.12.15: replications that fail no longer vanish or count as misses. Before, one NaN standard error in the R
     replications removed the estimator's coverage without a word; one NaN estimate made mean, sd, bias and rmse NaN
@@ -123,22 +124,28 @@ def monte_carlo(dgp, estimators: dict, R: int = 1000, truth: float | None = None
         raise ValueError(f"alpha must be between 0 and 1 (0.05 for 95% intervals); got {alpha!r}")
     if not isinstance(estimators, dict) or not estimators:
         raise ValueError("estimators must be a dict {name: f(data) -> estimate or (estimate, se)} with at least one entry")
+    def number(x, flag_ok=False):
+        """One real number as a float. A bool is refused unless flag_ok: alone it is a 0/1 indicator (did the test
+        reject?), inside a pair it would be read as an estimate or an se of 1."""
+        if x is None or isinstance(x, (str, bytes)) or (isinstance(x, (bool, np.bool_)) and not flag_ok):
+            raise TypeError
+        if np.iscomplexobj(x):
+            raise TypeError
+        return float(np.asarray(x, float).reshape(()) if np.size(x) == 1 else x)   # float() refuses the rest
+
     if truth is not None:
-        ok_truth = (not isinstance(truth, (bool, np.bool_, str, bytes)) and np.ndim(truth) == 0
-                    and isinstance(truth, (int, float, np.integer, np.floating)) and np.isfinite(truth))
+        try:                                # the reader of the returns (review r2: a 0-d array was refused)
+            truth_in, truth = truth, number(truth)
+            ok_truth = bool(np.isfinite(truth))
+        except (TypeError, ValueError):
+            truth_in, ok_truth = truth, False
         if not ok_truth:
             raise ValueError("truth must be None or one finite number, the true value of the parameter every "
-                             f"estimator targets; got {truth!r}")
-        truth = float(truth)
+                             f"estimator targets; got {truth_in!r}")
     rng = np.random.default_rng(seed)
     z = float(stats.norm.ppf(1 - alpha / 2))
     out = {k: [] for k in estimators}
     gave_se = {k: False for k in estimators}                  # did the estimator ever return a pair with an se?
-
-    def number(x):
-        if x is None or isinstance(x, (str, bytes, bool, np.bool_)):
-            raise TypeError
-        return float(np.asarray(x, float).reshape(()) if np.size(x) == 1 else x)   # float() refuses the rest
 
     def pair(k, v):
         """(estimate, se, was an se given?)"""
@@ -149,7 +156,7 @@ def monte_carlo(dgp, estimators: dict, R: int = 1000, truth: float | None = None
                 if len(v) >= 1:
                     return number(v[0]), np.nan, False
             elif np.size(v) == 1:
-                return number(v), np.nan, False
+                return number(v, flag_ok=True), np.nan, False
         except (TypeError, ValueError):
             pass
         shown = " ".join(repr(v).split())

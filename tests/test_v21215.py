@@ -61,17 +61,18 @@ _cw = ("was zero or negative in 801", "se 9.2e-12, z 1.1e11, p = 0", "1e-9 or le
        "`mean_mcse`, `n_valid`, `coverage_mcse`, `n_ci`", "a coverage of 0.922", "covers 93.8% by this measure",
        "0.53 to 0.56 with one feature", "0.31 to 0.35 with two", "0.22 to 0.25 with three", "0.13 to 0.15 with five",
        "0.07 to 0.09 with ten", "ARI = 1.0 on zero pairs", "94% to 95% with 4 decimals and 45% to 50% with 2",
-       "0.1% of regimes of 5 rows at most", "rows may miss 1 by up to 1e-6", "no S1, 6 S2, 7 S3", '"probabilities" of 5 and -4', "121 characters with three "
+       "0.1% of regimes of 5 rows at most", "rows may miss 1 by up to 1e-5", "no S1, 6 S2, 7 S3", "no S1, 3 S2, 9 S3",
+       "an annual Sharpe of 10 is flagged in 1.5% of regimes of 5 rows", "a median of 10 to 13, and up to 159", '"probabilities" of 5 and -4', "121 characters with three "
        "columns and 155 with long titles", "158 characters wide instead of 51", "0.14877, where HC1 by hand is 0.14952",
        "(`treatments`, `questions`, `estimands`, `designs`, `datasets`, `horizons`)",
        "A replicated against a fixed reference: 152; B known truth: 148; C execution only: 9; D no test: 6")
 check("the CHANGELOG entry gives the measured numbers, each once (the variance rule and its two cuts, the regimes, "
       "the Monte Carlo columns, the silhouette, the tables, the levels)", once(entry, _cw) == [], once(entry, _cw))
 check("the cuts are the measured ones: DELTA_CANCEL 1e-9, NLS_EXACT_EPS 2, FLAT_VOL 1e-8; from review r1, "
-      "NEAR_FLAT_VOL 0.1 with NEAR_FLAT_MIN 5 and P_ROW_TOL 1e-6",
+      "NEAR_FLAT_VOL 0.1 with NEAR_FLAT_MIN 5 and P_ROW_TOL 1e-5 (r2)",
       (estimation.DELTA_CANCEL, estimation.NLS_EXACT_EPS, regimes.FLAT_VOL) == (1e-9, 2.0, 1e-8)
       and (getattr(regimes, "NEAR_FLAT_VOL", None), getattr(regimes, "NEAR_FLAT_MIN", None),
-           getattr(regimes, "P_ROW_TOL", None)) == (0.1, 5, 1e-6),
+           getattr(regimes, "P_ROW_TOL", None)) == (0.1, 5, 1e-5),
       (estimation.DELTA_CANCEL, estimation.NLS_EXACT_EPS, regimes.FLAT_VOL))
 dd, nd = flat(estimation.delta_method), flat(estimation.nls)
 _dw = ('attrs["warnings"] is a list of dicts with keys ["level", "message", "action"] (v2.12.15)',
@@ -86,7 +87,9 @@ rd, md = flat(regimes.regime_summary), flat(simulation.monte_carlo)
 _rw = ("Returns a DataFrame (v2.12.15: columns exact)", '"share_time"', '"ann_mean"', '"ann_vol"', '"sharpe" ann_mean / ann_vol',
        '"avg_duration"', "above 1e4 in 99% of 6,000 cases", "SD of 1e-8 of |mean| or less per period",
        "at most 1.8e-9", "prices published with 8 decimals or fewer", "A notice, numbers kept: SD of a tenth of |mean| or less",
-       "94% to 95% with 4 decimals and 45% to 50% with 2 decimals", "0.1% of regimes of 5 rows at most")
+       "94% to 95% with 4 decimals and 45% to 50% with 2 decimals", "0.1% of regimes of 5 rows at most",
+       "does NOT reliably catch", "a median of 10 to 13, and up to 159", "Daily returns with a true annual Sharpe",
+       "an annual Sharpe of 10 is flagged in 1.5% of regimes of 5 rows, one of 20 in 15%")
 _mw = ("Returns a DataFrame (v2.12.15: columns exact)", '"mean_mcse"', '"n_valid"', '"coverage_mcse" Monte Carlo standard error of "coverage"', '"n_ci" replications',
        "sqrt(c (1 - c) / n_ci)", "between 92% and 98%", "at least one estimator that returns (estimate, se)", "covers 93.8% by this measure, P(|t24| <= 1.96)",
        'attrs["used"] dict with keys ["R", "seed", "alpha", "critical_value", "truth"]')
@@ -101,7 +104,7 @@ _iw = ('**NaN standard errors are reported as "not available", with the reason.*
        "**A regime without variation has no Sharpe ratio.**", "above 1e4 in 2,975 of 3,000 such regimes",
        "**A simulated coverage comes with its Monte Carlo error and its failures.**", "usually seen between 92% and 98%",
        "shows 93.8%", '**The silhouette of K-means has no "strong" line.**', "0.53 to 0.56 with one feature",
-       "0.13 to 0.15 with five", "never compare with 0.5", "Those values are a floor", "a notice flags an SD of a tenth of the mean or less")
+       "0.13 to 0.15 with five", "never compare with 0.5", "Those values are a reference", "a notice flags an SD of a tenth of the mean or less")
 check("interpretation-rules.md has the section of v2.12.15 with its five rules and their numbers, each once",
       once(sec, _iw) == [] and ir.count("## Rules added in v2.12.15\n") == 1
       and ir.index("## Rules added in v2.12.15\n") < ir.index("## Rules added in v2.12.14\n"), once(sec, _iw))

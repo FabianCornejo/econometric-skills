@@ -203,12 +203,13 @@ DELTA_CANCEL = 1e-9      # delta_method: Var(g) at or below this share of sum |J
 NLS_EXACT_EPS = 2.0      # nls: sqrt(SSR / sum y^2) at or below this many machine epsilons is an exact fit
 
 
-def _no_se_text(names) -> tuple:
-    """Message and action for parameters whose estimated variance is zero or negative (v2.12.15)."""
+def _no_se_text(names, before: bool = True) -> tuple:
+    """Message and action for parameters whose estimated variance is zero or negative (v2.12.15). before=False leaves
+    out what the row showed before this version (mle already gave NaN there: review r2)."""
     who = ", ".join(str(n) for n in names)
     return (f"the estimated variance of {who} is zero or negative: there is no standard error, and the statistic, p and "
-            "the interval are NaN (before v2.12.15 they were shown as an infinite statistic, p = 0 and an interval of "
-            "width 0)",
+            "the interval are NaN" + (" (before v2.12.15 they were shown as an infinite statistic, p = 0 and an "
+                                      "interval of width 0)" if before else ""),
             "do not report a p-value or an interval for it: look for a covariance that is not positive semi-definite, "
             "a quantity that does not depend on the parameters, an exact fit, or a parameter that was held fixed (then "
             "say that it was fixed, not estimated)")
@@ -505,7 +506,13 @@ def mle(loglik, theta0, args=(), names=None, method="newton", cov_type="hessian"
     if np.isfinite(step_se):
         no_var = [names[j] for j in np.nonzero(np.diag(Vt) <= 0)[0]]
         if no_var:
-            warn.append("; ".join(_no_se_text(no_var)))
+            warn.append("; ".join(_no_se_text(no_var, before=False)))
+        nan_var = [names[j] for j in np.nonzero(np.isnan(np.diag(Vt)))[0]]       # review r2 (R5)
+        if nan_var:
+            warn.append(f"the estimated variance of {', '.join(str(n) for n in nan_var)} is not a number (the scores "
+                        "or the likelihood overflow in these units): there is no standard error, and the statistic, "
+                        "p and the interval are NaN; rescale the data or the parameters and fit again, and do not "
+                        "report a p-value or an interval from this fit")
     for j in (range(k) if not np.isfinite(step_se) else np.nonzero(~(np.diag(Vt) > 0))[0]):
         Vt[j, j] = np.nan
     llf = float(ll_obs.sum())

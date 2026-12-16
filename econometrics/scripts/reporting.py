@@ -120,11 +120,20 @@ def coef_table(res) -> pd.DataFrame:
                else "it has no coefficients with standard errors and p-values that this function can read")
         raise ValueError(f"cannot make a coefficient table from {type(res).__name__}: {why}. The table takes "
                          f"{COEF_TABLE_ACCEPTS}")
+    if np.ndim(params) == 2 and np.shape(params)[1] == 1:      # one equation kept as a table (a binary MNLogit)
+        params, se, p = (v.iloc[:, 0] if isinstance(v, pd.DataFrame) else np.asarray(v).reshape(-1)
+                         for v in (params, se, p))
     if np.ndim(params) != 1:
+        shape = " x ".join(str(d) for d in np.shape(params)) or "a single number"
         raise ValueError(f"cannot make a coefficient table from {type(res).__name__}: it has one set of coefficients "
-                         f"per equation or outcome (params is {' x '.join(str(d) for d in np.shape(params))}). Make "
+                         f"per equation or outcome (params is {shape}). Make "
                          "one column per equation: pass a DataFrame with columns coef, se and p taken from one "
                          "column of res.params, res.bse and res.pvalues")
+    if isinstance(params, pd.Series) and list(params.index) == list(range(len(params))):
+        # a Series without names (ETSModel fitted on a Series): the model may have them (review r2, R7)
+        cand = getattr(getattr(res, "model", None), "param_names", None)
+        if cand is not None and len(cand) == len(params):
+            params, se, p = (pd.Series(np.asarray(v).ravel(), index=list(cand)) for v in (params, se, p))
     if not isinstance(params, pd.Series):
         k = int(np.size(params))
         model = getattr(res, "model", None)
@@ -150,7 +159,7 @@ def _stars(p, levels=(0.01, 0.05, 0.1)):
 
 def _fmt(v, digits):
     if not np.isfinite(v):
-        return ""
+        return "inf" if v == np.inf else "-inf" if v == -np.inf else ""
     a = abs(v)
     if a != 0 and (a < 10 ** (-digits) or a >= 1e6):
         return f"{v:.{digits - 1}e}"
@@ -274,7 +283,8 @@ def regression_table(models: dict, keep: list[str] | None = None, labels: dict |
     differ (v2.12.15: "Standard errors in parentheses:" and then one row per column, "(1): …"; before, all in one
     row), and "type not recorded: state it in the text" for a result that records none (a coef/se/p DataFrame from
     elsewhere). Before v2.12.12 the default said "Robust" whatever the standard errors were. A text given here is
-    printed as it is (say the cluster variable, for example); a list of texts gives one row each.
+    printed as it is (say the cluster variable, for example); a list of texts gives one row each. The values of
+    fe_rows and extra_rows are read by position, one per model in the models' order (also when given as a Series).
     A coefficient without a standard error (NaN: see the warnings of the estimate) shows "(n/a)" under it, and a
     note row says what that means (v2.12.15; it was "()").
     Returns a DataFrame of strings; tab.attrs["se_types"] = {column: type in words or None}, what each result
@@ -300,7 +310,7 @@ def regression_table(models: dict, keep: list[str] | None = None, labels: dict |
         have = list(dict.fromkeys(n for t in tabs.values() for n in t.index))
         raise ValueError(f"keep has name(s) that no model has: {absent}. The models have {have}")
     for lab, vals in {**(fe_rows or {}), **(extra_rows or {})}.items():
-        if not isinstance(vals, (list, tuple, np.ndarray, pd.Series)) or len(vals) != len(models):
+        if isinstance(vals, (str, bytes)) or not hasattr(vals, "__len__") or len(vals) != len(models):
             raise ValueError(f"the row {lab!r} needs a list with one value per model ({len(models)}); got {vals!r}")
     rows, no_se = [], False
     for nm in names:
@@ -308,11 +318,12 @@ def regression_table(models: dict, keep: list[str] | None = None, labels: dict |
         for k, t in tabs.items():
             if nm in t.index:
                 b, s, p = t.loc[nm, ["coef", "se", "p"]]
+                missing = bool(pd.isna(s))                    # the se as estimated, before any transformation
+                no_se = no_se or missing
                 if exponentiate:
                     b, s = np.exp(b), np.exp(b) * s
                 r1[k] = _fmt(b, digits) + _stars(p)
-                r2[k] = f"({_fmt(s, digits)})" if pd.notna(s) else "(n/a)"
-                no_se = no_se or bool(pd.isna(s))
+                r2[k] = "(n/a)" if missing else f"({_fmt(s, digits)})" if pd.notna(s) else ""
             else:
                 r1[k] = r2[k] = ""
         rows += [r1, r2]
@@ -322,9 +333,10 @@ def regression_table(models: dict, keep: list[str] | None = None, labels: dict |
         if any(lab in s for s in stats_.values()):
             rows.append({"": lab, **{k: stats_[k].get(lab, "") for k in models}})
     for lab, vals in {**(fe_rows or {}), **(extra_rows or {})}.items():
-        rows.append({"": lab, **dict(zip(models, vals))})
+        rows.append({"": lab, **dict(zip(models, list(vals)))})
     note = (_se_note(se_types) if se_note is None
-            else [str(x) for x in se_note] if isinstance(se_note, (list, tuple)) else [se_note])
+            else [se_note] if isinstance(se_note, (str, bytes)) or not hasattr(se_note, "__iter__")
+            else [str(x) for x in se_note])
     if no_se:
         note = note + ["(n/a): no standard error; the warnings of that estimate say why"]
     for line in note:

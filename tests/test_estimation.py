@@ -1739,5 +1739,67 @@ check("v2.12.15 (r1) nls with y near 1e160 and real noise is NOT declared an exa
                       est.nls(_lin15, [0.0, 0.0], _yl15, args=(_x15,), cov_type="classical")["params"], rtol=1e-6),
       (_big15["warnings"], _big15["params"]))
 
+# ---- review r2 of v2.12.15 ---------------------------------------------------------------------------------
+# "naming the parameter", with a mixed table: eight cluster means whose clustered variance is 0 (analytic scores, dyadic
+# data: the sums inside a cluster are exact) next to a slope with a real standard error
+_xm15 = np.tile([-1.0, 1.0, -1.0, 1.0], 8)
+_dm15 = np.array([0, 0.25, -0.25, 0.5, -0.5, 0.75, -0.75, 0])
+_ym15 = np.tile([0.0, 2.0, 1.0, 1.0], 8) + 2 * _gc15 + _dm15[_gc15] * _xm15
+_Dm15 = np.column_stack([(_gc15 == j).astype(float) for j in range(8)] + [_xm15])
+_mm15 = _try15(est.mle, lambda t: -0.5 * (_ym15 - _Dm15 @ t) ** 2, np.r_[_ym15.reshape(8, 4).mean(1), 0.5 + _dm15.mean()],
+               cov_type="cluster", cluster=_gc15, score=lambda t: (_ym15 - _Dm15 @ t)[:, None] * _Dm15,
+               names=[f"m{j}" for j in range(8)] + ["slope"])
+_mm15 = _mm15 if isinstance(_mm15, str) else _mm15[0]
+_mmn15 = [] if isinstance(_mm15, str) else [n for n in _mm15["table"].index if np.isnan(_mm15["table"].loc[n, "se"])]
+_mmw15 = [] if isinstance(_mm15, str) else [w for w in _mm15["warnings"] if "is zero or negative" in w]
+check("v2.12.15 (r2) mle, a mixed table: the warning names exactly the rows without a standard error (at least five "
+      "cluster means) and not the slope, whose se is sqrt(1/32) by hand (0.1768); the text does not say what the row "
+      "showed 'before v2.12.15' (mle already gave NaN)",
+      not isinstance(_mm15, str) and len(_mmn15) >= 5 and "slope" not in _mmn15 and len(_mmw15) == 1
+      and _mmw15[0].startswith(f"the estimated variance of {', '.join(_mmn15)} is zero or negative")
+      and "before v2.12.15" not in _mmw15[0] and "before v2.12.15" in est._no_se_text(["a"])[0]
+      and abs(_mm15["table"].loc["slope", "se"] - np.sqrt(1 / 32)) < 1e-9,
+      _mm15 if isinstance(_mm15, str) else (_mm15["table"]["se"].tolist(), _mm15["warnings"]))
+
+
+def _sc_huge15(t, y):      # analytic scores with +-1e200 in two rows: they cancel in the sum, and overflow in G'G
+    G = np.column_stack([y - t[0], y - t[1]])
+    G[0, 1] += 1e200
+    G[1, 1] -= 1e200
+    return G
+
+
+_mh15 = _try15(est.mle, lambda t, y: -0.5 * (y - t[0]) ** 2 - 0.5 * (y - t[1]) ** 2, [0.0, 0.0], args=(_e15[:20],),
+               score=_sc_huge15, cov_type="opg", names=["a", "b"])
+_mh15 = _mh15 if isinstance(_mh15, str) else _mh15[0]
+_mhw15 = [] if isinstance(_mh15, str) else _mh15["warnings"]
+check("v2.12.15 (r2) mle, a variance that is not a number with a usable Hessian (scores that overflow in G'G): the "
+      "row is NaN AND named in a warning of its own ('is not a number'), apart from the one for a variance <= 0",
+      not isinstance(_mh15, str) and bool(np.isnan(_mh15["table"]["se"]).all())
+      and sum(w.startswith("the estimated variance of a is not a number") and "rescale" in w for w in _mhw15) == 1
+      and sum(w.startswith("the estimated variance of b is zero or negative") for w in _mhw15) == 1,
+      _mh15 if isinstance(_mh15, str) else (_mh15["table"]["se"].tolist(), _mhw15))
+_dx15 = _try15(est.delta_method, lambda t: [t[0] - t[1], t[0], t[0] * np.nan], [2.0, 1.0], [[1.0, 1.01], [1.01, 1.0]],
+               names=["a-b", "a", "bad"])
+_dxw15 = [] if isinstance(_dx15, str) else [w["message"] for w in _dx15[0].attrs.get("warnings", _NOW15)]
+check("v2.12.15 (r2) delta_method, three rows in one call: a variance <= 0, a good row and a g that is NaN. Two "
+      "warnings, each naming its own row only; the good row keeps se 1",
+      not isinstance(_dx15, str) and len(_dxw15) == 2
+      and sum(m.startswith("the estimated variance of a-b is zero or negative") for m in _dxw15) == 1
+      and sum(m.startswith("the variance of bad is NaN") for m in _dxw15) == 1
+      and abs(_dx15[0].loc["a", "se"] - 1) < 1e-9, _dx15 if isinstance(_dx15, str) else _dxw15)
+_gbd15 = {}
+for _key, _bd in (("near lower", [(-10, 10), (0.45, 5)]), ("far", [(-10, 10), (0.3, 5)]), ("near upper", [(-10, 10), (-5, 0.52)])):
+    _r = _try15(est.gmm, _mom15, [0.0, 0.5], args=(_yg15, _z15), names=["a", "b"], bounds=_bd)
+    _gbd15[_key] = _r if isinstance(_r, str) else (round(float(_r[0]["table"].loc["b", "estimate"]), 3),
+                                                  [w["message"].split(" is within one SE (")[-1] for w in _r[0]["warnings"]
+                                                   if " bound " in w["message"]])
+check("v2.12.15 (r2) gmm with a finite standard error (b = 0.484, se 0.060): a bound 0.034 away gets the warning "
+      "'within one SE' (lower and upper), a bound 0.18 away gets none (the condition did not change in this version)",
+      all(not isinstance(v, str) and v[0] == 0.484 for v in _gbd15.values())
+      and len(_gbd15["near lower"][1]) == 1 and _gbd15["near lower"][1][0].endswith(") of its lower bound 0.45")
+      and len(_gbd15["near upper"][1]) == 1 and _gbd15["near upper"][1][0].endswith(") of its upper bound 0.52")
+      and _gbd15["far"][1] == [], _gbd15)
+
 print(f"\n{sum(ok)}/{len(ok)} checks passed")
 sys.exit(0 if all(ok) else 1)
