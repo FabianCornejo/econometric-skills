@@ -275,6 +275,16 @@ def q_es_numeric(pdf, alpha, lo=-60.0):
     return q, es
 
 
+def raises_value(f, *a, **k):
+    try:
+        f(*a, **k)
+        return ""
+    except ValueError as e_:
+        return str(e_)
+    except Exception as e_:  # noqa: BLE001
+        return f"other: {type(e_).__name__}"
+
+
 # --- names
 def name_of(d):
     try:
@@ -604,7 +614,7 @@ check("with arch stopped after one iteration in every start (a real fit that did
 # WARNING below 0.1 and from 100 on; one window with the SD of scale·r set on each side of each limit (fake fits)
 zs = x14.iloc[:1000].to_numpy()
 zs = (zs - zs.mean()) / zs.std(ddof=1)
-lev = {}
+lev, txt_sc = {}, {}
 for sd_ in (0.0995, 0.1005, 0.795, 0.805, 29.9, 30.1, 99.5, 100.5):
     got_extra.clear()
     vol._multi_start_fit = fake_msf
@@ -614,10 +624,22 @@ for sd_ in (0.0995, 0.1005, 0.795, 0.805, 29.9, 30.1, 99.5, 100.5):
     finally:
         vol._multi_start_fit = _orig_msf
     lev[sd_] = [w["level"] for w in g_.attrs["warnings"] if "scale=7 leaves the SD" in w["message"]]
+    txt_sc[sd_] = " | ".join(w["message"] for w in g_.attrs["warnings"] if "scale=7 leaves the SD" in w["message"])
 check("an explicit scale: the SD of scale·r below 0.1 or at 100 or more is a WARNING, from 0.1 to 0.8 and from 30 to "
       "100 a NOTICE, from 0.8 to 30 nothing (one case on each side of each of the four limits)",
       lev == {0.0995: ["warning"], 0.1005: ["notice"], 0.795: ["notice"], 0.805: [], 29.9: [], 30.1: ["notice"],
               99.5: ["notice"], 100.5: ["warning"]}, lev)
+check("the scale findings count the windows (1 of the 1) and each side of the WARNING has its own measured text: below "
+      "0.1 the default start that does not converge (8% to 40%), from 100 on a fit that converges at another optimum "
+      "(review r2: none of 720 refits failed, VaR off on 4% to 58% of days)",
+      all("in 1 of the 1 refit windows" in txt_sc[k_] for k_ in (0.0995, 0.1005, 0.795, 30.1, 99.5, 100.5))
+      and "below 0.1 in 1 of" in txt_sc[0.0995] and "8% to 40%" in txt_sc[0.0995] and "at 100 or more" not in txt_sc[0.0995]
+      and "at 100 or more in 1 of" in txt_sc[100.5] and "another optimum without failing" in txt_sc[100.5]
+      and "none of 720 refits" in txt_sc[100.5] and "4% to 58% of days" in txt_sc[100.5] and "8% to 40%" not in txt_sc[100.5]
+      and "between 0.1 and 0.8 or between 30 and 100" in txt_sc[0.795], txt_sc)
+check("scale must be a positive number: -1 (which gave a negative VaR), 0 and inf are refused",
+      all("scale must be a positive number" in raises_value(risk.var_garch, x14.iloc[:1010], 0.01, scale=v_, show=False)
+          for v_ in (-1.0, 0.0, float("inf"))))
 buf_s = io.StringIO()
 with contextlib.redirect_stdout(buf_s):
     gsc14 = risk.var_garch(x14.iloc[:1040] / 100, 0.01, window=1000, refit_every=20, scale=1.0)
@@ -628,7 +650,7 @@ g_no = risk.var_garch(x08, 0.01, window=1000, refit_every=20, show=False)
 check("scale=1 on returns in decimals (real fits): the WARNING says the SD is below 0.1 in 2 of the 2 refit windows, "
       "with the measured 8% to 40%, and to use scale=None; scale=100 on returns with a daily SD of 0.9% (the default of "
       "v2.12.3 and earlier, SD 0.9 for arch) has no finding about the scale and the VaR of the default scale within 1%",
-      len(ws) == 1 and ws[0]["level"] == "warning" and "scale=1 leaves the SD of the returns below 0.1 or at 100 or more "
+      len(ws) == 1 and ws[0]["level"] == "warning" and "scale=1 leaves the SD of the returns below 0.1 "
       "in 2 of the 2 refit windows" in ws[0]["message"] and "8% to 40%" in ws[0]["message"]
       and "scale=None" in ws[0]["action"] and "__" not in ws[0]["message"]
       and not any("leaves the SD" in w["message"] for w in g_ok.attrs["warnings"])
@@ -720,19 +742,13 @@ check("a series no longer than the window: every row NaN, no refit, and a WARNIN
               for w in g_short.attrs["warnings"]), g_short.attrs["warnings"])
 
 
-def raises_value(f, *a, **k):
-    try:
-        f(*a, **k)
-        return ""
-    except ValueError as e_:
-        return str(e_)
-    except Exception as e_:  # noqa: BLE001
-        return f"other: {type(e_).__name__}"
-
-
 check("alpha is the violation probability: 0.99 (the confidence level) is refused by var_garch and by dq_test",
       "in (0, 0.5)" in raises_value(risk.var_garch, x14.iloc[:1010], 0.99, show=False)
-      and "in (0, 0.5)" in raises_value(risk.dq_test, x14, x14.abs() + 1.0, 0.99))
+      and "in (0, 0.5)" in raises_value(risk.dq_test, x14, x14.abs() + 1.0, 0.99)
+      and "in (0, 0.5)" in raises_value(risk.dq_test, x14, x14.abs() + 1.0, 0.5)
+      and "in (0, 0.5)" in raises_value(risk.var_garch, x14.iloc[:1010], 0.5, show=False)
+      and "in (0, 0.5)" in raises_value(risk.backtest_var, pd.Series(np.zeros(300)), {"m": pd.Series(np.ones(300))},
+                                        alpha=0.99, show=False))
 
 
 # --- dq_test
@@ -811,9 +827,11 @@ check("dq_test with 6 common days or fewer (lags + 2) raises with the count", "m
       and "got 6" in _short, _short)
 
 
-check("dq_test: n_sim of 0, -1 or 2.5 is refused with the reason",
-      all("n_sim must be a whole number of draws, 1 or more" in raises_value(risk.dq_test, r_dq, v_dq, 0.05, n_sim=k_)
-          for k_ in (0, -1, 2.5)))
+check("dq_test: n_sim of 0, -1, 2.5 or True is refused with the reason; an infinite VaR is refused (it was taken for "
+      "a constant VaR)",
+      all("n_sim must be an int, the number of draws, 1 or more" in raises_value(risk.dq_test, r_dq, v_dq, 0.05, n_sim=k_)
+          for k_ in (0, -1, 2.5, True))
+      and "finite returns and VaR" in raises_value(risk.dq_test, r_dq, v_dq.where(v_dq.index != 50, np.inf), 0.05))
 # a VaR that varies little around a large level is not a constant VaR (review r1, S3-2)
 g_flat = np.sin(np.arange(900) / 7.0)
 v_flat = pd.Series(1e6 * (1 + 1e-7 * g_flat))
@@ -854,31 +872,65 @@ check("dq_test on 40 days with a constant VaR: p_dq is the share of TESTABLE nul
       and d_t["n_sim"] == 1999, (d_t["p_dq"], p_cond, p_strict, p_unc, se_t))
 r_r = np.zeros(30)
 r_r[9] = -3.0
-d_rare = risk.dq_test(pd.Series(r_r), pd.Series(np.full(30, 2.0)), 1e-6, n_sim=20)
-check("dq_test when almost no null draw is testable (alpha 1e-6, 30 days): n_sim is the number of testable draws "
-      "used, below the 20 asked, p_dq is (1 + count) / (n_sim + 1) and a notice says how many draws were testable",
-      d_rare["n_sim"] < 20 and abs(d_rare["p_dq"] * (d_rare["n_sim"] + 1) - round(d_rare["p_dq"] * (d_rare["n_sim"] + 1))) < 1e-9
-      and any(w["level"] == "notice" and f"only {d_rare['n_sim']} of the 4000 null draws were testable" in w["message"]
-              for w in d_rare["warnings"]), d_rare)
+d_none = risk.dq_test(pd.Series(r_r), pd.Series(np.full(30, 2.0)), 1e-6, n_sim=20)
+check("dq_test when no null draw is testable (alpha 1e-6, 30 days): p_dq is NaN, not 1, n_sim is 0 and the notice says "
+      "so (review r2)",
+      d_none["n_sim"] == 0 and np.isnan(d_none["p_dq"])
+      and any(w["level"] == "notice" and "only 0 of the 4000 null draws were testable" in w["message"]
+              and "p_dq is NaN" in w["message"] for w in d_none["warnings"]), d_none)
+d_rare = risk.dq_test(pd.Series(r_r), pd.Series(np.full(30, 2.0)), 1.5e-4, n_sim=50)
+nt = [w["message"] for w in d_rare["warnings"] if "null draws were testable" in w["message"]]
+drawn_ = int(nt[0].split(" of the ")[1].split(" null draws")[0]) if nt else -1
+check("dq_test when few null draws are testable (alpha 1.5e-4, 30 days, 50 asked): the draws stop at 200 times the "
+      "number asked (10,000, up to one block more), n_sim is the number of testable draws used (some, fewer than 50), "
+      "p_dq is (1 + count) / (n_sim + 1) and the notice gives the counts and that floor",
+      0 < d_rare["n_sim"] < 50 and 10000 <= drawn_ < 10050
+      and abs(d_rare["p_dq"] * (d_rare["n_sim"] + 1) - round(d_rare["p_dq"] * (d_rare["n_sim"] + 1))) < 1e-9
+      and d_rare["p_dq"] >= 1 / (d_rare["n_sim"] + 1) and len(nt) == 1
+      and f"only {d_rare['n_sim']} of the {drawn_} null draws were testable" in nt[0]
+      and f"fewer than the 50 asked: p_dq cannot be below {1 / (d_rare['n_sim'] + 1):.3g}" in nt[0], d_rare)
 # backtest_var: 6 common days (review r1, S3-3), and days without a VaR inside the sample (S3-6)
 r_6 = pd.Series([0.0, 0.0, 0.0, 0.0, -3.0, 0.0])
+buf6 = io.StringIO()
 try:
-    t6_ = risk.backtest_var(r_6, {"m": pd.Series(np.full(6, 2.0))}, alpha=0.01, show=False)
-    six = bool(np.isnan(t6_.loc["m", "p_dq"]) and t6_.loc["m", "n"] == 6)
+    with contextlib.redirect_stdout(buf6):
+        t6_ = risk.backtest_var(r_6, {"m": pd.Series(np.full(6, 2.0))}, alpha=0.01)
+    m6_ = " | ".join(w["message"] for w in t6_.attrs["warnings"]["m"])
+    six = bool(np.isnan(t6_.loc["m", "p_dq"]) and t6_.loc["m", "n"] == 6
+               and "6 common days: the DQ test needs more than 6" in m6_ and "a violation every day" not in m6_
+               and "DQ not testable (6 common days)" in buf6.getvalue() and "constant hits" not in buf6.getvalue())
 except Exception as e_:  # noqa: BLE001
     six = f"{type(e_).__name__}: {e_}"
-check("backtest_var with 6 common days (dq_test needs more than 6): a table with p_dq NaN, not an error", six is True, six)
+check("backtest_var with 6 common days (dq_test needs more than 6): a table with p_dq NaN, not an error, and the notice "
+      "and the printed line give that reason, not 'a violation every day' (the hits after day 4 vary here)",
+      six is True, (six, buf6.getvalue()[-300:]))
 v_gap = v_dq.copy()
 v_gap.iloc[300:350] = np.nan
 v_late = v_dq.copy()
 v_late.iloc[:100] = np.nan
+v_end = v_dq.copy()
+v_end.iloc[300:350] = np.nan
+v_end.iloc[-30:] = np.nan
+te_ = risk.backtest_var(r_dq, {"end": v_end, "full": v_dq}, alpha=0.05, show=False)
+r_nan = r_dq.copy()
+r_nan.iloc[300:305] = np.nan          # five of the days without a VaR have no return either: not counted
+tn_ = risk.backtest_var(r_nan, {"end": v_end, "full": v_dq}, alpha=0.05, show=False)
+check("backtest_var: a block without a VaR at the end of the sample counts too (review r2: a failed last refit of "
+      "var_garch): 50 days inside and 30 at the end are 80 days in the NOTICE, and 820 common days; a day with "
+      "neither a return nor a VaR is not counted (five of them: 75)",
+      te_.loc["end", "n"] == 820 and te_.loc["full", "n"] == 820
+      and any("80 days after this model's first VaR have none" in w["message"] for w in te_.attrs["warnings"]["end"])
+      and not any("first VaR have none" in w["message"] for w in te_.attrs["warnings"]["full"])
+      and tn_.loc["end", "n"] == 820
+      and any("75 days after this model's first VaR have none" in w["message"] for w in tn_.attrs["warnings"]["end"]),
+      (te_.attrs["warnings"], tn_.attrs["warnings"]))
 tg = risk.backtest_var(r_dq, {"gap": v_gap, "late": v_late}, alpha=0.05, show=False)
 check("backtest_var: 50 days without a VaR inside a model's sample are a NOTICE for that model with the count (they "
       "are dropped from every model: 750 common days); a model that only starts later has no such notice",
       tg.loc["gap", "n"] == 750 and tg.loc["late", "n"] == 750
-      and any(w["level"] == "notice" and "50 days inside this model's sample have no VaR" in w["message"]
+      and any(w["level"] == "notice" and "50 days after this model's first VaR have none" in w["message"]
               for w in tg.attrs["warnings"]["gap"])
-      and not any("inside this model's sample" in w["message"] for w in tg.attrs["warnings"]["late"]), tg.attrs["warnings"])
+      and not any("first VaR have none" in w["message"] for w in tg.attrs["warnings"]["late"]), tg.attrs["warnings"])
 
 
 # size at 5% with the true conditional VaR of a GARCH, 99% VaR on 250 days (the Basel case): 400 samples. Measured
@@ -904,6 +956,19 @@ check("dq_test size at 5%, true 99% VaR on 250 days, 400 samples: the simulated 
       "SEs, fixed before the run) and the chi2 p of earlier versions in more than 6% and more often than it",
       np.mean(rej_mc) <= 0.083 and np.mean(rej_chi) > 0.06 and np.mean(rej_chi) > np.mean(rej_mc),
       (np.mean(rej_mc), np.mean(rej_chi)))
+
+# among the samples with a p, where many have none: constant true VaR at 99%, 100 days (about 37% of samples are not
+# testable). Measured before on other seeds: 5.7% of 1,825 reported p (resume_m4_condicional.log); with the law of all
+# draws, 7.4% (review r1) and 6.8% to 7.0% (review r2)
+g_c = np.random.default_rng(2121406)
+rep_p = []
+for i_ in range(2500):
+    d_ = risk.dq_test(pd.Series(g_c.standard_normal(100)), pd.Series(np.full(100, -stats.norm.ppf(0.01))), 0.01, seed=i_)
+    if not np.isnan(d_["p_dq"]):
+        rep_p.append(d_["p_dq"] < 0.05)
+check("dq_test among the samples with a p (constant true 99% VaR, 100 days, 2,500 samples, about 1,550 with a p): the "
+      "simulated p rejects in at most 6.3% (5% plus 2.4 SEs, fixed before the run)",
+      1400 < len(rep_p) < 1700 and np.mean(rep_p) <= 0.063, (len(rep_p), np.mean(rep_p)))
 
 # backtest_var uses the simulated p and says so
 buf_b = io.StringIO()
