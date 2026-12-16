@@ -855,13 +855,24 @@ UNDO += [('''    tab = _table(th, V, names, alpha)
                                                 else "heteroskedasticity-robust moments"))
 ''', '''    tab = _table(th, V, names, alpha)
 ''')]
+# v2.12.15, review r1 (F3): a second documented edit in gmm. Its bound test reads a missing standard error as "at the
+# bound" (through _near_bound, as emm and indirect_inference do), because a zero variance is NaN since this version
+# and the old test skipped it. With a finite standard error the condition is the same. Undone here new -> old.
+UNDO += [('''            if _near_bound(th[j], se[j], b):       # review r1 (F3): also with no standard error (NaN since v2.12.15)
+                where = f"is within one SE ({se[j]:.3g}) of" if np.isfinite(se[j]) else "is at"
+                warns.append(_finding(
+                    "warning", f"{names[j]} = {th[j]:.6g} {where} its {side} bound {b:g}",''',
+          '''            if np.isfinite(b) and np.isfinite(se[j]) and abs(th[j] - b) <= max(se[j], 1e-8 * (1 + abs(b))):
+                warns.append(_finding(
+                    "warning", f"{names[j]} = {th[j]:.6g} is within one SE ({se[j]:.3g}) of its {side} bound {b:g}",''')]
 once = tail_once and all(part.count(a) == 1 for a, _ in UNDO)
 for a, b in UNDO:
     part = part.replace(a, b)
 check("gmm: from _gmm_S to the end of estimation.py the source is the v2.11.2 text once the documented edits are "
       "undone (v2.11.3: the function's new name and first docstring lines, the alias; v2.12.0: the Parzen weight "
       "line, three docstring lines, the block appended after lr_test; v2.12.8: gmm's last paragraph and lr_test's "
-      "boundary texts; v2.12.15: the finding and the se type after gmm's table) (SHA-256 of that text)",
+      "boundary texts; v2.12.15: the finding and the se type after gmm's table, and the bound test through "
+      "_near_bound) (SHA-256 of that text)",
       once and hashlib.sha256(part.encode()).hexdigest()
       == "a8d15105c1cbbe6d1d624fc1d44b018e8e15328eb74d12f1d6f3bbe1a02d527c", once)
 check("gmm: _gmm_steps is _stable_steps (one function), and the fixed step is the same number as before",

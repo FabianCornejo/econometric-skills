@@ -196,6 +196,7 @@ def _err(f, *a, **kw):
     return "no error"
 
 
+_NOATTR = [{"level": "attrs has no 'warnings'", "message": "", "action": ""}] * 99     # a FAIL line, not a KeyError
 _i15 = pd.bdate_range("2024-01-02", periods=12)
 _l15 = pd.Series([0, 0, 0, 1, 1, 1, 1, 0, 0, 1, 1, 1], index=_i15)
 _r0 = [0.01, -0.02, 0.015, -0.01, 0.02]                                  # the five returns of regime 0
@@ -206,10 +207,10 @@ for _c in (0.001, 0.5, -0.003, 0.0):
     check(f"v2.12.15 regime_summary, regime 1 constant at {_c}: its Sharpe is NaN (it was inf, or NaN without a word at "
           "0), a warning names regime 1 and is printed; regime 0 keeps mean x 252 / (SD x sqrt(252))",
           np.isnan(_t.loc[1, "sharpe"]) and _t.loc[1, "ann_vol"] == 0 and abs(_t.loc[1, "ann_mean"] - 252 * _c) < 1e-12
-          and abs(_t.loc[0, "sharpe"] / _sh0 - 1) < 1e-12 and len(_t.attrs["warnings"]) == 1
-          and _t.attrs["warnings"][0]["level"] == "warning"
-          and _t.attrs["warnings"][0]["message"].startswith("regime(s) 1: the returns do not vary")
-          and "do not report a Sharpe ratio" in _t.attrs["warnings"][0]["action"]
+          and abs(_t.loc[0, "sharpe"] / _sh0 - 1) < 1e-12 and len(_t.attrs.get("warnings", _NOATTR)) == 1
+          and _t.attrs.get("warnings", _NOATTR)[0]["level"] == "warning"
+          and _t.attrs.get("warnings", _NOATTR)[0]["message"].startswith("regime(s) 1: the returns do not vary")
+          and "do not report a Sharpe ratio" in _t.attrs.get("warnings", _NOATTR)[0]["action"]
           and _o.count("WARNING: regime(s) 1: the returns do not vary") == 1, (_t, _o))
 _n_flat = {"log": 0, "pct": 0}
 _n_case = 0
@@ -221,7 +222,7 @@ for _ in range(150):
     for _k, _ret in (("log", np.log(_pr).diff().dropna().to_numpy()), ("pct", _pr.pct_change().dropna().to_numpy())):
         _s = pd.Series(np.r_[np.random.default_rng(1).normal(0, 0.01, 30), _ret])
         _t, _ = _out(rg.regime_summary, _s, pd.Series(np.r_[np.zeros(30), np.ones(_m)]))
-        _n_flat[_k] += bool(np.isnan(_t.loc[1.0, "sharpe"]) and len(_t.attrs["warnings"]) == 1
+        _n_flat[_k] += bool(np.isnan(_t.loc[1.0, "sharpe"]) and len(_t.attrs.get("warnings", _NOATTR)) == 1
                             and np.isfinite(_t.loc[0.0, "sharpe"]))
 check("v2.12.15 regime_summary, a constant RATE with the returns taken from prices (150 price paths, levels 0.01 to "
       "1e9, rates 1e-6 to 0.1; log and pct): every one gives NaN with the warning (before: a finite Sharpe above 1e4)",
@@ -233,27 +234,30 @@ for _d in (1e-2, 1e-5, 1e-7):                           # one step of relative s
     _s = pd.Series(np.r_[_base, np.full(125, 5e-4), np.full(125, 5e-4 * (1 + _d))])
     _t, _o = _out(rg.regime_summary, _s, _lab2)
     _mu, _sd = 5e-4 * (1 + _d / 2), 5e-4 * _d / 2 * math.sqrt(250 / 249)       # mean and SD (ddof 1) of the two levels
-    _keep[_d] = (abs(_t.loc[1.0, "sharpe"] / (_mu * 252 / (_sd * math.sqrt(252))) - 1) < 1e-6, _t.attrs["warnings"], _o)
+    _keep[_d] = (abs(_t.loc[1.0, "sharpe"] / (_mu * 252 / (_sd * math.sqrt(252))) - 1) < 1e-6, _t.attrs.get("warnings", _NOATTR), _o)
 check("v2.12.15 regime_summary, the other side of the cut (FLAT_VOL = 1e-8): a daily rate with one step of 1e-2, 1e-5 "
-      "or 1e-7 of its size (SD/|mean| 5e-3, 5e-6, 5e-8) keeps its Sharpe, equal to the closed form to 1e-6, no warning",
-      rg.FLAT_VOL == 1e-8 and all(v[0] and v[1] == [] and v[2] == "" for v in _keep.values()),
+      "or 1e-7 of its size (SD/|mean| 5e-3, 5e-6, 5e-8) keeps its Sharpe, equal to the closed form to 1e-6, with no "
+      "WARNING and one NOTICE (review r1: an SD of a tenth of |mean| or less is flagged, numbers kept)",
+      rg.FLAT_VOL == 1e-8 and all(v[0] and [w["level"] for w in v[1]] == ["notice"]
+                                  and "regime(s) 1.0: the returns barely vary" in v[1][0]["message"]
+                                  and v[2].count("NOTICE:") == 1 and "WARNING" not in v[2] for v in _keep.values()),
       {k: (v[0], v[1]) for k, v in _keep.items()})
 _s = pd.Series(np.r_[_base, np.full(125, 5e-4), np.full(125, 5e-4 * (1 + 1e-9))])           # SD/|mean| 5e-10
 _t, _ = _out(rg.regime_summary, _s, _lab2)
 check("v2.12.15 regime_summary: a step of 1e-9 (SD/|mean| 5e-10, below the cut) is 'no variation': NaN with the warning",
-      np.isnan(_t.loc[1.0, "sharpe"]) and len(_t.attrs["warnings"]) == 1, _t)
+      np.isnan(_t.loc[1.0, "sharpe"]) and len(_t.attrs.get("warnings", _NOATTR)) == 1, _t)
 _t, _o = _out(rg.regime_summary, np.array([0.01, 0.02, -0.01, 0.03]), [0, 0, 1, 2])
 check("v2.12.15 regime_summary: arrays and lists are taken by position; regimes of one row get NaN volatility and "
       "Sharpe with a NOTICE that names them (1, 2), and regime 0 keeps its numbers",
       list(_t.index) == [0, 1, 2] and np.isnan(_t.loc[[1, 2], ["ann_vol", "sharpe"]].to_numpy()).all()
-      and abs(_t.loc[0, "ann_mean"] - 0.015 * 252) < 1e-12 and len(_t.attrs["warnings"]) == 1
-      and _t.attrs["warnings"][0]["level"] == "notice" and "regime(s) 1, 2: one row only" in _t.attrs["warnings"][0]["message"]
+      and abs(_t.loc[0, "ann_mean"] - 0.015 * 252) < 1e-12 and len(_t.attrs.get("warnings", _NOATTR)) == 1
+      and _t.attrs.get("warnings", _NOATTR)[0]["level"] == "notice" and "regime(s) 1, 2: one row only" in _t.attrs.get("warnings", _NOATTR)[0]["message"]
       and _o.count("NOTICE: regime(s) 1, 2: one row only") == 1, (_t, _o))
 _t, _o = _out(rg.regime_summary, pd.Series([0.01, -0.02, 0.015, 0.001, 0.001, 0.001], index=_i15[:6]),
               pd.Series([0, 0, 0, 1, 1, 1], index=_i15[:6]), show=False)
 check("v2.12.15 regime_summary: show=False prints nothing and keeps the finding in attrs; a table without findings "
       "prints nothing either; the columns are the documented ones",
-      _o == "" and len(_t.attrs["warnings"]) == 1
+      _o == "" and len(_t.attrs.get("warnings", _NOATTR)) == 1
       and _out(rg.regime_summary, pd.Series(_r0 + _r0), pd.Series([0] * 5 + [1] * 5))[1] == ""
       and list(_t.columns) == ["share_time", "ann_mean", "ann_vol", "sharpe", "avg_duration"] and _t.index.name == "s",
       (_o, _t.attrs))
@@ -287,7 +291,10 @@ check("v2.12.15 kmeans_regimes prints the silhouette without the verdict '>0.5 s
 check("v2.12.15 SILHOUETTE_NOTE carries the measured values, each once",
       all(rg.SILHOUETTE_NOTE.count(w) == 1 for w in (
           "0.53 to 0.56 with one feature", "0.31 to 0.35 with two", "0.22 to 0.25 with three", "0.13 to 0.15 with five",
-          "0.06 to 0.09 with ten", "0.60, 0.39 and 0.15", "no cut-off for strong structure", "WITHOUT groups")),
+          "0.07 to 0.09 with ten", "no cut-off for strong structure", "WITHOUT groups", "That is a floor",
+          "Independent normal features", "regime_features of a random walk: 0.16 to 0.28",
+          "five features correlated at 0.9: 0.41", "lognormal ones: 0.41", "not evidence of regimes"))
+      and "Read the silhouette against" not in rg.SILHOUETTE_NOTE,
       rg.SILHOUETTE_NOTE)
 _s1 = [rg.kmeans_regimes(pd.DataFrame({"vol": np.random.default_rng(900 + _i).normal(size=500)}), 2, seed=_i,
                          show=False)["scores"]["silhouette"] for _i in range(8)]
@@ -317,13 +324,16 @@ _fe = {"negative pi0": _err(rg.forward_filter, _ll, np.array([1.5, -0.5]), _Pm),
        "pi0 of another length": _err(rg.forward_filter, _ll, np.array([0.2, 0.3, 0.5]), _Pm),
        "row of -inf": _err(rg.forward_filter, np.array([[0.0, 0.0], [-np.inf, -np.inf]]), np.array([0.5, 0.5]), _Pm),
        "unreachable": _err(rg.forward_filter, np.array([[0.0, -np.inf], [-np.inf, 0.0]]), np.array([1.0, 0.0]), np.eye(2)),
-       "NaN loglik": _err(rg.forward_filter, np.array([[0.0, np.nan]]), np.array([0.5, 0.5]), _Pm)}
+       "NaN loglik": _err(rg.forward_filter, np.array([[0.0, np.nan]]), np.array([0.5, 0.5]), _Pm),
+       "+inf loglik": _err(rg.forward_filter, np.array([[0.0, np.inf]]), np.array([0.5, 0.5]), _Pm)}
 _want = {"negative pi0": "pi0 must be weights", "pi0 of zeros": "pi0 must be weights", "pi0 with NaN": "pi0 must be weights",
          "rows of P not adding to 1": "P must be a transition matrix", "negative P": "P must be a transition matrix",
          "pi0 of another length": "pi0 must have 2 entries", "row of -inf": "observation 1 (counting from 0) has likelihood zero",
-         "unreachable": "observation 1 (counting from 0) has likelihood zero", "NaN loglik": "loglik has NaN or +inf"}
-check("v2.12.15 forward_filter refuses what is not a probability with its own message (9 cases: before, 'probabilities' "
-      "of 5 and -4, rows of NaN, or no error)", all(_want[k] in v for k, v in _fe.items()) and len(_fe) == 9, _fe)
+         "unreachable": "observation 1 (counting from 0) has likelihood zero", "NaN loglik": "loglik has NaN or +inf",
+         "+inf loglik": "loglik has NaN or +inf"}
+check("v2.12.15 forward_filter refuses what is not a probability with its own message (10 cases: before, "
+      "'probabilities' of 5 and -4, rows of NaN, or no error)",
+      all(_want[k] in v for k, v in _fe.items()) and len(_fe) == 10, _fe)
 _ok0 = rg.forward_filter(np.array([[0.0, -np.inf], [0.0, 0.0]]), np.array([0.5, 0.5]), _Pm)
 check("v2.12.15 forward_filter: an impossible value under one state only (-inf) is still filtered: (1, 0), then the "
       "first row of P", np.allclose(_ok0, [[1.0, 0.0], [0.9, 0.1]], atol=1e-15), _ok0)
@@ -342,6 +352,106 @@ check("v2.12.15 compare_labels: lists and arrays by position (a relabelling: ARI
       "index on both sides is matched by position (4 rows in the cross table)",
       abs(_cl2["ARI"] - 1) < 1e-12 and int(_cl2["crosstab"].to_numpy().sum()) == 6
       and int(_cl3["crosstab"].to_numpy().sum()) == 4, (_cl2, _cl3))
+
+# ---- review r1 of v2.12.15 ---------------------------------------------------------------------------------
+def _try(f, *a, **kw):
+    """The result, or the error as text: a refusal must show as a FAIL line, never stop the file."""
+    try:
+        with _cl.redirect_stdout(_io.StringIO()):
+            return f(*a, **kw)
+    except Exception as e:  # noqa: BLE001
+        return f"{type(e).__name__}: {e}"
+
+
+def _same(a, b):
+    return isinstance(a, pd.DataFrame) and isinstance(b, pd.DataFrame) and a.shape == b.shape \
+        and np.allclose(a.to_numpy(float), b.to_numpy(float), rtol=0, atol=1e-12, equal_nan=True)
+
+
+# F4: the notice for a regime that barely varies. Two levels m (1 - d) and m (1 + d), half the rows each, have
+# SD / |mean| = d sqrt(n / (n - 1)) by hand.
+def _two_levels(m, d, n_lo, n_hi):
+    return pd.Series(np.r_[_base, np.full(n_lo, m * (1 - d)), np.full(n_hi, m * (1 + d))]), \
+        pd.Series(np.r_[np.zeros(30), np.ones(n_lo + n_hi)])
+
+
+_nf = {}
+for _key, (_m, _d, _lo, _hi) in {"0.09": (5e-4, 0.09, 125, 125), "0.11": (5e-4, 0.11, 125, 125),
+                                 "negative mean": (-5e-4, 0.05, 125, 125), "4 rows": (5e-4, 0.01, 2, 2),
+                                 "5 rows": (5e-4, 0.01, 2, 3)}.items():
+    _t = _try(rg.regime_summary, *_two_levels(_m, _d, _lo, _hi))
+    _nf[_key] = ([w["level"] for w in _t.attrs.get("warnings", _NOATTR)], bool(np.isfinite(_t.loc[1.0, "sharpe"]))) \
+        if isinstance(_t, pd.DataFrame) else _t
+check("v2.12.15 (r1) regime_summary, NOTICE for SD <= 0.1 |mean| in a regime of 5 rows or more (NEAR_FLAT_VOL, "
+      "NEAR_FLAT_MIN): SD/|mean| 0.0902 is flagged and 0.1102 is not; a negative mean counts by its size; 4 rows are "
+      "not flagged and 5 are; the Sharpe is kept in every case",
+      rg.NEAR_FLAT_VOL == 0.1 and rg.NEAR_FLAT_MIN == 5
+      and _nf == {"0.09": (["notice"], True), "0.11": ([], True), "negative mean": (["notice"], True),
+                  "4 rows": ([], True), "5 rows": (["notice"], True)}, _nf)
+_pr = {}
+for _dec in (4, 6, 8):                       # a fixed rate of 3e-4 a day, price published with _dec decimals
+    _px = pd.Series(np.round(100 * 1.0003 ** np.arange(301), _dec))
+    for _kind, _ret in (("log", np.log(_px).diff().dropna()), ("pct", _px.pct_change().dropna())):
+        _t = _try(rg.regime_summary, _ret, pd.Series(0, index=_ret.index))
+        _pr[(_dec, _kind)] = ([w["level"] for w in _t.attrs.get("warnings", _NOATTR)], float(_t.loc[0, "sharpe"])) \
+            if isinstance(_t, pd.DataFrame) else _t
+_rn = _try(rg.regime_summary, pd.Series(np.random.default_rng(8).normal(5e-4, 0.01, 500)), pd.Series([0, 1] * 250))
+check("v2.12.15 (r1) regime_summary: a fixed rate from prices rounded to 4, 6 or 8 decimals (log and pct returns) is "
+      "NOT NaN (the 1e-8 rule needs full double precision) and gets the NOTICE, with a printed Sharpe above 1000; "
+      "ordinary returns (SD 20 times the mean) get no finding",
+      all(not isinstance(v, str) and v[0] == ["notice"] and v[1] > 1000 for v in _pr.values()) and len(_pr) == 6
+      and isinstance(_rn, pd.DataFrame) and _rn.attrs.get("warnings", _NOATTR) == [], _pr)
+_t2 = _try(rg.regime_summary, pd.Series([0.01, -0.02, 0.015, 0.002, 0.002]), pd.Series([0, 0, 0, 1, 1]))
+check("v2.12.15 (r1) regime_summary: a regime of exactly two equal rows is 'no variation' (the rule is from two rows "
+      "on): Sharpe NaN with the WARNING",
+      isinstance(_t2, pd.DataFrame) and bool(np.isnan(_t2.loc[1, "sharpe"])) and _t2.loc[1, "ann_vol"] == 0
+      and [w["level"] for w in _t2.attrs.get("warnings", _NOATTR)] == ["warning"], _t2)
+
+# F11 (mutants r02, r08): an array next to a Series takes the Series's rows by POSITION, whatever its index
+_g11 = np.random.default_rng(11)
+_ra, _la = _g11.normal(0, 0.01, 100), np.repeat([0, 1, 2, 0, 1], 20)
+_pos = _try(rg.regime_summary, pd.Series(_ra), pd.Series(_la))                       # both 0..99: by position
+_by = {"Series 60.., array": _try(rg.regime_summary, pd.Series(_ra, index=range(60, 160)), _la),
+       "array, Series 60..": _try(rg.regime_summary, _ra, pd.Series(_la, index=range(60, 160))),
+       "Series dates, list": _try(rg.regime_summary, pd.Series(_ra, index=pd.bdate_range("2024-01-02", periods=100)), list(_la)),
+       "array, Series dates": _try(rg.regime_summary, _ra, pd.Series(_la, index=pd.bdate_range("2024-01-02", periods=100)))}
+check("v2.12.15 (r1) regime_summary: a Series whose index is 60..159, or dates, next to an array or a list of the "
+      "same length gives the table of the two matched by position (both orders): the rows are not shifted by 60",
+      isinstance(_pos, pd.DataFrame) and all(_same(v, _pos) for v in _by.values()),
+      {k: (v if isinstance(v, str) else v["sharpe"].round(4).tolist()) for k, v in _by.items()})
+_lb = np.where(_g11.random(100) < 0.2, (_la + 1) % 3, _la)
+_cpos = _try(rg.compare_labels, pd.Series(_la), pd.Series(_lb))
+_cby = {"Series 60.., array": _try(rg.compare_labels, pd.Series(_la, index=range(60, 160)), _lb),
+        "array, Series 60..": _try(rg.compare_labels, _la, pd.Series(_lb, index=range(60, 160))),
+        "Series dates, array": _try(rg.compare_labels, pd.Series(_la, index=pd.bdate_range("2024-01-02", periods=100)), _lb)}
+check("v2.12.15 (r1) compare_labels: the same, by position (ARI equal to that of the two series on 0..99, 100 rows in "
+      "the cross table)",
+      isinstance(_cpos, dict) and 0.2 < _cpos["ARI"] < 0.95
+      and all(isinstance(v, dict) and abs(v["ARI"] - _cpos["ARI"]) < 1e-12
+              and int(v["crosstab"].to_numpy().sum()) == 100 for v in _cby.values()),
+      {k: (v if isinstance(v, str) else v["ARI"]) for k, v in _cby.items()})
+
+# F5 (and mutant r06): the tolerance on the rows of P
+_P7, _P4 = _Pm + np.array([[1e-7, 0.0], [0.0, 0.0]]), _Pm + np.array([[1e-4, 0.0], [0.0, 0.0]])
+_f7, _f32 = _try(rg.forward_filter, _ll, [0.5, 0.5], _P7), _try(rg.forward_filter, _ll, [0.5, 0.5], _Pm.astype(np.float32))
+_f3 = _try(rg.forward_filter, _ll, [0.5, 0.5], np.array([[0.667, 0.333], [0.143, 0.857]]) + 0.0)
+_e4 = _err(rg.forward_filter, _ll, [0.5, 0.5], _P4)
+_e3 = _err(rg.forward_filter, _ll, [0.5, 0.5], np.array([[0.667, 0.334], [0.143, 0.857]]))
+check("v2.12.15 (r1) forward_filter: rows of P that miss 1 by 1e-7, or a float32 matrix, are filtered (equal to the "
+      "exact matrix to 1e-6; P_ROW_TOL = 1e-6); a row off by 1e-4 or by 0.001 is refused and the message gives the gap",
+      rg.P_ROW_TOL == 1e-6 and all(isinstance(v, np.ndarray) and np.allclose(v, _ff, atol=1e-6) for v in (_f7, _f32))
+      and isinstance(_f3, np.ndarray)
+      and "within 1e-06" in _e4 and "largest |row sum - 1| here is 0.0001" in _e4
+      and "largest |row sum - 1| here is 0.001" in _e3, (_e4, _e3, _f7 if isinstance(_f7, str) else "", _f32 if isinstance(_f32, str) else ""))
+
+# F8: the floor is a floor: correlated features without any group give far more than the independent ones
+_C9 = np.full((5, 5), 0.9) + 0.1 * np.eye(5)
+_sc = [rg.kmeans_regimes(pd.DataFrame(np.random.default_rng(970 + _i).normal(size=(500, 5)) @ np.linalg.cholesky(_C9).T,
+                                      columns=["vol", "b", "c", "d", "e"]), 3, seed=_i, show=False)["scores"]["silhouette"]
+       for _i in range(6)]
+check("v2.12.15 (r1) one normal cloud, five features correlated at 0.9, no group: every silhouette is above 0.3 (the "
+      "note says 0.41; independent features give 0.13 to 0.15), so the values of the note are a floor",
+      min(_sc) > 0.3 and max(_sc) < 0.5, _sc)
 
 print(f"\n{sum(results)}/{len(results)} checks passed")
 sys.exit(0 if sum(results) == len(results) else 1)

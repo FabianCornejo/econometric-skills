@@ -49,6 +49,7 @@ def err(*a, **kw):
     return "no error"
 
 
+NOATTR = [{"level": "attrs has no 'warnings'", "message": "", "action": ""}] * 99   # a FAIL line, not a KeyError
 N, MU, SIGMA, R = 25, 1.0, 2.0, 8000
 
 
@@ -70,7 +71,7 @@ hit = np.abs(draws[:, 0] - MU) <= Z * draws[:, 1]
 check("columns exact, in the documented order; index named 'estimator'; nothing printed without a finding",
       list(t.columns) == ["mean", "median", "sd", "mean_mcse", "n_valid", "bias", "median_bias", "rmse", "coverage",
                           "rejection_rate", "coverage_mcse", "n_ci"] and t.index.name == "estimator"
-      and list(t.index) == ["mean", "median"] and out == "" and t.attrs["warnings"] == [], (list(t.columns), out))
+      and list(t.index) == ["mean", "median"] and out == "" and t.attrs.get("warnings", NOATTR) == [], (list(t.columns), out))
 check("mean, median, sd (ddof 1), bias and rmse equal the replications redrawn with the same generator (1e-12)",
       abs(t.loc["mean", "mean"] - draws[:, 0].mean()) < 1e-12 and abs(t.loc["mean", "sd"] - draws[:, 0].std(ddof=1)) < 1e-12
       and abs(t.loc["mean", "median"] - np.median(draws[:, 0])) < 1e-12
@@ -122,7 +123,8 @@ def fragile():
     def f(d):
         state["i"] += 1
         e, s = mean_se(d)
-        return (np.nan if state["i"] in BAD_EST else e), BAD_SE.get(state["i"], s)
+        # replication 100 fails with an infinite estimate (review r1: it must not count as valid), 7 and 101 with NaN
+        return ((np.inf if state["i"] == 100 else np.nan) if state["i"] in BAD_EST else e), BAD_SE.get(state["i"], s)
     return f
 
 
@@ -133,9 +135,12 @@ d2 = np.array([mean_se(g.normal(MU, SIGMA, N)) for _ in range(R2)])
 keep_e = np.array([i + 1 not in BAD_EST for i in range(R2)])
 keep_c = keep_e & np.array([i + 1 not in BAD_SE for i in range(R2)])
 hit2 = np.abs(d2[:, 0] - MU) <= Z * d2[:, 1]
-check("3 NaN estimates in 600: n_valid 597, and mean, sd, bias and rmse are those of the 597 valid replications "
-      "(before: all NaN)", tf.loc["fragile", "n_valid"] == 597
+check("3 estimates that are NaN or infinite in 600: n_valid 597, and mean, median, sd, bias, median_bias and rmse are "
+      "those of the 597 valid replications (before: all NaN)", tf.loc["fragile", "n_valid"] == 597
       and abs(tf.loc["fragile", "mean"] - d2[keep_e, 0].mean()) < 1e-12
+      and abs(tf.loc["fragile", "median"] - np.median(d2[keep_e, 0])) < 1e-12
+      and abs(tf.loc["fragile", "median_bias"] - (np.median(d2[keep_e, 0]) - MU)) < 1e-12
+      and abs(tf.loc["fragile", "bias"] - (d2[keep_e, 0].mean() - MU)) < 1e-12
       and abs(tf.loc["fragile", "sd"] - d2[keep_e, 0].std(ddof=1)) < 1e-12
       and abs(tf.loc["fragile", "rmse"] - math.sqrt(np.mean((d2[keep_e, 0] - MU) ** 2))) < 1e-12
       and abs(tf.loc["fragile", "mean_mcse"] - d2[keep_e, 0].std(ddof=1) / math.sqrt(597)) < 1e-14, tf.loc["fragile"])
@@ -143,9 +148,11 @@ check("4 unusable standard errors (NaN, 0, negative, inf) among the 597: n_ci 59
       "those 593 (before: the coverage vanished, or the NaN estimate counted as a miss)",
       tf.loc["fragile", "n_ci"] == 593 and int(keep_c.sum()) == 593
       and abs(tf.loc["fragile", "coverage"] - hit2[keep_c].mean()) < 1e-15
+      and abs(tf.loc["fragile", "rejection_rate"] - (593 - hit2[keep_c].sum()) / 593) < 1e-15
+      and abs(tf.loc["fragile", "rejection_rate"] - (600 - hit2[keep_c].sum()) / 600) > 1e-6       # not over R
       and abs(tf.loc["fragile", "coverage_mcse"]
               - math.sqrt(hit2[keep_c].mean() * (1 - hit2[keep_c].mean()) / 593)) < 1e-15, tf.loc["fragile"])
-wf = tf.attrs["warnings"]
+wf = tf.attrs.get("warnings", NOATTR)
 check("two findings of level warning name the estimator and the counts (3 of 600; 4 of the 597), each with an action; "
       "printed once each; the estimator that works has none and its row equals a run of its own",
       len(wf) == 2 and all(w["level"] == "warning" and w["action"] for w in wf)
@@ -162,7 +169,7 @@ check("show=False prints nothing", outq == "", outq)
 tz, _ = run(dgp, {"never": lambda d: (np.nan, 1.0)}, R=20, truth=MU)
 check("an estimator that never gives an estimate: n_valid 0, NaN statistics, n_ci 0, and the warning says 20 of 20",
       tz.loc["never", "n_valid"] == 0 and tz.loc["never", "n_ci"] == 0 and np.isnan(tz.loc["never", "mean"])
-      and np.isnan(tz.loc["never", "coverage"]) and "never: 20 of 20" in tz.attrs["warnings"][0]["message"], tz)
+      and np.isnan(tz.loc["never", "coverage"]) and "never: 20 of 20" in tz.attrs.get("warnings", NOATTR)[0]["message"], tz)
 
 # what an estimator may return -------------------------------------------------------------------------------------
 try:                                     # a refusal here must be a FAIL line, not a crash of the file
@@ -191,6 +198,68 @@ check("R of 1, 0, 2.5 and True, alpha of 0, 1, 1.5 and a text, and estimators em
       (err(dgp, {"m": mean_se}, R=1), err(dgp, {"m": mean_se}, R=5, alpha=1.5), err(dgp, {}, R=5)))
 t2, _ = run(dgp, {"m": mean_se}, R=2, truth=MU)
 check("R = 2 is the smallest run: sd and its Monte Carlo error are finite", np.isfinite(t2.loc["m", ["sd", "mean_mcse"]].astype(float)).all(), t2)
+
+# ---- review r1 of v2.12.15 -----------------------------------------------------------------------------------------
+def attempt(*a, **kw):
+    """(table, printed) or the error as text: a refusal must be a FAIL line, never stop the file."""
+    try:
+        return run(*a, **kw)
+    except Exception as e:  # noqa: BLE001
+        return f"{type(e).__name__}: {e}"
+
+
+COV4 = ["coverage", "rejection_rate", "coverage_mcse", "n_ci"]
+ra = attempt(dgp, {"se always NaN": lambda d: (d.mean(), np.nan)}, R=50, truth=MU, seed=2)
+rb = attempt(dgp, {"works": mean_se, "se always NaN": lambda d: (d.mean(), np.nan), "no se": lambda d: d.mean()},
+             R=50, truth=MU, seed=2)
+check("an estimator that returns a pair and NEVER a usable se (review r1, F6: it lost its coverage columns without a "
+      "word): alone, and next to one that works, it has coverage NaN, n_ci 0 and the warning '50 of the 50'; the "
+      "estimator that returns no se has n_ci NaN and no warning",
+      not isinstance(ra, str) and not isinstance(rb, str)
+      and all(c in ra[0].columns for c in COV4) and ra[0].loc["se always NaN", "n_ci"] == 0
+      and bool(np.isnan(ra[0].loc["se always NaN", "coverage"]))
+      and [w["message"][:40] for w in ra[0].attrs.get("warnings", NOATTR)] == ["se always NaN: 50 of the 50 replications"]
+      and ra[1].count("WARNING: se always NaN: 50 of the 50") == 1
+      and rb[0].loc["se always NaN", "n_ci"] == 0 and bool(np.isnan(rb[0].loc["no se", "n_ci"]))
+      and rb[0].loc["works", "n_ci"] == 50
+      and [w["message"][:40] for w in rb[0].attrs.get("warnings", NOATTR)] == ["se always NaN: 50 of the 50 replications"],
+      (ra if isinstance(ra, str) else ra[0], rb if isinstance(rb, str) else rb[0]))
+rc = attempt(dgp, {"a": lambda d: d.mean(), "b": lambda d: (d.mean(), None), "c": lambda d: (d.mean(),)}, R=30, truth=MU)
+check("with truth and no estimator that returns a se (a number, (estimate, None), a tuple of one), the table has no "
+      "coverage column, as the Returns block says, and no warning",
+      not isinstance(rc, str) and list(rc[0].columns) == ["mean", "median", "sd", "mean_mcse", "n_valid", "bias",
+                                                           "median_bias", "rmse"]
+      and rc[0].attrs.get("warnings", NOATTR) == [] and rc[1] == ""
+      and "at least one estimator that returns (estimate, se)" in sim.monte_carlo.__doc__, rc)
+rd = attempt(dgp, {"pair": mean_se, "arrays of one": lambda d: (np.array([d.mean()]), np.array([d.std(ddof=1) / 5.0])),
+                   "array of one": lambda d: np.array([d.mean()]), "se None": lambda d: (d.mean(), None)},
+             R=100, truth=MU, seed=4)
+check("(estimate, se) as two arrays of one number each gives the row of the pair; an array of one number and "
+      "(estimate, None) give the estimate without coverage (review r1, F7)",
+      not isinstance(rd, str)
+      and np.allclose(rd[0].loc["pair"].to_numpy(float), rd[0].loc["arrays of one"].to_numpy(float), rtol=0, atol=1e-15)
+      and all(abs(rd[0].loc[k, "mean"] - rd[0].loc["pair", "mean"]) < 1e-15 and bool(np.isnan(rd[0].loc[k, "coverage"]))
+              for k in ("array of one", "se None")), rd)
+bad2 = {"texts in a pair": err(dgp, {"e": lambda d: ("1.5", "0.2")}, R=5),
+        "text as se": err(dgp, {"e": lambda d: (1.5, "0.2")}, R=5),
+        "bool": err(dgp, {"e": lambda d: True}, R=5),
+        "vector as estimate": err(dgp, {"e": lambda d: (np.array([1.0, 2.0]), 0.1)}, R=5)}
+check("texts inside a pair, a bool and a vector as the estimate are refused with the estimator's name (texts in a pair "
+      "were read as numbers)",
+      all(v.startswith("estimator 'e' returned ") and "both numbers" in v for v in bad2.values()), bad2)
+badt = {repr(v): err(dgp, {"m": mean_se}, R=5, truth=v) for v in (float("nan"), float("inf"), "1.0", [1.0, 2.0], True,
+                                                                    np.array([1.0, 1.0]))}
+ti = attempt(dgp, {"m": mean_se}, R=20, truth=1)
+check("truth must be one finite number: NaN, inf, a text, a list, a bool and an array are refused with its own message "
+      "(NaN and inf printed a coverage of 0 without a word); an integer is taken, and attrs['used'] keeps it as a float",
+      all(v.startswith("truth must be None or one finite number") for v in badt.values()) and len(badt) == 6
+      and not isinstance(ti, str) and ti[0].attrs.get("used", {}).get("truth") == 1.0
+      and isinstance(ti[0].attrs.get("used", {}).get("truth"), float), badt)
+tw = attempt(lambda r: r.normal(MU, SIGMA, N), {"wide": lambda d: (d.mean(), 100.0)}, R=20, truth=MU)
+check("every interval covers (se 100): coverage 1 and coverage_mcse 0, and the docstring says that 0 means 'no miss "
+      "seen', not 'exact'",
+      not isinstance(tw, str) and tw[0].loc["wide", "coverage"] == 1.0 and tw[0].loc["wide", "coverage_mcse"] == 0.0
+      and 'which says "no miss seen in n_ci", not "exact"' in " ".join(sim.monte_carlo.__doc__.split()), tw)
 
 # the demos that use monte_carlo keep working and carry the new columns ------------------------------------------
 with contextlib.redirect_stdout(io.StringIO()):

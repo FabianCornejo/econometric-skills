@@ -60,14 +60,18 @@ _cw = ("was zero or negative in 801", "se 9.2e-12, z 1.1e11, p = 0", "1e-9 or le
        "1e-8 of |mean| or less per period", "at most 1.8e-9 in 6,000 paths", "leaves 5e-8 and keeps its number",
        "`mean_mcse`, `n_valid`, `coverage_mcse`, `n_ci`", "a coverage of 0.922", "covers 93.8% by this measure",
        "0.53 to 0.56 with one feature", "0.31 to 0.35 with two", "0.22 to 0.25 with three", "0.13 to 0.15 with five",
-       "0.06 to 0.09 with ten", "ARI = 1.0 on zero pairs", '"probabilities" of 5 and -4', "121 characters with three "
+       "0.07 to 0.09 with ten", "ARI = 1.0 on zero pairs", "94% to 95% with 4 decimals and 45% to 50% with 2",
+       "0.1% of regimes of 5 rows at most", "rows may miss 1 by up to 1e-6", "no S1, 6 S2, 7 S3", '"probabilities" of 5 and -4', "121 characters with three "
        "columns and 155 with long titles", "158 characters wide instead of 51", "0.14877, where HC1 by hand is 0.14952",
        "(`treatments`, `questions`, `estimands`, `designs`, `datasets`, `horizons`)",
        "A replicated against a fixed reference: 152; B known truth: 148; C execution only: 9; D no test: 6")
 check("the CHANGELOG entry gives the measured numbers, each once (the variance rule and its two cuts, the regimes, "
       "the Monte Carlo columns, the silhouette, the tables, the levels)", once(entry, _cw) == [], once(entry, _cw))
-check("the cuts are the measured ones: DELTA_CANCEL 1e-9, NLS_EXACT_EPS 2, FLAT_VOL 1e-8",
-      (estimation.DELTA_CANCEL, estimation.NLS_EXACT_EPS, regimes.FLAT_VOL) == (1e-9, 2.0, 1e-8),
+check("the cuts are the measured ones: DELTA_CANCEL 1e-9, NLS_EXACT_EPS 2, FLAT_VOL 1e-8; from review r1, "
+      "NEAR_FLAT_VOL 0.1 with NEAR_FLAT_MIN 5 and P_ROW_TOL 1e-6",
+      (estimation.DELTA_CANCEL, estimation.NLS_EXACT_EPS, regimes.FLAT_VOL) == (1e-9, 2.0, 1e-8)
+      and (getattr(regimes, "NEAR_FLAT_VOL", None), getattr(regimes, "NEAR_FLAT_MIN", None),
+           getattr(regimes, "P_ROW_TOL", None)) == (0.1, 5, 1e-6),
       (estimation.DELTA_CANCEL, estimation.NLS_EXACT_EPS, regimes.FLAT_VOL))
 dd, nd = flat(estimation.delta_method), flat(estimation.nls)
 _dw = ('attrs["warnings"] is a list of dicts with keys ["level", "message", "action"] (v2.12.15)',
@@ -81,9 +85,10 @@ check("delta_method's and nls's docstrings carry their rule and its measured num
 rd, md = flat(regimes.regime_summary), flat(simulation.monte_carlo)
 _rw = ("Returns a DataFrame (v2.12.15: columns exact)", '"share_time"', '"ann_mean"', '"ann_vol"', '"sharpe" ann_mean / ann_vol',
        '"avg_duration"', "above 1e4 in 99% of 6,000 cases", "SD of 1e-8 of |mean| or less per period",
-       "at most 1.8e-9", "leaves 5e-8", "prices above 1e9 with rates below 1e-6 per period")
+       "at most 1.8e-9", "prices published with 8 decimals or fewer", "A notice, numbers kept: SD of a tenth of |mean| or less",
+       "94% to 95% with 4 decimals and 45% to 50% with 2 decimals", "0.1% of regimes of 5 rows at most")
 _mw = ("Returns a DataFrame (v2.12.15: columns exact)", '"mean_mcse"', '"n_valid"', '"coverage_mcse" Monte Carlo standard error of "coverage"', '"n_ci" replications',
-       "sqrt(c (1 - c) / n_ci)", "from 92% to 98%", "covers 93.8% by this measure, P(|t24| <= 1.96)",
+       "sqrt(c (1 - c) / n_ci)", "between 92% and 98%", "at least one estimator that returns (estimate, se)", "covers 93.8% by this measure, P(|t24| <= 1.96)",
        'attrs["used"] dict with keys ["R", "seed", "alpha", "critical_value", "truth"]')
 check("regime_summary's and monte_carlo's docstrings: the Returns block with every column and the measured numbers, "
       "each once; both have show=True", once(rd, _rw) == [] and once(md, _mw) == []
@@ -92,11 +97,11 @@ check("regime_summary's and monte_carlo's docstrings: the Returns block with eve
 ir = read("econometrics/references/interpretation-rules.md")
 sec = ir.split("## Rules added in v2.12.15\n", 1)[1].split("\n## ", 1)[0] if "## Rules added in v2.12.15\n" in ir else ""
 _iw = ('**NaN standard errors are reported as "not available", with the reason.**', "Never write p = 0",
-       "**A variance that survives a cancellation is quoted with its warning.**", "more than 9 digits",
+       "**A variance that survives a cancellation is quoted with its warning.**", "centre or rescale the regressors",
        "**A regime without variation has no Sharpe ratio.**", "above 1e4 in 2,975 of 3,000 such regimes",
-       "**A simulated coverage comes with its Monte Carlo error and its failures.**", "seen as 92% to 98%",
+       "**A simulated coverage comes with its Monte Carlo error and its failures.**", "usually seen between 92% and 98%",
        "shows 93.8%", '**The silhouette of K-means has no "strong" line.**', "0.53 to 0.56 with one feature",
-       "0.13 to 0.15 with five", "never with 0.5")
+       "0.13 to 0.15 with five", "never compare with 0.5", "Those values are a floor", "a notice flags an SD of a tenth of the mean or less")
 check("interpretation-rules.md has the section of v2.12.15 with its five rules and their numbers, each once",
       once(sec, _iw) == [] and ir.count("## Rules added in v2.12.15\n") == 1
       and ir.index("## Rules added in v2.12.15\n") < ir.index("## Rules added in v2.12.14\n"), once(sec, _iw))
@@ -114,6 +119,22 @@ check("the old texts are gone from the code: the silhouette verdict, the added '
       and '"Standard errors in parentheses. "' not in src["reporting"]
       and "the default \"HC1\" is HC0, without the n/(n - k) factor" in flat(discrete_choice.binary_effects)
       and '"R-squared Adj."' in flat(diagnostics.comparison_table))
+# review r1 (mutant c01): the sentence of binary_effects's docstring, computed. The HC0 sandwich of a Logit by hand:
+# (X'WX)^-1 X' diag((y - p)^2) X (X'WX)^-1 with W = p (1 - p); HC1 would multiply it by n / (n - k).
+import numpy as np  # noqa: E402
+import statsmodels.api as sm  # noqa: E402
+_g = np.random.default_rng(5)
+_X = sm.add_constant(_g.normal(size=(150, 2)))
+_y = (_g.random(150) < 1 / (1 + np.exp(-(_X @ [0.2, 0.8, -0.5])))).astype(float)
+_fits = {c: sm.Logit(_y, _X).fit(disp=0, cov_type=c) for c in ("HC0", "HC1", "HC3")}
+_p = _fits["HC0"].predict(_X)
+_Hi = np.linalg.inv((_X * (_p * (1 - _p))[:, None]).T @ _X)
+_se0 = np.sqrt(np.diag(_Hi @ ((_X * ((_y - _p) ** 2)[:, None]).T @ _X) @ _Hi))
+check("binary_effects's docstring, computed: statsmodels gives the same standard errors for a Logit asked HC0, HC1 or "
+      "HC3, equal to the HC0 sandwich written by hand (1e-6) and 1% below HC1 by hand at n 150, k 3",
+      all(np.allclose(_fits[c].bse, _se0, rtol=1e-6) for c in _fits)
+      and not np.allclose(_fits["HC1"].bse, _se0 * np.sqrt(150 / 147), rtol=5e-3),
+      {c: np.asarray(f.bse).round(6).tolist() for c, f in _fits.items()})
 va = read("VALIDATION.md")
 rows = [[c.strip() for c in ln.split("|")[1:-1]] for ln in va.split("\n") if ln.startswith("| `simulation.monte_carlo`")]
 check("VALIDATION.md: monte_carlo is level A against closed forms written in test_simulation.py; this release's "
@@ -125,7 +146,7 @@ pend = read("tests/returns_block_pending.txt").split()
 check("regime_summary and monte_carlo left the list of functions without a Returns block",
       "regimes.regime_summary" not in pend and "simulation.monte_carlo" not in pend)
 
-# every file of econometrics/ but the eleven changed equals v2.12.14's (f0fcb9a; hashed from git there, LF)
+# every file of econometrics/ but the nine changed equals v2.12.14's (f0fcb9a; hashed from git there, LF)
 CHANGED = {"econometrics/scripts/" + f for f in ("estimation.py", "regimes.py", "simulation.py", "reporting.py",
                                                  "diagnostics.py", "discrete_choice.py")} | {
     "econometrics/references/" + f for f in ("interpretation-rules.md", "state-space-regimes.md", "teaching.md")}

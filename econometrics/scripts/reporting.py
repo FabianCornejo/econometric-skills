@@ -85,7 +85,9 @@ def coef_table(res) -> pd.DataFrame:
     v2.12.15: the tables of the skill's own estimators (columns estimate, se, p) and arch results are read, a model
     fitted on arrays keeps the names of its parameters (a SARIMAX on a numpy array had rows 0 and 1), and anything
     else is refused with a ValueError that says what is accepted (before: an AttributeError or a KeyError from
-    pandas, also for the table of estimation.mle)."""
+    pandas, also for the table of estimation.mle). Refused too (review r1): a result with one set of coefficients per
+    equation or outcome (MNLogit, VAR: params is a table), and one whose parameters have names of another length
+    (MixedLM fitted on arrays); both came out as rows 0, 1, 2, ... that no reader can tell apart."""
     own = _own_table(res)
     if own is not None:
         first = "coef" if "coef" in own.columns else "estimate"
@@ -111,20 +113,33 @@ def coef_table(res) -> pd.DataFrame:
     except Exception:  # noqa: BLE001
         p = None
     if params is None or se is None or p is None:
-        why = ("a penalised fit (fit_regularized) has no standard errors" if "Regularized" in type(res).__name__
+        why = ("a function such as survival.cox returns (result, table): pass one of the two" if isinstance(res, tuple)
+               else "a penalised fit (fit_regularized) has no standard errors" if "Regularized" in type(res).__name__
                else "for a lifelines fitter use survival.cox, or pass fitter.summary with its columns renamed to coef, "
                "se and p" if (type(res).__module__ or "").startswith("lifelines")
                else "it has no coefficients with standard errors and p-values that this function can read")
         raise ValueError(f"cannot make a coefficient table from {type(res).__name__}: {why}. The table takes "
                          f"{COEF_TABLE_ACCEPTS}")
+    if np.ndim(params) != 1:
+        raise ValueError(f"cannot make a coefficient table from {type(res).__name__}: it has one set of coefficients "
+                         f"per equation or outcome (params is {' x '.join(str(d) for d in np.shape(params))}). Make "
+                         "one column per equation: pass a DataFrame with columns coef, se and p taken from one "
+                         "column of res.params, res.bse and res.pvalues")
     if not isinstance(params, pd.Series):
         k = int(np.size(params))
         model = getattr(res, "model", None)
-        names = None
+        names, seen = None, []
         for cand in (getattr(model, "param_names", None), getattr(model, "exog_names", None)):
             if cand is not None and len(cand) == k:
                 names = list(cand)
                 break
+            if cand is not None:
+                seen.append(len(cand))
+        if names is None and seen:
+            raise ValueError(f"cannot make a coefficient table from {type(res).__name__}: it has {k} parameters and "
+                             f"the model fitted on arrays names {' or '.join(str(m) for m in seen)} of them, so the "
+                             "rows cannot be labelled. Fit it on a DataFrame or with a formula, or pass a DataFrame "
+                             "with columns coef, se and p and the names in the index")
         params, se, p = (pd.Series(np.asarray(v).ravel(), index=names) for v in (params, se, p))
     return pd.DataFrame({"coef": params, "se": se, "p": p})
 
@@ -259,7 +274,9 @@ def regression_table(models: dict, keep: list[str] | None = None, labels: dict |
     differ (v2.12.15: "Standard errors in parentheses:" and then one row per column, "(1): …"; before, all in one
     row), and "type not recorded: state it in the text" for a result that records none (a coef/se/p DataFrame from
     elsewhere). Before v2.12.12 the default said "Robust" whatever the standard errors were. A text given here is
-    printed as it is (say the cluster variable, for example).
+    printed as it is (say the cluster variable, for example); a list of texts gives one row each.
+    A coefficient without a standard error (NaN: see the warnings of the estimate) shows "(n/a)" under it, and a
+    note row says what that means (v2.12.15; it was "()").
     Returns a DataFrame of strings; tab.attrs["se_types"] = {column: type in words or None}, what each result
     records, also when se_note is given (read the types there, not from a row of the table); tab.attrs["se_note"] is
     the list of note rows.
@@ -283,9 +300,9 @@ def regression_table(models: dict, keep: list[str] | None = None, labels: dict |
         have = list(dict.fromkeys(n for t in tabs.values() for n in t.index))
         raise ValueError(f"keep has name(s) that no model has: {absent}. The models have {have}")
     for lab, vals in {**(fe_rows or {}), **(extra_rows or {})}.items():
-        if isinstance(vals, (str, bytes)) or len(vals) != len(models):
-            raise ValueError(f"the row {lab!r} needs one value per model ({len(models)}); got {vals!r}")
-    rows = []
+        if not isinstance(vals, (list, tuple, np.ndarray, pd.Series)) or len(vals) != len(models):
+            raise ValueError(f"the row {lab!r} needs a list with one value per model ({len(models)}); got {vals!r}")
+    rows, no_se = [], False
     for nm in names:
         r1, r2 = {"": (labels or {}).get(nm, nm)}, {"": ""}
         for k, t in tabs.items():
@@ -294,7 +311,8 @@ def regression_table(models: dict, keep: list[str] | None = None, labels: dict |
                 if exponentiate:
                     b, s = np.exp(b), np.exp(b) * s
                 r1[k] = _fmt(b, digits) + _stars(p)
-                r2[k] = f"({_fmt(s, digits)})"
+                r2[k] = f"({_fmt(s, digits)})" if pd.notna(s) else "(n/a)"
+                no_se = no_se or bool(pd.isna(s))
             else:
                 r1[k] = r2[k] = ""
         rows += [r1, r2]
@@ -305,7 +323,10 @@ def regression_table(models: dict, keep: list[str] | None = None, labels: dict |
             rows.append({"": lab, **{k: stats_[k].get(lab, "") for k in models}})
     for lab, vals in {**(fe_rows or {}), **(extra_rows or {})}.items():
         rows.append({"": lab, **dict(zip(models, vals))})
-    note = [se_note] if se_note is not None else _se_note(se_types)
+    note = (_se_note(se_types) if se_note is None
+            else [str(x) for x in se_note] if isinstance(se_note, (list, tuple)) else [se_note])
+    if no_se:
+        note = note + ["(n/a): no standard error; the warnings of that estimate say why"]
     for line in note:
         rows.append({"": line, **{k: "" for k in models}})
     rows.append({"": "*** p<0.01, ** p<0.05, * p<0.1", **{k: "" for k in models}})

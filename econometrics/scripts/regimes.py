@@ -151,11 +151,13 @@ def regime_features(prices: pd.Series, vol_window: int = 20, trend_window: int =
 # ---------------------------------------------------------------------------
 # v2.12.15: measured with this function on data without groups (claude/scripts/v21215/mede_silhouette.py in the
 # development repository: 40 seeds per cell, means)
-SILHOUETTE_NOTE = ("The silhouette has no cut-off for strong structure: K-means on data WITHOUT groups (one normal "
-                   "cloud, n 200 to 2000, k 2 to 4) averages 0.53 to 0.56 with one feature, 0.31 to 0.35 with two, "
-                   "0.22 to 0.25 with three, 0.13 to 0.15 with five and 0.06 to 0.09 with ten (one uniform cloud, "
-                   "k 3: 0.60, 0.39 and 0.15 with one, two and five). Read the silhouette against the value for its "
-                   "number of features and compare k with choose_k.")
+SILHOUETTE_NOTE = ("The silhouette has no cut-off for strong structure: K-means on data WITHOUT groups gives at "
+                   "least this much. Independent normal features (n 200 to 2000, k 2 to 4) average 0.53 to 0.56 with "
+                   "one feature, 0.31 to 0.35 with two, 0.22 to 0.25 with three, 0.13 to 0.15 with five and 0.07 to "
+                   "0.09 with ten. That is a floor: correlated or skewed features give more without any group (the "
+                   "six regime_features of a random walk: 0.16 to 0.28; five features correlated at 0.9: 0.41; five "
+                   "lognormal ones: 0.41). A value above the floor is not evidence of regimes: compare k with "
+                   "choose_k and check the regimes out of sample.")
 
 
 def kmeans_regimes(X: pd.DataFrame, k: int = 3, train_end=None, order_by: str | None = None,
@@ -165,8 +167,9 @@ def kmeans_regimes(X: pd.DataFrame, k: int = 3, train_end=None, order_by: str | 
 
     The silhouette has no cut-off for "strong structure" (v2.12.15: the line printed said > 0.5 strong, < 0.25
     weak): K-means cuts data without any group into k pieces too, and the silhouette of those pieces depends on the
-    number of features (SILHOUETTE_NOTE, printed with the result, has the values measured). Compare the silhouette
-    with that reference and across k (choose_k), and check that the regimes mean something out of sample."""
+    number of features, their correlation and their shape (SILHOUETTE_NOTE, printed with the result, has the values
+    measured: a floor for independent normal features, and three cases above it). No value of the silhouette shows
+    regimes by itself: compare across k (choose_k) and check that the regimes mean something out of sample."""
     from sklearn.cluster import KMeans
     from sklearn.metrics import calinski_harabasz_score, davies_bouldin_score, silhouette_score
     from sklearn.preprocessing import StandardScaler
@@ -200,6 +203,9 @@ def choose_k(X: pd.DataFrame, ks=range(2, 7), train_end=None, seed: int = 42) ->
 # ---------------------------------------------------------------------------
 # Hidden Markov model
 # ---------------------------------------------------------------------------
+P_ROW_TOL = 1e-6    # v2.12.15: rows of a transition matrix may miss 1 by this much (float32, 6 printed decimals)
+
+
 def forward_filter(loglik: np.ndarray, pi0: np.ndarray, P: np.ndarray) -> np.ndarray:
     """Filtered probabilities P(s_t | x_1..x_t). loglik[t, j] = log p(x_t | s_t = j);
     P[i, j] = P(s_t = j | s_{t-1} = i). pi0 is the distribution of the state at the first observation: weights
@@ -207,7 +213,9 @@ def forward_filter(loglik: np.ndarray, pi0: np.ndarray, P: np.ndarray) -> np.nda
 
     v2.12.15: inputs that are not probabilities are refused with a ValueError (before, a negative entry of pi0 gave
     "probabilities" such as 5 and -4, a pi0 of zeros gave NaN, and rows of P that do not add to 1 went through), and
-    so is an observation that has likelihood zero under every state that can be reached (before: a row of NaN)."""
+    so is an observation that has likelihood zero under every state that can be reached (before: a row of NaN). The
+    rows of P may miss 1 by up to 1e-6 (a matrix in float32, or typed from a table with 6 decimals); the filter
+    normalises at every step."""
     loglik = np.asarray(loglik, float)
     pi0 = np.asarray(pi0, float).ravel()
     P = np.asarray(P, float)
@@ -220,9 +228,11 @@ def forward_filter(loglik: np.ndarray, pi0: np.ndarray, P: np.ndarray) -> np.nda
     if not np.all(np.isfinite(pi0)) or np.any(pi0 < 0) or not pi0.sum() > 0:
         raise ValueError("pi0 must be weights that are not negative, with a positive sum (the distribution of the "
                          "state at the first observation)")
-    if not np.all(np.isfinite(P)) or np.any(P < 0) or np.any(np.abs(P.sum(axis=1) - 1) > 1e-8):
-        raise ValueError("P must be a transition matrix: no negative entry and every row adding to 1 "
-                         "(P[i, j] = P(s_t = j | s_{t-1} = i))")
+    gap = float(np.max(np.abs(P.sum(axis=1) - 1))) if np.all(np.isfinite(P)) else np.nan
+    if not np.all(np.isfinite(P)) or np.any(P < 0) or gap > P_ROW_TOL:
+        raise ValueError("P must be a transition matrix: no negative entry and every row adding to 1 within "
+                         f"{P_ROW_TOL:g} (P[i, j] = P(s_t = j | s_{{t-1}} = i)); the largest |row sum - 1| here is "
+                         f"{gap:.3g}")
     if np.any(np.isnan(loglik)) or np.any(loglik == np.inf):
         raise ValueError("loglik has NaN or +inf: every entry must be a log density (-inf for an impossible value)")
     alpha = np.zeros((T, k))
@@ -283,6 +293,8 @@ def hmm_regimes(X: pd.DataFrame, n_states: int = 3, train_end=None, covariance_t
 # Reading the regimes
 # ---------------------------------------------------------------------------
 FLAT_VOL = 1e-8     # v2.12.15: SD at or below this share of |mean| per period is no variation (measured: mede_cortes.py)
+NEAR_FLAT_VOL = 0.1   # SD at or below this share of |mean| (a Sharpe above 10 per period) is flagged (mede_r1.py)
+NEAR_FLAT_MIN = 5     # ... in a regime of at least this many rows (with 2 or 3 rows chance alone gives it)
 
 
 def _aligned(a, b, na: str, nb: str, what: str) -> pd.DataFrame:
@@ -314,7 +326,8 @@ def regime_summary(returns: pd.Series, labels: pd.Series, periods: int = 252, sh
       "ann_mean"      mean return x periods
       "ann_vol"       SD of the returns (ddof 1) x sqrt(periods); NaN for a regime of one row
       "sharpe"        ann_mean / ann_vol, the risk-free rate taken as 0 (pass excess returns for the usual Sharpe);
-                      NaN for a regime of one row or without variation
+                      NaN for a regime of one row or without variation; kept, with a notice, when the SD is a
+                      tenth of |mean| or less
       "avg_duration"  mean length of the runs of the label, in rows
     attrs["warnings"]  list of dicts with keys ["level", "message", "action"], printed when there is one and show is
                        True
@@ -325,10 +338,16 @@ def regime_summary(returns: pd.Series, labels: pd.Series, periods: int = 252, sh
 
     v2.12.15: a regime whose returns do not vary has no Sharpe ratio. Before, a constant return gave an infinite
     Sharpe, and a constant RATE with the returns taken from prices (np.log(p).diff(), pct_change) gave a finite one
-    above 1e4 in 99% of 6,000 cases, because the SD was rounding. The rule: SD of 1e-8 of |mean| or less per period
-    gives NaN with a warning. Measured on prices from 0.01 to 1e9 growing at 1e-6 to 0.1 per period, rounding leaves
-    at most 1.8e-9; a daily rate that changes once by one part in 1e7 leaves 5e-8 and keeps its (huge) Sharpe. Not
-    caught: prices above 1e9 with rates below 1e-6 per period."""
+    above 1e4 in 99% of 6,000 cases, because the SD was rounding. Two rules.
+    NaN with a warning: SD of 1e-8 of |mean| or less per period. This catches a constant return, and a constant rate
+    only when the prices carry full double precision (measured on prices from 0.01 to 1e9 growing at 1e-6 to 0.1 per
+    period: rounding leaves at most 1.8e-9). It does NOT catch prices published with 8 decimals or fewer, prices in
+    float32, or rates below 1e-7 per period: their rounding leaves more than 1e-8.
+    A notice, numbers kept: SD of a tenth of |mean| or less (a Sharpe above 10 per period, 159 a year with daily data)
+    in a regime of 5 rows or more. Measured on a fixed rate of 0.8% to 17% a year: it flags every regime from prices
+    with 6 or 8 decimals or in float32, 94% to 95% with 4 decimals and 45% to 50% with 2 decimals (cents: the rest
+    print a Sharpe of 10 to 13 without any flag). Returns with a true annual Sharpe of 0.5 to 20 were flagged in 0.1%
+    of regimes of 5 rows at most, and in none of 10 rows or more."""
     if (isinstance(periods, (bool, np.bool_)) or not isinstance(periods, (int, float, np.integer, np.floating))
             or not (np.isfinite(periods) and periods > 0)):
         raise ValueError(f"periods must be a positive number, the rows in a year (252 daily, 12 monthly); got {periods!r}")
@@ -352,6 +371,15 @@ def regime_summary(returns: pd.Series, labels: pd.Series, periods: int = 252, sh
             "the Sharpe ratio is not defined and is NaN",
             "do not report a Sharpe ratio for it; say that the regime has no variation in the returns and check why "
             "(a fixed-rate period, stale or filled-in prices, labels that isolate a few equal days)"))
+    with np.errstate(invalid="ignore"):
+        near = (size >= NEAR_FLAT_MIN) & ~flat & (sd <= NEAR_FLAT_VOL * mean.abs())
+    if near.any():
+        warns.append(_finding(
+            "notice", f"regime(s) {', '.join(str(i) for i in out.index[near.to_numpy()])}: the returns barely vary (SD "
+            "of a tenth of |mean| or less, a Sharpe ratio above 10 per period), which no return with risk shows; the "
+            "numbers are kept",
+            "check the regime before quoting its Sharpe ratio: a fixed-rate period or prices that are stale, filled "
+            "in or rounded give it. If the returns are a rate without risk, say so and do not rank regimes by it"))
     one = size == 1
     if one.any():
         warns.append(_finding(

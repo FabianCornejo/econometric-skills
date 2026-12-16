@@ -85,30 +85,37 @@ def monte_carlo(dgp, estimators: dict, R: int = 1000, truth: float | None = None
       "mean", "median", "sd"   of the estimates (sd with ddof 1) over the replications with a finite estimate
       "mean_mcse"              Monte Carlo standard error of "mean", sd / sqrt(n_valid)
       "n_valid"                replications with a finite estimate
-    and, with truth,
+    and, with truth (a finite number),
       "bias", "median_bias", "rmse"
+    and, with truth and at least one estimator that returns (estimate, se),
       "coverage"               share of the intervals estimate +- z se that contain truth, z the NORMAL critical value
-                               of 1 - alpha/2; NaN for an estimator that returns no se
+                               of 1 - alpha/2; NaN for an estimator that returns no se, or none that can be used
       "rejection_rate"         1 - coverage: the size of the z test of H0: parameter = truth when truth is right
-      "coverage_mcse"          Monte Carlo standard error of "coverage", sqrt(c (1 - c) / n_ci)
-      "n_ci"                   replications that enter "coverage": finite estimate and a finite se above 0
+      "coverage_mcse"          Monte Carlo standard error of "coverage", sqrt(c (1 - c) / n_ci); it is 0 when the
+                               coverage is 0 or 1, which says "no miss seen in n_ci", not "exact" (the true miss
+                               rate can still be near 3 / n_ci)
+      "n_ci"                   replications that enter "coverage": finite estimate and a finite se above 0 (a float
+                               column: NaN for an estimator that returns no se, 0 when no se can be used)
     attrs["warnings"]  list of dicts with keys ["level", "message", "action"], printed when there is one and show is
                        True
     attrs["used"]      dict with keys ["R", "seed", "alpha", "critical_value", "truth"]
     Example (t = the result): t.loc["OLS", "coverage"]; t.loc["OLS", "coverage_mcse"]; t.attrs["warnings"]
 
-    Read a coverage with its Monte Carlo error: with R = 200 a true 95% is seen as anything from 92% to 98% (two
-    standard errors of 0.015). The interval uses the normal critical value whatever the estimator: an exact t
-    interval at n = 25 covers 93.8% by this measure, P(|t24| <= 1.96), so with a small n compare with that number
-    and not with 95%. An estimator may return a list or an array instead of a tuple; elements after the second are
-    ignored.
+    Read a coverage with its Monte Carlo error: with R = 200 a true 95% is usually seen between 92% and 98% (two
+    standard errors of 0.015; about 3% of runs fall outside). The interval uses the normal critical value whatever the
+    estimator: an exact t interval at n = 25 covers 93.8% by this measure, P(|t24| <= 1.96), so with a small n compare
+    with that number and not with 95%. An estimator may return a list or an array instead of a tuple; elements after
+    the second are ignored, a second element of None means "no se", and each element may be a number or an array of
+    one number.
 
     v2.12.15: replications that fail no longer vanish or count as misses. Before, one NaN standard error in the R
     replications removed the estimator's coverage without a word; one NaN estimate made mean, sd, bias and rmse NaN
     and was counted as "not covered"; a standard error of 0, negative or infinite went into the coverage as it was.
     Now the statistics are over the valid replications, n_valid and n_ci say how many, and a warning names the
-    estimator and the count: the numbers then describe the estimator only when it works. R below 2, alpha outside
-    (0, 1), no estimator and a return that is not a number or a pair are refused with a ValueError."""
+    estimator and the count: the numbers then describe the estimator only when it works. An estimator that returns a
+    pair and never a usable se gets coverage NaN, n_ci 0 and the same warning (review r1). R below 2, alpha outside
+    (0, 1), no estimator, a truth that is not a finite number and a return that is not a number or a pair of numbers
+    are refused with a ValueError."""
     if isinstance(R, (bool, np.bool_)) or not isinstance(R, (int, np.integer)) or R < 2:
         raise ValueError(f"R must be an integer of at least 2 (the number of replications); got {R!r}")
     if (isinstance(alpha, (bool, np.bool_)) or not isinstance(alpha, (int, float, np.integer, np.floating))
@@ -116,25 +123,46 @@ def monte_carlo(dgp, estimators: dict, R: int = 1000, truth: float | None = None
         raise ValueError(f"alpha must be between 0 and 1 (0.05 for 95% intervals); got {alpha!r}")
     if not isinstance(estimators, dict) or not estimators:
         raise ValueError("estimators must be a dict {name: f(data) -> estimate or (estimate, se)} with at least one entry")
+    if truth is not None:
+        ok_truth = (not isinstance(truth, (bool, np.bool_, str, bytes)) and np.ndim(truth) == 0
+                    and isinstance(truth, (int, float, np.integer, np.floating)) and np.isfinite(truth))
+        if not ok_truth:
+            raise ValueError("truth must be None or one finite number, the true value of the parameter every "
+                             f"estimator targets; got {truth!r}")
+        truth = float(truth)
     rng = np.random.default_rng(seed)
     z = float(stats.norm.ppf(1 - alpha / 2))
     out = {k: [] for k in estimators}
+    gave_se = {k: False for k in estimators}                  # did the estimator ever return a pair with an se?
+
+    def number(x):
+        if x is None or isinstance(x, (str, bytes, bool, np.bool_)):
+            raise TypeError
+        return float(np.asarray(x, float).reshape(()) if np.size(x) == 1 else x)   # float() refuses the rest
 
     def pair(k, v):
+        """(estimate, se, was an se given?)"""
         try:
-            if isinstance(v, (tuple, list, np.ndarray)) and np.ndim(v) == 1 and 1 <= len(v):
-                return float(v[0]), (float(v[1]) if len(v) >= 2 else np.nan)
-            if np.ndim(v) == 0 and not isinstance(v, (str, bytes)):   # float() refuses the rest
-                return float(v), np.nan
+            if isinstance(v, (tuple, list)) or (isinstance(v, np.ndarray) and v.ndim == 1 and v.size >= 2):
+                if len(v) >= 2 and v[1] is not None:
+                    return number(v[0]), number(v[1]), True
+                if len(v) >= 1:
+                    return number(v[0]), np.nan, False
+            elif np.size(v) == 1:
+                return number(v), np.nan, False
         except (TypeError, ValueError):
             pass
-        raise ValueError(f"estimator {k!r} returned {type(v).__name__}: it must return the estimate (a number) or "
-                         "(estimate, se)")
+        shown = " ".join(repr(v).split())
+        raise ValueError(f"estimator {k!r} returned {shown[:60]}{'...' if len(shown) > 60 else ''}: it must return the "
+                         "estimate (one number) or "
+                         "(estimate, se), both numbers (se may be None)")
 
     for _ in range(R):
         data = dgp(rng)
         for k, f in estimators.items():
-            out[k].append(pair(k, f(data)))
+            e_k, s_k, has = pair(k, f(data))
+            out[k].append((e_k, s_k))
+            gave_se[k] = gave_se[k] or has
     from reporting import _finding, _print_findings
     rows, warns = [], []
     for k, vals in out.items():
@@ -154,7 +182,7 @@ def monte_carlo(dgp, estimators: dict, R: int = 1000, truth: float | None = None
         if truth is not None:
             row.update({"bias": row["mean"] - truth, "median_bias": row["median"] - truth,
                         "rmse": np.sqrt(np.mean((e - truth) ** 2)) if nv else np.nan})
-            if not np.all(np.isnan(se)):                      # the estimator returns standard errors
+            if gave_se[k]:                                    # the estimator returns standard errors (r1, F6)
                 with np.errstate(invalid="ignore"):
                     ci = ok & np.isfinite(se) & (se > 0)
                 nc = int(ci.sum())

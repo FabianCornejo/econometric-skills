@@ -210,7 +210,8 @@ def _no_se_text(names) -> tuple:
             "the interval are NaN (before v2.12.15 they were shown as an infinite statistic, p = 0 and an interval of "
             "width 0)",
             "do not report a p-value or an interval for it: look for a covariance that is not positive semi-definite, "
-            "a quantity that does not depend on the parameters, or an exact fit")
+            "a quantity that does not depend on the parameters, an exact fit, or a parameter that was held fixed (then "
+            "say that it was fixed, not estimated)")
 
 
 def _table(est, cov, names, alpha=ALPHA, dist="z", df_resid=None):
@@ -499,6 +500,12 @@ def mle(loglik, theta0, args=(), names=None, method="newton", cov_type="hessian"
     # ... and without a negative definite Hessian none of them has one, whatever cov_type: the sandwich of a
     # Hessian that is not negative definite is positive and means nothing (review r2, S3-1)
     Vt = np.array(V, float)
+    # v2.12.15, review r1 (F1): with a usable Hessian, a variance that is zero or negative is named in a warning, as
+    # in the other callers of _table (the rows were NaN without a word)
+    if np.isfinite(step_se):
+        no_var = [names[j] for j in np.nonzero(np.diag(Vt) <= 0)[0]]
+        if no_var:
+            warn.append("; ".join(_no_se_text(no_var)))
     for j in (range(k) if not np.isfinite(step_se) else np.nonzero(~(np.diag(Vt) > 0))[0]):
         Vt[j, j] = np.nan
     llf = float(ll_obs.sum())
@@ -733,9 +740,10 @@ def nls(f, theta0, y, args=(), names=None, cov_type="HC1", alpha=ALPHA) -> dict:
     try:
         JtJ_inv = np.linalg.inv(J.T @ J)
     except np.linalg.LinAlgError:
-        raise ValueError("nls: J'J is singular at the solution, so the parameters are not identified and there are no "
-                         "standard errors: a parameter does not enter f, or two of them only enter together (a*b, "
-                         "a + b). Fix one of them or rewrite f with fewer parameters") from None
+        raise ValueError("nls: J'J is exactly singular at the solution, so there are no standard errors: a parameter "
+                         "does not enter f (fix it or drop it), or y is in units so small that J'J underflows "
+                         "(rescale y). Parameters that only enter together (a*b, a + b) are usually NOT refused "
+                         "here: they come back with huge standard errors and the condition-number warning") from None
     if cov_type == "classical":
         V = JtJ_inv * (e @ e) / (n - k)
     elif cov_type == "HC1":
@@ -750,7 +758,10 @@ def nls(f, theta0, y, args=(), names=None, cov_type="HC1", alpha=ALPHA) -> dict:
     if cond > 1e8:
         warn.append(f"Jacobian condition number {cond:.1e}: parameters weakly identified or badly scaled")
     # v2.12.15: residuals that are rounding alone carry no information on the precision of the estimates
-    if float(np.sqrt(e @ e)) <= NLS_EXACT_EPS * np.finfo(float).eps * float(np.sqrt(y @ y)):
+    # with y scaled to 1 first: with y near 1e160 the sums of squares overflow and inf <= inf read as "exact" (r1, F12)
+    y_max = float(np.max(np.abs(y))) if len(y) else 0.0
+    y_unit = y_max if np.isfinite(y_max) and y_max > 0 else 1.0
+    if float(np.linalg.norm(e / y_unit)) <= NLS_EXACT_EPS * np.finfo(float).eps * float(np.linalg.norm(y / y_unit)):
         V = np.full((k, k), np.nan)
         warn.append("the fit is exact to rounding (sqrt(SSR / sum y^2) of 2 machine epsilons or less), so the "
                     "residuals say nothing about the precision of the estimates: standard errors, t, p and the "
@@ -780,9 +791,11 @@ def delta_method(g, theta, cov, names=None, alpha=ALPHA, df=None, show: bool = T
     positive semi-definite, a g that does not depend on theta) has no standard error: se, the statistic, p and the
     interval are NaN (before: an infinite statistic and p = 0). A positive variance that is 1e-9 or less of the terms
     that cancel to give it (sum |J||V||J'|) keeps its numbers and is flagged: it is what rounding leaves when the true
-    variance is 0 (measured: 98% of such cases fall below the cut) and it is right only if the covariance is known
-    to that many digits. For a - b with equal variances the share is (1 - rho)/(1 + rho): the flag starts at a
-    correlation of 1 - 2e-9 (measured: none flagged at 1 - 1e-8).
+    variance is 0 and it is right only if the covariance is known to that many digits. Measured along the null vector
+    of a singular covariance: 98% of such cases fall below the cut with 2 to 5 parameters and standard deviations
+    spanning 1e-3 to 1e3; fewer with more parameters (90% with 20, 71% with 30), so no flag is not a proof. For a - b
+    with equal variances the share is (1 - rho)/(1 + rho): the flag starts at a correlation of 1 - 2e-9 (measured:
+    none flagged at 1 - 1e-8).
 
     theta, cov: estimates and their covariance (Series/DataFrame from any fit, or arrays).
     g returns a scalar or a vector (several functions at once, with their joint covariance in
@@ -820,6 +833,16 @@ def delta_method(g, theta, cov, names=None, alpha=ALPHA, df=None, show: bool = T
     warns = []
     if out.attrs["no_se"]:
         warns.append(_finding("warning", *_no_se_text(out.attrs["no_se"])))
+    # review r1 (F13): a covariance with missing entries (nls after an exact fit, mle without a usable Hessian) gave a
+    # NaN row here without a word, the reason having been given one call earlier
+    lost = [n for n, v in zip(idx, np.diag(np.atleast_2d(Vg))) if np.isnan(v)]
+    if lost:
+        warns.append(_finding(
+            "warning", f"the variance of {', '.join(str(n) for n in lost)} is NaN (the covariance passed has missing "
+            "entries, or g is not finite near theta): there is no standard error, and the statistic, p and the "
+            "interval are NaN",
+            "read the warnings of the fit the covariance came from (an exact fit, a Hessian that is not negative "
+            "definite): it has no standard errors to carry over. Report the estimate without a p-value or an interval"))
     # v2.12.15: a variance that survives a cancellation of terms 1e9 times larger (measured, see DELTA_CANCEL)
     Va = np.abs(np.atleast_2d(V))
     with np.errstate(invalid="ignore", over="ignore"):
@@ -831,9 +854,11 @@ def delta_method(g, theta, cov, names=None, alpha=ALPHA, df=None, show: bool = T
             "warning", f"the variance of {', '.join(str(n) for n in thin)} is 1e-9 or less of the terms that cancel to "
             "give it (sum |J||V||J'|): it may be what rounding leaves of a variance that is 0, and then the standard "
             "error, p and the interval mean nothing",
-            "report them only if the covariance is known to more than 9 digits (an exact formula, not an estimate "
-            "printed and typed again); otherwise say that the function has no measurable sampling error here, or that "
-            "the covariance does not have the precision to tell"))
+            "with a covariance straight from a fit, centre or rescale the regressors and fit again (a prediction at "
+            "the mean of a regressor far from 0 cancels this way): a standard error that stays the same can be "
+            "reported. With a covariance typed from a printed table (fewer than 9 digits), say that it does not have "
+            "the precision to tell; if nothing moves it away from the cut, the function has no measurable sampling "
+            "error here"))
     out.attrs["warnings"] = warns
     if show and warns:
         _print_findings(warns)
@@ -1849,9 +1874,10 @@ def gmm(moments, theta0, args=(), names=None, steps: str = "two-step", weight=No
                               "use steps='two-step' or 'iterated' to test the overidentifying restrictions"))
     for j in range(k):
         for side, b in (("lower", lo[j]), ("upper", hi[j])):
-            if np.isfinite(b) and np.isfinite(se[j]) and abs(th[j] - b) <= max(se[j], 1e-8 * (1 + abs(b))):
+            if _near_bound(th[j], se[j], b):       # review r1 (F3): also with no standard error (NaN since v2.12.15)
+                where = f"is within one SE ({se[j]:.3g}) of" if np.isfinite(se[j]) else "is at"
                 warns.append(_finding(
-                    "warning", f"{names[j]} = {th[j]:.6g} is within one SE ({se[j]:.3g}) of its {side} bound {b:g}",
+                    "warning", f"{names[j]} = {th[j]:.6g} {where} its {side} bound {b:g}",
                     "near a bound the t-ratio, the CI and the chi2 references of J, Wald and LR are not valid "
                     "(Andrews 1999); report the bound as binding and use a boundary-aware test or a bootstrap"))
     th_start = np.clip(theta0, np.nextafter(lo, np.inf), np.nextafter(hi, -np.inf))
