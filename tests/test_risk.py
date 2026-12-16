@@ -617,6 +617,9 @@ vol._multi_start_fit = fake_msf
 try:
     n_before = len(got_extra)
     ge14 = risk.var_garch(x14.iloc[:1020], 0.01, window=1000, refit_every=20, vol="EGARCH", o=1, show=False)
+except Exception as e_:  # noqa: BLE001 (the fake fit has GARCH parameters: an EGARCH that reaches it raises)
+    ge14 = pd.DataFrame({"VaR": [np.nan] * 1020})
+    ge14.attrs["used"] = {"starts_per_refit": f"{type(e_).__name__}"}
 finally:
     vol._multi_start_fit = _orig_msf
 check("vol='EGARCH' does not go through the GARCH/GJR starts (one start, recorded in attrs['used']) and still has a VaR",
