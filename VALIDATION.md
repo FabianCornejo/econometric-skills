@@ -30,7 +30,7 @@ For the level-A rows whose reference is outside the Python scientific stack the 
 
 ## Summary
 
-315 public functions: level A 151, level B 148, level C 9, level D 7.
+315 public functions: level A 152, level B 148, level C 9, level D 6.
 
 | module | A | B | C | D |
 |---|---|---|---|---|
@@ -55,7 +55,7 @@ For the level-A rows whose reference is outside the Python scientific stack the 
 | `risk` | 9 | 9 | 0 | 0 |
 | `segments` | 1 | 3 | 1 | 0 |
 | `sequential` | 7 | 0 | 0 | 0 |
-| `simulation` | 2 | 24 | 0 | 1 |
+| `simulation` | 3 | 24 | 0 | 0 |
 | `specification` | 12 | 0 | 0 | 0 |
 | `state_space` | 4 | 4 | 2 | 0 |
 | `survival` | 1 | 4 | 0 | 0 |
@@ -408,7 +408,7 @@ For the level-A rows whose reference is outside the Python scientific stack the 
 
 | function | level | reference | tolerance | largest observed difference | test | note |
 |---|---|---|---|---|---|---|
-| `simulation.monte_carlo` | D | — | — | — | — | exercised by every demo_* function |
+| `simulation.monte_carlo` | A | closed forms written in the test: the SD of a normal mean is sigma/sqrt(n); the interval mean ± z s/sqrt(n) covers with probability P(abs(t24) ≤ 1.96) = 0.9383; mean, sd, bias, rmse, coverage and their Monte Carlo errors recomputed from the replications redrawn with the same generator and from counts; failed replications planted by a counter | 1e-12 against the redrawn replications; 4 Monte Carlo standard errors against the closed forms | not measured (closed form in the test) | test_simulation.py: closed form: the SD of the mean; test_simulation.py: closed form: the coverage | v2.12.15 (D → A); exercised by four demo_* functions |
 | `simulation.demo_credible_coverage` | B | exact coverage (binomial sum) against 3000 simulated samples through bayes.beta_binomial at four thetas; the average under the prior (exact, beta-binomial weights, upper ends as lower ends of 1 - theta) against 4000 draws from Jeffreys with n = 5, and equal to cred for priors with mass near 0 or 1 ((0.1, 0.1), (1, 0.1), (0.01, 0.01)); the Wilson column against the closed-form Wilson interval | 0.02 against the simulation at fixed theta, 0.012 for the average; 1e-12 against the closed form; 1e-9 for the exact average against cred | — | test_bayes.py: demo_credible_coverage: averaged over theta drawn from each prior; test_bayes.py: demo_credible_coverage: the Wilson column equals | the default design (n = 30, Beta(8, 32)) is the one written in statistics-foundations.md §15 and interpretation-rules.md (v2.11.0) |
 | `simulation.demo_omitted_variable` | B | simulated omitted confounder; the bias the function predicts (γδ/(δ²+1)) | 0.02 | — | test_simulation_ri.py: omitted variable | the predicted bias is returned by the function, not computed in the test |
 | `simulation.demo_bad_control` | B | simulated mediator | total effect bias < 0.03; mediator-controlled bias > 0.4 | — | test_simulation_ri.py: bad control |  |

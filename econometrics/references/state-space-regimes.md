@@ -95,11 +95,11 @@ Reports, with regimes ordered from lowest to highest variance: the mean and vari
 When regimes should depend on several features (returns, realized volatility, drawdown, trend, volume), use `regime_features(prices)` and then:
 
 - `hmm_regimes(X, n_states, train_end)`: Gaussian HMM (hmmlearn) fitted on the training window, with **filtered** probabilities computed by the forward recursion for every date. hmmlearn's `predict`/`predict_proba` use the whole sequence (Viterbi / smoothed), which looks ahead; they are fine for describing the training sample only.
-- `kmeans_regimes(X, k, train_end)`: K-means on standardized features. Scaler and centroids are fitted on the training window. Validity: silhouette (> 0.5 strong, < 0.25 weak structure), Davies-Bouldin (lower is better), Calinski-Harabasz. `choose_k` tabulates them for several k.
+- `kmeans_regimes(X, k, train_end)`: K-means on standardized features. Scaler and centroids are fitted on the training window. Validity: silhouette (no cut-off for "strong": K-means on data without groups averages 0.53 to 0.56 with one feature, 0.31 to 0.35 with two and 0.13 to 0.15 with five, so read it against the note the function prints and across k; v2.12.15), Davies-Bouldin (lower is better), Calinski-Harabasz. `choose_k` tabulates them for several k.
 - K-means ignores time: consecutive days can flip between clusters. HMMs and Markov switching impose persistence through the transition matrix, which is usually what "regime" means.
 - Labels are arbitrary between fits; the functions relabel them by increasing volatility (0 = calmest).
 - `compare_labels(a, b)`: adjusted Rand index (1 = identical partitions, 0 = chance) and a cross-tab.
-- `regime_summary(returns, labels)`: frequency, annualized mean, volatility, Sharpe and average duration per regime. A useful regime split shows clearly different volatility and persistent durations.
+- `regime_summary(returns, labels)`: frequency, annualized mean, volatility, Sharpe and average duration per regime. A useful regime split shows clearly different volatility and persistent durations. A regime whose returns do not vary (a constant return, or a constant rate up to the rounding of the prices) has Sharpe NaN with a warning, and one of a single row NaN with a notice (v2.12.15): report neither as a number.
 
 Deep-learning embeddings (autoencoders, transformers) before clustering add many parameters and few guarantees; use them only after a Markov-switching or HMM baseline, with the same train/test discipline, and check that they beat it out of sample.
 
