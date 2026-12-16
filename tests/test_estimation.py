@@ -1594,18 +1594,26 @@ _z15 = np.random.default_rng(17).normal(size=(300, 2))
 _yg15 = 1.0 + 0.5 * _z15[:, 0] + np.random.default_rng(18).normal(size=300)
 _mom15 = lambda t, y, z: np.column_stack([y - t[0] - t[1] * z[:, 0], (y - t[0] - t[1] * z[:, 0]) * z[:, 0],
                                           (y - t[0] - t[1] * z[:, 0]) * z[:, 1]])
+def _gmm15(**kw):
+    """gmm on the three moments; (None, the error) if it raises, so that a failure is a FAIL line."""
+    try:
+        return _out15(est.gmm, _mom15, [0.0, 0.0], args=(_yg15, _z15), names=["a", "b"], **kw)
+    except Exception as e:  # noqa: BLE001
+        return None, f"{type(e).__name__}: {e}"
+
+
 est._table = _zero_first15
 try:
-    _gm15, _og15 = _out15(est.gmm, _mom15, [0.0, 0.0], args=(_yg15, _z15), names=["a", "b"])
+    _gm15, _og15 = _gmm15()
 finally:
     est._table = _orig15
-_gw15 = [w for w in _gm15["warnings"] if "zero or negative" in w["message"]]
+_gw15 = [w for w in _gm15["warnings"] if "zero or negative" in w["message"]] if _gm15 is not None else []
 check("v2.12.15 gmm with the variance of its first parameter made negative: that row is NaN, the other keeps its "
       "standard error, one finding of level warning names 'a' and is printed",
-      _gm15["table"].loc["a", ["se", "z", "p", "ci_low", "ci_high"]].isna().all()
+      _gm15 is not None and _gm15["table"].loc["a", ["se", "z", "p", "ci_low", "ci_high"]].isna().all()
       and np.isfinite(_gm15["table"].loc["b", "se"]) and len(_gw15) == 1 and _gw15[0]["level"] == "warning"
       and "variance of a is zero or negative" in _gw15[0]["message"] and "variance of a is zero or negative" in _og15,
-      (_gm15["table"], _gw15))
+      (_gm15 and _gm15["table"], _gw15, _og15[:200]))
 def _gmm_type15(**kw):
     try:
         return _out15(est.gmm, _mom15, [0.0, 0.0], args=(_yg15, _z15), names=["a", "b"], **kw)[0]["table"].attrs.get("se_type")
@@ -1613,9 +1621,9 @@ def _gmm_type15(**kw):
         return f"{type(e).__name__}: {e}"
 
 
-_gok15, _ = _out15(est.gmm, _mom15, [0.0, 0.0], args=(_yg15, _z15), names=["a", "b"])
+_gok15, _ogok15 = _gmm15()
 check("v2.12.15 gmm untouched: no such finding, and the table records its kind of standard error (without and with "
-      "HAC lags)", not any("zero or negative" in w["message"] for w in _gok15["warnings"])
+      "HAC lags)", _gok15 is not None and not any("zero or negative" in w["message"] for w in _gok15["warnings"])
       and _gmm_type15() == "GMM sandwich, heteroskedasticity-robust moments"
       and _gmm_type15(hac_lags=2) == "GMM sandwich, HAC (2 lags, bartlett kernel)", (_gmm_type15(), _gmm_type15(hac_lags=2)))
 est._table = _zero_first15
