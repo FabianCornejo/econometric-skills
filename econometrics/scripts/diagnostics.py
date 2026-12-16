@@ -370,11 +370,13 @@ def compare_standard_errors(formula: str, data: pd.DataFrame, hac_lags: int | No
 
 
 def comparison_table(results: dict, stars: bool = True):
-    """Paper-style table with several specifications (statsmodels OLS results)."""
+    """Paper-style table with several specifications (statsmodels OLS results): coefficients with standard errors
+    in parentheses, then the rows "R-squared" and "R-squared Adj." that statsmodels writes, and "N".
+    v2.12.15: the row "Adj. R²" this function added is gone. It repeated "R-squared Adj." (statsmodels 0.14.4 and
+    0.15.0 both write it) and read "nan" for a model without an adjusted R² (a Logit)."""
     from statsmodels.iolib.summary2 import summary_col
     return summary_col(list(results.values()), model_names=list(results.keys()), stars=stars,
-                       info_dict={"N": lambda r: f"{int(r.nobs)}",
-                                  "Adj. R²": lambda r: f"{getattr(r, 'rsquared_adj', np.nan):.3f}"})
+                       info_dict={"N": lambda r: f"{int(r.nobs)}"})
 
 
 # =============================================================================

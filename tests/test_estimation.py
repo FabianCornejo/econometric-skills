@@ -1434,5 +1434,185 @@ both_sides = est._gmm_moment_ignores(lambda t: np.array([1.0]), np.array([0.5]),
 check("v2.8.0 gmm (r7 S3-2): the 'moments ignore the parameter' probe needs a valid point on each side (NaN on one "
       "side: False; constant on both: True)", (one_side, both_sides) == (False, True), (one_side, both_sides))
 
+# =========================================================================================================
+# v2.12.15: a variance that is zero or negative has no standard error (EST-01). References written here: the
+# z statistic and its p from scipy for the rows that keep their numbers; the closed-form variance of a - b;
+# counts of NaN by hand. The cuts DELTA_CANCEL and NLS_EXACT_EPS have a case on each side.
+# =========================================================================================================
+import contextlib as _cl15
+import io as _io15
+
+
+def _out15(f, *a, **kw):
+    buf = _io15.StringIO()
+    with _cl15.redirect_stdout(buf), warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = f(*a, **kw)
+    return r, buf.getvalue()
+
+
+_t15 = est._table(np.array([1.5, 0.0, 2.0, -3.0, 1.0, 4.0]), np.diag([0.0, 0.0, -1e-18, -4.0, np.nan, 0.25]),
+                  ["zero", "zero0", "tiny_neg", "neg", "nan", "fine"])
+_nan_cols = ["se", "z", "p", "ci_low", "ci_high"]
+check("v2.12.15 _table: variance 0 or negative -> se, z, p and interval NaN (5 columns x 4 rows), never inf nor p = 0",
+      int(_t15.loc[["zero", "zero0", "tiny_neg", "neg"], _nan_cols].isna().to_numpy().sum()) == 20
+      and not np.isinf(_t15.drop(columns="estimate").to_numpy()).any() and not (_t15["p"] == 0).any(), _t15)
+check("v2.12.15 _table: attrs['no_se'] names the rows with variance <= 0, not the row whose variance is NaN",
+      _t15.attrs.get("no_se") == ["zero", "zero0", "tiny_neg", "neg"] and _t15.loc["nan", _nan_cols].isna().all(),
+      _t15.attrs)
+check("v2.12.15 _table: a row with a positive variance keeps z = est/se, p = 2 sf(|z|) and est -+ 1.96 se",
+      abs(_t15.loc["fine", "se"] - 0.5) < 1e-15 and abs(_t15.loc["fine", "z"] - 8.0) < 1e-12
+      and abs(_t15.loc["fine", "p"] / (2 * stats.norm.sf(8.0)) - 1) < 1e-12
+      and abs(_t15.loc["fine", "ci_low"] - (4.0 - stats.norm.ppf(0.975) * 0.5)) < 1e-12
+      and list(_t15.columns) == ["estimate", "se", "z", "p", "ci_low", "ci_high"], _t15.loc["fine"])
+_tt15 = est._table(np.array([1.0, 2.0]), np.diag([0.0, 4.0]), ["a", "b"], dist="t", df_resid=7)
+check("v2.12.15 _table with t: the same rule, and the other row keeps p = 2 sf_t(1, 7)",
+      _tt15.loc["a", ["se", "t", "p", "ci_low", "ci_high"]].isna().all() and _tt15.attrs["no_se"] == ["a"]
+      and abs(_tt15.loc["b", "p"] / (2 * stats.t.sf(1.0, 7)) - 1) < 1e-12, _tt15)
+
+# delta_method ----------------------------------------------------------------------------------------------
+_d15, _o15 = _out15(est.delta_method, lambda t: [t[0] - t[1]], [2.0, 1.0], [[1.0, 1.01], [1.01, 1.0]], names=["a-b"])
+_w15 = _d15.attrs.get("warnings", [])
+check("v2.12.15 delta_method, covariance not PSD (Var(g) = -0.02): NaN se, z, p and interval; one warning that names "
+      "the function, with an action; printed with its level and action",
+      _d15.loc["a-b", _nan_cols].isna().all() and _d15.loc["a-b", "estimate"] == 1.0 and len(_w15) == 1
+      and _w15[0]["level"] == "warning" and "variance of a-b is zero or negative" in _w15[0]["message"]
+      and "do not report a p-value" in _w15[0]["action"] and _o15.count("WARNING: the estimated variance of a-b") == 1
+      and _o15.count("action: do not report") == 1, (_d15, _o15))
+_d15b, _o15b = _out15(est.delta_method, lambda t: [3.0 + 0 * t[0], t[0]], [2.0, 1.0], np.eye(2), names=["const", "a"],
+                      show=False)
+check("v2.12.15 delta_method, a function that does not depend on theta: its row is NaN, the other row is untouched "
+      "(se 1), the warning names only the first; show=False prints nothing",
+      _d15b.loc["const", _nan_cols].isna().all() and abs(_d15b.loc["a", "se"] - 1) < 1e-9 and _o15b == ""
+      and len(_d15b.attrs["warnings"]) == 1 and "of const is zero" in _d15b.attrs["warnings"][0]["message"],
+      (_d15b, _o15b))
+_d15c, _ = _out15(est.delta_method, lambda t: [t[0] - t[1]], [2.0, 1.0], [[1.0, 1.01], [1.01, 1.0]], df=10)
+check("v2.12.15 delta_method with df: the same NaN row in the t table",
+      _d15c.iloc[0][["se", "t", "p", "ci_low", "ci_high"]].isna().all() and len(_d15c.attrs["warnings"]) == 1, _d15c)
+
+
+def _amb(rho):
+    return _out15(est.delta_method, lambda t: [t[0] - t[1]], [2.0, 1.0], [[1.0, rho], [rho, 1.0]])
+
+
+# Var(a - b) = 2 (1 - rho); its share of sum |J||V||J'| = 2 + 2 rho is (1 - rho)/(1 + rho)
+_lo15, _olo15 = _amb(1 - 1e-9)       # share 5e-10: flagged
+_hi15, _ohi15 = _amb(1 - 4e-9)       # share 2e-9: not flagged
+_far15, _ofar15 = _amb(1 - 1e-6)
+check("v2.12.15 delta_method, cancellation (DELTA_CANCEL = 1e-9): a - b with correlation 1 - 1e-9 (share 5e-10) is "
+      "flagged and keeps its numbers (se = sqrt(2e-9) to 1e-6); 1 - 4e-9 (share 2e-9) and 1 - 1e-6 are not flagged",
+      est.DELTA_CANCEL == 1e-9 and len(_lo15.attrs["warnings"]) == 1
+      and "1e-9 or less of the terms that cancel" in _lo15.attrs["warnings"][0]["message"]
+      and _lo15.attrs["warnings"][0]["level"] == "warning"
+      and abs(_lo15["se"].iloc[0] / np.sqrt(2e-9) - 1) < 1e-6 and np.isfinite(_lo15["p"].iloc[0])
+      and _hi15.attrs["warnings"] == [] and _ohi15 == "" and abs(_hi15["se"].iloc[0] / np.sqrt(8e-9) - 1) < 1e-6
+      and _far15.attrs["warnings"] == [] and abs(_far15["se"].iloc[0] / np.sqrt(2e-6) - 1) < 1e-8
+      and _olo15.count("WARNING: the variance of g0 is 1e-9 or less") == 1,
+      (_lo15.attrs["warnings"], _hi15.attrs["warnings"], _lo15["se"].iloc[0], _hi15["se"].iloc[0]))
+_ex15, _ = _amb(1.0)                 # exactly singular: the Jacobian's rounding decides the sign of what is left
+check("v2.12.15 delta_method, correlation exactly 1: either the NaN row (variance <= 0) or the cancellation warning, "
+      "never numbers without a warning",
+      len(_ex15.attrs["warnings"]) == 1 and (np.isnan(_ex15["se"].iloc[0])
+                                             or "terms that cancel" in _ex15.attrs["warnings"][0]["message"]),
+      (_ex15, _ex15.attrs["warnings"]))
+_g15 = np.random.default_rng(21215)
+_nflag15 = 0
+for _ in range(200):
+    _A = _g15.normal(size=(3, 6))
+    _V = _A @ _A.T / 6
+    _dd, _ = _out15(est.delta_method, lambda t: [t[0] * t[1], t[2] / (1 + t[0] ** 2)], _g15.normal(size=3) + 2, _V)
+    _nflag15 += len(_dd.attrs["warnings"])
+check("v2.12.15 delta_method: no warning in 200 ordinary cases (full-rank covariance, two nonlinear functions)",
+      _nflag15 == 0, _nflag15)
+
+# nls ---------------------------------------------------------------------------------------------------------
+_x15 = np.random.default_rng(15).normal(size=60)
+_f15 = lambda t, x: t[0] * np.exp(t[1] * x)
+for _ct in ("HC1", "classical"):
+    _r15 = est.nls(_f15, [1.0, 0.1], 2.0 * np.exp(0.3 * _x15), args=(_x15,), cov_type=_ct)
+    check(f"v2.12.15 nls, exact fit ({_ct}): se, t, p and intervals NaN (10 cells), cov NaN, estimates kept, one "
+          "warning that says the fit is exact to rounding and not to report them",
+          int(_r15["table"][["se", "t", "p", "ci_low", "ci_high"]].isna().to_numpy().sum()) == 10
+          and np.isnan(_r15["cov"].to_numpy()).all() and np.allclose(_r15["params"], [2.0, 0.3], rtol=1e-12)
+          and sum("exact to rounding" in w and "Do not report them" in w for w in _r15["warnings"]) == 1,
+          (_r15["table"], _r15["warnings"]))
+_e15 = np.random.default_rng(16).normal(size=60)
+_rn15 = {s: est.nls(_f15, [1.0, 0.1], 2.0 * np.exp(0.3 * _x15) * (1 + s * _e15), args=(_x15,), cov_type="classical")
+         for s in (1e-6, 1e-12, 1e-14)}
+_rel15 = {s: float(np.sqrt(r["ssr"] / np.sum((2.0 * np.exp(0.3 * _x15)) ** 2)) / np.finfo(float).eps)
+          for s, r in _rn15.items()}
+check("v2.12.15 nls, the other side of the cut (NLS_EXACT_EPS = 2): a relative noise of 1e-12 and of 1e-14 (residual "
+      "of more than 20 eps of y) keeps its standard errors, equal to those at 1e-6 rescaled within 5%, and no warning",
+      est.NLS_EXACT_EPS == 2.0 and all(_rel15[s] > 20 for s in (1e-12, 1e-14))
+      and all(not any("exact to rounding" in w for w in _rn15[s]["warnings"]) for s in _rn15)
+      and all(abs(_rn15[s]["table"]["se"].iloc[0] / (_rn15[1e-6]["table"]["se"].iloc[0] * s / 1e-6) - 1) < 0.05
+              for s in (1e-12, 1e-14)), (_rel15, {s: r["table"]["se"].iloc[0] for s, r in _rn15.items()}))
+_tiny15 = est.nls(_f15, [1.0, 0.1], 2.0 * np.exp(0.3 * _x15) * (1 + 2e-16 * np.sign(_e15)), args=(_x15,),
+                  cov_type="classical")
+check("v2.12.15 nls, a residual of one unit in the last place of y (2e-16 relative): below the cut, NaN with the warning",
+      np.isnan(_tiny15["table"]["se"]).all() and any("exact to rounding" in w for w in _tiny15["warnings"]),
+      (_tiny15["table"], float(np.sqrt(_tiny15["ssr"]))))
+_xs15 = np.arange(9.0)
+try:
+    est.nls(lambda t, x: t[0] * x + 0 * t[1], [1.0, 0.1], 2.0 * _xs15 + np.sin(_xs15), args=(_xs15,))
+    _msg15 = "no error"
+except ValueError as _e:
+    _msg15 = str(_e)
+except Exception as _e:  # noqa: BLE001
+    _msg15 = f"{type(_e).__name__}: {_e}"
+check("v2.12.15 nls, a parameter that does not enter f: ValueError of the skill (J'J singular, not identified), not "
+      "numpy's LinAlgError", _msg15.startswith("nls: J'J is singular at the solution") and "not identified" in _msg15,
+      _msg15)
+_yl15 = 1.0 + 0.5 * _x15 + _e15
+_lin15 = lambda t, x: t[0] + t[1] * x
+check("v2.12.15: the tables record the kind of standard error (nls classical and HC1; mle hessian, opg, sandwich)",
+      est.nls(_lin15, [0.0, 0.0], _yl15, args=(_x15,), cov_type="classical")["table"].attrs["se_type"]
+      == "conventional (non-robust)"
+      and est.nls(_lin15, [0.0, 0.0], _yl15, args=(_x15,))["table"].attrs["se_type"] == "heteroskedasticity-robust (HC1)"
+      and [est.mle(lambda t, y: stats.norm.logpdf(y, t[0], np.exp(t[1])), [0.0, 0.0], args=(_yl15,),
+                   cov_type=c)["table"].attrs["se_type"] for c in ("hessian", "opg", "sandwich")]
+      == ["model-based (inverse Hessian)", "outer product of gradients (OPG)", "QML sandwich (robust to the density)"])
+
+# mle keeps its own rule (NaN set before _table, with its own warnings); gmm through a covariance changed in the test
+with warnings.catch_warnings():
+    warnings.simplefilter("ignore")
+    _m15 = est.mle(lambda t, y: -0.5 * (y - t[0]) ** 2 + 0 * t[1], [0.0, 1.0], args=(_e15,))
+check("v2.12.15 mle, a parameter outside the likelihood: as before, NaN standard errors with mle's own warnings and "
+      "no 'zero or negative' line (the variance reaches _table as NaN)",
+      np.isnan(_m15["table"]["se"]).all() and _m15["table"].attrs["no_se"] == []
+      and not any("zero or negative" in w for w in _m15["warnings"]) and len(_m15["warnings"]) >= 1, _m15["warnings"])
+_orig15 = est._table
+
+
+def _zero_first15(e, c, *a, **k):
+    c = np.array(c, float)
+    if np.isfinite(c[0, 0]):
+        c[0, 0] = -abs(c[0, 0]) * 1e-20
+    return _orig15(e, c, *a, **k)
+
+
+_z15 = np.random.default_rng(17).normal(size=(300, 2))
+_yg15 = 1.0 + 0.5 * _z15[:, 0] + np.random.default_rng(18).normal(size=300)
+_mom15 = lambda t, y, z: np.column_stack([y - t[0] - t[1] * z[:, 0], (y - t[0] - t[1] * z[:, 0]) * z[:, 0],
+                                          (y - t[0] - t[1] * z[:, 0]) * z[:, 1]])
+est._table = _zero_first15
+try:
+    _gm15, _og15 = _out15(est.gmm, _mom15, [0.0, 0.0], args=(_yg15, _z15), names=["a", "b"])
+finally:
+    est._table = _orig15
+_gw15 = [w for w in _gm15["warnings"] if "zero or negative" in w["message"]]
+check("v2.12.15 gmm with the variance of its first parameter made negative: that row is NaN, the other keeps its "
+      "standard error, one finding of level warning names 'a' and is printed",
+      _gm15["table"].loc["a", ["se", "z", "p", "ci_low", "ci_high"]].isna().all()
+      and np.isfinite(_gm15["table"].loc["b", "se"]) and len(_gw15) == 1 and _gw15[0]["level"] == "warning"
+      and "variance of a is zero or negative" in _gw15[0]["message"] and "variance of a is zero or negative" in _og15,
+      (_gm15["table"], _gw15))
+_gok15, _ = _out15(est.gmm, _mom15, [0.0, 0.0], args=(_yg15, _z15), names=["a", "b"])
+check("v2.12.15 gmm untouched: no such finding, and the table records its kind of standard error",
+      not any("zero or negative" in w["message"] for w in _gok15["warnings"])
+      and _gok15["table"].attrs["se_type"] == "GMM sandwich, heteroskedasticity-robust moments"
+      and _out15(est.gmm, _mom15, [0.0, 0.0], args=(_yg15, _z15), hac_lags=2)[0]["table"].attrs["se_type"]
+      == "GMM sandwich, HAC (2 lags, bartlett kernel)", _gok15["table"].attrs)
+
 print(f"\n{sum(ok)}/{len(ok)} checks passed")
 sys.exit(0 if all(ok) else 1)

@@ -134,8 +134,12 @@ def binary_effects(formula: str, data: pd.DataFrame, cov_type: str = "HC1", lpm_
     factor (C(region) or a text column) gives each level against the first level (all observations set to that
     level vs all set to the base), not one dummy flipped with the others held. For a variable coded 0/1 the AME
     is the discrete change P(y=1|d=1) − P(y=1|d=0); for the LPM the same averages are the slopes (or their
-    combination when x enters several terms). SEs by the delta method. cov_type applies to probit/logit (HC1 = QML-robust);
-    the LPM is heteroskedastic by construction and always uses robust errors (lpm_cov).
+    combination when x enters several terms). SEs by the delta method. cov_type applies to probit/logit and gives the
+    QML (sandwich) standard errors. statsmodels computes the HC0 sandwich for probit and logit whatever HCk is asked
+    and keeps the name asked: the default "HC1" is HC0, without the n/(n - k) factor (v2.12.15: this docstring said
+    "HC1 = QML-robust"; checked by hand, a Logit asked HC0, HC1 or HC3 gives the same standard error, and
+    reporting.regression_table says HC0). The LPM is heteroskedastic by construction and always uses robust errors
+    (lpm_cov), where HC3 is HC3.
 
     Odds ratios (logit): exp(β) multiplies the odds when x rises by one unit; the change in the odds is
     100·(exp(β) − 1)%, not 100·β% (β = 0.33 → OR 1.39 → +39% in the odds, which is not +39 percentage

@@ -198,8 +198,31 @@ def _jacobian(fun, theta, h=None):
     return J
 
 
+# v2.12.15: cuts measured before they were fixed (claude/scripts/v21215/mede_cortes.py in the development repository)
+DELTA_CANCEL = 1e-9      # delta_method: Var(g) at or below this share of sum |J||V||J'| is what a cancellation leaves
+NLS_EXACT_EPS = 2.0      # nls: sqrt(SSR / sum y^2) at or below this many machine epsilons is an exact fit
+
+
+def _no_se_text(names) -> tuple:
+    """Message and action for parameters whose estimated variance is zero or negative (v2.12.15)."""
+    who = ", ".join(str(n) for n in names)
+    return (f"the estimated variance of {who} is zero or negative: there is no standard error, and the statistic, p and "
+            "the interval are NaN (before v2.12.15 they were shown as an infinite statistic, p = 0 and an interval of "
+            "width 0)",
+            "do not report a p-value or an interval for it: look for a covariance that is not positive semi-definite, "
+            "a quantity that does not depend on the parameters, or an exact fit")
+
+
 def _table(est, cov, names, alpha=ALPHA, dist="z", df_resid=None):
-    se = np.sqrt(np.clip(np.diag(cov), 0, None))
+    """Estimates with standard errors, statistic, p and interval. A variance that is zero or negative has no standard
+    error (v2.12.15): the row gets NaN in se, statistic, p and interval, and its name goes to attrs["no_se"], which
+    every caller turns into a warning. Before, a negative variance was cut to 0 and the row showed an infinite
+    statistic and p = 0. A NaN variance (set by a caller that has already said why) gives NaN and no entry."""
+    est = np.asarray(est, float)
+    var = np.array(np.diag(np.atleast_2d(np.asarray(cov, float))), float)
+    none = var <= 0
+    with np.errstate(invalid="ignore"):
+        se = np.sqrt(np.where(none, np.nan, var))
     with np.errstate(divide="ignore", invalid="ignore"):
         stat = est / se
     if dist == "t" and df_resid:
@@ -208,8 +231,10 @@ def _table(est, cov, names, alpha=ALPHA, dist="z", df_resid=None):
     else:
         crit = stats.norm.ppf(1 - alpha / 2)
         p = 2 * stats.norm.sf(np.abs(stat))
-    return pd.DataFrame({"estimate": est, "se": se, dist: stat, "p": p,
-                         "ci_low": est - crit * se, "ci_high": est + crit * se}, index=names)
+    tab = pd.DataFrame({"estimate": est, "se": se, dist: stat, "p": p,
+                        "ci_low": est - crit * se, "ci_high": est + crit * se}, index=names)
+    tab.attrs["no_se"] = [n for n, b in zip(list(names), none) if b]
+    return tab
 
 
 def _cluster_meat(G, groups):
@@ -479,8 +504,13 @@ def mle(loglik, theta0, args=(), names=None, method="newton", cov_type="hessian"
     llf = float(ll_obs.sum())
     for w in warn:
         warnings.warn(w)
+    tab = _table(theta, Vt, names, alpha)
+    # v2.12.15: the kind of standard error, for reporting.regression_table
+    tab.attrs["se_type"] = {"hessian": "model-based (inverse Hessian)", "opg": "outer product of gradients (OPG)",
+                            "sandwich": "QML sandwich (robust to the density)",
+                            "cluster": "cluster-robust (QML sandwich by cluster)"}[cov_type]
     return {"method": f"MLE ({method})", "cov_type": cov_type, "params": pd.Series(theta, index=names),
-            "table": _table(theta, Vt, names, alpha),
+            "table": tab,
             # without a valid Hessian the covariance is not reported either: delta_method on it gave a standard
             # error of 2.5e-9 and p = 0 at a saddle (review r3)
             "cov": pd.DataFrame(V if np.isfinite(step_se) else np.full((k, k), np.nan), index=names, columns=names),
@@ -653,7 +683,14 @@ def nls(f, theta0, y, args=(), names=None, cov_type="HC1", alpha=ALPHA) -> dict:
     cov_type "classical" (s^2 (J'J)^-1, homoskedastic errors) or "HC1" (heteroskedasticity-robust,
     the default). Inference is asymptotic (t with n - k df). Try several starting values: NLS
     objectives often have local minima, and a solution that depends on theta0 is not identified
-    by the data."""
+    by the data.
+
+    v2.12.15: a fit that is exact to rounding (sqrt(SSR / sum y^2) of 2 machine epsilons or less: data without noise)
+    has no standard errors: "table" has NaN in se, t, p and the interval, "cov" is NaN and "warnings" says so. Before,
+    the residuals of rounding gave se = 0 or 1e-17, |t| of 1e15 and p = 0. A noise of 1e-15 of y still gets its
+    standard errors (measured within 9% of the right ones); one of 3e-16 is below the cut. A Jacobian whose J'J cannot
+    be inverted at the solution (a parameter that does not enter f) is refused with a ValueError that says so.
+    "table".attrs["se_type"] records the kind of standard error, for reporting.regression_table."""
     y = np.asarray(y, float)
     theta0 = np.asarray(theta0, float)
     k = len(theta0)
@@ -693,7 +730,12 @@ def nls(f, theta0, y, args=(), names=None, cov_type="HC1", alpha=ALPHA) -> dict:
         if not far > STEP_SE_DONE:
             break
         start = th
-    JtJ_inv = np.linalg.inv(J.T @ J)
+    try:
+        JtJ_inv = np.linalg.inv(J.T @ J)
+    except np.linalg.LinAlgError:
+        raise ValueError("nls: J'J is singular at the solution, so the parameters are not identified and there are no "
+                         "standard errors: a parameter does not enter f, or two of them only enter together (a*b, "
+                         "a + b). Fix one of them or rewrite f with fewer parameters") from None
     if cov_type == "classical":
         V = JtJ_inv * (e @ e) / (n - k)
     elif cov_type == "HC1":
@@ -707,19 +749,40 @@ def nls(f, theta0, y, args=(), names=None, cov_type="HC1", alpha=ALPHA) -> dict:
     cond = float(np.linalg.cond(J / np.where(norms > 0, norms, 1.0)))
     if cond > 1e8:
         warn.append(f"Jacobian condition number {cond:.1e}: parameters weakly identified or badly scaled")
+    # v2.12.15: residuals that are rounding alone carry no information on the precision of the estimates
+    if float(np.sqrt(e @ e)) <= NLS_EXACT_EPS * np.finfo(float).eps * float(np.sqrt(y @ y)):
+        V = np.full((k, k), np.nan)
+        warn.append("the fit is exact to rounding (sqrt(SSR / sum y^2) of 2 machine epsilons or less), so the "
+                    "residuals say nothing about the precision of the estimates: standard errors, t, p and the "
+                    "intervals are NaN. Do not report them; data without noise (a formula, a simulation without an "
+                    "error term) have no sampling error to estimate")
+    tab = _table(th, V, names, alpha, dist="t", df_resid=n - k)
+    if tab.attrs["no_se"]:
+        warn.append("; ".join(_no_se_text(tab.attrs["no_se"])))
+    tab.attrs["se_type"] = "conventional (non-robust)" if cov_type == "classical" else "heteroskedasticity-robust (HC1)"
     return {"method": "NLS", "cov_type": cov_type, "params": pd.Series(th, index=names),
-            "table": _table(th, V, names, alpha, dist="t", df_resid=n - k),
+            "table": tab,
             "cov": pd.DataFrame(V, index=names, columns=names), "resid": e, "ssr": float(e @ e),
             "n": n, "k": k, "jacobian_cond": cond, "converged": bool(res.success), "warnings": warn}
 
 
-def delta_method(g, theta, cov, names=None, alpha=ALPHA, df=None) -> pd.DataFrame:
+def delta_method(g, theta, cov, names=None, alpha=ALPHA, df=None, show: bool = True) -> pd.DataFrame:
     """SE and CI of g(theta) by the delta method: Var(g) ~= J V J', J = dg/dtheta' at theta-hat.
 
     Returns a DataFrame (v2.12.8: columns exact), one row per function (names, else "g0", "g1", ...), columns
     ["estimate", "se", "z", "p", "ci_low", "ci_high"] with normal critical values, or ["estimate", "se", "t", "p",
-    "ci_low", "ci_high"] from t(df) when df is given; attrs["cov"] is the joint covariance of the functions.
-    Example (d = the result): d.loc["g0", "ci_low"]
+    "ci_low", "ci_high"] from t(df) when df is given; attrs["cov"] is the joint covariance of the functions;
+    attrs["warnings"] is a list of dicts with keys ["level", "message", "action"] (v2.12.15), printed when there is
+    one and show is True.
+    Example (d = the result): d.loc["g0", "ci_low"]; d.attrs["warnings"]
+
+    v2.12.15, two findings (both "warning"). A variance J V J' that is zero or negative (a covariance that is not
+    positive semi-definite, a g that does not depend on theta) has no standard error: se, the statistic, p and the
+    interval are NaN (before: an infinite statistic and p = 0). A positive variance that is 1e-9 or less of the terms
+    that cancel to give it (sum |J||V||J'|) keeps its numbers and is flagged: it is what rounding leaves when the true
+    variance is 0 (measured: 98% of such cases fall below the cut) and it is right only if the covariance is known
+    to that many digits. For a - b with equal variances the share is (1 - rho)/(1 + rho): the flag starts at a
+    correlation of 1 - 2e-9 (measured: none flagged at 1 - 1e-8).
 
     theta, cov: estimates and their covariance (Series/DataFrame from any fit, or arrays).
     g returns a scalar or a vector (several functions at once, with their joint covariance in
@@ -753,6 +816,27 @@ def delta_method(g, theta, cov, names=None, alpha=ALPHA, df=None) -> pd.DataFram
     idx = list(names) if names is not None else [f"g{j}" for j in range(len(est))]
     out = _table(est, Vg, idx, alpha) if df is None else _table(est, Vg, idx, alpha, dist="t", df_resid=df)
     out.attrs["cov"] = Vg
+    from reporting import _finding, _print_findings
+    warns = []
+    if out.attrs["no_se"]:
+        warns.append(_finding("warning", *_no_se_text(out.attrs["no_se"])))
+    # v2.12.15: a variance that survives a cancellation of terms 1e9 times larger (measured, see DELTA_CANCEL)
+    Va = np.abs(np.atleast_2d(V))
+    with np.errstate(invalid="ignore", over="ignore"):
+        terms = np.einsum("ja,ab,jb->j", np.abs(J), Va, np.abs(J))
+        vg = np.diag(Vg)
+        thin = [n for n, v, s in zip(idx, vg, terms) if np.isfinite(s) and 0 < v <= DELTA_CANCEL * s]
+    if thin:
+        warns.append(_finding(
+            "warning", f"the variance of {', '.join(str(n) for n in thin)} is 1e-9 or less of the terms that cancel to "
+            "give it (sum |J||V||J'|): it may be what rounding leaves of a variance that is 0, and then the standard "
+            "error, p and the interval mean nothing",
+            "report them only if the covariance is known to more than 9 digits (an exact formula, not an estimate "
+            "printed and typed again); otherwise say that the function has no measurable sampling error here, or that "
+            "the covariance does not have the precision to tell"))
+    out.attrs["warnings"] = warns
+    if show and warns:
+        _print_findings(warns)
     return out
 
 
@@ -1740,6 +1824,10 @@ def gmm(moments, theta0, args=(), names=None, steps: str = "two-step", weight=No
     V = A @ D.T @ W @ S @ W @ D @ A / n
     V = (V + V.T) / 2
     tab = _table(th, V, names, alpha)
+    if tab.attrs["no_se"]:                                   # v2.12.15
+        warns.append(_finding("warning", *_no_se_text(tab.attrs["no_se"])))
+    tab.attrs["se_type"] = ("GMM sandwich, " + (f"HAC ({int(hac_lags)} lags, {kernel} kernel)" if hac_lags
+                                                else "heteroskedasticity-robust moments"))
     se = tab["se"].to_numpy()
     df_j = m - k
     if steps == "one-step":
@@ -2653,6 +2741,8 @@ def emm(simulate, shocks, y, aux_loglik, rho0, theta0=None, theta=None, aux_scor
         V = np.full((k, k), np.nan)
         tab = _table(rho, V, names, alpha)
     # v2.12.2: after the standard errors are final, so that no finding quotes an SE that the result does not report
+    if tab.attrs["no_se"]:                                   # v2.12.15
+        warns.append(_finding("warning", *_no_se_text(tab.attrs["no_se"])))
     warns += _bound_findings(names, rho, tab["se"].to_numpy(), lo, hi, _finding)
     warns += _ci_bound_findings(names, tab, lo, hi, _finding)
     if df_j > 0 and identified:
@@ -3075,6 +3165,8 @@ def indirect_inference(simulate, shocks, y, statistic, rho0, cov=None, influence
         Vr = np.full((k, k), np.nan)
         tab = _table(rho, Vr, names, alpha)
     # v2.12.2: after the standard errors are final, so that no finding quotes an SE that the result does not report
+    if tab.attrs["no_se"]:                                   # v2.12.15
+        warns.append(_finding("warning", *_no_se_text(tab.attrs["no_se"])))
     warns += _bound_findings(names, rho, tab["se"].to_numpy(), lo, hi, _finding)
     warns += _ci_bound_findings(names, tab, lo, hi, _finding)
     b_hat = b_data - dist(rho)

@@ -65,23 +65,67 @@ def _print_findings(warnings_: list, indent: str = "  ") -> None:
             print(f"{indent}WARNING: {w}")
 
 
+COEF_TABLE_ACCEPTS = ("a fitted statsmodels or linearmodels result (or statsmodels marginal effects), an arch result, "
+                      "a result of this skill (the dict of estimation.mle, nls, gmm, emm or indirect_inference, or "
+                      "its \"table\"; estimation.delta_method; survival.cox; "
+                      "specification.standardized_coefficients), or a DataFrame with columns coef (or estimate), se "
+                      "and p")
+
+
+def _own_table(res):
+    """The coefficient table inside a result of the skill: the dict's "table", or the frame itself (v2.12.15)."""
+    if isinstance(res, dict) and isinstance(res.get("table"), pd.DataFrame):
+        return res["table"]
+    return res if isinstance(res, pd.DataFrame) else None
+
+
 def coef_table(res) -> pd.DataFrame:
-    """Uniform coef/se/p table from different result objects."""
-    if isinstance(res, pd.DataFrame):
-        return res[["coef", "se", "p"]]
+    """Uniform coef/se/p table from different result objects: COEF_TABLE_ACCEPTS lists them.
+
+    v2.12.15: the tables of the skill's own estimators (columns estimate, se, p) and arch results are read, a model
+    fitted on arrays keeps the names of its parameters (a SARIMAX on a numpy array had rows 0 and 1), and anything
+    else is refused with a ValueError that says what is accepted (before: an AttributeError or a KeyError from
+    pandas, also for the table of estimation.mle)."""
+    own = _own_table(res)
+    if own is not None:
+        first = "coef" if "coef" in own.columns else "estimate"
+        missing = [c for c in (first, "se", "p") if c not in own.columns]
+        if missing:
+            raise ValueError(f"this DataFrame has no column {' or '.join(missing)} (columns: {list(own.columns)}). "
+                             f"The table takes {COEF_TABLE_ACCEPTS}")
+        return own[[first, "se", "p"]].rename(columns={first: "coef"})
     if hasattr(res, "summary_frame") and hasattr(res, "margeff"):           # statsmodels margins
         f = res.summary_frame()
         return pd.DataFrame({"coef": f.iloc[:, 0], "se": f.iloc[:, 1], "p": f.iloc[:, 3]})
-    names = None
-    if hasattr(res, "model") and hasattr(res.model, "exog_names"):
-        names = res.model.exog_names
-    params = res.params
-    se = getattr(res, "std_errors", None)
-    if se is None:
-        se = res.bse
-    p = res.pvalues
+    params = getattr(res, "params", None) if not isinstance(res, (dict, str, bytes)) else None
+    se = None
+    for attr in ("std_errors", "bse", "std_err"):                           # linearmodels, statsmodels, arch
+        try:
+            se = getattr(res, attr, None)
+        except Exception:  # noqa: BLE001  (statsmodels wrappers raise their own errors for a missing attribute)
+            se = None
+        if se is not None:
+            break
+    try:
+        p = getattr(res, "pvalues", None) if params is not None else None
+    except Exception:  # noqa: BLE001
+        p = None
+    if params is None or se is None or p is None:
+        why = ("a penalised fit (fit_regularized) has no standard errors" if "Regularized" in type(res).__name__
+               else "for a lifelines fitter use survival.cox, or pass fitter.summary with its columns renamed to coef, "
+               "se and p" if (type(res).__module__ or "").startswith("lifelines")
+               else "it has no coefficients with standard errors and p-values that this function can read")
+        raise ValueError(f"cannot make a coefficient table from {type(res).__name__}: {why}. The table takes "
+                         f"{COEF_TABLE_ACCEPTS}")
     if not isinstance(params, pd.Series):
-        params, se, p = (pd.Series(np.asarray(v), index=names) for v in (params, se, p))
+        k = int(np.size(params))
+        model = getattr(res, "model", None)
+        names = None
+        for cand in (getattr(model, "param_names", None), getattr(model, "exog_names", None)):
+            if cand is not None and len(cand) == k:
+                names = list(cand)
+                break
+        params, se, p = (pd.Series(np.asarray(v).ravel(), index=names) for v in (params, se, p))
     return pd.DataFrame({"coef": params, "se": se, "p": p})
 
 
@@ -100,7 +144,9 @@ def _fmt(v, digits):
 
 def _fit_stats(res):
     out = {}
-    n = getattr(res, "nobs", None)
+    n = res.get("n") if isinstance(res, dict) else getattr(res, "nobs", None)
+    if isinstance(res, (dict, pd.DataFrame)):
+        return {"Observations": f"{int(n):,}"} if n is not None else out
     if n is not None:
         out["Observations"] = f"{int(n):,}"
     for attr, lab in (("rsquared_adj", "Adj. R-squared"), ("rsquared", "R-squared"),
@@ -132,15 +178,21 @@ _SE_WORDS_SM = {"nonrobust": "conventional (non-robust)", "cluster": "cluster-ro
 def _se_type(res) -> str | None:
     """The type of standard error a result records, in words ("heteroskedasticity-robust (HC3)"), or None when it
     records none (a coef/se/p DataFrame from elsewhere, an object this function does not know)."""
-    if isinstance(res, pd.DataFrame):
-        v = res.attrs.get("se_type")
+    own = _own_table(res)
+    if own is not None:
+        v = own.attrs.get("se_type")
         return v if isinstance(v, str) and v else None
+    if isinstance(res, dict):
+        return None
     v = getattr(res, "se_type", None)                              # set by the skill's own functions
     if isinstance(v, str) and v:
         return v
     if hasattr(res, "margeff") and hasattr(res, "results"):        # statsmodels marginal effects
         res = res.results
     mod = type(res).__module__ or ""
+    if mod.startswith("arch"):                                     # v2.12.15; the words are those of arch's own fit()
+        return {"robust": "robust (Bollerslev-Wooldridge sandwich)",
+                "classic": "model-based (information matrix equality assumed)"}.get(str(getattr(res, "cov_type", "")))
     if mod.startswith("linearmodels"):
         ct = getattr(res, "cov_type", None)
         if not isinstance(ct, str):
@@ -180,15 +232,17 @@ def _se_type(res) -> str | None:
     return None
 
 
-def _se_note(types: dict) -> str:
-    """The note under regression_table from {column: se type or None}."""
+def _se_note(types: dict) -> list:
+    """The note under regression_table from {column: se type or None}: one line when every column has the same type
+    (or none records one); otherwise a heading and one line per column (v2.12.15: one line with every column made
+    the Markdown table three times as wide, 158 characters against 51 with three columns)."""
     vals = list(types.values())
     if vals and all(v is not None for v in vals) and len(set(vals)) == 1:
-        return f"{vals[0][0].upper()}{vals[0][1:]} standard errors in parentheses"
+        return [f"{vals[0][0].upper()}{vals[0][1:]} standard errors in parentheses"]
     if not any(vals):
-        return "Standard errors in parentheses (type not recorded: state it in the text)"
-    return "Standard errors in parentheses. " + "; ".join(
-        f"{k}: {v if v else 'type not recorded (state it in the text)'}" for k, v in types.items())
+        return ["Standard errors in parentheses (type not recorded: state it in the text)"]
+    return ["Standard errors in parentheses:"] + [
+        f"{k}: {v if v else 'type not recorded (state it in the text)'}" for k, v in types.items()]
 
 
 def regression_table(models: dict, keep: list[str] | None = None, labels: dict | None = None,
@@ -202,14 +256,35 @@ def regression_table(models: dict, keep: list[str] | None = None, labels: dict |
     exponentiate: report exp(coef) (odds/hazard ratios) with delta-method SE = exp(b)*se.
     se_note: the note on the standard errors. None (default, v2.12.12) writes it from what each result records: one
     type for all columns ("Heteroskedasticity-robust (HC3) standard errors in parentheses"), one per column when they
-    differ, and "type not recorded: state it in the text" for a result that records none (a coef/se/p DataFrame from
+    differ (v2.12.15: "Standard errors in parentheses:" and then one row per column, "(1): …"; before, all in one
+    row), and "type not recorded: state it in the text" for a result that records none (a coef/se/p DataFrame from
     elsewhere). Before v2.12.12 the default said "Robust" whatever the standard errors were. A text given here is
     printed as it is (say the cluster variable, for example).
     Returns a DataFrame of strings; tab.attrs["se_types"] = {column: type in words or None}, what each result
-    records, also when se_note is given."""
-    tabs = {k: coef_table(v) for k, v in models.items()}
+    records, also when se_note is given (read the types there, not from a row of the table); tab.attrs["se_note"] is
+    the list of note rows.
+    Each model is anything coef_table takes (COEF_TABLE_ACCEPTS; v2.12.15: also the results of estimation.mle, nls,
+    gmm, emm, indirect_inference and delta_method, and arch results). v2.12.15: refused with a ValueError that says
+    why: models that is not a dict with at least one entry, a name in keep that no model has, and fe_rows or
+    extra_rows with a number of values other than the number of models (before: an empty table, a blank row, a NaN
+    cell)."""
+    if not isinstance(models, dict) or not models:
+        raise ValueError('models must be a dict {"(1) column title": result, ...} with at least one entry')
+    tabs = {}
+    for k, v in models.items():
+        try:
+            tabs[k] = coef_table(v)
+        except ValueError as e:
+            raise ValueError(f"column {k!r}: {e}") from None
     se_types = {k: _se_type(v) for k, v in models.items()}
     names = keep or list(dict.fromkeys(n for t in tabs.values() for n in t.index))
+    absent = [n for n in names if not any(n in t.index for t in tabs.values())]
+    if absent:
+        have = list(dict.fromkeys(n for t in tabs.values() for n in t.index))
+        raise ValueError(f"keep has name(s) that no model has: {absent}. The models have {have}")
+    for lab, vals in {**(fe_rows or {}), **(extra_rows or {})}.items():
+        if isinstance(vals, (str, bytes)) or len(vals) != len(models):
+            raise ValueError(f"the row {lab!r} needs one value per model ({len(models)}); got {vals!r}")
     rows = []
     for nm in names:
         r1, r2 = {"": (labels or {}).get(nm, nm)}, {"": ""}
@@ -230,10 +305,13 @@ def regression_table(models: dict, keep: list[str] | None = None, labels: dict |
             rows.append({"": lab, **{k: stats_[k].get(lab, "") for k in models}})
     for lab, vals in {**(fe_rows or {}), **(extra_rows or {})}.items():
         rows.append({"": lab, **dict(zip(models, vals))})
-    rows.append({"": se_note if se_note is not None else _se_note(se_types), **{k: "" for k in models}})
+    note = [se_note] if se_note is not None else _se_note(se_types)
+    for line in note:
+        rows.append({"": line, **{k: "" for k in models}})
     rows.append({"": "*** p<0.01, ** p<0.05, * p<0.1", **{k: "" for k in models}})
     out = pd.DataFrame(rows).set_index("")
     out.attrs["se_types"] = se_types
+    out.attrs["se_note"] = note
     return out
 
 
@@ -318,6 +396,10 @@ CARD_SYNONYMS = {
     "yvar": "y", "treatmentvars": "treatment", "treatmentvariables": "treatment", "controlvars": "W",
     "confoundingvariables": "W", "excludedinstruments": "Z", "instrumentvar": "Z", "instrumentvars": "Z",
     "instrumentvariables": "Z", "researchquestions": "question",
+    # v2.12.15 (CARD-01): plain plurals of standard fields. Left out on purpose: x_var, w_vars, z_var (a regressor is
+    # not always an effect modifier, a confounder or an instrument), mdes, windows and losses (rare)
+    "treatments": "treatment", "questions": "question", "estimands": "estimand", "designs": "design",
+    "datasets": "data", "horizons": "horizon",
 }
 
 
