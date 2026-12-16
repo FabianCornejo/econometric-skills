@@ -126,8 +126,12 @@ def regime_features(prices: pd.Series, vol_window: int = 20, trend_window: int =
     window not yet full are dropped, so the first row is the max(61, vol_window + 1, trend_window)-th price (the
     61st with the defaults); rows with NaN or +-inf anywhere (a zero or missing price; 60 days without a price change,
     where vol_ratio is 0/0) are dropped too, without a warning (v2.12.10): a zero or missing price removes every row
-    whose windows contain it (61 rows with the defaults). vol_window must be at least 2 (with 1 the SD is NaN and
-    the result is empty)."""
+    whose windows contain it (61 rows with the defaults). vol_window must be at least 2 and trend_window at least 1:
+    other values are refused (v2.12.15; before, vol_window 1 or 0 and trend_window 0 gave an empty table without a
+    word). A series shorter than the windows still gives an empty table."""
+    for nm, w, least in (("vol_window", vol_window, 2), ("trend_window", trend_window, 1)):
+        if isinstance(w, (bool, np.bool_)) or not isinstance(w, (int, np.integer)) or w < least:
+            raise ValueError(f"{nm} must be an integer of at least {least} (the number of days in the window); got {w!r}")
     p = prices.astype(float)
     r = np.log(p).diff()
     f = pd.DataFrame(index=p.index)
@@ -145,10 +149,27 @@ def regime_features(prices: pd.Series, vol_window: int = 20, trend_window: int =
 # ---------------------------------------------------------------------------
 # K-means
 # ---------------------------------------------------------------------------
+# v2.12.15: measured with this function on data without groups (claude/scripts/v21215/mede_silhouette.py in the
+# development repository: 40 seeds per cell, means)
+SILHOUETTE_NOTE = ("The silhouette has no cut-off for strong structure: K-means on data WITHOUT groups gives about "
+                   "this much. Independent normal features (n 200 to 2000, k 2 to 4) average 0.53 to 0.56 with "
+                   "one feature, 0.31 to 0.35 with two, 0.22 to 0.25 with three, 0.13 to 0.15 with five and 0.07 to "
+                   "0.09 with ten (fat tails: 0.02 to 0.06 less). Correlated or skewed features give much more "
+                   "without any group (the six regime_features of a random walk: 0.16 to 0.28; five features "
+                   "correlated at 0.9: 0.41; five lognormal ones: 0.41). A value above these references is not "
+                   "evidence of regimes: compare k with choose_k and check the regimes out of sample.")
+
+
 def kmeans_regimes(X: pd.DataFrame, k: int = 3, train_end=None, order_by: str | None = None,
                    seed: int = 42, show: bool = True) -> dict:
     """Fit scaler + K-means on X.loc[:train_end], assign every row. Labels are ordered
-    by the training mean of `order_by` (default: first column containing 'vol')."""
+    by the training mean of `order_by` (default: first column containing 'vol').
+
+    The silhouette has no cut-off for "strong structure" (v2.12.15: the line printed said > 0.5 strong, < 0.25
+    weak): K-means cuts data without any group into k pieces too, and the silhouette of those pieces depends on the
+    number of features, their correlation and their shape (SILHOUETTE_NOTE, printed with the result, has the values
+    measured: a reference for independent normal features, and three cases far above it). No value of the silhouette shows
+    regimes by itself: compare across k (choose_k) and check that the regimes mean something out of sample."""
     from sklearn.cluster import KMeans
     from sklearn.metrics import calinski_harabasz_score, davies_bouldin_score, silhouette_score
     from sklearn.preprocessing import StandardScaler
@@ -166,8 +187,8 @@ def kmeans_regimes(X: pd.DataFrame, k: int = 3, train_end=None, order_by: str | 
               "calinski_harabasz": calinski_harabasz_score(Ztr, km.labels_)}
     if show:
         print(f"\nK-means (k={k}) fitted on {len(tr)} training rows, ordered by {key}: "
-              f"silhouette {scores['silhouette']:.3f} (>0.5 strong, <0.25 weak structure), "
-              f"Davies-Bouldin {scores['davies_bouldin']:.2f} (lower is better)")
+              f"silhouette {scores['silhouette']:.3f}, Davies-Bouldin {scores['davies_bouldin']:.2f} (lower is better)")
+        print("  " + SILHOUETTE_NOTE)
     return {"labels": labels, "scores": scores, "model": km, "scaler": sc}
 
 
@@ -182,15 +203,52 @@ def choose_k(X: pd.DataFrame, ks=range(2, 7), train_end=None, seed: int = 42) ->
 # ---------------------------------------------------------------------------
 # Hidden Markov model
 # ---------------------------------------------------------------------------
+P_ROW_TOL = 1e-5    # v2.12.15: rows of a transition matrix may miss 1 by this much: float32, or 6 printed decimals with
+                    # up to 20 states (a row of k entries rounded to 6 decimals misses 1 by up to k/2 x 1e-6)
+
+
 def forward_filter(loglik: np.ndarray, pi0: np.ndarray, P: np.ndarray) -> np.ndarray:
     """Filtered probabilities P(s_t | x_1..x_t). loglik[t, j] = log p(x_t | s_t = j);
-    P[i, j] = P(s_t = j | s_{t-1} = i)."""
+    P[i, j] = P(s_t = j | s_{t-1} = i). pi0 is the distribution of the state at the first observation: weights
+    that are not negative with a positive sum (they are normalised).
+
+    v2.12.15: inputs that are not probabilities are refused with a ValueError (before, a negative entry of pi0 gave
+    "probabilities" such as 5 and -4, a pi0 of zeros gave NaN, and rows of P that do not add to 1 went through), and
+    so is an observation that has likelihood zero under every state that can be reached (before: a row of NaN). The
+    rows of P may miss 1 by up to 1e-5 (a matrix in float32, or typed from a table with 6 decimals and up to 20
+    states); the filter normalises at every step."""
+    loglik = np.asarray(loglik, float)
+    pi0 = np.asarray(pi0, float).ravel()
+    P = np.asarray(P, float)
+    if loglik.ndim != 2:
+        raise ValueError("loglik must be a T x k array of log densities, one column per state")
     T, k = loglik.shape
+    if pi0.shape != (k,) or P.shape != (k, k):
+        raise ValueError(f"with {k} states (columns of loglik), pi0 must have {k} entries and P must be {k} x {k}; "
+                         f"got {pi0.shape} and {P.shape}")
+    if not np.all(np.isfinite(pi0)) or np.any(pi0 < 0) or not pi0.sum() > 0:
+        raise ValueError("pi0 must be weights that are not negative, with a positive sum (the distribution of the "
+                         "state at the first observation)")
+    what = "P must be a transition matrix (P[i, j] = P(s_t = j | s_{t-1} = i))"
+    if not np.all(np.isfinite(P)):
+        raise ValueError(f"{what}: it has an entry that is NaN or infinite")
+    if np.any(P < 0):
+        raise ValueError(f"{what}: it has a negative entry ({float(P.min()):.3g})")
+    gap = float(np.max(np.abs(P.sum(axis=1) - 1)))
+    if gap > P_ROW_TOL:
+        raise ValueError(f"{what}: every row must add to 1, and the largest |row sum - 1| here is {gap:.3g} (up to "
+                         f"{P_ROW_TOL:g} is accepted)")
+    if np.any(np.isnan(loglik)) or np.any(loglik == np.inf):
+        raise ValueError("loglik has NaN or +inf: every entry must be a log density (-inf for an impossible value)")
     alpha = np.zeros((T, k))
-    prior = pi0
+    prior = pi0 / pi0.sum()
     for t in range(T):
         m = loglik[t].max()
-        a = prior * np.exp(loglik[t] - m)
+        a = prior * np.exp(loglik[t] - m) if np.isfinite(m) else np.zeros(k)
+        if not a.sum() > 0:
+            raise ValueError(f"observation {t} (counting from 0) has likelihood zero under every state that can be "
+                             "reached: the model cannot have produced it (check the densities and the zeros of pi0 "
+                             "and P)")
         alpha[t] = a / a.sum()
         prior = alpha[t] @ P
     return alpha
@@ -239,19 +297,120 @@ def hmm_regimes(X: pd.DataFrame, n_states: int = 3, train_end=None, covariance_t
 # ---------------------------------------------------------------------------
 # Reading the regimes
 # ---------------------------------------------------------------------------
-def regime_summary(returns: pd.Series, labels: pd.Series, periods: int = 252) -> pd.DataFrame:
-    d = pd.concat([returns.rename("r"), labels.rename("s")], axis=1).dropna()
+FLAT_VOL = 1e-8     # v2.12.15: SD at or below this share of |mean| per period is no variation (measured: mede_cortes.py)
+NEAR_FLAT_VOL = 0.1   # SD at or below this share of |mean| (a Sharpe above 10 per period) is flagged (mede_r1.py)
+NEAR_FLAT_MIN = 5     # ... in a regime of at least this many rows (with 2 or 3 rows chance alone gives it)
+
+
+def _aligned(a, b, na: str, nb: str, what: str) -> pd.DataFrame:
+    """Two series of the same rows in one frame, rows with a missing value dropped. Series are matched on the index;
+    arrays and lists (v2.12.15) by position, and must have the same length."""
+    sa, sb = isinstance(a, pd.Series), isinstance(b, pd.Series)
+    if not sa:
+        a = pd.Series(np.asarray(a).ravel(), index=b.index if sb and len(b) == np.size(a) else None)
+    if not sb:
+        b = pd.Series(np.asarray(b).ravel(), index=a.index if len(a) == np.size(b) else None)
+    if not (sa and sb) and len(a) != len(b):
+        raise ValueError(f"{what}: the two inputs have {len(a)} and {len(b)} values; without an index on both they "
+                         "are matched by position and must have the same length")
+    if not (a.index.is_unique and b.index.is_unique) and not a.index.equals(b.index):
+        raise ValueError(f"{what}: an index has repeated labels and the two indexes differ, so the rows cannot be "
+                         "matched; give both the same index, or drop the repeated labels")
+    d = pd.concat([a.rename(na), b.rename(nb)], axis=1).dropna()
+    if len(d) == 0:
+        raise ValueError(f"{what}: no row in common once missing values are dropped (the two series are matched on "
+                         "their index: do they share it?)")
+    return d
+
+
+def regime_summary(returns: pd.Series, labels: pd.Series, periods: int = 252, show: bool = True) -> pd.DataFrame:
+    """What each regime looks like: time in it, annualized mean and volatility of the returns, Sharpe, mean run length.
+
+    Returns a DataFrame (v2.12.15: columns exact), one row per regime label (index named "s"), columns
+      "share_time"    share of the rows in the regime
+      "ann_mean"      mean return x periods
+      "ann_vol"       SD of the returns (ddof 1) x sqrt(periods); NaN for a regime of one row
+      "sharpe"        ann_mean / ann_vol, the risk-free rate taken as 0 (pass excess returns for the usual Sharpe);
+                      NaN for a regime of one row or without variation; kept, with a notice, when the SD is a
+                      tenth of |mean| or less
+      "avg_duration"  mean length of the runs of the label, in rows
+    attrs["warnings"]  list of dicts with keys ["level", "message", "action"], printed when there is one and show is
+                       True
+    Example (t = the result): t.loc[0, "sharpe"]; t.attrs["warnings"]
+
+    returns and labels are matched on their index (arrays and lists: by position) and rows with a missing value are
+    dropped. periods is the number of rows in a year (252 daily, 12 monthly) and must be positive.
+
+    v2.12.15: a regime whose returns do not vary has no Sharpe ratio. Before, a constant return gave an infinite
+    Sharpe, and a constant RATE with the returns taken from prices (np.log(p).diff(), pct_change) gave a finite one
+    above 1e4 in 99% of 6,000 cases, because the SD was rounding. Two rules.
+    NaN with a warning: SD of 1e-8 of |mean| or less per period. This catches a constant return, and a constant rate
+    only when the prices carry full double precision (measured on prices from 0.01 to 1e9 growing at 1e-6 to 0.1 per
+    period: rounding leaves at most 1.8e-9). It does NOT reliably catch prices published with 8 decimals or fewer
+    (NaN in 21% of the regimes with 8 decimals, in none with 6 or fewer), prices in float32, or rates below 1e-7 per
+    period: their rounding usually leaves more than 1e-8.
+    A notice, numbers kept: SD of a tenth of |mean| or less (a Sharpe above 10 in size per period, 159 a year with
+    daily data) in a regime of 5 rows or more. Measured on a fixed rate of 0.8% to 17% a year with daily rows: it
+    flags every regime from prices with 6 or 8 decimals or in float32 that the first rule left, 94% to 95% with 4
+    decimals and 45% to 50% with 2 decimals (cents: the rest print a Sharpe with a median of 10 to 13, and up to 159,
+    without any flag). Daily returns with a true annual Sharpe of 0.5 to 20 were flagged in 0.1% of regimes of 5 rows
+    at most, and in none of 10 rows or more. The cut is per row, so with monthly rows it is nearer: an annual Sharpe
+    of 10 is flagged in 1.5% of regimes of 5 rows, one of 20 in 15%. Returns that really have almost no risk (a money-
+    market rate) get the notice often, as intended, and so do labels cut from the returns themselves (20 quantile bins
+    of the return)."""
+    if (isinstance(periods, (bool, np.bool_)) or not isinstance(periods, (int, float, np.integer, np.floating))
+            or not (np.isfinite(periods) and periods > 0)):
+        raise ValueError(f"periods must be a positive number, the rows in a year (252 daily, 12 monthly); got {periods!r}")
+    d = _aligned(returns, labels, "r", "s", "regime_summary")
+    d["r"] = d["r"].astype(float)
     runs = (d["s"] != d["s"].shift()).cumsum()
     dur = d.groupby(runs)["s"].agg(["first", "size"]).groupby("first")["size"].mean()
     g = d.groupby("s")["r"]
-    out = pd.DataFrame({"share_time": g.size() / len(d), "ann_mean": g.mean() * periods,
-                        "ann_vol": g.std() * np.sqrt(periods)})
-    out["sharpe"] = out["ann_mean"] / out["ann_vol"]
+    size, mean, sd = g.size(), g.mean(), g.std()
+    out = pd.DataFrame({"share_time": size / len(d), "ann_mean": mean * periods, "ann_vol": sd * np.sqrt(periods)})
+    flat = (size >= 2) & (sd <= FLAT_VOL * mean.abs())
+    with np.errstate(divide="ignore", invalid="ignore"):
+        out["sharpe"] = (out["ann_mean"] / out["ann_vol"]).where(~flat, np.nan)
     out["avg_duration"] = dur
+    from reporting import _finding, _print_findings
+    warns = []
+    if flat.any():
+        warns.append(_finding(
+            "warning", f"regime(s) {', '.join(str(i) for i in out.index[flat.to_numpy()])}: the returns do not vary (SD "
+            "of 1e-8 of |mean| or less: a constant return, or a constant rate up to the rounding of the prices), so "
+            "the Sharpe ratio is not defined and is NaN",
+            "do not report a Sharpe ratio for it; say that the regime has no variation in the returns and check why "
+            "(a fixed-rate period, stale or filled-in prices, labels that isolate a few equal days)"))
+    with np.errstate(invalid="ignore"):
+        near = (size >= NEAR_FLAT_MIN) & ~flat & (sd <= NEAR_FLAT_VOL * mean.abs())
+    if near.any():
+        warns.append(_finding(
+            "notice", f"regime(s) {', '.join(str(i) for i in out.index[near.to_numpy()])}: the returns barely vary (SD "
+            "of a tenth of |mean| or less, a Sharpe ratio above 10 in size per period), which returns with risk "
+            "rarely show; the numbers are kept",
+            "check the regime before quoting its Sharpe ratio: a fixed-rate period, prices that are stale, filled "
+            "in or rounded, or labels made from the returns themselves give it. If the returns are a rate without "
+            "risk, say so and do not rank regimes by it"))
+    one = size == 1
+    if one.any():
+        warns.append(_finding(
+            "notice", f"regime(s) {', '.join(str(i) for i in out.index[one.to_numpy()])}: one row only, so the "
+            "volatility and the Sharpe ratio are NaN",
+            "report its share of time only; a regime of one row is usually an outlier given a label of its own"))
+    out.attrs["warnings"] = warns
+    if show and warns:
+        _print_findings(warns)
     return out
 
 
 def compare_labels(a: pd.Series, b: pd.Series) -> dict:
+    """Agreement of two labelings of the same rows: {"ARI": adjusted Rand index, "crosstab": the cross table}.
+    The series are matched on their index (arrays and lists: by position); rows with a missing label are dropped.
+    v2.12.15: fewer than two rows in common is refused (before, series without a common index gave ARI = 1.0 on
+    zero pairs), and so are indexes with repeated labels that differ (before: a pandas reindexing error)."""
     from sklearn.metrics import adjusted_rand_score
-    d = pd.concat([a.rename("a"), b.rename("b")], axis=1).dropna()
+    d = _aligned(a, b, "a", "b", "compare_labels")
+    if len(d) < 2:
+        raise ValueError("compare_labels: one row in common; the adjusted Rand index compares pairs of rows and "
+                         "needs at least two")
     return {"ARI": adjusted_rand_score(d["a"], d["b"]), "crosstab": pd.crosstab(d["a"], d["b"])}

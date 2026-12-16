@@ -292,6 +292,16 @@ check("v2.12.10: coef_table of a DataFrame keeps only coef, se and p", rp.coef_t
 _ps = [0.0099, 0.01, 0.0499, 0.05, 0.0999, 0.1, 0.5]
 _tb = pd.DataFrame({"coef": [0.123456, -2.5, 1e-5, 2.5e6, 0.5, 0.5, -0.5], "se": [0.01] * 7, "p": _ps},
                    index=[f"v{i}" for i in range(7)])
+try:        # review r1 of v2.12.15: a refusal here must be a FAIL line (the call below would stop the file)
+    _part = rp.regression_table({"(1)": _tb, "(2)": _tb.iloc[:2]}, digits=3)
+    _part_ok = _part.iloc[12]["(1)"] == "-0.500" and _part.iloc[12]["(2)"] == ""
+except Exception as _e:  # noqa: BLE001
+    _part_ok = f"{type(_e).__name__}: {_e}"
+check("regression_table takes models with different sets of coefficients: a row that only one model has is blank in "
+      "the other (v2.12.15 r1: guarded)", _part_ok is True, _part_ok)
+if _part_ok is not True:
+    print("\nthe remaining checks need that table; stopping here")
+    sys.exit(1)
 _rt = rp.regression_table({"(1)": _tb, "(2)": _tb.iloc[:2]}, digits=3)
 _cells = [_rt.iloc[2 * i]["(1)"] for i in range(7)]
 check("v2.12.10: regression_table stars: p 0.0099 ***, 0.01 **, 0.0499 **, 0.05 *, 0.0999 *, 0.1 none, 0.5 none; "
@@ -421,16 +431,19 @@ with _w.catch_warnings():
 
     _ols, _hc3 = _smf.ols("y ~ x", _d).fit(), _smf.ols("y ~ x", _d).fit(cov_type="HC3")
     _got, _t = _note({"(1)": _ols, "(2)": _hc3})
-    check("v2.12.12: se note, two columns of different types: one entry per column",
-          _got == ["Standard errors in parentheses. (1): conventional (non-robust); "
-                   "(2): heteroskedasticity-robust (HC3)"], _got)
+    check("v2.12.12: se note, two columns of different types: one entry per column (v2.12.15: a heading and one row "
+          "per column; the one-row note this check pinned made the table three times as wide)",
+          _got == ["Standard errors in parentheses:"]
+          and list(_t.index[-4:-1]) == ["Standard errors in parentheses:", "(1): conventional (non-robust)",
+                                        "(2): heteroskedasticity-robust (HC3)"], (list(_t.index[-4:]), _got))
     check("v2.12.12: tab.attrs['se_types'] has the type of each column",
           _t.attrs.get("se_types") == {"(1)": "conventional (non-robust)", "(2)": "heteroskedasticity-robust (HC3)"},
           _t.attrs)
-    _got, _ = _note({"(1)": _hc3, "(2)": pd.DataFrame({"coef": [0.1], "se": [0.05], "p": [0.04]}, index=["x"])})
-    check("v2.12.12: se note, a column with no recorded type is named, not hidden",
-          _got == ["Standard errors in parentheses. (1): heteroskedasticity-robust (HC3); "
-                   "(2): type not recorded (state it in the text)"], _got)
+    _got, _t2 = _note({"(1)": _hc3, "(2)": pd.DataFrame({"coef": [0.1], "se": [0.05], "p": [0.04]}, index=["x"])})
+    check("v2.12.12: se note, a column with no recorded type is named, not hidden (v2.12.15: in its own row)",
+          _got == ["Standard errors in parentheses:"]
+          and list(_t2.index[-3:-1]) == ["(1): heteroskedasticity-robust (HC3)",
+                                         "(2): type not recorded (state it in the text)"], list(_t2.index[-4:]))
     _got, _ = _note({"(1)": _hc3, "(2)": _hc3})
     check("v2.12.12: se note, two columns of the same type: one line", _got ==
           ["Heteroskedasticity-robust (HC3) standard errors in parentheses"], _got)
@@ -543,6 +556,292 @@ with _w.catch_warnings():
           _c[0].se_type == "cluster-robust by g (Lin-Wei sandwich)" == _c[1].attrs["se_type"], _c[1].attrs)
     check("v2.12.12: the default se_note is None (derived), not the old 'Robust' text",
           __import__("inspect").signature(rp.regression_table).parameters["se_note"].default is None)
+
+# =========================================================================================================
+# v2.12.15: what the table takes (TAB-02, TAB-03), the note by column (TAB-01), study card plurals (CARD-01).
+# References written here: the cells from each result's own numbers formatted by hand; counts of characters.
+# =========================================================================================================
+import estimation as _est15  # noqa: E402
+from scipy import stats as _st15  # noqa: E402
+
+
+def _ok15(f):
+    """The value of a condition; False when computing it raises (a refusal must be a FAIL line, not a crash)."""
+    try:
+        return bool(f())
+    except Exception as e:  # noqa: BLE001
+        print("   raised:", type(e).__name__, str(e)[:200])
+        return False
+
+
+def _try15(f):
+    try:
+        return f()
+    except Exception as e:  # noqa: BLE001
+        print("   raised:", type(e).__name__, str(e)[:200])
+        return None
+
+
+def _err15(f, *a, **kw):
+    try:
+        f(*a, **kw)
+    except ValueError as e:
+        return str(e)
+    except Exception as e:  # noqa: BLE001
+        return f"{type(e).__name__}: {e}"
+    return "no error"
+
+
+with _w.catch_warnings():
+    _w.simplefilter("ignore")
+    _g15 = np.random.default_rng(21215)
+    _d15 = pd.DataFrame({"x": _g15.normal(size=300), "w": _g15.normal(size=300), "g": _g15.integers(0, 15, 300)})
+    _d15["y"] = 1 + 0.5 * _d15.x + 0.2 * _d15.w + _g15.normal(size=300)
+    _m1 = _smf.ols("y ~ x", _d15).fit()
+    _m2 = _smf.ols("y ~ x + w", _d15).fit(cov_type="HC3")
+    _m3 = _smf.ols("y ~ x + w", _d15).fit(cov_type="cluster", cov_kwds={"groups": _d15.g})
+    _m4 = _smf.ols("y ~ x + w", _d15).fit(cov_type="HAC", cov_kwds={"maxlags": 4})
+    _t3 = rp.regression_table({"(1)": _m1, "(2)": _m2, "(3)": _m3})
+    _t4 = rp.regression_table({"(1) Base": _m1, "(2) + controls": _m2, "(3) clustered by firm": _m3, "(4)": _m4})
+    _same = rp.regression_table({"(1)": _m2, "(2)": _m2})
+    _hand = rp.regression_table({"(1)": _m1, "(2)": _m2}, se_note="SEs clustered by firm")
+check("v2.12.15 note with different types: a heading and one row per column, in the columns' order, then the stars; "
+      "attrs['se_note'] has the same rows and attrs['se_types'] the types",
+      list(_t3.index[-5:]) == ["Standard errors in parentheses:", "(1): conventional (non-robust)",
+                               "(2): heteroskedasticity-robust (HC3)", "(3): cluster-robust",
+                               "*** p<0.01, ** p<0.05, * p<0.1"]
+      and _t3.attrs.get("se_note", ["attrs has no se_note"]) == list(_t3.index[-5:-1])
+      and _t3.attrs["se_types"] == {"(1)": "conventional (non-robust)", "(2)": "heteroskedasticity-robust (HC3)",
+                                    "(3)": "cluster-robust"}
+      and (_t3.iloc[-5:] == "").all().all(), list(_t3.index[-6:]))
+_w3 = max(len(ln) for ln in _t3.to_markdown().splitlines())
+_w4 = max(len(ln) for ln in _t4.to_markdown().splitlines())
+check("v2.12.15: no note row is longer than 60 characters with four columns of long titles (it was one row of 121 to "
+      "155), and the Markdown table of three columns is under 80 characters wide (it was 158)",
+      max(len(r) for r in _t4.attrs.get("se_note", ["attrs has no se_note"])) <= 60 and len(_t4.attrs.get("se_note", ["attrs has no se_note"])) == 5
+      and _t4.attrs.get("se_note", ["attrs has no se_note"])[4] == "(4): HAC (4 lags)" and _w3 < 80 and _w4 < 140, (_w3, _w4, _t4.attrs.get("se_note", ["attrs has no se_note"])))
+check("v2.12.15: one type for every column stays one row; a note written by hand stays one row, as given",
+      _same.attrs.get("se_note", ["attrs has no se_note"]) == ["Heteroskedasticity-robust (HC3) standard errors in parentheses"]
+      and list(_same.index[-2:]) == _same.attrs.get("se_note", ["attrs has no se_note"]) + ["*** p<0.01, ** p<0.05, * p<0.1"]
+      and _hand.attrs.get("se_note", ["attrs has no se_note"]) == ["SEs clustered by firm"] and _hand.index[-2] == "SEs clustered by firm",
+      (_same.attrs, _hand.attrs))
+
+with _w.catch_warnings():
+    _w.simplefilter("ignore")
+    _y15 = _g15.normal(1, 2, 200)
+    _ml = _est15.mle(lambda t, y: _st15.norm.logpdf(y, t[0], np.exp(t[1])), [0.0, 0.0], args=(_y15,), names=["mu", "lns"])
+    _nl = _est15.nls(lambda t, x: t[0] + t[1] * x, [0.0, 0.0], _d15.y.to_numpy(), args=(_d15.x.to_numpy(),),
+                     names=["a", "b"], cov_type="classical")
+    _dm = _est15.delta_method(lambda t: [np.exp(t[0])], _ml["params"].to_numpy(), _ml["cov"].to_numpy(), names=["exp_mu"])
+    _own = _try15(lambda: rp.regression_table({"mle": _ml, "mle table": _ml["table"], "nls": _nl, "delta": _dm}))
+
+
+def _cell(v, p):
+    return f"{v:.3f}" + ("***" if p < 0.01 else "**" if p < 0.05 else "*" if p < 0.1 else "")
+
+
+_mt, _nt = _ml["table"], _nl["table"]
+check("v2.12.15: the results of the skill go into the table (they gave KeyError 'coef'): the dict of mle and its "
+      "table give the same column; each cell is the estimate with stars and the se in parentheses, written here",
+      _ok15(lambda: _own.loc["mu", "mle"] == _cell(_mt.loc["mu", "estimate"], _mt.loc["mu", "p"]) == _own.loc["mu", "mle table"]
+            and _own.iloc[list(_own.index).index("mu") + 1]["mle"] == f"({_mt.loc['mu', 'se']:.3f})"
+            and _own.loc["b", "nls"] == _cell(_nt.loc["b", "estimate"], _nt.loc["b", "p"])
+            and _own.loc["exp_mu", "delta"] == _cell(_dm.loc["exp_mu", "estimate"], _dm.loc["exp_mu", "p"])
+            and _own.loc["mu", "nls"] == "" and _own.loc["Observations", "mle"] == "200"
+            and _own.loc["Observations", "nls"] == "300" and _own.loc["Observations", "mle table"] == ""), _own)
+check("v2.12.15: their kind of standard error is in the note (mle: inverse Hessian; nls classical: conventional), and "
+      "delta_method, which cannot know it, is 'not recorded'",
+      _ok15(lambda: _own.attrs["se_types"] == {"mle": "model-based (inverse Hessian)",
+                                               "mle table": "model-based (inverse Hessian)",
+                                               "nls": "conventional (non-robust)", "delta": None}
+            and "delta: type not recorded (state it in the text)" in _own.attrs.get("se_note", ["attrs has no se_note"])), getattr(_own, "attrs", None))
+check("v2.12.15 coef_table: a DataFrame with estimate, se, p is read as coef, se, p; one with coef still is; one "
+      "without se is refused with the columns it has and what is accepted",
+      _ok15(lambda: list(rp.coef_table(_mt).columns) == ["coef", "se", "p"]
+            and rp.coef_table(_mt)["coef"].equals(_mt["estimate"].rename("coef"))
+            and list(rp.coef_table(pd.DataFrame({"coef": [1.0], "se": [0.5], "p": [0.04], "z": [2.0]})).columns) == ["coef", "se", "p"]
+            and "has no column se" in _err15(rp.coef_table, pd.DataFrame({"estimate": [1.0], "p": [0.5]}))
+            and rp.COEF_TABLE_ACCEPTS in _err15(rp.coef_table, pd.DataFrame({"estimate": [1.0], "p": [0.5]}))),
+      _err15(rp.coef_table, pd.DataFrame({"estimate": [1.0], "p": [0.5]})))
+
+with _w.catch_warnings():
+    _w.simplefilter("ignore")
+    import statsmodels.api as _sm15
+    from arch import arch_model as _am15
+    _ar = _am15(100 * _g15.normal(0, 0.01, 500), vol="GARCH", p=1, q=1).fit(disp="off")
+    _arc = _am15(100 * _g15.normal(0, 0.01, 500), vol="GARCH", p=1, q=1).fit(disp="off", cov_type="classic")
+    _ts = _g15.normal(size=200)
+    _sx = _sm15.tsa.SARIMAX(_ts, order=(1, 0, 0)).fit(disp=False)
+    _ax = _sm15.tsa.ARIMA(_ts, order=(1, 0, 0)).fit()
+    _sxp = _sm15.tsa.SARIMAX(pd.Series(_ts), order=(1, 0, 0)).fit(disp=False)
+    _on = _sm15.OLS(_d15.y.to_numpy(), _sm15.add_constant(_d15[["x", "w"]].to_numpy())).fit()
+    _reg = _smf.ols("y ~ x + w", _d15).fit_regularized(alpha=0.1)
+_ca = _try15(lambda: rp.coef_table(_ar))
+check("v2.12.15 coef_table of an arch result (it raised AttributeError 'bse'): params, std_err and pvalues with the "
+      "parameter names; the note says which covariance arch used (robust: Bollerslev-Wooldridge; classic)",
+      _ok15(lambda: list(_ca.index) == list(_ar.params.index) and np.allclose(_ca["se"], _ar.std_err)
+            and np.allclose(_ca["p"], _ar.pvalues) and np.allclose(_ca["coef"], _ar.params)
+            and rp.regression_table({"g": _ar}).attrs["se_types"] == {"g": "robust (Bollerslev-Wooldridge sandwich)"}
+            and rp.regression_table({"g": _arc}).attrs["se_types"]
+            == {"g": "model-based (information matrix equality assumed)"}), _ca)
+check("v2.12.15 coef_table of models fitted on numpy arrays: SARIMAX has its parameter names (the rows were 0 and 1), "
+      "ARIMA works (it raised a pandas length error), both with the numbers of the pandas fit; OLS keeps const, x1, x2",
+      _ok15(lambda: list(rp.coef_table(_sx).index) == ["ar.L1", "sigma2"]
+            and list(rp.coef_table(_ax).index) == ["const", "ar.L1", "sigma2"]
+            and np.allclose(rp.coef_table(_sx).to_numpy(), rp.coef_table(_sxp).to_numpy(), rtol=1e-10)
+            and np.allclose(rp.coef_table(_ax)["coef"], np.asarray(_ax.params))
+            and np.allclose(rp.coef_table(_ax)["se"], np.asarray(_ax.bse))
+            and list(rp.coef_table(_on).index) == ["const", "x1", "x2"]), _try15(lambda: rp.coef_table(_sx)))
+_refused = {"None": None, "text": "model", "list": [_m1], "dict without table": {"params": [1.0]},
+            "fit_regularized": _reg, "number": 3.0}
+_msgs = {k: _err15(rp.regression_table, {"(1)": v}) for k, v in _refused.items()}
+check("v2.12.15 regression_table refuses what it cannot read with the column, the type and what it accepts (6 objects; "
+      "before: AttributeError); a penalised fit is told it has no standard errors",
+      all(m.startswith("column '(1)': cannot make a coefficient table from ") and rp.COEF_TABLE_ACCEPTS in m
+          for m in _msgs.values()) and "a penalised fit (fit_regularized) has no standard errors" in _msgs["fit_regularized"]
+      and "from NoneType" in _msgs["None"] and "from dict" in _msgs["dict without table"], _msgs)
+# a raw lifelines fitter has no .params (it raises AttributeError); lifelines is not a dependency of the suite, so the
+# check uses an object of a class that says it comes from lifelines and behaves the same way: the count of checks
+# does not depend on what is installed
+_Raw15 = type("CoxPHFitter", (), {"__module__": "lifelines.fitters.coxph_fitter",
+                                  "__getattr__": lambda self, name: (_ for _ in ()).throw(
+                                      AttributeError(f"CoxPHFitter has no attribute '{name}'"))})
+_lm = _err15(rp.coef_table, _Raw15())
+check("v2.12.15 coef_table of a raw lifelines fitter (no .params): refused, pointing to survival.cox, with what is "
+      "accepted", "cannot make a coefficient table from CoxPHFitter" in _lm
+      and "for a lifelines fitter use survival.cox" in _lm and rp.COEF_TABLE_ACCEPTS in _lm, _lm)
+_arg = {"empty": _err15(rp.regression_table, {}), "list": _err15(rp.regression_table, [_m1, _m2]),
+        "keep": _err15(rp.regression_table, {"(1)": _m1}, keep=["x", "zz"]),
+        "fe short": _err15(rp.regression_table, {"(1)": _m1, "(2)": _m2}, fe_rows={"Year FE": ["YES"]}),
+        "extra long": _err15(rp.regression_table, {"(1)": _m1}, extra_rows={"Mean of y": ["1", "2"]}),
+        "fe text": _err15(rp.regression_table, {"(1)": _m1, "(2)": _m2}, fe_rows={"Year FE": "NO"})}
+check("v2.12.15 regression_table refuses with its own message: no model, a list for models, a name in keep that no "
+      "model has (it names it and lists the names there are), fe_rows and extra_rows with another number of values",
+      _arg["empty"].startswith("models must be a dict") and _arg["list"].startswith("models must be a dict")
+      and "no model has: ['zz']" in _arg["keep"] and "['Intercept', 'x']" in _arg["keep"]
+      and _arg["fe short"].startswith("the row 'Year FE' needs a list with one value per model (2)")
+      and _arg["extra long"].startswith("the row 'Mean of y' needs a list with one value per model (1)")
+      and _arg["fe text"].startswith("the row 'Year FE' needs a list with one value per model (2)"), _arg)
+_kt = _try15(lambda: rp.regression_table({"(1)": _m1, "(2)": _m2}, keep=["w", "x"], fe_rows={"Year FE": ["NO", "YES"]}))
+check("v2.12.15: keep with a name only one model has, and fe_rows of the right length, still work",
+      _ok15(lambda: list(_kt.index[:4]) == ["w", "", "x", ""] and _kt.loc["w", "(1)"] == ""
+            and list(_kt.loc["Year FE"]) == ["NO", "YES"]), _kt)
+
+# ---- review r1 of v2.12.15 ---------------------------------------------------------------------------------
+_fs = {"scalar": _err15(rp.regression_table, {"(1)": _m1}, fe_rows={"Firm FE": True}),
+       "generator": _err15(rp.regression_table, {"(1)": _m1}, fe_rows={"Firm FE": (v for v in ["YES"])}),
+       "extra number": _err15(rp.regression_table, {"(1)": _m1}, extra_rows={"Mean of y": 1.5})}
+check("v2.12.15 (r1) regression_table: fe_rows or extra_rows given as True, a generator or a number is refused with "
+      "the skill's message (it was TypeError: object of type 'bool' has no len())",
+      all(v.startswith("the row ") and "needs a list with one value per model (1)" in v for v in _fs.values()), _fs)
+with _w.catch_warnings():
+    _w.simplefilter("ignore")
+    _dn = _try15(lambda: _est15.delta_method(lambda t: [np.exp(t[0]), 3.0], _ml["params"].to_numpy(), _ml["cov"].to_numpy(),
+                                              names=["exp_mu", "const"], show=False))
+_tn = _try15(lambda: rp.regression_table({"delta": _dn, "mle": _ml}))
+check("v2.12.15 (r1) regression_table: a coefficient without a standard error (NaN in the estimator's table) shows "
+      "'(n/a)' under it (it was '()'), and one note row before the stars says what that means; it is in "
+      "attrs['se_note']; a table where every coefficient has one has no such row",
+      _ok15(lambda: bool(np.isnan(_dn.loc["const", "se"])) and _tn.loc["const", "delta"] == "3.000"
+            and _tn.iloc[list(_tn.index).index("const") + 1]["delta"] == "(n/a)"
+            and _tn.iloc[list(_tn.index).index("exp_mu") + 1]["delta"].startswith("(0.")
+            and _tn.index[-2] == "(n/a): no standard error; the warnings of that estimate say why"
+            and _tn.attrs.get("se_note", [])[-1] == _tn.index[-2]
+            and not any("n/a" in str(i) for i in _own.index) and "(n/a)" not in _own.to_string()),
+      None if _tn is None else _tn.to_string())
+_nl2 = _try15(lambda: rp.regression_table({"(1)": _m1}, se_note=["SEs clustered by firm", "40 clusters"]))
+check("v2.12.15 (r1) regression_table: se_note given as a list writes one row per text (it printed the list's repr)",
+      _ok15(lambda: list(_nl2.index[-3:-1]) == ["SEs clustered by firm", "40 clusters"]
+            and _nl2.attrs.get("se_note") == ["SEs clustered by firm", "40 clusters"]), _nl2)
+with _w.catch_warnings():
+    _w.simplefilter("ignore")
+    import statsmodels.api as _sm15
+    from statsmodels.tsa.api import VAR as _VAR15
+    _Xa = _sm15.add_constant(_g15.normal(size=(300, 2)))
+    _mn = _sm15.MNLogit(_g15.integers(0, 3, 300), _Xa).fit(disp=0)
+    _mnp = _sm15.MNLogit(pd.Series(_g15.integers(0, 3, 300), name="y"), pd.DataFrame(_Xa, columns=["c", "a", "b"])).fit(disp=0)
+    _var = _VAR15(_g15.normal(size=(200, 2))).fit(1)
+    _mxa = _sm15.MixedLM(_Xa @ [1.0, 0.5, -0.5] + _g15.normal(size=300), _Xa, groups=np.repeat(np.arange(30), 10)).fit()
+_2d = {"MNLogit arrays": _err15(rp.coef_table, _mn), "MNLogit pandas": _err15(rp.coef_table, _mnp),
+       "VAR": _err15(rp.coef_table, _var)}
+_mxe = _err15(rp.coef_table, _mxa)
+check("v2.12.15 (r1) coef_table refuses a result with one set of coefficients per equation or outcome (MNLogit on "
+      "arrays and on pandas, VAR: they came out as rows 0 to 5) and says how to pass one equation; MixedLM fitted on "
+      "arrays (4 parameters, 3 names: rows 0 to 3) is refused too; regression_table names the column; a tuple (what "
+      "survival.cox returns) is told to pass one of its two elements",
+      all(v.startswith("cannot make a coefficient table from ") and "one set of coefficients per equation or outcome "
+          "(params is 3 x 2)" in v and "one column of res.params, res.bse and res.pvalues" in v for v in _2d.values())
+      and "it has 4 parameters and the model fitted on arrays names 3 of them" in _mxe
+      and _err15(rp.regression_table, {"(1) logit": _mn}).startswith("column '(1) logit': cannot make a coefficient table")
+      and "returns (result, table): pass one of the two" in _err15(rp.coef_table, (_m1, rp.coef_table(_m1))),
+      (_2d, _mxe))
+_both = pd.DataFrame({"estimate": [9.0, 9.0], "coef": [1.0, 2.0], "se": [0.1, 0.2], "p": [0.01, 0.5]}, index=["a", "b"])
+_M15 = type("M", (), {"param_names": ["a", "b"], "exog_names": ["c0", "c1", "c2"]})
+_F15 = type("FakeResult", (), {"params": np.array([1.0, 2.0, 3.0]), "bse": np.array([0.1, 0.2, 0.3]),
+                               "pvalues": np.array([0.01, 0.2, 0.5]), "model": _M15()})
+_F15b = type("FakeResult", (), {"params": np.array([1.0, 2.0, 3.0]), "bse": np.array([0.1, 0.2, 0.3]),
+                                "pvalues": np.array([0.01, 0.2, 0.5])})
+check("v2.12.15 (r1) coef_table: a frame with both coef and estimate is read by coef; names for a fit on arrays come "
+      "from the list that has one name per parameter (param_names of 2 is skipped for exog_names of 3), and a result "
+      "without a model keeps rows 0, 1, 2",
+      _ok15(lambda: list(rp.coef_table(_both)["coef"]) == [1.0, 2.0]
+            and list(rp.coef_table(_F15()).index) == ["c0", "c1", "c2"]
+            and list(rp.coef_table(_F15()).coef) == [1.0, 2.0, 3.0]
+            and list(rp.coef_table(_F15b()).index) == [0, 1, 2]), _try15(lambda: rp.coef_table(_F15())))
+
+# ---- review r2 of v2.12.15 ---------------------------------------------------------------------------------
+_d2 = pd.DataFrame({"coef": [1.0, 2.0, 0.5], "se": [np.inf, 0.2, 0.3], "p": [0.5, np.nan, 0.2]}, index=["a", "b", "c"])
+_t2 = _try15(lambda: rp.regression_table({"m": _d2, "n": _d2}, fe_rows={"FE": pd.Index(["Y", "N"]), "Rng": range(2),
+                                                                      "Arr": np.array(["u", "v"]),
+                                                                      "Ser": pd.Series(["s1", "s2"], index=[7, 3])},
+                                         extra_rows={"Vals": {"x": 1, "y": 2}.values()}, se_note=("note 1", "note 2")))
+check("v2.12.15 (r2) regression_table: an infinite se prints '(inf)' (it was '()') and a NaN p with a finite se "
+      "prints the se, neither with the '(n/a)' note; fe_rows and extra_rows as an Index, a range, an array, a Series "
+      "(by position) and dict values give one cell per model; se_note as a tuple gives one row per text",
+      _ok15(lambda: _t2.iloc[1]["m"] == "(inf)" and _t2.iloc[3]["m"] == "(0.200)" and "n/a" not in _t2.to_string()
+            and list(_t2.loc["FE"]) == ["Y", "N"] and list(_t2.loc["Rng"]) == [0, 1] and list(_t2.loc["Arr"]) == ["u", "v"]
+            and list(_t2.loc["Ser"]) == ["s1", "s2"] and list(_t2.loc["Vals"]) == [1, 2]
+            and list(_t2.index[-3:-1]) == ["note 1", "note 2"]
+            and "read by position" in " ".join(rp.regression_table.__doc__.split())),
+      None if _t2 is None else _t2.to_string())
+_d3 = pd.DataFrame({"coef": [0.0, np.nan], "se": [np.nan, 0.3], "p": [np.nan, 0.2]}, index=["a", "c"])
+_t3 = _try15(lambda: rp.regression_table({"m": _d3}, exponentiate=True))
+check("v2.12.15 (r2) regression_table with exponentiate: '(n/a)' and its note go by the standard error as estimated "
+      "(row a: exp(0) = 1.000 over '(n/a)'); a NaN coefficient with a standard error (row c) is blank, not '(n/a)'",
+      _ok15(lambda: _t3.iloc[0]["m"] == "1.000" and _t3.iloc[1]["m"] == "(n/a)" and _t3.iloc[2]["m"] == ""
+            and _t3.iloc[3]["m"] == "" and _t3.to_string().count("(n/a)") == 2),
+      None if _t3 is None else _t3.to_string())
+with _w.catch_warnings():
+    _w.simplefilter("ignore")
+    from statsmodels.tsa.exponential_smoothing.ets import ETSModel as _ETS15
+    _yb2 = _g15.integers(0, 2, 300)
+    _mb = _sm15.MNLogit(_yb2, _Xa).fit(disp=0)
+    _mbp = _sm15.MNLogit(pd.Series(_yb2, name="y"), pd.DataFrame(_Xa, columns=["c", "a", "b"])).fit(disp=0)
+    _lg = _sm15.Logit(_yb2, _Xa).fit(disp=0)
+    _ets = _ETS15(pd.Series(np.cumsum(_g15.normal(size=120)) + 50.0), trend="add").fit(disp=0)
+check("v2.12.15 (r2) coef_table: a binary MNLogit (params with one column) gives its three rows with their names and "
+      "the coefficients of the Logit on the same data (1e-6; it was refused as 'one set per equation'); an ETSModel "
+      "fitted on a Series has its parameter names (the rows were 0 to 3); a params that is a number is refused",
+      _ok15(lambda: list(rp.coef_table(_mb).index) == ["const", "x1", "x2"]
+            and list(rp.coef_table(_mbp).index) == ["c", "a", "b"]
+            and np.allclose(rp.coef_table(_mb)["coef"], np.asarray(_lg.params), atol=1e-6)
+            and np.allclose(rp.coef_table(_mb)["se"], np.asarray(_lg.bse), atol=1e-6)
+            and list(rp.coef_table(_ets).index) == list(_ets.model.param_names)
+            and np.allclose(rp.coef_table(_ets)["coef"], np.asarray(_ets.params))
+            and "(params is a single number)" in _err15(rp.coef_table, type("One", (), {"params": 1.0, "bse": 0.1, "pvalues": 0.5})())),
+      _try15(lambda: rp.coef_table(_ets)))
+
+import card_names_v282 as _cn15  # noqa: E402
+_sug = {n: rp._card_target(n) for n in _cn15.EXPECT_V21215}
+check("v2.12.15 study card: the six plain plurals mean their field, and x_var, w_vars, z_var, mdes, windows and "
+      "losses stay without a suggestion (tests/card_names_v282.py, EXPECT_V21215: 6 and 6)",
+      _sug == _cn15.EXPECT_V21215 and sum(v is not None for v in _cn15.EXPECT_V21215.values()) == 6
+      and sum(v is None for v in _cn15.EXPECT_V21215.values()) == 6, _sug)
+import tempfile as _tf15  # noqa: E402
+with _tf15.TemporaryDirectory() as _td:
+    _c = rp.study_card(str(Path(_td) / "c.json"), show=False, question="q", estimand="ATT", design="DiD", treatments="D")
+check("v2.12.15 study card: 'treatments' is kept as given and the notice asks 'did you mean treatment?'",
+      "treatments (did you mean treatment?)" in _c["warnings"][0]["message"] and _c["fields"]["treatments"] == "D", _c["warnings"])
 
 print(f"\n{sum(results)}/{len(results)} checks passed")
 sys.exit(0 if all(results) else 1)

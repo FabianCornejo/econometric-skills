@@ -104,10 +104,11 @@ va = read("VALIDATION.md")
 rows = {ln.split("|")[1].strip(): [c.strip() for c in ln.split("|")[1:-1]] for ln in va.split("\n")
         if ln.startswith("| `risk.var_garch`") or ln.startswith("| `risk.dq_test`")}
 check("VALIDATION.md: var_garch and dq_test are level A with their references written in the test and cite "
-      "test_risk.py; the summary counts 151 A and 148 B",
+      "test_risk.py; its CHANGELOG entry counts 151 A and 148 B",
       len(rows) == 2 and all(r[1] == "A" and len(r) == 7 and "test_risk.py" in r[5] and "v2.12.14" in r[6]
                              for r in rows.values())
-      and "level A 151, level B 148, level C 9, level D 7" in va, rows)
+      # v2.12.15: the summary of VALIDATION.md is the current one; this release's counts are those of its own entry
+      and "A replicated against a fixed reference: 151; B known truth: 148" in entry, rows)
 tv = read("tests/test_volatility.py")
 bare = re.findall(r'any\("constant-variance model" in str\(w\) for w in', tv) \
     + re.findall(r'\[str\(w\) for w in \w+\["warnings"\] if "constant-variance model" in str\(w\)\]', tv)

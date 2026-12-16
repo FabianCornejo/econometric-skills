@@ -5,6 +5,7 @@ Every demo returns a table (one row per estimator or scenario) and a one-line le
 
 Engine
     monte_carlo(dgp, estimators, R, truth)     bias, SD, RMSE, CI coverage and rejection rate of any estimators
+                                               with their Monte Carlo standard errors (v2.12.15)
 
 Demos (assumption that breaks -> what the student sees)
     demo_omitted_variable()        E[u|x] != 0 by an omitted confounder -> bias = gamma * delta
@@ -77,31 +78,138 @@ def _ols(y, X):
 
 
 def monte_carlo(dgp, estimators: dict, R: int = 1000, truth: float | None = None, seed: int = 0,
-                alpha: float = ALPHA) -> pd.DataFrame:
+                alpha: float = ALPHA, show: bool = True) -> pd.DataFrame:
     """Run R replications. dgp(rng) -> data; estimators: {name: f(data) -> estimate or (estimate, se)}.
-    Reports mean, bias, SD, RMSE and, when an SE is returned, CI coverage of `truth` and the
-    rejection rate of H0: parameter = truth (the test's size when truth is right)."""
+
+    Returns a DataFrame (v2.12.15: columns exact), one row per estimator (index named "estimator"), columns
+      "mean", "median", "sd"   of the estimates (sd with ddof 1) over the replications with a finite estimate
+      "mean_mcse"              Monte Carlo standard error of "mean", sd / sqrt(n_valid)
+      "n_valid"                replications with a finite estimate
+    and, with truth (a finite number),
+      "bias", "median_bias", "rmse"
+    and, with truth and at least one estimator that returns (estimate, se),
+      "coverage"               share of the intervals estimate +- z se that contain truth, z the NORMAL critical value
+                               of 1 - alpha/2; NaN for an estimator that returns no se, or none that can be used
+      "rejection_rate"         1 - coverage: the size of the z test of H0: parameter = truth when truth is right
+      "coverage_mcse"          Monte Carlo standard error of "coverage", sqrt(c (1 - c) / n_ci); it is 0 when the
+                               coverage is 0 or 1, which says "no miss seen in n_ci", not "exact" (the true miss
+                               rate can still be near 3 / n_ci)
+      "n_ci"                   replications that enter "coverage": finite estimate and a finite se above 0 (a float
+                               column: NaN for an estimator that returns no se, 0 when no se can be used)
+    attrs["warnings"]  list of dicts with keys ["level", "message", "action"], printed when there is one and show is
+                       True
+    attrs["used"]      dict with keys ["R", "seed", "alpha", "critical_value", "truth"]
+    Example (t = the result): t.loc["OLS", "coverage"]; t.loc["OLS", "coverage_mcse"]; t.attrs["warnings"]
+
+    Read a coverage with its Monte Carlo error: with R = 200 a true 95% is usually seen between 92% and 98% (two
+    standard errors of 0.015; about 3% of runs fall outside). The interval uses the normal critical value whatever the
+    estimator: an exact t interval at n = 25 covers 93.8% by this measure, P(|t24| <= 1.96), so with a small n compare
+    with that number and not with 95%. An estimator may return a list or an array instead of a tuple; elements after
+    the second are ignored, a second element of None means "no se", and each element may be a number or an array of
+    one number. A bare True or False is read as 1 or 0 (return test.pvalue < 0.05 and "mean" is the rejection rate,
+    with its mean_mcse); inside a pair a bool is refused.
+
+    v2.12.15: replications that fail no longer vanish or count as misses. Before, one NaN standard error in the R
+    replications removed the estimator's coverage without a word; one NaN estimate made mean, sd, bias and rmse NaN
+    and was counted as "not covered"; a standard error of 0, negative or infinite went into the coverage as it was.
+    Now the statistics are over the valid replications, n_valid and n_ci say how many, and a warning names the
+    estimator and the count: the numbers then describe the estimator only when it works. An estimator that returns a
+    pair and never a usable se gets coverage NaN, n_ci 0 and the same warning (review r1). R below 2, alpha outside
+    (0, 1), no estimator, a truth that is not a finite number and a return that is not a number or a pair of numbers
+    are refused with a ValueError."""
+    if isinstance(R, (bool, np.bool_)) or not isinstance(R, (int, np.integer)) or R < 2:
+        raise ValueError(f"R must be an integer of at least 2 (the number of replications); got {R!r}")
+    if (isinstance(alpha, (bool, np.bool_)) or not isinstance(alpha, (int, float, np.integer, np.floating))
+            or not 0 < alpha < 1):
+        raise ValueError(f"alpha must be between 0 and 1 (0.05 for 95% intervals); got {alpha!r}")
+    if not isinstance(estimators, dict) or not estimators:
+        raise ValueError("estimators must be a dict {name: f(data) -> estimate or (estimate, se)} with at least one entry")
+    def number(x, flag_ok=False):
+        """One real number as a float. A bool is refused unless flag_ok: alone it is a 0/1 indicator (did the test
+        reject?), inside a pair it would be read as an estimate or an se of 1."""
+        if x is None or isinstance(x, (str, bytes)) or (isinstance(x, (bool, np.bool_)) and not flag_ok):
+            raise TypeError
+        if np.iscomplexobj(x):
+            raise TypeError
+        return float(np.asarray(x, float).reshape(()) if np.size(x) == 1 else x)   # float() refuses the rest
+
+    if truth is not None:
+        try:                                # the reader of the returns (review r2: a 0-d array was refused)
+            truth_in, truth = truth, number(truth)
+            ok_truth = bool(np.isfinite(truth))
+        except (TypeError, ValueError):
+            truth_in, ok_truth = truth, False
+        if not ok_truth:
+            raise ValueError("truth must be None or one finite number, the true value of the parameter every "
+                             f"estimator targets; got {truth_in!r}")
     rng = np.random.default_rng(seed)
-    z = stats.norm.ppf(1 - alpha / 2)
+    z = float(stats.norm.ppf(1 - alpha / 2))
     out = {k: [] for k in estimators}
+    gave_se = {k: False for k in estimators}                  # did the estimator ever return a pair with an se?
+
+    def pair(k, v):
+        """(estimate, se, was an se given?)"""
+        try:
+            if isinstance(v, (tuple, list)) or (isinstance(v, np.ndarray) and v.ndim == 1 and v.size >= 2):
+                if len(v) >= 2 and v[1] is not None:
+                    return number(v[0]), number(v[1]), True
+                if len(v) >= 1:
+                    return number(v[0]), np.nan, False
+            elif np.size(v) == 1:
+                return number(v, flag_ok=True), np.nan, False
+        except (TypeError, ValueError):
+            pass
+        shown = " ".join(repr(v).split())
+        raise ValueError(f"estimator {k!r} returned {shown[:60]}{'...' if len(shown) > 60 else ''}: it must return the "
+                         "estimate (one number) or "
+                         "(estimate, se), both numbers (se may be None)")
+
     for _ in range(R):
         data = dgp(rng)
         for k, f in estimators.items():
-            v = f(data)
-            out[k].append(v if isinstance(v, tuple) else (v, np.nan))
-    rows = []
+            e_k, s_k, has = pair(k, f(data))
+            out[k].append((e_k, s_k))
+            gave_se[k] = gave_se[k] or has
+    from reporting import _finding, _print_findings
+    rows, warns = [], []
     for k, vals in out.items():
         a = np.array(vals, float)
         est, se = a[:, 0], a[:, 1]
-        row = {"estimator": k, "mean": est.mean(), "median": np.median(est), "sd": est.std(ddof=1)}
+        ok = np.isfinite(est)
+        e, nv = est[ok], int(ok.sum())
+        sd = float(e.std(ddof=1)) if nv >= 2 else np.nan
+        row = {"estimator": k, "mean": e.mean() if nv else np.nan, "median": np.median(e) if nv else np.nan, "sd": sd,
+               "mean_mcse": sd / np.sqrt(nv) if nv >= 2 else np.nan, "n_valid": nv}
+        if nv < R:
+            warns.append(_finding(
+                "warning", f"{k}: {R - nv} of {R} replications gave no finite estimate; mean, sd, bias and rmse are over "
+                f"the {nv} that did",
+                "report the count of failures with the numbers: they describe the estimator only when it works, which "
+                "can flatter it. Find out why it fails (a sample without variation, an optimizer that stops)"))
         if truth is not None:
-            row.update({"bias": est.mean() - truth, "median_bias": np.median(est) - truth,
-                        "rmse": np.sqrt(np.mean((est - truth) ** 2))})
-            if np.isfinite(se).all():
-                cover = np.abs(est - truth) <= z * se
-                row.update({"coverage": cover.mean(), "rejection_rate": 1 - cover.mean()})
+            row.update({"bias": row["mean"] - truth, "median_bias": row["median"] - truth,
+                        "rmse": np.sqrt(np.mean((e - truth) ** 2)) if nv else np.nan})
+            if gave_se[k]:                                    # the estimator returns standard errors (r1, F6)
+                with np.errstate(invalid="ignore"):
+                    ci = ok & np.isfinite(se) & (se > 0)
+                nc = int(ci.sum())
+                c = float(np.mean(np.abs(est[ci] - truth) <= z * se[ci])) if nc else np.nan
+                row.update({"coverage": c, "rejection_rate": 1 - c,
+                            "coverage_mcse": np.sqrt(c * (1 - c) / nc) if nc else np.nan, "n_ci": nc})
+                if nc < nv:
+                    warns.append(_finding(
+                        "warning", f"{k}: {nv - nc} of the {nv} replications with an estimate have a standard error "
+                        f"that is missing, infinite, zero or negative; coverage and rejection_rate are over the {nc} "
+                        "with a usable one",
+                        "report that count with the coverage: an interval that cannot be computed is a failure of "
+                        "the method, not a replication to drop quietly"))
         rows.append(row)
-    return pd.DataFrame(rows).set_index("estimator")
+    tab = pd.DataFrame(rows).set_index("estimator")
+    tab.attrs["warnings"] = warns
+    tab.attrs["used"] = {"R": int(R), "seed": seed, "alpha": float(alpha), "critical_value": z, "truth": truth}
+    if show and warns:
+        _print_findings(warns)
+    return tab
 
 
 def demo_omitted_variable(R: int = 500, n: int = 500, beta: float = 1.0, gamma: float = 0.8, delta: float = 0.5,

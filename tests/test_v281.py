@@ -204,7 +204,7 @@ check("suggestions: every name gets the expected field or none (control(s), cova
       "estimador, horizn and the other ambiguous or look-alike names get none)", got == EXPECT,
       {n: (got[n], EXPECT[n]) for n in EXPECT if got[n] != EXPECT[n]})
 import card_names_v282  # noqa: E402  (v2.8.2: the synonyms added later have their cases there)
-ALL_CASES = {**EXPECT, **card_names_v282.EXPECT_V282}
+ALL_CASES = {**EXPECT, **card_names_v282.EXPECT_V282, **card_names_v282.EXPECT_V21215}   # v2.12.15: six plurals
 check("every synonym in CARD_SYNONYMS is covered by the expectations above or by a later version's table "
       "(tests/card_names_v282.py; a new or changed one needs a case)",
       all(any(reporting._card_key(n) == k for n in ALL_CASES) for k in reporting.CARD_SYNONYMS),

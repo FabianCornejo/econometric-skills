@@ -158,7 +158,6 @@ regimes.hmm_regimes
 regimes.kmeans_regimes
 regimes.markov_switching
 regimes.regime_features
-regimes.regime_summary
 reporting.coef_table
 reporting.export_table
 reporting.regression_table
@@ -236,7 +235,6 @@ simulation.demo_weak_iv
 simulation.did_power_inputs
 simulation.mde_did
 simulation.mde_did_sim
-simulation.monte_carlo
 simulation.power_did_sim
 simulation.power_mde
 specification.fgls_het
