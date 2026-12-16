@@ -155,6 +155,14 @@ def _fitted_q_es(dist: str, alpha: float, params) -> tuple:
     return q, float(D.partial_moment(1, q, th)) / alpha
 
 
+# the SD of scale·r that an explicit `scale` of var_garch may leave: inside _SCALE_OK nothing is said (garch_fit's
+# measurement, volatility._unit_scale: from SD 0.8 to 30 at most 2% of fits wrong in a cell, no scale better than
+# another); outside _SCALE_FAR a WARNING (measured at SD about 0.01: 8% to 40% of default starts not converged; at 0.08,
+# up to 13% of garch_fit's fits wrong); in between a NOTICE (up to 10% wrong at SD 0.5, up to 18% at 0.3)
+_SCALE_OK = (0.8, 30.0)
+_SCALE_FAR = (0.1, 100.0)
+
+
 def _rescaled_start(params: pd.Series, ratio: float) -> np.ndarray:
     """The parameters of a GARCH/GJR fitted to c0·r, written for c1·r (ratio = c1 / c0): the mean intercept times the
     ratio, omega times its square, the rest unchanged."""
@@ -178,7 +186,7 @@ def var_garch(r: pd.Series, alpha: float = 0.01, window: int = 1000, refit_every
       attrs["warnings"]  list of dicts with keys ["level", "message", "action"] (v2.12.14)
       attrs["used"]      dict with keys ["alpha", "window", "refit_every", "expanding", "vol", "o", "dist", "mean",
                          "scale", "scales", "n_refits", "n_not_converged", "not_converged_at", "n_start_switched",
-                         "max_start_gap", "starts_per_refit", "last_params", "skill_version"]
+                         "n_default_failed", "max_start_gap", "starts_per_refit", "last_params", "skill_version"]
     Example (g = the result): g["VaR"]; g.attrs["warnings"]; g.attrs["used"]["n_not_converged"]
 
     Parameters are re-estimated every `refit_every` days on the last `window`
@@ -221,6 +229,8 @@ def var_garch(r: pd.Series, alpha: float = 0.01, window: int = 1000, refit_every
     from arch import arch_model
     from reporting import SKILL_VERSION, _finding, _print_findings
     from volatility import _dist_name, _multi_start_fit, _unit_scale
+    if not 0 < alpha < 0.5:
+        raise ValueError(f"alpha must be the violation probability, in (0, 0.5): 0.01 for a 99% VaR; got {alpha}")
     dist = _dist_name(dist)
     r = r.astype(float)
     n = len(r)
@@ -228,7 +238,7 @@ def var_garch(r: pd.Series, alpha: float = 0.01, window: int = 1000, refit_every
     kind = ("gjr" if o else "garch") if str(vol).lower() == "garch" and o in (0, 1) else None
     params, c, ok, first = None, 1.0, False, True
     warm, warm_c = None, 1.0
-    refits, bad_at, bad_scale, switched, gaps, scales, n_starts = 0, [], 0, 0, [], [], []
+    refits, bad_at, far_scale, off_scale, switched, failed_default, gaps, scales, n_starts = 0, [], 0, 0, 0, 0, [], [], []
     for t in range(window, n):
         lo = 0 if expanding else t - window
         if first or (t - window) % refit_every == 0:
@@ -236,7 +246,11 @@ def var_garch(r: pd.Series, alpha: float = 0.01, window: int = 1000, refit_every
             x = r.iloc[lo:t]
             c = float(scale) if scale is not None else _unit_scale(x.dropna())
             sd = float(np.nanstd(x.to_numpy() * c, ddof=1))
-            bad_scale += int(scale is not None and np.isfinite(sd) and not 1 <= sd < 10)
+            if scale is not None and np.isfinite(sd):
+                # review r1, S2-1: the WARNING only far from unit scale; garch_fit's measurement (volatility._unit_scale)
+                # found fits from SD 0.8 to 30 as reliable as at unit scale
+                far_scale += int(sd < _SCALE_FAR[0] or sd >= _SCALE_FAR[1])
+                off_scale += int(_SCALE_FAR[0] <= sd < _SCALE_OK[0] or _SCALE_OK[1] <= sd < _SCALE_FAR[1])
             am = arch_model(x * c, mean=mean, vol=vol, p=1, o=o, q=1, dist=dist)
             if kind is None:        # another volatility model of arch: its default start only
                 with warnings.catch_warnings():
@@ -260,7 +274,9 @@ def var_garch(r: pd.Series, alpha: float = 0.01, window: int = 1000, refit_every
             n_starts.append(int(info["tried"]))
             if ok:
                 warm, warm_c = params.copy(), c
-                if info["chosen"] != -1:
+                if info.get("default_failed"):       # review r1, S3-4: not a default that "stopped below"
+                    failed_default += 1
+                elif info["chosen"] != -1:
                     switched += 1
                     gaps.append(float(info["gap"]))
             else:
@@ -284,11 +300,29 @@ def var_garch(r: pd.Series, alpha: float = 0.01, window: int = 1000, refit_every
             "do not fill those days with another model's VaR in silence; "
             + ("drop scale= (the default picks the scale from each window); " if scale is not None else "")
             + "try a longer window or simpler errors (dist='normal'), and say how many days have no VaR"))
-    if bad_scale:
+    if n <= window:
         warns.append(_finding(
-            "warning", f"scale={scale:g} leaves the SD of the returns outside [1, 10) in {bad_scale} of the {refits} "
-            "refit windows, where arch's optimiser fails often (with scale=1 on returns in decimals arch's default start did not converge in 8% to 40% of windows, v2.12.14)",
+            "warning", f"the series has {n} returns and the window is {window}: there is no day after the first window, "
+            "and every row is NaN", "pass a longer series or a shorter window"))
+    if far_scale:
+        warns.append(_finding(
+            "warning", f"scale={scale:g} leaves the SD of the returns below {_SCALE_FAR[0]:g} or at {_SCALE_FAR[1]:g} or "
+            f"more in {far_scale} of the {refits} refit windows, far from unit scale, where arch's optimiser fails often "
+            "(with scale=1 on returns in decimals, SD about 0.01, arch's default start did not converge in 8% to 40% of "
+            "windows, and a fit that converges there can still be another optimum; v2.12.14)",
             "call var_garch with scale=None (the default), which picks the scale from each window"))
+    if off_scale:
+        warns.append(_finding(
+            "notice", f"scale={scale:g} leaves the SD of the returns between {_SCALE_FAR[0]:g} and {_SCALE_OK[0]:g} or "
+            f"between {_SCALE_OK[1]:g} and {_SCALE_FAR[1]:g} in {off_scale} of the {refits} refit windows; garch_fit's "
+            f"measurement found arch's fits as reliable from SD {_SCALE_OK[0]:g} to {_SCALE_OK[1]:g} as at unit scale, "
+            "and less so outside",
+            "scale=None (the default) picks the scale from each window; with an explicit scale, compare one run with it"))
+    if failed_default:
+        warns.append(_finding(
+            "notice", f"in {failed_default} of the {refits} refits arch's default start did not converge, and a start "
+            "that converged at least as high is used there",
+            "nothing to do; with one start (v2.12.13 and earlier) those blocks had the VaR of a fit that did not converge"))
     if switched:
         warns.append(_finding(
             "notice", f"in {switched} of the {refits} refits arch's default start stopped below another start (by up to "
@@ -298,7 +332,8 @@ def var_garch(r: pd.Series, alpha: float = 0.01, window: int = 1000, refit_every
     out.attrs["used"] = {"alpha": alpha, "window": window, "refit_every": refit_every, "expanding": expanding,
                          "vol": vol, "o": o, "dist": dist, "mean": mean, "scale": scale, "scales": sorted(set(scales)),
                          "n_refits": refits, "n_not_converged": len(bad_at), "not_converged_at": bad_at,
-                         "n_start_switched": switched, "max_start_gap": (max(gaps) if gaps else 0.0),
+                         "n_start_switched": switched, "n_default_failed": failed_default,
+                         "max_start_gap": (max(gaps) if gaps else 0.0),
                          "starts_per_refit": (max(n_starts) if n_starts else 0),
                          "last_params": (params.to_dict() if params is not None and ok else None),
                          "skill_version": SKILL_VERSION}
@@ -462,15 +497,19 @@ DQ_SIMS = 999     # draws of dq_test's simulated null law
 
 def _dq_design(hit01, v, alpha: float, lags: int):
     """The DQ regression of one or several 0-1 hit sequences (rows of hit01) on a constant, `lags` lags of the centred
-    hit and the VaR: returns (DQ, rank), DQ an array with one value per row. The VaR column is divided by its largest
-    absolute value (a column's scale does not change a projection, and the rank is then decided in the same units
-    whatever the unit of the returns). Solved by the pseudo-inverse of X'X, so a collinear column (a constant VaR, or
-    lagged hits that never vary) lowers the rank instead of giving an arbitrary number."""
+    hit and the VaR: returns (DQ, rank), DQ an array with one value per row. The VaR column
+    enters centred and divided by its largest deviation (the constant is in the regression, so the projection does not
+    change, and the rank is then decided on the VaR's variation, whatever its unit or level; review r1, S3-2: divided by
+    its level only, a VaR that varied by 1e-5 of its level was taken for constant). A VaR whose deviations are within
+    1e-10 of its level (rounding) is constant. Solved by the pseudo-inverse of X'X, so a collinear column (a constant
+    VaR, or lagged hits that never vary) lowers the rank instead of giving an arbitrary number."""
     H = np.atleast_2d(np.asarray(hit01, float)) - alpha
     T = H.shape[1]
     vv = np.asarray(v, float)[lags:]
     m = np.max(np.abs(vv)) if vv.size else 0.0
-    vv = vv / m if m > 0 and np.isfinite(m) else vv
+    dev = vv - np.mean(vv) if vv.size else vv
+    span = np.max(np.abs(dev)) if vv.size else 0.0
+    vv = dev / span if np.isfinite(span) and span > 1e-10 * m else np.zeros_like(vv)
     X = np.empty((H.shape[0], T - lags, lags + 2))
     X[:, :, 0] = 1.0
     for k in range(1, lags + 1):
@@ -479,8 +518,7 @@ def _dq_design(hit01, v, alpha: float, lags: int):
     h = H[:, lags:]
     G = np.einsum("bti,btj->bij", X, X)
     g = np.einsum("bti,bt->bi", X, h)
-    # eigenvalues below 1e-10 of the largest are a collinear direction (X'X squares the columns' 1e-5); a design this
-    # close to collinear without being so is a VaR that varies by less than 1e-5 of its level
+    # eigenvalues below 1e-10 of the largest are a collinear direction (X'X squares the columns' 1e-5)
     w, U = np.linalg.eigh(G)
     keep = w > 1e-10 * w[:, -1:]
     proj = np.einsum("bij,bi->bj", U, g)
@@ -497,9 +535,12 @@ def dq_test(r: pd.Series, var: pd.Series, alpha: float = 0.01, lags: int = 4, n_
 
     Returns a dict with keys ["DQ", "df", "p_dq", "p_dq_chi2", "n", "lags", "n_sim", "seed", "warnings"] (warnings: a
     list of dicts with keys ["level", "message", "action"]).
-    p_dq (v2.12.14) is simulated under H0: the violations are drawn independent with probability alpha, n_sim times,
-    with the VaR path kept as observed, and p_dq = (1 + the number of draws with a DQ at least as large) / (n_sim + 1);
-    the same seed gives the same p. p_dq_chi2 is the asymptotic chi2(df) p of earlier versions, df the rank of the
+    p_dq (v2.12.14) is simulated under H0: the violations are drawn independent with probability alpha, with the VaR
+    path kept as observed, until n_sim draws are testable (a draw whose hits after the first `lags` days are constant
+    is not a test, as below, and is drawn again: the law is that of the samples for which a p is reported; review r1,
+    S3-1), and p_dq = (1 + the number of draws with a DQ at least as large) / (n_sim + 1); the same seed gives the same
+    p. "n_sim" in the result is the number of testable draws used (fewer than asked, with a notice, when 200 times as
+    many draws did not give them). p_dq_chi2 is the asymptotic chi2(df) p of earlier versions, df the rank of the
     regressors (lags + 2, or one less with a constant VaR, which is collinear with the constant; before v2.12.14 the
     df was always lags + 2).
     Size at 5% with the true conditional VaR of a GARCH (violations independent at the right rate; alpha 1% to 5%, n 100
@@ -514,6 +555,10 @@ def dq_test(r: pd.Series, var: pd.Series, alpha: float = 0.01, lags: int = 4, n_
     When the hits the regression uses (after the first `lags` days) are constant (no violation, or one every day),
     DQ is a fixed number of n, not a test: p_dq and p_dq_chi2 are NaN and a notice says so."""
     from reporting import _finding
+    if not 0 < alpha < 0.5:
+        raise ValueError(f"alpha must be the violation probability, in (0, 0.5): 0.01 for a 99% VaR; got {alpha}")
+    if isinstance(n_sim, bool) or not isinstance(n_sim, (int, np.integer)) or n_sim < 1:
+        raise ValueError(f"n_sim must be a whole number of draws, 1 or more; got {n_sim!r}")
     df = pd.concat([pd.Series(r).rename("r"), pd.Series(var).rename("v")], axis=1).dropna()
     hit01 = (df["r"] < -df["v"]).astype(float).to_numpy()
     v = df["v"].to_numpy()
@@ -533,15 +578,25 @@ def dq_test(r: pd.Series, var: pd.Series, alpha: float = 0.01, lags: int = 4, n_
         return out
     out["p_dq_chi2"] = float(stats.chi2.sf(dq, k))
     rng = np.random.default_rng(seed)
-    ge, done = 0, 0
+    ge, done, drawn = 0, 0, 0
     step = max(1, int(2_000_000 // (T * (lags + 2))))       # about 16 MB of regressors per block
-    while done < n_sim:
+    while done < n_sim and drawn < 200 * n_sim:
         b = min(step, n_sim - done)
         sims = (rng.random((b, T)) < alpha).astype(float)
+        drawn += b
+        sims = sims[sims[:, lags:].min(axis=1) != sims[:, lags:].max(axis=1)]      # testable draws only
+        if len(sims) == 0:
+            continue
         ds, _ = _dq_design(sims, v, alpha, lags)
         ge += int(np.sum(ds >= dq - 1e-9 * max(1.0, abs(dq))))
-        done += b
-    out["p_dq"] = float((1 + ge) / (n_sim + 1))
+        done += len(sims)
+    out["n_sim"] = int(done)
+    out["p_dq"] = float((1 + ge) / (done + 1))
+    if done < n_sim:
+        out["warnings"].append(_finding(
+            "notice", f"only {done} of the {drawn} null draws were testable (hits that vary after the first {lags} days), "
+            f"fewer than the {n_sim} asked: p_dq cannot be below {1 / (done + 1):.3g}",
+            "with so few expected violations the DQ test says little; quote the coverage test and a longer sample"))
     return out
 
 
@@ -587,7 +642,7 @@ def backtest_var(r: pd.Series, var_dict: dict[str, pd.Series], alpha: float = 0.
         # are constant, DQ is a fixed number of n (0.87 with 250 days at 1%), not a test; this covers no violation, one
         # every day, and violations only in the first DQ_LAGS days (or the only day without one there)
         hd = _hits(common["r"], common[k]).to_numpy()[DQ_LAGS:]
-        c["dq_untestable"] = bool(len(hd) == 0 or hd.min() == hd.max())
+        c["dq_untestable"] = bool(len(common) <= DQ_LAGS + 2 or len(hd) == 0 or hd.min() == hd.max())
         c["p_dq"] = (np.nan if c["dq_untestable"]
                      else dq_test(common["r"], common[k], alpha, lags=DQ_LAGS)["p_dq"])
         if c["dq_untestable"] and c["violations"] not in (0, c["n"]):
@@ -596,6 +651,19 @@ def backtest_var(r: pd.Series, var_dict: dict[str, pd.Series], alpha: float = 0.
                 "notice", f"{'no violation' if hd.size and hd.max() == 0 else 'a violation every day'} after the first "
                 f"{DQ_LAGS} days: the DQ test uses only those days, so p_dq is NaN (not a test)",
                 "do not report DQ for this model; quote p_uc, p_ind and p_cc")]
+        # review r1, S3-6: days inside a model's own sample without a VaR (var_garch gives NaN for the block of a refit
+        # that did not converge) are dropped from every model, and the tests then treat the days around the gap as
+        # consecutive
+        vk = pd.concat([r.rename("r"), var_dict[k].rename("v")], axis=1)
+        vk = vk[vk["r"].notna()]
+        have = np.flatnonzero(vk["v"].notna().to_numpy())
+        gap = int(vk["v"].iloc[have[0]:have[-1] + 1].isna().sum()) if len(have) else 0
+        if gap:
+            from reporting import _finding
+            c["warnings"] = list(c["warnings"]) + [_finding(
+                "notice", f"{gap} days inside this model's sample have no VaR and are dropped from every model's "
+                "sample; the independence and DQ tests treat the days around such a gap as consecutive",
+                "say how many days have no VaR and why (var_garch's WARNING), next to the backtest")]
         last = _hits(common["r"].iloc[-250:], common[k].iloc[-250:]).sum()
         c["avg_VaR"] = common[k].mean()
         c["traffic_light_last_250"] = basel_traffic_light(int(last), min(250, len(common)), alpha) \

@@ -428,7 +428,7 @@ calls = []
 def recorder(am, kind, x, nested=None, nested_alt=None, extra=()):
     res, info = _orig_msf(am, kind, x, nested=nested, nested_alt=nested_alt, extra=extra)
     calls.append({"kind": kind, "nested": nested, "extra": [np.asarray(e, float) for e in extra], "res": res,
-                  "tried": info["tried"], "sd": float(np.std(np.asarray(x, float), ddof=1))})
+                  "tried": info["tried"], "sd": float(np.std(np.asarray(x, float), ddof=1)), "n": len(x)})
     return res, info
 
 
@@ -563,7 +563,7 @@ x_sc = pd.Series(np.r_[zc, np.zeros(40)] / math.sqrt(s_1 * s_2))      # SD just 
 calls.clear()
 vol._multi_start_fit = recorder
 try:
-    risk.var_garch(x_sc, 0.01, window=1000, refit_every=20, show=False)
+    g_sc = risk.var_garch(x_sc, 0.01, window=1000, refit_every=20, show=False)
 finally:
     vol._multi_start_fit = _orig_msf
 if len(calls) == 2 and len(calls[1]["extra"]) == 1:
@@ -571,7 +571,8 @@ if len(calls) == 2 and len(calls[1]["extra"]) == 1:
     exp_sc = p1.copy()
     exp_sc["mu"], exp_sc["omega"] = 10 * p1["mu"], 100 * p1["omega"]
     sc_ok = (np.allclose(calls[1]["extra"][0], exp_sc.to_numpy(), rtol=1e-12, atol=0)
-             and s_2 < s_1 and 1.0 < calls[0]["sd"] < 1.1 and 9.0 < calls[1]["sd"] < 10.0)
+             and s_2 < s_1 and 1.0 < calls[0]["sd"] < 1.1 and 9.0 < calls[1]["sd"] < 10.0
+             and g_sc.attrs["used"]["scales"] == [1.0, 10.0])
 else:
     sc_ok = False
 check("when the scale goes from 1 to 10 between two refits (window SD just above 1, then just below), the start from the "
@@ -599,18 +600,75 @@ check("with arch stopped after one iteration in every start (a real fit that did
       and "(40 days)" in gm.attrs["warnings"][0]["message"] and gm.attrs["used"]["last_params"] is None,
       (gm.attrs["warnings"], buf_m.getvalue()))
 
-# an explicit scale that leaves the SD far from unit scale
+# an explicit scale (review r1, S2-1): nothing from SD 0.8 to 30, a NOTICE from 0.1 to 0.8 and from 30 to 100, the
+# WARNING below 0.1 and from 100 on; one window with the SD of scale·r set on each side of each limit (fake fits)
+zs = x14.iloc[:1000].to_numpy()
+zs = (zs - zs.mean()) / zs.std(ddof=1)
+lev = {}
+for sd_ in (0.0995, 0.1005, 0.795, 0.805, 29.9, 30.1, 99.5, 100.5):
+    got_extra.clear()
+    vol._multi_start_fit = fake_msf
+    try:
+        g_ = risk.var_garch(pd.Series(np.r_[zs * sd_ / 7.0, np.zeros(5)]), 0.01, window=1000, refit_every=20, scale=7.0,
+                            show=False)
+    finally:
+        vol._multi_start_fit = _orig_msf
+    lev[sd_] = [w["level"] for w in g_.attrs["warnings"] if "scale=7 leaves the SD" in w["message"]]
+check("an explicit scale: the SD of scale·r below 0.1 or at 100 or more is a WARNING, from 0.1 to 0.8 and from 30 to "
+      "100 a NOTICE, from 0.8 to 30 nothing (one case on each side of each of the four limits)",
+      lev == {0.0995: ["warning"], 0.1005: ["notice"], 0.795: ["notice"], 0.805: [], 29.9: [], 30.1: ["notice"],
+              99.5: ["notice"], 100.5: ["warning"]}, lev)
 buf_s = io.StringIO()
 with contextlib.redirect_stdout(buf_s):
     gsc14 = risk.var_garch(x14.iloc[:1040] / 100, 0.01, window=1000, refit_every=20, scale=1.0)
-ws = [w for w in gsc14.attrs["warnings"] if "outside [1, 10)" in w["message"]]
-g_ok = risk.var_garch(x14.iloc[:1040] / 100, 0.01, window=1000, refit_every=20, scale=100.0, show=False)
-check("scale=1 on returns in decimals: a WARNING says the SD is outside [1, 10) in 2 of the 2 refit windows and to use "
-      "scale=None; scale=100 on the same returns (SD in range) has no such warning",
-      len(ws) == 1 and ws[0]["level"] == "warning" and "scale=1 leaves the SD" in ws[0]["message"]
-      and "in 2 of the 2 refit windows" in ws[0]["message"] and "scale=None" in ws[0]["action"]
-      and "__" not in ws[0]["message"]
-      and not any("outside [1, 10)" in w["message"] for w in g_ok.attrs["warnings"]), (ws, g_ok.attrs["warnings"]))
+ws = [w for w in gsc14.attrs["warnings"] if "leaves the SD" in w["message"]]
+x08 = x14.iloc[:1040] / x14.iloc[:1000].std(ddof=1) * 0.009
+g_ok = risk.var_garch(x08, 0.01, window=1000, refit_every=20, scale=100.0, show=False)
+g_no = risk.var_garch(x08, 0.01, window=1000, refit_every=20, show=False)
+check("scale=1 on returns in decimals (real fits): the WARNING says the SD is below 0.1 in 2 of the 2 refit windows, "
+      "with the measured 8% to 40%, and to use scale=None; scale=100 on returns with a daily SD of 0.9% (the default of "
+      "v2.12.3 and earlier, SD 0.9 for arch) has no finding about the scale and the VaR of the default scale within 1%",
+      len(ws) == 1 and ws[0]["level"] == "warning" and "scale=1 leaves the SD of the returns below 0.1 or at 100 or more "
+      "in 2 of the 2 refit windows" in ws[0]["message"] and "8% to 40%" in ws[0]["message"]
+      and "scale=None" in ws[0]["action"] and "__" not in ws[0]["message"]
+      and not any("leaves the SD" in w["message"] for w in g_ok.attrs["warnings"])
+      and np.allclose(g_ok["VaR"].iloc[1000:], g_no["VaR"].iloc[1000:], rtol=0.01, atol=0), (ws, g_ok.attrs["warnings"]))
+
+# review r1, S2-2: two refits where another start won (gaps 0.12 and 0.31), a refit that did not converge, a fit flagged
+# converged with a NaN parameter, a default start that failed and was replaced, and a short last block (7 days)
+p_nan = p_a.copy()
+p_nan["omega"] = np.nan
+seq2 = [(p_a, 0, 4, 0.12), (p_b, 0, 2, 0.31), (p_nan, 0, -1, 0.0), (p_a, 0, 3, 0.0, True), (p_a, 1, -1, 0.0)]
+n_seq2 = []
+
+
+def fake_msf2(am, kind, x, nested=None, nested_alt=None, extra=()):
+    e = seq2[min(len(n_seq2), len(seq2) - 1)]
+    n_seq2.append(1)
+    return FakeFit(e[0], e[1]), {"tried": 5, "chosen": e[2], "gap": e[3], "default_failed": len(e) > 4}
+
+
+vol._multi_start_fit = fake_msf2
+try:
+    g2 = risk.var_garch(x14.iloc[:1087], 0.01, window=1000, refit_every=20, show=False)
+finally:
+    vol._multi_start_fit = _orig_msf
+w2, u2 = g2.attrs["warnings"], g2.attrs["used"]
+m2 = " | ".join(w["message"] for w in w2)
+check("with two refits that did not give a fit (a fit flagged converged with a NaN parameter at 1040, one not converged "
+      "at 1080 in a last block of 7 days): the WARNING counts 2 of the 5 refits, names the first (1040) and 27 days, "
+      "and those 27 days and only they are NaN",
+      "2 of the 5 refits did not converge (the first at 1040)" in m2 and "(27 days)" in m2
+      and u2["n_not_converged"] == 2 and u2["not_converged_at"] == [1040, 1080]
+      and int(g2["VaR"].iloc[1000:].isna().sum()) == 27 and g2["VaR"].iloc[1040:1060].isna().all()
+      and g2["VaR"].iloc[1080:].isna().all() and g2["VaR"].iloc[1060:1080].notna().all(), (m2, u2))
+check("two refits where another start won with gaps 0.12 and 0.31: the NOTICE says 2 of the 5 and the largest gap, "
+      "0.31; the refit whose default start did not converge is counted apart (review r1, S3-4), in its own NOTICE, and "
+      "not as a default that stopped below",
+      "in 2 of the 5 refits arch's default start stopped below another start (by up to 0.31 in the log-likelihood)" in m2
+      and u2["n_start_switched"] == 2 and abs(u2["max_start_gap"] - 0.31) < 1e-12 and u2["n_default_failed"] == 1
+      and "in 1 of the 5 refits arch's default start did not converge, and a start that converged at least as high is "
+      "used there" in m2, (m2, u2))
 
 # another volatility model of arch keeps one start, with convergence read
 vol._multi_start_fit = fake_msf
@@ -625,6 +683,52 @@ finally:
 check("vol='EGARCH' does not go through the GARCH/GJR starts (one start, recorded in attrs['used']) and still has a VaR",
       len(got_extra) == n_before and ge14.attrs["used"]["starts_per_refit"] == 1 and ge14["VaR"].iloc[1000:].notna().all(),
       ge14.attrs["used"])
+
+
+_ab.ARCHModel.fit = lambda self, *a, **k: _orig_fit(self, *a, **{**k, "options": {"maxiter": 1}})
+try:
+    gme = risk.var_garch(x14.iloc[:1040], 0.01, window=1000, refit_every=20, vol="EGARCH", o=1, show=False)
+finally:
+    _ab.ARCHModel.fit = _orig_fit
+check("the convergence flag is read for another volatility model too: an EGARCH stopped after one iteration gives NaN "
+      "in both blocks and the WARNING of 2 of 2 refits",
+      gme[["VaR", "ES", "sigma"]].iloc[1000:].isna().all().all() and gme.attrs["used"]["n_not_converged"] == 2
+      and any("2 of the 2 refits did not converge" in w["message"] for w in gme.attrs["warnings"]), gme.attrs["warnings"])
+calls.clear()
+vol._multi_start_fit = recorder
+try:
+    risk.var_garch(x14.iloc[:1040], 0.01, window=1000, refit_every=20, expanding=True, show=False)
+    n_exp = [c_["n"] for c_ in calls]
+    calls.clear()
+    gz = risk.var_garch(x14.iloc[:1040], 0.01, window=1000, refit_every=20, mean="Zero", show=False)
+    zero_ok = (len(calls) == 2 and all(c_["nested"] is not None and "mu" not in c_["nested"].params.index
+                                       and "sigma2" in c_["nested"].params.index and "mu" not in c_["res"].params.index
+                                       for c_ in calls) and [c_["n"] for c_ in calls] == [1000, 1000])
+finally:
+    vol._multi_start_fit = _orig_msf
+check("expanding=True refits on all past returns (windows of 1000 and 1020), the default on the last 1000; with "
+      "mean='Zero' the nested constant-variance fit has the same mean (no mu) and there is a VaR",
+      n_exp == [1000, 1020] and zero_ok and gz["VaR"].iloc[1000:].notna().all(), (n_exp, zero_ok))
+g_short = risk.var_garch(x14.iloc[:1000], 0.01, window=1000, show=False)
+check("a series no longer than the window: every row NaN, no refit, and a WARNING that says so",
+      g_short["VaR"].isna().all() and g_short.attrs["used"]["n_refits"] == 0
+      and any(w["level"] == "warning" and "the series has 1000 returns and the window is 1000" in w["message"]
+              for w in g_short.attrs["warnings"]), g_short.attrs["warnings"])
+
+
+def raises_value(f, *a, **k):
+    try:
+        f(*a, **k)
+        return ""
+    except ValueError as e_:
+        return str(e_)
+    except Exception as e_:  # noqa: BLE001
+        return f"other: {type(e_).__name__}"
+
+
+check("alpha is the violation probability: 0.99 (the confidence level) is refused by var_garch and by dq_test",
+      "in (0, 0.5)" in raises_value(risk.var_garch, x14.iloc[:1010], 0.99, show=False)
+      and "in (0, 0.5)" in raises_value(risk.dq_test, x14, x14.abs() + 1.0, 0.99))
 
 
 # --- dq_test
@@ -701,6 +805,76 @@ except ValueError as e_:
     _short = str(e_)
 check("dq_test with 6 common days or fewer (lags + 2) raises with the count", "more than lags + 2 = 6" in _short
       and "got 6" in _short, _short)
+
+
+check("dq_test: n_sim of 0, -1 or 2.5 is refused with the reason",
+      all("n_sim must be a whole number of draws, 1 or more" in raises_value(risk.dq_test, r_dq, v_dq, 0.05, n_sim=k_)
+          for k_ in (0, -1, 2.5)))
+# a VaR that varies little around a large level is not a constant VaR (review r1, S3-2)
+g_flat = np.sin(np.arange(900) / 7.0)
+v_flat = pd.Series(1e6 * (1 + 1e-7 * g_flat))
+r_flat = pd.Series(np.where(rng14.random(900) < 0.05, -2e6, 0.0))
+hf = (r_flat.to_numpy() < -v_flat.to_numpy()).astype(float) - 0.05
+Xf = np.column_stack([np.ones(896)] + [hf[4 - k:900 - k] for k in range(1, 5)] + [g_flat[4:] - g_flat[4:].mean()])
+bf, _, rkf, _ = np.linalg.lstsq(Xf, hf[4:], rcond=None)
+dqf = float(hf[4:] @ (Xf @ bf) / (0.05 * 0.95))
+d_flat = risk.dq_test(r_flat, v_flat, 0.05)
+d_c13 = risk.dq_test(r_flat, pd.Series(1e6 * (1 + 1e-13 * g_flat)), 0.05)
+check("dq_test with a VaR that varies by 1e-7 of its level: rank 6 and the DQ of the regression on the centred "
+      "variation, computed here (before the review, divided by its level only, it was taken for constant below 1e-5); "
+      "deviations of 1e-13 of the level are rounding, and the rank is 5",
+      d_flat["df"] == rkf == 6 and abs(d_flat["DQ"] - dqf) < 1e-6 * max(1.0, dqf) and d_c13["df"] == 5,
+      (d_flat["DQ"], dqf, d_flat["df"], d_c13["df"]))
+# ties and the law of the testable draws: a short sample with a constant VaR, where the DQ takes few values and one
+# draw in six has no violation after day 4 (review r1, S3-1 and S3-9)
+r_t = np.zeros(40)
+r_t[[9, 25]] = -3.0
+v_t = np.full(40, 2.0)
+d_t = risk.dq_test(pd.Series(r_t), pd.Series(v_t), 0.05, n_sim=1999)
+g_t = np.random.default_rng(4242)
+ref_all = []
+for _ in range(8000):
+    hs = g_t.random(40) < 0.05
+    ref_all.append((dq_ref(np.where(hs, -3.0, 0.0), v_t, 0.05)[0], bool(hs[4:].any() and not hs[4:].all())))
+dq_all = np.array([a_ for a_, _ in ref_all])
+tst = np.array([b_ for _, b_ in ref_all])
+tol_t = 1e-9 * max(1.0, d_t["DQ"])
+p_cond = float(np.mean(dq_all[tst] >= d_t["DQ"] - tol_t))
+p_strict = float(np.mean(dq_all[tst] > d_t["DQ"] + tol_t))
+p_unc = float(np.mean(dq_all >= d_t["DQ"] - tol_t))
+se_t = math.sqrt(p_cond * (1 - p_cond) * (1 / 1999 + 1 / tst.sum()))
+check("dq_test on 40 days with a constant VaR: p_dq is the share of TESTABLE null draws with a DQ at least as large "
+      "(ties included), within 4 simulation SEs of a simulation written here; counting the ties out, or the draws "
+      "that are not a test in, gives another p in this case (more than 6 and more than 4 SEs away)",
+      abs(d_t["p_dq"] - p_cond) < 4 * se_t and p_cond - p_strict > 6 * se_t and abs(p_cond - p_unc) > 4 * se_t
+      and d_t["n_sim"] == 1999, (d_t["p_dq"], p_cond, p_strict, p_unc, se_t))
+r_r = np.zeros(30)
+r_r[9] = -3.0
+d_rare = risk.dq_test(pd.Series(r_r), pd.Series(np.full(30, 2.0)), 1e-6, n_sim=20)
+check("dq_test when almost no null draw is testable (alpha 1e-6, 30 days): n_sim is the number of testable draws "
+      "used, below the 20 asked, p_dq is (1 + count) / (n_sim + 1) and a notice says how many draws were testable",
+      d_rare["n_sim"] < 20 and abs(d_rare["p_dq"] * (d_rare["n_sim"] + 1) - round(d_rare["p_dq"] * (d_rare["n_sim"] + 1))) < 1e-9
+      and any(w["level"] == "notice" and f"only {d_rare['n_sim']} of the 4000 null draws were testable" in w["message"]
+              for w in d_rare["warnings"]), d_rare)
+# backtest_var: 6 common days (review r1, S3-3), and days without a VaR inside the sample (S3-6)
+r_6 = pd.Series([0.0, 0.0, 0.0, 0.0, -3.0, 0.0])
+try:
+    t6_ = risk.backtest_var(r_6, {"m": pd.Series(np.full(6, 2.0))}, alpha=0.01, show=False)
+    six = bool(np.isnan(t6_.loc["m", "p_dq"]) and t6_.loc["m", "n"] == 6)
+except Exception as e_:  # noqa: BLE001
+    six = f"{type(e_).__name__}: {e_}"
+check("backtest_var with 6 common days (dq_test needs more than 6): a table with p_dq NaN, not an error", six is True, six)
+v_gap = v_dq.copy()
+v_gap.iloc[300:350] = np.nan
+v_late = v_dq.copy()
+v_late.iloc[:100] = np.nan
+tg = risk.backtest_var(r_dq, {"gap": v_gap, "late": v_late}, alpha=0.05, show=False)
+check("backtest_var: 50 days without a VaR inside a model's sample are a NOTICE for that model with the count (they "
+      "are dropped from every model: 750 common days); a model that only starts later has no such notice",
+      tg.loc["gap", "n"] == 750 and tg.loc["late", "n"] == 750
+      and any(w["level"] == "notice" and "50 days inside this model's sample have no VaR" in w["message"]
+              for w in tg.attrs["warnings"]["gap"])
+      and not any("inside this model's sample" in w["message"] for w in tg.attrs["warnings"]["late"]), tg.attrs["warnings"])
 
 
 # size at 5% with the true conditional VaR of a GARCH, 99% VaR on 250 days (the Basel case): 400 samples. Measured
