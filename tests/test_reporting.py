@@ -292,6 +292,16 @@ check("v2.12.10: coef_table of a DataFrame keeps only coef, se and p", rp.coef_t
 _ps = [0.0099, 0.01, 0.0499, 0.05, 0.0999, 0.1, 0.5]
 _tb = pd.DataFrame({"coef": [0.123456, -2.5, 1e-5, 2.5e6, 0.5, 0.5, -0.5], "se": [0.01] * 7, "p": _ps},
                    index=[f"v{i}" for i in range(7)])
+try:        # review r1 of v2.12.15: a refusal here must be a FAIL line (the call below would stop the file)
+    _part = rp.regression_table({"(1)": _tb, "(2)": _tb.iloc[:2]}, digits=3)
+    _part_ok = _part.iloc[12]["(1)"] == "-0.500" and _part.iloc[12]["(2)"] == ""
+except Exception as _e:  # noqa: BLE001
+    _part_ok = f"{type(_e).__name__}: {_e}"
+check("regression_table takes models with different sets of coefficients: a row that only one model has is blank in "
+      "the other (v2.12.15 r1: guarded)", _part_ok is True, _part_ok)
+if _part_ok is not True:
+    print("\nthe remaining checks need that table; stopping here")
+    sys.exit(1)
 _rt = rp.regression_table({"(1)": _tb, "(2)": _tb.iloc[:2]}, digits=3)
 _cells = [_rt.iloc[2 * i]["(1)"] for i in range(7)]
 check("v2.12.10: regression_table stars: p 0.0099 ***, 0.01 **, 0.0499 **, 0.05 *, 0.0999 *, 0.1 none, 0.5 none; "
