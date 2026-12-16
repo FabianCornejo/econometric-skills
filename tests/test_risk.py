@@ -651,6 +651,10 @@ def fake_msf2(am, kind, x, nested=None, nested_alt=None, extra=()):
 vol._multi_start_fit = fake_msf2
 try:
     g2 = risk.var_garch(x14.iloc[:1087], 0.01, window=1000, refit_every=20, show=False)
+except Exception as e_:  # noqa: BLE001 (arch refuses NaN parameters: reaching it is a FAIL below, not a crash)
+    g2 = pd.DataFrame({"VaR": np.zeros(1087)})
+    g2.attrs.update(warnings=[{"message": f"{type(e_).__name__}"}], used={
+        "n_not_converged": -1, "not_converged_at": [], "n_start_switched": -1, "max_start_gap": -1.0, "n_default_failed": -1})
 finally:
     vol._multi_start_fit = _orig_msf
 w2, u2 = g2.attrs["warnings"], g2.attrs["used"]
