@@ -455,13 +455,14 @@ for d_in, d_low in (("GED", "ged"), ("SkewT", "skewt"), ("StudentsT", "t")):
                          / ((q["nu"] - 1) * np.sqrt(np.pi) * special.gamma(q["nu"] / 2))}[d_low](pd_)
     st_cf = float(np.exp((pd_["omega"] + pd_["alpha[1]"] * (ez - np.sqrt(2 / np.pi))) / (1 - pd_["beta[1]"])))
     st_norm = float(np.exp(pd_["omega"] / (1 - pd_["beta[1]"])))
-    e2e.append((d_in, f_d["dist"], None if r_d is None else r_d["start_variance"] / st_cf - 1, st_norm / st_cf - 1,
+    e2e.append((d_low, f_d["dist"], None if r_d is None else r_d["start_variance"] / st_cf - 1, st_norm / st_cf - 1,
                 None if r_d is None else bool(r_d["table"]["se_log"].notna().all())))
 check("news_impact of an EGARCH fitted with dist 'GED', 'SkewT' and 'StudentsT' (capital letters; review r2, S2-3 "
-      "and S2-4): garch_fit stores the name in lower case, the unconditional start is exp((omega + alpha (E|z| - "
+      "and S2-4): garch_fit stores the skill's name of the distribution ('ged', 'skewt', and since v2.12.14 't' for "
+      "'StudentsT', which v2.12.13 stored as 'studentst'), the unconditional start is exp((omega + alpha (E|z| - "
       "sqrt(2/pi))) / (1 - beta)) with E|z| by the closed form of each distribution at the fitted shape (1e-6), "
       "more than 1% away from the start with the normal's E|z|, and every row has its SE",
-      all(nm == nm_in.lower() and d1 is not None and abs(d1) < 1e-6 and abs(d2) > 0.01 and se_ok
+      all(nm == nm_in and d1 is not None and abs(d1) < 1e-6 and abs(d2) > 0.01 and se_ok
           for nm_in, nm, d1, d2, se_ok in e2e), e2e)
 draws = np.random.default_rng(21226).multivariate_normal(pj.to_numpy(), fj["param_cov"].to_numpy(), 40000)
 ix = {nm: i for i, nm in enumerate(pj.index)}
@@ -1165,7 +1166,7 @@ check("v2.12.9: on the series where v2.12.8 stopped below it, the GARCH-t reache
       "least the scipy reference - 0.05), with no WARNING; 4 starts tried, 5 when the refinement of v2.12.13 moved nu "
       "(which start wins depends on the platform)",
       f76["llf"] >= ref76 - 0.05 and f76["starts"]["tried"] in (4, 5)
-      and not any("constant-variance model" in str(w) for w in f76["warnings"]), (f76["llf"], ref76, f76["starts"]))
+      and not any(str(w).startswith("WARNING") and "constant-variance model" in str(w) for w in f76["warnings"]), (f76["llf"], ref76, f76["starts"]))
 r33 = pd.Series(0.03 + 1.2 * np.random.default_rng(33).standard_normal(1000))   # busca_const.log: arch's default constant
 # t fit stopped at nu 205, 0.238 below the maximum within the bound (mutant const_fit_sem_limite)
 with warnings.catch_warnings():
@@ -1259,7 +1260,7 @@ try:
         fw = vol.garch_fit(r76, show=False)
 finally:
     vol._multi_start_fit = _ms
-ww = [str(w) for w in fw["warnings"] if "constant-variance model" in str(w)]
+ww = [str(w) for w in fw["warnings"] if str(w).startswith("WARNING") and "constant-variance model" in str(w)]
 check("v2.12.9: a fit 0.3 below the nested model (forced) gets one WARNING with the gap (0.3) that says not to report the "
       "fit, its persistence or an LR against constant variance",
       len(ww) == 1 and ww[0].startswith("WARNING: this fit's log-likelihood is 0.3 below") and "Do not report this fit" in ww[0]
@@ -1314,8 +1315,8 @@ finally:
     vol._multi_start_fit = _ms
 check("v2.12.9 (review r1, S2-3): 0.0005 below (the tolerance is 1e-3) gets no "
       "WARNING; a fit that did not converge gets no WARNING of the nested model either (it is reported as not converged)",
-      not any("constant-variance model" in str(w) for w in fw3["warnings"])
-      and not any("constant-variance model" in str(w) for w in fw4["warnings"]) and not fw4["converged"],
+      not any(str(w).startswith("WARNING") and "constant-variance model" in str(w) for w in fw3["warnings"])
+      and not any(str(w).startswith("WARNING") and "constant-variance model" in str(w) for w in fw4["warnings"]) and not fw4["converged"],
       (fw3["warnings"], fw4["warnings"]))
 # the switch below the nested model, with the fake GJR model (llf by the start's beta; the nested start has beta 0.01)
 
@@ -1499,6 +1500,49 @@ with warnings.catch_warnings():
     fe9 = vol.garch_fit(r9, vol="egarch", show=False)
 check("v2.12.9: the EGARCH is unchanged (9 starts, no nested start, const_llf None)",
       fe9["starts"]["tried"] == 9 and fe9["const_llf"] is None)
+
+# ------------------------------------------------------------------ v2.12.14: one name per error distribution
+import arch as _arch14  # noqa: E402
+
+_calls14 = []
+_am14 = _arch14.arch_model
+
+
+def _rec_am(*a, **k):
+    _calls14.append(k.get("dist"))
+    return _am14(*a, **k)
+
+
+_arch14.arch_model = _rec_am
+try:
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        fn_a = vol.garch_fit(r9, dist="StudentsT", show=False)
+        n_a = len(_calls14)
+        fn_b = vol.garch_fit(r9, dist="t", show=False)
+finally:
+    _arch14.arch_model = _am14
+check("v2.12.14: garch_fit(dist='StudentsT') is garch_fit(dist='t'): the result says dist 't', every arch model is "
+      "built with 't' in both calls, and the two fits have the same log-likelihood and parameters",
+      fn_a["dist"] == "t" == fn_b["dist"] and n_a > 0 and set(_calls14) == {"t"} and fn_a["llf"] == fn_b["llf"]
+      and fn_a["params"].equals(fn_b["params"]), (fn_a["dist"], set(_calls14), fn_a["llf"], fn_b["llf"]))
+_dm14 = pd.DataFrame({"d": (np.arange(len(r9)) % 5 == 0).astype(float)}, index=getattr(r9, "index", None))
+try:
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        fv14 = vol.garch_fit(r9, dist="StudentsT", variance_dummies=_dm14, show=False)
+    _vd14 = fv14["dist"]
+except Exception as e_:  # noqa: BLE001
+    _vd14 = f"{type(e_).__name__}: {e_}"
+check("v2.12.14: with variance_dummies, dist='StudentsT' is accepted as 't' (before, only the exact names 'normal' and "
+      "'t' passed the check)", _vd14 == "t", _vd14)
+try:
+    vol.garch_fit(r9, dist="laplace", show=False)
+    _bad14 = ""
+except ValueError as e_:
+    _bad14 = str(e_)
+check("v2.12.14: a name arch does not have is refused at the top of garch_fit with the names it takes",
+      "laplace" in _bad14 and "studentst" in _bad14, _bad14)
 
 print(f"\n{sum(ok)}/{len(ok)} checks passed")
 sys.exit(0 if all(ok) else 1)

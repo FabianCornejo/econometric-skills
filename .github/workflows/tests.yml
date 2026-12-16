@@ -151,6 +151,45 @@ jobs:
         if: matrix.deps == 'minimum'
         run: python -m compileall -q econometrics/scripts examples tests
 
+  arch-8:
+    # v2.12.14: arch 8.0 is what the user's notebook has, between the minimum (7.2) and the latest of the other jobs.
+    # Where arch's optimiser stops changed across 7.2, 8.0 and 9.0 in three versions in a row, and three checks of
+    # tests/test_volatility.py failed only there (found in v2.12.13's validation). This job runs the test files that
+    # import volatility or risk, one after the other.
+    name: arch 8.0 (Python 3.13), volatility and risk tests
+    runs-on: ubuntu-latest
+    env:
+      OMP_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+      PYTHONWARNINGS: ignore
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+          cache: pip
+      - name: Install dependencies with arch 8.0.0
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-dev.txt "arch==8.0.0"
+          python -c "import arch; assert arch.__version__ == '8.0.0', arch.__version__; print('arch', arch.__version__)"
+      - name: Test files that import volatility or risk
+        run: |
+          status=0
+          files="$(grep -lE 'import (volatility|risk)\b|volatility as|risk as|from (volatility|risk) import' tests/test_*.py)"
+          echo "$files" | wc -l
+          # an empty or shrunken list would pass in silence (review r1)
+          test "$(echo "$files" | wc -w)" -ge 17
+          for t in $files; do
+            echo "::group::$t"
+            python "$t" > "$RUNNER_TEMP/one.log" 2>&1 || status=1
+            grep -E "^FAIL|checks passed|Traceback|Error" "$RUNNER_TEMP/one.log" || true
+            echo "::endgroup::"
+            tail -n 1 "$RUNNER_TEMP/one.log"
+          done
+          exit $status
+
   windows:
     # The user's machines run Windows, often with a space in the user folder ("C:\Users\First Last").
     # Plugins that pass unquoted paths to bash or assume UTF-8 consoles break there; this job runs the

@@ -476,6 +476,21 @@ def _garch_mle(r: np.ndarray, D: np.ndarray, gjr: bool, dist: str, return_cov: b
 
 
 _SKEWT = ("skewt", "skewstudent")
+# v2.12.14: arch's names for its four error distributions (arch_model's known_dist, the same in arch 7.2, 8.0 and 9.0),
+# each mapped to the one name the skill's code compares with
+_DIST_NAMES = {"normal": "normal", "gaussian": "normal", "t": "t", "studentst": "t", "skewt": "skewt",
+               "skewstudent": "skewt", "ged": "ged", "generalized error": "ged"}
+
+
+def _dist_name(dist) -> str:
+    """v2.12.14: the skill's name of an arch error distribution, whatever the case or alias ("StudentsT" -> "t",
+    "SkewStudent" -> "skewt", "gaussian" -> "normal"). Before, garch_fit only lower-cased the name, so "studentst" was not
+    treated as "t" (with variance_dummies it was refused), and risk.var_garch used the normal quantile for every name but
+    the exact "t"."""
+    d = str(dist).strip().lower()
+    if d not in _DIST_NAMES:
+        raise ValueError(f"dist must be one of {sorted(_DIST_NAMES)} (arch's error distributions); got {dist!r}")
+    return _DIST_NAMES[d]
 
 
 # v2.12.4: a persistence near or above 1 is not evidence of a break. Measured (GARCH(1,1)-t(6) with no break, in
@@ -638,7 +653,7 @@ _START_GAP = 0.05
 _NESTED_TOL = 1e-3
 
 
-def _multi_start_fit(am, vol: str, x, nested=None, nested_alt=None):
+def _multi_start_fit(am, vol: str, x, nested=None, nested_alt=None, extra=()):
     """Fit `am` from arch's default start and from _STARTS[vol]; return (the fit kept, info). The default fit is kept
     unless another start converged to a log-likelihood more than _START_GAP higher (then the highest such), or the
     default did not converge and a start converged at least as high as the point where it stopped (then the highest).
@@ -656,7 +671,9 @@ def _multi_start_fit(am, vol: str, x, nested=None, nested_alt=None):
     more start at its optimum, built the same way (chosen len(_STARTS[vol]) + 1). From the refined point alone the fit
     stopped more than 1e-3 below the v2.12.12 fit in 25 of 620 series without ARCH (claude/scripts/v21213/m3b.py of the
     development repository), and from the best unrefined fit (with the start from the sample moments) in 4 of 7,280
-    (m3e.py); the check against the nested model still uses `nested`."""
+    (m3e.py); the check against the nested model still uses `nested`.
+    extra (v2.12.14, used by risk.var_garch): more starting vectors (in the order of the model's parameters), tried
+    after the others under the same rule (chosen counts on from the last start above)."""
     def fit(sv):
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
@@ -699,6 +716,10 @@ def _multi_start_fit(am, vol: str, x, nested=None, nested_alt=None):
         if "gamma[1]" in sv.index:
             sv["gamma[1]"] = 0.0
         cands.append(sv)
+    for sv in extra:
+        sv = np.asarray(sv, float)
+        if sv.shape == (len(p0),) and np.all(np.isfinite(sv)):
+            cands.append(pd.Series(sv, index=p0.index))
     conv_fits = [(-1, res0)] if np.isfinite(llf0) else []
     for i, sv in enumerate(cands):
         f = fit(sv.to_numpy(float))
@@ -1070,7 +1091,7 @@ def garch_fit(r, vol: str = "garch", dist: str = "t", mean: str = "Constant", va
     (tempo_r3.py, 30 series per cell), none with normal errors."""
     from statsmodels.stats.diagnostic import acorr_ljungbox
     s = _returns(r)
-    dist = str(dist).lower()      # arch takes "SkewT" or "StudentsT"; the checks below compare lower-case names
+    dist = _dist_name(dist)       # arch takes "SkewT" or "StudentsT"; the checks below compare the skill's names
     if vol not in ("garch", "gjr", "egarch"):
         raise ValueError("vol must be 'garch', 'gjr' or 'egarch'")
     if dist not in ("normal", "t") and variance_dummies is not None:
