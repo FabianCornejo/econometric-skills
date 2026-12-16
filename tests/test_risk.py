@@ -276,9 +276,16 @@ def q_es_numeric(pdf, alpha, lo=-60.0):
 
 
 # --- names
+def name_of(d):
+    try:
+        return vol._dist_name(d)
+    except Exception as e_:  # noqa: BLE001 (a name that should pass and raises is a FAIL, not a crash)
+        return f"{type(e_).__name__}"
+
+
 check("_dist_name maps arch's names and their case to the skill's four ('StudentsT' -> 't', 'SkewStudent' -> 'skewt', "
       "'Gaussian' -> 'normal', 'Generalized Error' -> 'ged') and each name to itself",
-      [vol._dist_name(d) for d in ("StudentsT", "T", "t", "SkewStudent", "SKEWT", "Gaussian", "normal",
+      [name_of(d) for d in ("StudentsT", "T", "t", "SkewStudent", "SKEWT", "Gaussian", "normal",
                                    "Generalized Error", "ged", " t ")]
       == ["t", "t", "t", "skewt", "skewt", "normal", "normal", "ged", "ged", "t"])
 try:
@@ -467,7 +474,10 @@ rk, ik = vol._multi_start_fit(fm, "garch", np.ones(50), extra=[ex])
 fm2 = FakeModel([-100.0, -100.0, -100.0, -99.96])
 rk2, ik2 = vol._multi_start_fit(fm2, "garch", np.ones(50), extra=[ex])
 fm3 = FakeModel([-100.0, -100.0, -100.0])
-rk3, ik3 = vol._multi_start_fit(fm3, "garch", np.ones(50), extra=[np.array([1.0, np.nan, 0.1, 0.8, 5.0]), np.ones(3)])
+try:
+    rk3, ik3 = vol._multi_start_fit(fm3, "garch", np.ones(50), extra=[np.array([1.0, np.nan, 0.1, 0.8, 5.0]), np.ones(3)])
+except Exception as e_:  # noqa: BLE001
+    ik3 = {"tried": f"{type(e_).__name__}"}
 check("_multi_start_fit(extra=...): an extra start is tried after the others, at the vector given; 0.1 above the "
       "default it is kept (chosen 2, gap 0.1), 0.04 above it is not (the 0.05 rule); a vector with NaN or of another "
       "length is skipped",
@@ -484,7 +494,7 @@ got_extra = []
 
 
 def fake_msf(am, kind, x, nested=None, nested_alt=None, extra=()):
-    par, flag, chosen, gap = seq[len(got_extra)]
+    par, flag, chosen, gap = seq[min(len(got_extra), len(seq) - 1)]
     got_extra.append([np.asarray(e, float) for e in extra])
     return FakeFit(par, flag), {"tried": 5 + len(extra), "chosen": chosen, "gap": gap}
 
@@ -534,6 +544,39 @@ check("the start from the previous refit is the last CONVERGED fit kept: none at
       [len(e) for e in got_extra] == [0, 1, 1, 1] and np.array_equal(got_extra[1][0], p_a.to_numpy())
       and np.array_equal(got_extra[2][0], p_b.to_numpy()) and np.array_equal(got_extra[3][0], p_b.to_numpy()), got_extra)
 out_f = buf_f.getvalue()
+got_extra.clear()
+vol._multi_start_fit = fake_msf
+buf_q = io.StringIO()
+try:
+    with contextlib.redirect_stdout(buf_q):
+        gq = risk.var_garch(x14.iloc[:1080], 0.01, window=1000, refit_every=20, show=False)
+finally:
+    vol._multi_start_fit = _orig_msf
+check("show=False prints nothing, with the same findings in attrs['warnings']",
+      buf_q.getvalue() == "" and [w["level"] for w in gq.attrs["warnings"]] == ["warning", "notice"], buf_q.getvalue())
+# the start from the previous refit when the scale changes between two refits: a window with SD just above 1 (scale
+# 1), and the next, where 20 returns at the mean replace 20 of the old ones, with SD just below 1 (scale 10)
+zc = np.random.default_rng(2121405).standard_t(8, 1000)
+zc = zc - zc.mean()
+s_1, s_2 = zc.std(ddof=1), np.r_[zc[20:], np.zeros(20)].std(ddof=1)
+x_sc = pd.Series(np.r_[zc, np.zeros(40)] / math.sqrt(s_1 * s_2))      # SD just above 1, then just below
+calls.clear()
+vol._multi_start_fit = recorder
+try:
+    risk.var_garch(x_sc, 0.01, window=1000, refit_every=20, show=False)
+finally:
+    vol._multi_start_fit = _orig_msf
+if len(calls) == 2 and len(calls[1]["extra"]) == 1:
+    p1 = calls[0]["res"].params.astype(float)
+    exp_sc = p1.copy()
+    exp_sc["mu"], exp_sc["omega"] = 10 * p1["mu"], 100 * p1["omega"]
+    sc_ok = (np.allclose(calls[1]["extra"][0], exp_sc.to_numpy(), rtol=1e-12, atol=0)
+             and s_2 < s_1 and 1.0 < calls[0]["sd"] < 1.1 and 9.0 < calls[1]["sd"] < 10.0)
+else:
+    sc_ok = False
+check("when the scale goes from 1 to 10 between two refits (window SD just above 1, then just below), the start from the "
+      "previous refit is its parameters in the new unit: mu times 10, omega times 100, the rest unchanged",
+      sc_ok, [(c_["sd"], len(c_["extra"])) for c_ in calls])
 check("show=True prints the findings with level and action (and show=False prints nothing)",
       out_f.startswith("var_garch:") and out_f.count("WARNING: 1 of the 4 refits did not converge") == 1
       and out_f.count("NOTICE: in 1 of the 4 refits") == 1 and out_f.lower().count("action:") == 2, out_f)
@@ -622,6 +665,12 @@ check("dq_test: p_dq is the share of null draws (violations independent with pro
       and risk.dq_test(r_dq, v_dq, 0.05, n_sim=199, seed=3)["n_sim"] == 199
       and abs(risk.dq_test(r_dq, v_dq, 0.05, n_sim=199, seed=3)["p_dq"] * 200
               - round(risk.dq_test(r_dq, v_dq, 0.05, n_sim=199, seed=3)["p_dq"] * 200)) < 1e-9, (d1["p_dq"], p_ref, band))
+check("dq_test: other seeds give other draws (6 seeds, more than one p)",
+      len({risk.dq_test(r_dq, v_dq, 0.05, seed=k_)["p_dq"] for k_ in range(6)}) > 1)
+d1m = risk.dq_test(r_dq * 1e-7, v_dq * 1e-7, 0.05)
+check("dq_test in a tiny unit (returns and VaR times 1e-7): the rank is still 6 and DQ and p are the same (the VaR "
+      "column is rescaled before the rank is decided)",
+      d1m["df"] == 6 and abs(d1m["DQ"] - d1["DQ"]) < 1e-7 * max(1.0, d1["DQ"]) and d1m["p_dq"] == d1["p_dq"], d1m)
 d1u = risk.dq_test(r_dq / 100, v_dq / 100, 0.05)
 check("dq_test does not depend on the unit of the returns: decimals and percent give the same DQ, rank and p",
       abs(d1u["DQ"] - d1["DQ"]) < 1e-9 * max(1.0, d1["DQ"]) and d1u["df"] == d1["df"] and d1u["p_dq"] == d1["p_dq"], d1u)
