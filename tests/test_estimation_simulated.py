@@ -822,5 +822,39 @@ check("indirect_inference Monte Carlo: the spread of the estimates is the mean s
       "without the factor 1 + 1/H = 1.2 it would be about 1.10 times larger",
       np.all((E7.std(0) / S7.mean(0) >= 0.88) & (E7.std(0) / S7.mean(0) <= 1.12)), E7.std(0) / S7.mean(0))
 
+# =========================================================================================================
+# v2.12.15: a variance that is zero or negative reaches emm and indirect_inference as a NaN row with a finding
+# (estimation._table; the variance is made negative here, since no simple input of theirs gives one)
+# =========================================================================================================
+_orig_table = est._table
+
+
+def _neg_first(e, c, *a, **k):
+    c = np.array(c, float)
+    if np.isfinite(c[0, 0]):
+        c[0, 0] = -abs(c[0, 0]) * 1e-20
+    return _orig_table(e, c, *a, **k)
+
+
+est._table = _neg_first
+try:
+    f6n = quiet(est.indirect_inference, sim_ma1, sh6, y6, ar3, [0.3, 0.8], influence=ar3_influence(y6),
+                names=["psi", "sigma"], stat_names=["b1", "b2", "b3", "s"], bounds=B_MA)
+    f1n = quiet(est.emm, sim_ar1, eps1, y1, ll_ar2, [0.5, 1.5], theta0=[0.5, 0.0, 1.0], names=["rho1", "sigma"],
+                bounds=B_AR)
+finally:
+    est._table = _orig_table
+for _lab, _fn, _f0, _first in (("indirect_inference", f6n, f6, "psi"), ("emm", f1n, f1, "rho1")):
+    _zn = [w for w in _fn["warnings"] if "zero or negative" in w["message"]]
+    check(f"v2.12.15 {_lab} with the variance of its first parameter made negative: that row has NaN se, z, p and "
+          "interval, the second keeps the standard error of the untouched fit, and one finding of level warning names it",
+          _fn["table"].loc[_first, ["se", "z", "p", "ci_low", "ci_high"]].isna().all()
+          and abs(_fn["table"]["se"].iloc[1] / _f0["table"]["se"].iloc[1] - 1) < 1e-12
+          and len(_zn) == 1 and _zn[0]["level"] == "warning" and f"variance of {_first} is zero or negative" in _zn[0]["message"]
+          and "do not report a p-value" in _zn[0]["action"], (_fn["table"], _zn))
+    check(f"v2.12.15 {_lab} untouched: no such finding, attrs['no_se'] empty",
+          not any("zero or negative" in w["message"] for w in _f0["warnings"]) and _f0["table"].attrs["no_se"] == [],
+          _f0["warnings"])
+
 print(f"\n{sum(ok)}/{len(ok)} checks passed")
 sys.exit(0 if all(ok) else 1)

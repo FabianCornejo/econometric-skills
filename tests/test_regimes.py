@@ -170,5 +170,178 @@ check("choose_k: with three planted groups the silhouette is largest at k = 3; t
       and abs(ck.loc[3, "silhouette"] / np.mean(sil) - 1) < 1e-10 and ck["inertia"].is_monotonic_decreasing
       and list(ck.columns) == ["silhouette", "davies_bouldin", "calinski_harabasz", "inertia"], ck)
 
+# =========================================================================================================
+# v2.12.15: numbers that cannot be (REG-01, REG-02, REG-03, BORD-01). References written here: the Sharpe of
+# a regime from its mean and SD by hand; filtered probabilities by Bayes' rule written out; counts by hand.
+# =========================================================================================================
+import contextlib as _cl
+import io as _io
+
+
+def _out(f, *a, **kw):
+    buf = _io.StringIO()
+    with _cl.redirect_stdout(buf):
+        r = f(*a, **kw)
+    return r, buf.getvalue()
+
+
+def _err(f, *a, **kw):
+    try:
+        with _cl.redirect_stdout(_io.StringIO()):
+            f(*a, **kw)
+    except ValueError as e:
+        return str(e)
+    except Exception as e:  # noqa: BLE001
+        return f"{type(e).__name__}: {e}"
+    return "no error"
+
+
+_i15 = pd.bdate_range("2024-01-02", periods=12)
+_l15 = pd.Series([0, 0, 0, 1, 1, 1, 1, 0, 0, 1, 1, 1], index=_i15)
+_r0 = [0.01, -0.02, 0.015, -0.01, 0.02]                                  # the five returns of regime 0
+for _c in (0.001, 0.5, -0.003, 0.0):
+    _v = [0.01, -0.02, 0.015, _c, _c, _c, _c, -0.01, 0.02, _c, _c, _c]
+    _t, _o = _out(rg.regime_summary, pd.Series(_v, index=_i15), _l15)
+    _sh0 = np.mean(_r0) * 252 / (np.std(_r0, ddof=1) * math.sqrt(252))
+    check(f"v2.12.15 regime_summary, regime 1 constant at {_c}: its Sharpe is NaN (it was inf, or NaN without a word at "
+          "0), a warning names regime 1 and is printed; regime 0 keeps mean x 252 / (SD x sqrt(252))",
+          np.isnan(_t.loc[1, "sharpe"]) and _t.loc[1, "ann_vol"] == 0 and abs(_t.loc[1, "ann_mean"] - 252 * _c) < 1e-12
+          and abs(_t.loc[0, "sharpe"] / _sh0 - 1) < 1e-12 and len(_t.attrs["warnings"]) == 1
+          and _t.attrs["warnings"][0]["level"] == "warning"
+          and _t.attrs["warnings"][0]["message"].startswith("regime(s) 1: the returns do not vary")
+          and "do not report a Sharpe ratio" in _t.attrs["warnings"][0]["action"]
+          and _o.count("WARNING: regime(s) 1: the returns do not vary") == 1, (_t, _o))
+_n_flat = {"log": 0, "pct": 0}
+_n_case = 0
+_g15 = np.random.default_rng(21215)
+for _ in range(150):
+    _p0, _rate, _m = 10 ** _g15.uniform(-2, 9), 10 ** _g15.uniform(-6, -1), int(_g15.integers(3, 400))
+    _pr = pd.Series(_p0 * (1 + _rate) ** np.arange(_m + 1))
+    _n_case += 1
+    for _k, _ret in (("log", np.log(_pr).diff().dropna().to_numpy()), ("pct", _pr.pct_change().dropna().to_numpy())):
+        _s = pd.Series(np.r_[np.random.default_rng(1).normal(0, 0.01, 30), _ret])
+        _t, _ = _out(rg.regime_summary, _s, pd.Series(np.r_[np.zeros(30), np.ones(_m)]))
+        _n_flat[_k] += bool(np.isnan(_t.loc[1.0, "sharpe"]) and len(_t.attrs["warnings"]) == 1
+                            and np.isfinite(_t.loc[0.0, "sharpe"]))
+check("v2.12.15 regime_summary, a constant RATE with the returns taken from prices (150 price paths, levels 0.01 to "
+      "1e9, rates 1e-6 to 0.1; log and pct): every one gives NaN with the warning (before: a finite Sharpe above 1e4)",
+      _n_case == 150 and _n_flat == {"log": 150, "pct": 150}, (_n_case, _n_flat))
+_base = np.random.default_rng(2).normal(0, 0.01, 30)
+_lab2 = pd.Series(np.r_[np.zeros(30), np.ones(250)])
+_keep = {}
+for _d in (1e-2, 1e-5, 1e-7):                           # one step of relative size d in a daily rate of 5e-4
+    _s = pd.Series(np.r_[_base, np.full(125, 5e-4), np.full(125, 5e-4 * (1 + _d))])
+    _t, _o = _out(rg.regime_summary, _s, _lab2)
+    _mu, _sd = 5e-4 * (1 + _d / 2), 5e-4 * _d / 2 * math.sqrt(250 / 249)       # mean and SD (ddof 1) of the two levels
+    _keep[_d] = (abs(_t.loc[1.0, "sharpe"] / (_mu * 252 / (_sd * math.sqrt(252))) - 1) < 1e-6, _t.attrs["warnings"], _o)
+check("v2.12.15 regime_summary, the other side of the cut (FLAT_VOL = 1e-8): a daily rate with one step of 1e-2, 1e-5 "
+      "or 1e-7 of its size (SD/|mean| 5e-3, 5e-6, 5e-8) keeps its Sharpe, equal to the closed form to 1e-6, no warning",
+      rg.FLAT_VOL == 1e-8 and all(v[0] and v[1] == [] and v[2] == "" for v in _keep.values()),
+      {k: (v[0], v[1]) for k, v in _keep.items()})
+_s = pd.Series(np.r_[_base, np.full(125, 5e-4), np.full(125, 5e-4 * (1 + 1e-9))])           # SD/|mean| 5e-10
+_t, _ = _out(rg.regime_summary, _s, _lab2)
+check("v2.12.15 regime_summary: a step of 1e-9 (SD/|mean| 5e-10, below the cut) is 'no variation': NaN with the warning",
+      np.isnan(_t.loc[1.0, "sharpe"]) and len(_t.attrs["warnings"]) == 1, _t)
+_t, _o = _out(rg.regime_summary, np.array([0.01, 0.02, -0.01, 0.03]), [0, 0, 1, 2])
+check("v2.12.15 regime_summary: arrays and lists are taken by position; regimes of one row get NaN volatility and "
+      "Sharpe with a NOTICE that names them (1, 2), and regime 0 keeps its numbers",
+      list(_t.index) == [0, 1, 2] and np.isnan(_t.loc[[1, 2], ["ann_vol", "sharpe"]].to_numpy()).all()
+      and abs(_t.loc[0, "ann_mean"] - 0.015 * 252) < 1e-12 and len(_t.attrs["warnings"]) == 1
+      and _t.attrs["warnings"][0]["level"] == "notice" and "regime(s) 1, 2: one row only" in _t.attrs["warnings"][0]["message"]
+      and _o.count("NOTICE: regime(s) 1, 2: one row only") == 1, (_t, _o))
+_t, _o = _out(rg.regime_summary, pd.Series([0.01, -0.02, 0.015, 0.001, 0.001, 0.001], index=_i15[:6]),
+              pd.Series([0, 0, 0, 1, 1, 1], index=_i15[:6]), show=False)
+check("v2.12.15 regime_summary: show=False prints nothing and keeps the finding in attrs; a table without findings "
+      "prints nothing either; the columns are the documented ones",
+      _o == "" and len(_t.attrs["warnings"]) == 1
+      and _out(rg.regime_summary, pd.Series(_r0 + _r0), pd.Series([0] * 5 + [1] * 5))[1] == ""
+      and list(_t.columns) == ["share_time", "ann_mean", "ann_vol", "sharpe", "avg_duration"] and _t.index.name == "s",
+      (_o, _t.attrs))
+check("v2.12.15 regime_summary refuses with its own message: no row in common, periods 0, -252, True and a text, "
+      "arrays of different lengths",
+      "no row in common" in _err(rg.regime_summary, pd.Series([0.1, 0.2], index=[1, 2]), pd.Series([0, 1], index=[8, 9]))
+      and all("periods must be a positive number" in _err(rg.regime_summary, pd.Series([0.1, 0.2]), pd.Series([0, 1]), periods=_p)
+              for _p in (0, -252, True, "252", float("nan")))
+      and "must have the same length" in _err(rg.regime_summary, np.array([0.1, 0.2, 0.3]), np.array([0, 1])),
+      _err(rg.regime_summary, np.array([0.1, 0.2, 0.3]), np.array([0, 1])))
+check("v2.12.15 regime_summary has a docstring with the Returns block and its rule",
+      "Returns a DataFrame (v2.12.15: columns exact)" in (rg.regime_summary.__doc__ or "")
+      and "SD of 1e-8 of |mean| or less per period" in rg.regime_summary.__doc__)
+
+# regime_features -------------------------------------------------------------------------------------------
+_bad = {(_nm, _w): _err(rg.regime_features, p, **{_nm: _w})
+        for _nm, _w in (("vol_window", 1), ("vol_window", 0), ("vol_window", -3), ("vol_window", 2.5), ("vol_window", True),
+                        ("trend_window", 0), ("trend_window", -1))}
+check("v2.12.15 regime_features refuses vol_window 1, 0, -3, 2.5 and True and trend_window 0 and -1 with its own "
+      "message (before: an empty table, or pandas' error); vol_window 2 and trend_window 1 still work",
+      all(v.startswith(f"{k[0]} must be an integer of at least {2 if k[0] == 'vol_window' else 1}") for k, v in _bad.items())
+      and len(rg.regime_features(p, vol_window=2)) == 30 and len(rg.regime_features(p, trend_window=1)) == 30, _bad)
+
+# kmeans_regimes: the printed line --------------------------------------------------------------------------
+_X15 = pd.DataFrame(np.random.default_rng(3).normal(size=(120, 2)), columns=["vol_a", "b"])
+_km, _o = _out(rg.kmeans_regimes, _X15, 3)
+check("v2.12.15 kmeans_regimes prints the silhouette without the verdict '>0.5 strong, <0.25 weak', followed by the "
+      "note with the values measured on data without groups; show=False prints nothing",
+      "strong, <0.25" not in _o and "weak structure" not in _o and f"silhouette {_km['scores']['silhouette']:.3f}," in _o
+      and _o.count(rg.SILHOUETTE_NOTE) == 1 and _out(rg.kmeans_regimes, _X15, 3, show=False)[1] == "", _o)
+check("v2.12.15 SILHOUETTE_NOTE carries the measured values, each once",
+      all(rg.SILHOUETTE_NOTE.count(w) == 1 for w in (
+          "0.53 to 0.56 with one feature", "0.31 to 0.35 with two", "0.22 to 0.25 with three", "0.13 to 0.15 with five",
+          "0.06 to 0.09 with ten", "0.60, 0.39 and 0.15", "no cut-off for strong structure", "WITHOUT groups")),
+      rg.SILHOUETTE_NOTE)
+_s1 = [rg.kmeans_regimes(pd.DataFrame({"vol": np.random.default_rng(900 + _i).normal(size=500)}), 2, seed=_i,
+                         show=False)["scores"]["silhouette"] for _i in range(8)]
+_s5 = [rg.kmeans_regimes(pd.DataFrame(np.random.default_rng(950 + _i).normal(size=(500, 5)),
+                                      columns=["vol", "b", "c", "d", "e"]), 2, seed=_i, show=False)["scores"]["silhouette"]
+       for _i in range(8)]
+check("v2.12.15: on one normal cloud without groups the silhouette is above 0.5 with one feature and below 0.2 with "
+      "five (8 samples each): the old cut-off called the first 'strong'",
+      min(_s1) > 0.5 and max(_s1) < 0.62 and max(_s5) < 0.2 and min(_s5) > 0.1, (_s1, _s5))
+
+# forward_filter --------------------------------------------------------------------------------------------
+_ll = np.log(np.array([[0.5, 0.5], [0.2, 0.8], [0.9, 0.1]]))
+_Pm = np.array([[0.9, 0.1], [0.2, 0.8]])
+_a1 = np.array([0.5 * 0.5, 0.5 * 0.5]) / 0.5                                    # Bayes at t = 0 with prior (.5, .5)
+_p2 = _a1 @ _Pm
+_a2 = _p2 * np.array([0.2, 0.8]) / (_p2 @ np.array([0.2, 0.8]))
+_ff = rg.forward_filter(_ll, np.array([0.3, 0.3]), _Pm)
+check("v2.12.15 forward_filter: weights (0.3, 0.3) are normalised to (0.5, 0.5); the first two rows equal Bayes' rule "
+      "written out, and a list for pi0 gives the same",
+      np.allclose(_ff[0], _a1, atol=1e-15) and np.allclose(_ff[1], _a2, atol=1e-15)
+      and np.allclose(_ff, rg.forward_filter(_ll, [0.5, 0.5], _Pm), atol=1e-15), _ff)
+_fe = {"negative pi0": _err(rg.forward_filter, _ll, np.array([1.5, -0.5]), _Pm),
+       "pi0 of zeros": _err(rg.forward_filter, _ll, np.array([0.0, 0.0]), _Pm),
+       "pi0 with NaN": _err(rg.forward_filter, _ll, np.array([np.nan, 1.0]), _Pm),
+       "rows of P not adding to 1": _err(rg.forward_filter, _ll, np.array([0.5, 0.5]), np.array([[0.9, 0.3], [0.2, 0.9]])),
+       "negative P": _err(rg.forward_filter, _ll, np.array([0.5, 0.5]), np.array([[1.2, -0.2], [0.2, 0.8]])),
+       "pi0 of another length": _err(rg.forward_filter, _ll, np.array([0.2, 0.3, 0.5]), _Pm),
+       "row of -inf": _err(rg.forward_filter, np.array([[0.0, 0.0], [-np.inf, -np.inf]]), np.array([0.5, 0.5]), _Pm),
+       "unreachable": _err(rg.forward_filter, np.array([[0.0, -np.inf], [-np.inf, 0.0]]), np.array([1.0, 0.0]), np.eye(2)),
+       "NaN loglik": _err(rg.forward_filter, np.array([[0.0, np.nan]]), np.array([0.5, 0.5]), _Pm)}
+_want = {"negative pi0": "pi0 must be weights", "pi0 of zeros": "pi0 must be weights", "pi0 with NaN": "pi0 must be weights",
+         "rows of P not adding to 1": "P must be a transition matrix", "negative P": "P must be a transition matrix",
+         "pi0 of another length": "pi0 must have 2 entries", "row of -inf": "observation 1 (counting from 0) has likelihood zero",
+         "unreachable": "observation 1 (counting from 0) has likelihood zero", "NaN loglik": "loglik has NaN or +inf"}
+check("v2.12.15 forward_filter refuses what is not a probability with its own message (9 cases: before, 'probabilities' "
+      "of 5 and -4, rows of NaN, or no error)", all(_want[k] in v for k, v in _fe.items()) and len(_fe) == 9, _fe)
+_ok0 = rg.forward_filter(np.array([[0.0, -np.inf], [0.0, 0.0]]), np.array([0.5, 0.5]), _Pm)
+check("v2.12.15 forward_filter: an impossible value under one state only (-inf) is still filtered: (1, 0), then the "
+      "first row of P", np.allclose(_ok0, [[1.0, 0.0], [0.9, 0.1]], atol=1e-15), _ok0)
+
+# compare_labels --------------------------------------------------------------------------------------------
+check("v2.12.15 compare_labels refuses series without a row in common (it gave ARI = 1.0 on zero pairs), one row in "
+      "common, and indexes with repeated labels that differ; each with its own message",
+      "no row in common" in _err(rg.compare_labels, pd.Series([0, 1], index=[1, 2]), pd.Series([0, 1], index=[8, 9]))
+      and "needs at least two" in _err(rg.compare_labels, pd.Series([0, 1], index=[1, 2]), pd.Series([0, 1], index=[2, 9]))
+      and "repeated labels" in _err(rg.compare_labels, pd.Series([0, 0, 1, 1, 2], index=[1, 1, 2, 3, 4]),
+                                    pd.Series([0, 0, 1, 1, 2], index=[1, 2, 3, 4, 5])),
+      _err(rg.compare_labels, pd.Series([0, 1], index=[1, 2]), pd.Series([0, 1], index=[2, 9])))
+_cl2 = rg.compare_labels([0, 0, 1, 1, 2, 2], np.array([5, 5, 7, 7, 9, 9]))
+_cl3 = rg.compare_labels(pd.Series([0, 0, 1, 1], index=[1, 1, 2, 2]), pd.Series([0, 1, 1, 1], index=[1, 1, 2, 2]))
+check("v2.12.15 compare_labels: lists and arrays by position (a relabelling: ARI 1 on 6 rows); the same repeated "
+      "index on both sides is matched by position (4 rows in the cross table)",
+      abs(_cl2["ARI"] - 1) < 1e-12 and int(_cl2["crosstab"].to_numpy().sum()) == 6
+      and int(_cl3["crosstab"].to_numpy().sum()) == 4, (_cl2, _cl3))
+
 print(f"\n{sum(results)}/{len(results)} checks passed")
 sys.exit(0 if sum(results) == len(results) else 1)

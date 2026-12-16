@@ -17,3 +17,11 @@ EXPECT_V282 = {
     "dep": None, "deps": None, "vars": None, "variables": None, "instrumented": None, "endogenous": None,
     "treatment_group": None, "outcome_window": None, "questions_asked": None,
 }
+
+# v2.12.15 (CARD-01): plain plurals of standard fields, and names left without a suggestion on purpose (a regressor is
+# not always an effect modifier, a confounder or an instrument; mdes, windows and losses are rare)
+EXPECT_V21215 = {
+    "treatments": "treatment", "questions": "question", "estimands": "estimand", "designs": "design",
+    "datasets": "data", "horizons": "horizon",
+    "x_var": None, "w_vars": None, "z_var": None, "mdes": None, "windows": None, "losses": None,
+}

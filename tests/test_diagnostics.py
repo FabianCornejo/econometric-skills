@@ -745,10 +745,12 @@ for _s in range(12):
             _seen.add(int(_nst))
             _star_ok = _star_ok and _cell.strip() == f"{_bb[_j]:.4f}" + "*" * _nst
             _tab_ok = _tab_ok and _se_cell == f"({_ss[_j]:.4f})"
+    # v2.12.15: the row "Adj. R²" this check asked for repeated statsmodels' own "R-squared Adj." and is gone
     _tab_ok = _tab_ok and str(_ct.loc["N", "(2)"]).strip() == "40" \
-        and str(_ct.loc["Adj. R²", "(2)"]).strip() == f"{_m2.rsquared_adj:.3f}"
+        and str(_ct.loc["R-squared Adj.", "(2)"]).strip() == f"{_m2.rsquared_adj:.4f}" \
+        and "Adj. R²" not in _ct.index and sum("Adj" in str(_i) for _i in _ct.index) == 1
 check("v2.12.10: comparison_table: each coefficient (4 decimals) and SE in parentheses equal OLS in numpy; N and "
-      "Adj. R² rows; 12 designs", _tab_ok)
+      "the adjusted R² once, in statsmodels' row 'R-squared Adj.' (v2.12.15: not twice); 12 designs", _tab_ok)
 check("v2.12.10: comparison_table: stars by p < 0.1, < 0.05, < 0.01 from the numpy t test (0, 1, 2 and 3 stars all "
       "met in the 12 designs)", _star_ok and _seen == {0, 1, 2, 3}, _seen)
 

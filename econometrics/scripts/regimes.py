@@ -329,7 +329,8 @@ def regime_summary(returns: pd.Series, labels: pd.Series, periods: int = 252, sh
     gives NaN with a warning. Measured on prices from 0.01 to 1e9 growing at 1e-6 to 0.1 per period, rounding leaves
     at most 1.8e-9; a daily rate that changes once by one part in 1e7 leaves 5e-8 and keeps its (huge) Sharpe. Not
     caught: prices above 1e9 with rates below 1e-6 per period."""
-    if isinstance(periods, (bool, np.bool_)) or not np.isscalar(periods) or not (np.isfinite(periods) and periods > 0):
+    if (isinstance(periods, (bool, np.bool_)) or not isinstance(periods, (int, float, np.integer, np.floating))
+            or not (np.isfinite(periods) and periods > 0)):
         raise ValueError(f"periods must be a positive number, the rows in a year (252 daily, 12 monthly); got {periods!r}")
     d = _aligned(returns, labels, "r", "s", "regime_summary")
     d["r"] = d["r"].astype(float)

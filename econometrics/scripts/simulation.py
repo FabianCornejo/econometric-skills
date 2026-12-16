@@ -111,7 +111,8 @@ def monte_carlo(dgp, estimators: dict, R: int = 1000, truth: float | None = None
     (0, 1), no estimator and a return that is not a number or a pair are refused with a ValueError."""
     if isinstance(R, (bool, np.bool_)) or not isinstance(R, (int, np.integer)) or R < 2:
         raise ValueError(f"R must be an integer of at least 2 (the number of replications); got {R!r}")
-    if not (np.isscalar(alpha) and 0 < alpha < 1):
+    if (isinstance(alpha, (bool, np.bool_)) or not isinstance(alpha, (int, float, np.integer, np.floating))
+            or not 0 < alpha < 1):
         raise ValueError(f"alpha must be between 0 and 1 (0.05 for 95% intervals); got {alpha!r}")
     if not isinstance(estimators, dict) or not estimators:
         raise ValueError("estimators must be a dict {name: f(data) -> estimate or (estimate, se)} with at least one entry")

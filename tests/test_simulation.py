@@ -1,0 +1,199 @@
+"""Tests of simulation.monte_carlo (T4: tests by module; v2.12.15, VALIDATION.md level D -> A).
+
+References do not reuse the implementation:
+- the mean of n normal draws has SD sigma/sqrt(n) (closed form), and the interval mean +- z s/sqrt(n) covers the true
+  mean with probability P(|t(n-1)| <= z) (the t distribution of the studentized mean; scipy), here 0.9383 at n 25;
+- the Monte Carlo standard errors are recomputed from counts written here (binomial for the coverage, SD/sqrt(R) from
+  the replications redrawn with the same generator);
+- replications that fail are planted by a counter, so their number is known by construction.
+Bands were fixed before running: 4 Monte Carlo standard errors around the closed form.
+
+Run from the repository root:  python3 tests/test_simulation.py
+"""
+import contextlib
+import io
+import math
+import sys
+from pathlib import Path
+
+import numpy as np
+from scipy import stats
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "econometrics" / "scripts"))
+import _console  # noqa: E402,F401
+import simulation as sim  # noqa: E402
+
+results = []
+
+
+def check(name, cond, info=""):
+    results.append(bool(cond))
+    print(("PASS " if cond else "FAIL ") + name, "" if cond else info)
+
+
+def run(*a, **kw):
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        t = sim.monte_carlo(*a, **kw)
+    return t, buf.getvalue()
+
+
+def err(*a, **kw):
+    try:
+        run(*a, **kw)
+    except ValueError as e:
+        return str(e)
+    except Exception as e:  # noqa: BLE001
+        return f"{type(e).__name__}: {e}"
+    return "no error"
+
+
+N, MU, SIGMA, R = 25, 1.0, 2.0, 8000
+
+
+def dgp(rng):
+    return rng.normal(MU, SIGMA, N)
+
+
+def mean_se(d):
+    return d.mean(), d.std(ddof=1) / math.sqrt(len(d))
+
+
+Z = stats.norm.ppf(0.975)
+COVER = 1 - 2 * stats.t.sf(Z, N - 1)                      # 0.9383: the z interval with s at n 25
+t, out = run(dgp, {"mean": mean_se, "median": lambda d: float(np.median(d))}, R=R, truth=MU, seed=3)
+# the replications redrawn here with the same generator
+g = np.random.default_rng(3)
+draws = np.array([mean_se(g.normal(MU, SIGMA, N)) for _ in range(R)])
+hit = np.abs(draws[:, 0] - MU) <= Z * draws[:, 1]
+check("columns exact, in the documented order; index named 'estimator'; nothing printed without a finding",
+      list(t.columns) == ["mean", "median", "sd", "mean_mcse", "n_valid", "bias", "median_bias", "rmse", "coverage",
+                          "rejection_rate", "coverage_mcse", "n_ci"] and t.index.name == "estimator"
+      and list(t.index) == ["mean", "median"] and out == "" and t.attrs["warnings"] == [], (list(t.columns), out))
+check("mean, median, sd (ddof 1), bias and rmse equal the replications redrawn with the same generator (1e-12)",
+      abs(t.loc["mean", "mean"] - draws[:, 0].mean()) < 1e-12 and abs(t.loc["mean", "sd"] - draws[:, 0].std(ddof=1)) < 1e-12
+      and abs(t.loc["mean", "median"] - np.median(draws[:, 0])) < 1e-12
+      and abs(t.loc["mean", "bias"] - (draws[:, 0].mean() - MU)) < 1e-12
+      and abs(t.loc["mean", "median_bias"] - (np.median(draws[:, 0]) - MU)) < 1e-12
+      and abs(t.loc["mean", "rmse"] - math.sqrt(np.mean((draws[:, 0] - MU) ** 2))) < 1e-12, t.loc["mean"])
+check("closed form: the SD of the mean is sigma/sqrt(n) = 0.4 within 4 of its Monte Carlo standard errors "
+      "(0.4/sqrt(2R)), and the bias is 0 within 4 mean_mcse",
+      abs(t.loc["mean", "sd"] - SIGMA / math.sqrt(N)) < 4 * 0.4 / math.sqrt(2 * R)
+      and abs(t.loc["mean", "bias"]) < 4 * t.loc["mean", "mean_mcse"], t.loc["mean"])
+check("mean_mcse = sd/sqrt(R) and n_valid = R, from the redrawn replications",
+      abs(t.loc["mean", "mean_mcse"] - draws[:, 0].std(ddof=1) / math.sqrt(R)) < 1e-14 and t.loc["mean", "n_valid"] == R
+      and t.loc["median", "n_valid"] == R, t[["mean_mcse", "n_valid"]])
+check("coverage = the count of intervals that contain the truth over R, rejection_rate = 1 - coverage, "
+      "coverage_mcse = sqrt(c(1-c)/R) from that count, n_ci = R",
+      abs(t.loc["mean", "coverage"] - hit.sum() / R) < 1e-15
+      and abs(t.loc["mean", "rejection_rate"] - (R - hit.sum()) / R) < 1e-15
+      and abs(t.loc["mean", "coverage_mcse"] - math.sqrt(hit.sum() * (R - hit.sum()) / R ** 3)) < 1e-15
+      and t.loc["mean", "n_ci"] == R, t.loc["mean"])
+check("closed form: the coverage is P(|t24| <= 1.96) = 0.9383 within 4 Monte Carlo standard errors, and that number "
+      "(not 95%) is the one in the docstring",
+      abs(COVER - 0.9383) < 5e-5 and abs(t.loc["mean", "coverage"] - COVER) < 4 * math.sqrt(COVER * (1 - COVER) / R)
+      and abs(t.loc["mean", "coverage"] - 0.95) > 2 * t.loc["mean", "coverage_mcse"]
+      and "covers 93.8% by this measure, P(|t24| <= 1.96)" in " ".join(sim.monte_carlo.__doc__.split()),
+      (t.loc["mean", "coverage"], COVER))
+check("an estimator without a standard error has NaN in coverage, rejection_rate, coverage_mcse and n_ci, and its "
+      "other columns filled", t.loc["median", ["coverage", "rejection_rate", "coverage_mcse", "n_ci"]].isna().all()
+      and np.isfinite(t.loc["median", ["mean", "sd", "mean_mcse", "bias", "rmse"]].astype(float)).all(), t.loc["median"])
+check("attrs['used'] records R, seed, alpha, the critical value and the truth",
+      t.attrs["used"] == {"R": R, "seed": 3, "alpha": 0.05, "critical_value": float(Z), "truth": MU}, t.attrs["used"])
+t90, _ = run(dgp, {"mean": mean_se}, R=2000, truth=MU, seed=3, alpha=0.10)
+hit90 = np.abs(draws[:2000, 0] - MU) <= stats.norm.ppf(0.95) * draws[:2000, 1]
+check("alpha = 0.10 uses z(0.95): the coverage equals the count with 1.645 on the same replications",
+      abs(t90.loc["mean", "coverage"] - hit90.mean()) < 1e-15 and t90.loc["mean", "coverage"] < t.loc["mean", "coverage"],
+      t90)
+tn, _ = run(dgp, {"mean": mean_se}, R=300, seed=3)
+check("without truth: mean, median, sd, mean_mcse and n_valid only", list(tn.columns) == ["mean", "median", "sd", "mean_mcse", "n_valid"],
+      list(tn.columns))
+
+# replications that fail: planted by a counter --------------------------------------------------------------------
+BAD_EST, BAD_SE = {7, 100, 101}, {9: np.nan, 10: 0.0, 11: -0.3, 12: np.inf}
+
+
+def fragile():
+    state = {"i": 0}
+
+    def f(d):
+        state["i"] += 1
+        e, s = mean_se(d)
+        return (np.nan if state["i"] in BAD_EST else e), BAD_SE.get(state["i"], s)
+    return f
+
+
+R2 = 600
+tf, outf = run(dgp, {"ok": mean_se, "fragile": fragile()}, R=R2, truth=MU, seed=5)
+g = np.random.default_rng(5)
+d2 = np.array([mean_se(g.normal(MU, SIGMA, N)) for _ in range(R2)])
+keep_e = np.array([i + 1 not in BAD_EST for i in range(R2)])
+keep_c = keep_e & np.array([i + 1 not in BAD_SE for i in range(R2)])
+hit2 = np.abs(d2[:, 0] - MU) <= Z * d2[:, 1]
+check("3 NaN estimates in 600: n_valid 597, and mean, sd, bias and rmse are those of the 597 valid replications "
+      "(before: all NaN)", tf.loc["fragile", "n_valid"] == 597
+      and abs(tf.loc["fragile", "mean"] - d2[keep_e, 0].mean()) < 1e-12
+      and abs(tf.loc["fragile", "sd"] - d2[keep_e, 0].std(ddof=1)) < 1e-12
+      and abs(tf.loc["fragile", "rmse"] - math.sqrt(np.mean((d2[keep_e, 0] - MU) ** 2))) < 1e-12
+      and abs(tf.loc["fragile", "mean_mcse"] - d2[keep_e, 0].std(ddof=1) / math.sqrt(597)) < 1e-14, tf.loc["fragile"])
+check("4 unusable standard errors (NaN, 0, negative, inf) among the 597: n_ci 593 and the coverage is the count over "
+      "those 593 (before: the coverage vanished, or the NaN estimate counted as a miss)",
+      tf.loc["fragile", "n_ci"] == 593 and int(keep_c.sum()) == 593
+      and abs(tf.loc["fragile", "coverage"] - hit2[keep_c].mean()) < 1e-15
+      and abs(tf.loc["fragile", "coverage_mcse"]
+              - math.sqrt(hit2[keep_c].mean() * (1 - hit2[keep_c].mean()) / 593)) < 1e-15, tf.loc["fragile"])
+wf = tf.attrs["warnings"]
+check("two findings of level warning name the estimator and the counts (3 of 600; 4 of the 597), each with an action; "
+      "printed once each; the estimator that works has none and its row equals a run of its own",
+      len(wf) == 2 and all(w["level"] == "warning" and w["action"] for w in wf)
+      and wf[0]["message"].startswith("fragile: 3 of 600 replications gave no finite estimate")
+      and "over the 597 that did" in wf[0]["message"]
+      and wf[1]["message"].startswith("fragile: 4 of the 597 replications with an estimate have a standard error")
+      and "over the 593 with a usable one" in wf[1]["message"]
+      and outf.count("WARNING: fragile: 3 of 600") == 1 and outf.count("WARNING: fragile: 4 of the 597") == 1
+      and outf.count("action:") == 2 and not any(w["message"].startswith("ok:") for w in wf)
+      and tf.loc["ok", "n_valid"] == 600 and tf.loc["ok", "n_ci"] == 600
+      and abs(tf.loc["ok", "coverage"] - hit2.mean()) < 1e-15, (wf, outf))
+_, outq = run(dgp, {"fragile": fragile()}, R=R2, truth=MU, seed=5, show=False)
+check("show=False prints nothing", outq == "", outq)
+tz, _ = run(dgp, {"never": lambda d: (np.nan, 1.0)}, R=20, truth=MU)
+check("an estimator that never gives an estimate: n_valid 0, NaN statistics, n_ci 0, and the warning says 20 of 20",
+      tz.loc["never", "n_valid"] == 0 and tz.loc["never", "n_ci"] == 0 and np.isnan(tz.loc["never", "mean"])
+      and np.isnan(tz.loc["never", "coverage"]) and "never: 20 of 20" in tz.attrs["warnings"][0]["message"], tz)
+
+# what an estimator may return -------------------------------------------------------------------------------------
+tl, _ = run(dgp, {"tuple": mean_se, "list": lambda d: list(mean_se(d)), "array": lambda d: np.array(mean_se(d)),
+                  "three": lambda d: (*mean_se(d), 24), "np scalar": lambda d: np.float64(d.mean()),
+                  "one": lambda d: (d.mean(),)}, R=200, truth=MU, seed=9)
+check("a list, an array and a tuple of three give the same row as the pair; a numpy scalar and a tuple of one give the "
+      "estimate without coverage (before: a list or an array met numpy's 'inhomogeneous shape' error)",
+      all(np.allclose(tl.loc["tuple"].to_numpy(float), tl.loc[k].to_numpy(float), rtol=0, atol=0) for k in ("list", "array", "three"))
+      and all(abs(tl.loc[k, "mean"] - tl.loc["tuple", "mean"]) < 1e-15 and np.isnan(tl.loc[k, "coverage"])
+              for k in ("np scalar", "one")), tl)
+bad = {"dict": err(dgp, {"e": lambda d: {"est": 1.0}}, R=5), "text": err(dgp, {"e": lambda d: "1.0"}, R=5),
+       "None": err(dgp, {"e": lambda d: None}, R=5), "matrix": err(dgp, {"e": lambda d: np.eye(2)}, R=5),
+       "empty": err(dgp, {"e": lambda d: ()}, R=5)}
+check("a dict, a text, None, a matrix and an empty tuple are refused with the estimator's name and what to return",
+      all(v.startswith("estimator 'e' returned ") and "(estimate, se)" in v for v in bad.values()), bad)
+check("R of 1, 0, 2.5 and True, alpha of 0, 1, 1.5 and a text, and estimators empty or not a dict are refused with "
+      "their own message (before: NaN with numpy warnings, an IndexError, a coverage of 0)",
+      all(err(dgp, {"m": mean_se}, R=r).startswith("R must be an integer of at least 2") for r in (1, 0, 2.5, True))
+      and all(err(dgp, {"m": mean_se}, R=5, alpha=a).startswith("alpha must be between 0 and 1") for a in (0, 1, 1.5, "0.05"))
+      and all(err(dgp, e, R=5).startswith("estimators must be a dict") for e in ({}, [mean_se], None)),
+      (err(dgp, {"m": mean_se}, R=1), err(dgp, {"m": mean_se}, R=5, alpha=1.5), err(dgp, {}, R=5)))
+t2, _ = run(dgp, {"m": mean_se}, R=2, truth=MU)
+check("R = 2 is the smallest run: sd and its Monte Carlo error are finite", np.isfinite(t2.loc["m", ["sd", "mean_mcse"]].astype(float)).all(), t2)
+
+# the demos that use monte_carlo keep working and carry the new columns ------------------------------------------
+with contextlib.redirect_stdout(io.StringIO()):
+    dh = sim.demo_heteroskedasticity(R=300, seed=0)
+th = dh["table"] if isinstance(dh, dict) and "table" in dh else dh
+check("demo_heteroskedasticity (300 replications): the table has the Monte Carlo errors, and the classical interval "
+      "under-covers by more than 4 of them while HC3 is within 4 of 95%",
+      {"coverage", "coverage_mcse", "n_ci", "mean_mcse"} <= set(th.columns)
+      and 0.95 - th.loc["classical SE", "coverage"] > 4 * th.loc["classical SE", "coverage_mcse"]
+      and abs(th.loc["HC3 SE", "coverage"] - 0.95) < 4 * th.loc["HC3 SE", "coverage_mcse"], th)
+
+print(f"\n{sum(results)}/{len(results)} checks passed")
+sys.exit(0 if all(results) else 1)
