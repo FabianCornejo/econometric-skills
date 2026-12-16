@@ -690,14 +690,16 @@ check("v2.12.15 regression_table refuses what it cannot read with the column, th
       all(m.startswith("column '(1)': cannot make a coefficient table from ") and rp.COEF_TABLE_ACCEPTS in m
           for m in _msgs.values()) and "a penalised fit (fit_regularized) has no standard errors" in _msgs["fit_regularized"]
       and "from NoneType" in _msgs["None"] and "from dict" in _msgs["dict without table"], _msgs)
-try:
-    from lifelines import CoxPHFitter as _Cox15
-    _raw = _Cox15().fit(pd.DataFrame({"T": _g15.exponential(1, 120), "E": _g15.integers(0, 2, 120), "x": _g15.normal(size=120)}), "T", "E")
-    _lm = _err15(rp.coef_table, _raw)
-    check("v2.12.15 coef_table of a raw lifelines fitter: refused, pointing to survival.cox",
-          "for a lifelines fitter use survival.cox" in _lm, _lm)
-except ImportError:
-    print("SKIP v2.12.15 lifelines fitter: lifelines is not installed")
+# a raw lifelines fitter has no .params (it raises AttributeError); lifelines is not a dependency of the suite, so the
+# check uses an object of a class that says it comes from lifelines and behaves the same way: the count of checks
+# does not depend on what is installed
+_Raw15 = type("CoxPHFitter", (), {"__module__": "lifelines.fitters.coxph_fitter",
+                                  "__getattr__": lambda self, name: (_ for _ in ()).throw(
+                                      AttributeError(f"CoxPHFitter has no attribute '{name}'"))})
+_lm = _err15(rp.coef_table, _Raw15())
+check("v2.12.15 coef_table of a raw lifelines fitter (no .params): refused, pointing to survival.cox, with what is "
+      "accepted", "cannot make a coefficient table from CoxPHFitter" in _lm
+      and "for a lifelines fitter use survival.cox" in _lm and rp.COEF_TABLE_ACCEPTS in _lm, _lm)
 _arg = {"empty": _err15(rp.regression_table, {}), "list": _err15(rp.regression_table, [_m1, _m2]),
         "keep": _err15(rp.regression_table, {"(1)": _m1}, keep=["x", "zz"]),
         "fe short": _err15(rp.regression_table, {"(1)": _m1, "(2)": _m2}, fe_rows={"Year FE": ["YES"]}),
