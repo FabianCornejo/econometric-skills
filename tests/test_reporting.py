@@ -555,6 +555,23 @@ import estimation as _est15  # noqa: E402
 from scipy import stats as _st15  # noqa: E402
 
 
+def _ok15(f):
+    """The value of a condition; False when computing it raises (a refusal must be a FAIL line, not a crash)."""
+    try:
+        return bool(f())
+    except Exception as e:  # noqa: BLE001
+        print("   raised:", type(e).__name__, str(e)[:200])
+        return False
+
+
+def _try15(f):
+    try:
+        return f()
+    except Exception as e:  # noqa: BLE001
+        print("   raised:", type(e).__name__, str(e)[:200])
+        return None
+
+
 def _err15(f, *a, **kw):
     try:
         f(*a, **kw)
@@ -606,7 +623,7 @@ with _w.catch_warnings():
     _nl = _est15.nls(lambda t, x: t[0] + t[1] * x, [0.0, 0.0], _d15.y.to_numpy(), args=(_d15.x.to_numpy(),),
                      names=["a", "b"], cov_type="classical")
     _dm = _est15.delta_method(lambda t: [np.exp(t[0])], _ml["params"].to_numpy(), _ml["cov"].to_numpy(), names=["exp_mu"])
-    _own = rp.regression_table({"mle": _ml, "mle table": _ml["table"], "nls": _nl, "delta": _dm})
+    _own = _try15(lambda: rp.regression_table({"mle": _ml, "mle table": _ml["table"], "nls": _nl, "delta": _dm}))
 
 
 def _cell(v, p):
@@ -616,23 +633,25 @@ def _cell(v, p):
 _mt, _nt = _ml["table"], _nl["table"]
 check("v2.12.15: the results of the skill go into the table (they gave KeyError 'coef'): the dict of mle and its "
       "table give the same column; each cell is the estimate with stars and the se in parentheses, written here",
-      _own.loc["mu", "mle"] == _cell(_mt.loc["mu", "estimate"], _mt.loc["mu", "p"]) == _own.loc["mu", "mle table"]
-      and _own.iloc[list(_own.index).index("mu") + 1]["mle"] == f"({_mt.loc['mu', 'se']:.3f})"
-      and _own.loc["b", "nls"] == _cell(_nt.loc["b", "estimate"], _nt.loc["b", "p"])
-      and _own.loc["exp_mu", "delta"] == _cell(_dm.loc["exp_mu", "estimate"], _dm.loc["exp_mu", "p"])
-      and _own.loc["mu", "nls"] == "" and _own.loc["Observations", "mle"] == "200" and _own.loc["Observations", "nls"] == "300"
-      and _own.loc["Observations", "mle table"] == "", _own)
+      _ok15(lambda: _own.loc["mu", "mle"] == _cell(_mt.loc["mu", "estimate"], _mt.loc["mu", "p"]) == _own.loc["mu", "mle table"]
+            and _own.iloc[list(_own.index).index("mu") + 1]["mle"] == f"({_mt.loc['mu', 'se']:.3f})"
+            and _own.loc["b", "nls"] == _cell(_nt.loc["b", "estimate"], _nt.loc["b", "p"])
+            and _own.loc["exp_mu", "delta"] == _cell(_dm.loc["exp_mu", "estimate"], _dm.loc["exp_mu", "p"])
+            and _own.loc["mu", "nls"] == "" and _own.loc["Observations", "mle"] == "200"
+            and _own.loc["Observations", "nls"] == "300" and _own.loc["Observations", "mle table"] == ""), _own)
 check("v2.12.15: their kind of standard error is in the note (mle: inverse Hessian; nls classical: conventional), and "
       "delta_method, which cannot know it, is 'not recorded'",
-      _own.attrs["se_types"] == {"mle": "model-based (inverse Hessian)", "mle table": "model-based (inverse Hessian)",
-                                 "nls": "conventional (non-robust)", "delta": None}
-      and "delta: type not recorded (state it in the text)" in _own.attrs["se_note"], _own.attrs)
+      _ok15(lambda: _own.attrs["se_types"] == {"mle": "model-based (inverse Hessian)",
+                                               "mle table": "model-based (inverse Hessian)",
+                                               "nls": "conventional (non-robust)", "delta": None}
+            and "delta: type not recorded (state it in the text)" in _own.attrs["se_note"]), getattr(_own, "attrs", None))
 check("v2.12.15 coef_table: a DataFrame with estimate, se, p is read as coef, se, p; one with coef still is; one "
       "without se is refused with the columns it has and what is accepted",
-      list(rp.coef_table(_mt).columns) == ["coef", "se", "p"] and rp.coef_table(_mt)["coef"].equals(_mt["estimate"].rename("coef"))
-      and list(rp.coef_table(pd.DataFrame({"coef": [1.0], "se": [0.5], "p": [0.04], "z": [2.0]})).columns) == ["coef", "se", "p"]
-      and "has no column se" in _err15(rp.coef_table, pd.DataFrame({"estimate": [1.0], "p": [0.5]}))
-      and rp.COEF_TABLE_ACCEPTS in _err15(rp.coef_table, pd.DataFrame({"estimate": [1.0], "p": [0.5]})),
+      _ok15(lambda: list(rp.coef_table(_mt).columns) == ["coef", "se", "p"]
+            and rp.coef_table(_mt)["coef"].equals(_mt["estimate"].rename("coef"))
+            and list(rp.coef_table(pd.DataFrame({"coef": [1.0], "se": [0.5], "p": [0.04], "z": [2.0]})).columns) == ["coef", "se", "p"]
+            and "has no column se" in _err15(rp.coef_table, pd.DataFrame({"estimate": [1.0], "p": [0.5]}))
+            and rp.COEF_TABLE_ACCEPTS in _err15(rp.coef_table, pd.DataFrame({"estimate": [1.0], "p": [0.5]}))),
       _err15(rp.coef_table, pd.DataFrame({"estimate": [1.0], "p": [0.5]})))
 
 with _w.catch_warnings():
@@ -647,20 +666,22 @@ with _w.catch_warnings():
     _sxp = _sm15.tsa.SARIMAX(pd.Series(_ts), order=(1, 0, 0)).fit(disp=False)
     _on = _sm15.OLS(_d15.y.to_numpy(), _sm15.add_constant(_d15[["x", "w"]].to_numpy())).fit()
     _reg = _smf.ols("y ~ x + w", _d15).fit_regularized(alpha=0.1)
-_ca = rp.coef_table(_ar)
+_ca = _try15(lambda: rp.coef_table(_ar))
 check("v2.12.15 coef_table of an arch result (it raised AttributeError 'bse'): params, std_err and pvalues with the "
       "parameter names; the note says which covariance arch used (robust: Bollerslev-Wooldridge; classic)",
-      list(_ca.index) == list(_ar.params.index) and np.allclose(_ca["se"], _ar.std_err) and np.allclose(_ca["p"], _ar.pvalues)
-      and np.allclose(_ca["coef"], _ar.params)
-      and rp.regression_table({"g": _ar}).attrs["se_types"] == {"g": "robust (Bollerslev-Wooldridge sandwich)"}
-      and rp.regression_table({"g": _arc}).attrs["se_types"] == {"g": "model-based (information matrix equality assumed)"},
-      _ca)
+      _ok15(lambda: list(_ca.index) == list(_ar.params.index) and np.allclose(_ca["se"], _ar.std_err)
+            and np.allclose(_ca["p"], _ar.pvalues) and np.allclose(_ca["coef"], _ar.params)
+            and rp.regression_table({"g": _ar}).attrs["se_types"] == {"g": "robust (Bollerslev-Wooldridge sandwich)"}
+            and rp.regression_table({"g": _arc}).attrs["se_types"]
+            == {"g": "model-based (information matrix equality assumed)"}), _ca)
 check("v2.12.15 coef_table of models fitted on numpy arrays: SARIMAX has its parameter names (the rows were 0 and 1), "
       "ARIMA works (it raised a pandas length error), both with the numbers of the pandas fit; OLS keeps const, x1, x2",
-      list(rp.coef_table(_sx).index) == ["ar.L1", "sigma2"] and list(rp.coef_table(_ax).index) == ["const", "ar.L1", "sigma2"]
-      and np.allclose(rp.coef_table(_sx).to_numpy(), rp.coef_table(_sxp).to_numpy(), rtol=1e-10)
-      and np.allclose(rp.coef_table(_ax)["coef"], np.asarray(_ax.params)) and np.allclose(rp.coef_table(_ax)["se"], np.asarray(_ax.bse))
-      and list(rp.coef_table(_on).index) == ["const", "x1", "x2"], (rp.coef_table(_sx), rp.coef_table(_ax)))
+      _ok15(lambda: list(rp.coef_table(_sx).index) == ["ar.L1", "sigma2"]
+            and list(rp.coef_table(_ax).index) == ["const", "ar.L1", "sigma2"]
+            and np.allclose(rp.coef_table(_sx).to_numpy(), rp.coef_table(_sxp).to_numpy(), rtol=1e-10)
+            and np.allclose(rp.coef_table(_ax)["coef"], np.asarray(_ax.params))
+            and np.allclose(rp.coef_table(_ax)["se"], np.asarray(_ax.bse))
+            and list(rp.coef_table(_on).index) == ["const", "x1", "x2"]), _try15(lambda: rp.coef_table(_sx)))
 _refused = {"None": None, "text": "model", "list": [_m1], "dict without table": {"params": [1.0]},
             "fit_regularized": _reg, "number": 3.0}
 _msgs = {k: _err15(rp.regression_table, {"(1)": v}) for k, v in _refused.items()}

@@ -103,9 +103,11 @@ check("attrs['used'] records R, seed, alpha, the critical value and the truth",
       t.attrs["used"] == {"R": R, "seed": 3, "alpha": 0.05, "critical_value": float(Z), "truth": MU}, t.attrs["used"])
 t90, _ = run(dgp, {"mean": mean_se}, R=2000, truth=MU, seed=3, alpha=0.10)
 hit90 = np.abs(draws[:2000, 0] - MU) <= stats.norm.ppf(0.95) * draws[:2000, 1]
-check("alpha = 0.10 uses z(0.95): the coverage equals the count with 1.645 on the same replications",
-      abs(t90.loc["mean", "coverage"] - hit90.mean()) < 1e-15 and t90.loc["mean", "coverage"] < t.loc["mean", "coverage"],
-      t90)
+check("alpha = 0.10 uses z(0.95): the coverage equals the count with 1.645 on the same replications, and attrs['used'] "
+      "says alpha 0.10 and that critical value",
+      abs(t90.loc["mean", "coverage"] - hit90.mean()) < 1e-15 and t90.loc["mean", "coverage"] < t.loc["mean", "coverage"]
+      and t90.attrs["used"]["alpha"] == 0.10 and abs(t90.attrs["used"]["critical_value"] - stats.norm.ppf(0.95)) < 1e-15,
+      (t90, t90.attrs["used"]))
 tn, _ = run(dgp, {"mean": mean_se}, R=300, seed=3)
 check("without truth: mean, median, sd, mean_mcse and n_valid only", list(tn.columns) == ["mean", "median", "sd", "mean_mcse", "n_valid"],
       list(tn.columns))
@@ -163,12 +165,17 @@ check("an estimator that never gives an estimate: n_valid 0, NaN statistics, n_c
       and np.isnan(tz.loc["never", "coverage"]) and "never: 20 of 20" in tz.attrs["warnings"][0]["message"], tz)
 
 # what an estimator may return -------------------------------------------------------------------------------------
-tl, _ = run(dgp, {"tuple": mean_se, "list": lambda d: list(mean_se(d)), "array": lambda d: np.array(mean_se(d)),
-                  "three": lambda d: (*mean_se(d), 24), "np scalar": lambda d: np.float64(d.mean()),
-                  "one": lambda d: (d.mean(),)}, R=200, truth=MU, seed=9)
+try:                                     # a refusal here must be a FAIL line, not a crash of the file
+    tl, _ = run(dgp, {"tuple": mean_se, "list": lambda d: list(mean_se(d)), "array": lambda d: np.array(mean_se(d)),
+                      "three": lambda d: (*mean_se(d), 24), "np scalar": lambda d: np.float64(d.mean()),
+                      "one": lambda d: (d.mean(),)}, R=200, truth=MU, seed=9)
+except Exception as _e:  # noqa: BLE001
+    tl = None
+    print("the call with a list, an array and a tuple of three raised:", type(_e).__name__, _e)
 check("a list, an array and a tuple of three give the same row as the pair; a numpy scalar and a tuple of one give the "
       "estimate without coverage (before: a list or an array met numpy's 'inhomogeneous shape' error)",
-      all(np.allclose(tl.loc["tuple"].to_numpy(float), tl.loc[k].to_numpy(float), rtol=0, atol=0) for k in ("list", "array", "three"))
+      tl is not None
+      and all(np.allclose(tl.loc["tuple"].to_numpy(float), tl.loc[k].to_numpy(float), rtol=0, atol=0) for k in ("list", "array", "three"))
       and all(abs(tl.loc[k, "mean"] - tl.loc["tuple", "mean"]) < 1e-15 and np.isnan(tl.loc[k, "coverage"])
               for k in ("np scalar", "one")), tl)
 bad = {"dict": err(dgp, {"e": lambda d: {"est": 1.0}}, R=5), "text": err(dgp, {"e": lambda d: "1.0"}, R=5),

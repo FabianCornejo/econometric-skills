@@ -124,7 +124,7 @@ def monte_carlo(dgp, estimators: dict, R: int = 1000, truth: float | None = None
         try:
             if isinstance(v, (tuple, list, np.ndarray)) and np.ndim(v) == 1 and 1 <= len(v):
                 return float(v[0]), (float(v[1]) if len(v) >= 2 else np.nan)
-            if np.ndim(v) == 0 and not isinstance(v, (str, bytes, dict)):
+            if np.ndim(v) == 0 and not isinstance(v, (str, bytes)):   # float() refuses the rest
                 return float(v), np.nan
         except (TypeError, ValueError):
             pass
