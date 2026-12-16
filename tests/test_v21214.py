@@ -50,15 +50,17 @@ _cw = ("250 violations against 173", "a VaR 12% lower, an ES 27% lower", "gave 3
        "517 of 48,000 days", "559 against 562", "in 2 windows", "the 2,352 windows", "left 11", "2.1 to 2.9 times",
        "8% to 40% of windows", "0 to 33 of 100", "4.9% to 17.5%", "9.4% at the 1% level", "999 null draws",
        "3.1% to 6.4%", "4.0% to 5.8%", "3.97% against 4%", "34% with 500 days and 62% with 1,000", "60% and 80%",
-       "6 where the rank is 5", "the 17 test files", "95% against 25%", "97% against 23%", "A replicated against a fixed "
+       "6 where the rank is 5", "18 at this release", "16 of 1,380 refits", "4.7% to 5.9%", "7.4% to 7.9%",
+       "no S1, 2 S2, 9 S3", "four starts at the first refit", "95% against 25%", "97% against 23%", "A replicated against a fixed "
        "reference: 151; B known truth: 148")
 check("the CHANGELOG entry gives the measured numbers, each once (the quantile, the starts, the convergence, the DQ's "
       "size and power, the levels)", once(entry, _cw) == [] and entry.count("10.0%") == 2, once(entry, _cw))
 vdoc = " ".join(risk.var_garch.__doc__.split())
 _vw = ("dist (v2.12.14)", "250 violations against 173", "a VaR 12% lower and an "
        "ES 27% lower", "gave 398 (VaR 30% lower, ES 41% lower)", "gave 265 (VaR 12% lower)", "Several starts (v2.12.14",
-       "in 56 windows", "36 of the 800", "14 of the 800", "none of the 800 of 1,000", "up to 140%", "517 of 48,000 days",
-       "559 against 562", "2 of the 3,000 windows", "the 2,352 windows", "left 11", "2.1 to 2.9 times as long",
+       "tried in 56 (36 of the 800", "14 of the 800", "none of the 800 of 1,000", "up to 140%", "517 of 48,000 days",
+       "559 against 562", "now 2 stayed more than 0.05 below", "16 of 1,380 refits and the one start in 50",
+       "four starts at the first refit, five after", "0 of 540 refits failed", "the 2,352 windows", "left 11", "2.1 to 2.9 times as long",
        "no look-ahead), but it makes a refit depend on the one before", "Convergence (v2.12.14)",
        "8% to 40% of windows", "0 to 33 of 100", "show=True prints the findings")
 check("var_garch's docstring: the returns block with attrs, the fitted distribution's quantile with the measured "
@@ -68,14 +70,16 @@ check("var_garch's docstring: the returns block with attrs, the fitted distribut
 ddoc = " ".join(risk.dq_test.__doc__.split())
 _dw = ('["DQ", "df", "p_dq", "p_dq_chi2", "n", "lags", "n_sim", "seed", "warnings"]', "p_dq (v2.12.14) is simulated "
        "under H0", "(1 + the number of draws with a DQ at least as large) / (n_sim + 1)", "4.9% to 17.5%",
-       "10.0% with 250 days at alpha 1%", "3.1% to 6.4%", "4.0% to 5.8%", "3.2% to 4.5%", "where it is exact",
+       "10.0% with 250 days at alpha 1%", "3.1% to 6.4%", "4.0% to 5.8%", "4.7% to 5.9%", "7.4% to 7.9%",
+       "until n_sim draws are testable", "3.2% to 4.5%", "where it is exact",
        "is an approximation", "34% (n 500) and 62% (n 1000)", "60% and 80%", "up to 0.28 s with n 2500",
        "p_dq and p_dq_chi2 are NaN")
 check("dq_test's docstring: the keys, the simulated p and its formula, the measured sizes of the chi2 p and of the "
       "simulated p, where it is exact and where an approximation, the power, the cost, the NaN case",
       once(ddoc, _dw) == [] and "__" not in ddoc, once(ddoc, _dw))
 check("the scale WARNING of var_garch carries its measured number, and the module header names the two changes",
-      "8% to 40% of windows, v2.12.14" in Path(risk.__file__).read_text(encoding="utf-8")
+      "can still be another optimum; v2.12.14)" in Path(risk.__file__).read_text(encoding="utf-8")
+      and risk._SCALE_OK == (0.8, 30.0) and risk._SCALE_FAR == (0.1, 100.0)
       and "several starts per refit and convergence read, v2.12.14" in risk.__doc__
       and "p simulated under H0 (v2.12.14)" in risk.__doc__)
 ir = read("econometrics/references/interpretation-rules.md")
@@ -86,7 +90,8 @@ _iw = ("**A GARCH VaR uses the quantile of the distribution that was fitted.**",
        "4.5% and 1.8% of windows", "up to 140%", "559 against 562", "2.1 to 2.9 times",
        "**Quote the DQ test by `p_dq`, which is simulated under H0 since v2.12.14.**", "17.5% with 500",
        "9.4% at the 1% level", "3.1% to 6.4%", "34% with 500 days and 62% with 1,000, against 60% and 80%",
-       "is checked again before it is repeated", "5 degrees of freedom, not 6")
+       "is checked again before it is repeated", "5 degrees of freedom, not 6", "16 of 1,380 refits",
+       "11% to 28% of 500-day samples", "says how many in a NOTICE")
 check("interpretation-rules.md has the section of v2.12.14 with its four rules and their numbers, each once",
       once(sec, _iw) == [] and ir.count("## Rules added in v2.12.14\n") == 1, once(sec, _iw))
 rv = read("econometrics/references/risk-var.md")
@@ -94,7 +99,7 @@ check("risk-var.md no longer says the returns are scaled by 100, says how the sc
       "in var_garch, and gives the DQ's power measured with the simulated p (95% vs 25%, not 97% vs 23%)",
       "scaled by 100 internally" not in rv and rv.count("the power of ten that puts each window's SD in [1, 10)") == 1
       and rv.count("95% vs 25%") == 1 and "97% vs 23%" not in rv and rv.count("`p_dq_chi2`") == 1
-      and rv.count("a VaR 12% to 30% too low") == 1)
+      and rv.count("a VaR 12% to 30% too low") == 1 and rv.count("11% to 28% of 500-day samples") == 1)
 va = read("VALIDATION.md")
 rows = {ln.split("|")[1].strip(): [c.strip() for c in ln.split("|")[1:-1]] for ln in va.split("\n")
         if ln.startswith("| `risk.var_garch`") or ln.startswith("| `risk.dq_test`")}
@@ -112,7 +117,8 @@ check("tests/test_volatility.py: no filter of warnings by 'constant-variance mod
 wf = read(".github/workflows/tests.yml")
 check("the CI has a job with arch 8.0.0 that runs the test files importing volatility or risk",
       wf.count("\n  arch-8:\n") == 1 and wf.count('"arch==8.0.0"') == 1
-      and "assert arch.__version__ == '8.0.0'" in wf and "import (volatility|risk)" in wf)
+      and "assert arch.__version__ == '8.0.0'" in wf and "import (volatility|risk)" in wf
+      and wf.count('test "$(echo "$files" | wc -w)" -ge 17') == 1)
 check("_dist_name is what garch_fit and var_garch call, and the old lower-casing is gone from garch_fit",
       "dist = _dist_name(dist)" in Path(vol.__file__).read_text(encoding="utf-8")
       and "dist = str(dist).lower()      # arch takes" not in Path(vol.__file__).read_text(encoding="utf-8")

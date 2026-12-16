@@ -207,24 +207,30 @@ def var_garch(r: pd.Series, alpha: float = 0.01, window: int = 1000, refit_every
     and an ES 27% lower); with skewed-t(5, -0.5) errors, dist="skewt" gave 398 (VaR 30% lower, ES 41% lower); with
     GED(1.2) errors, dist="ged" gave 265 (VaR 12% lower).
     Several starts (v2.12.14, vol="GARCH" with o 0 or 1): each refit is run from arch's default start, from beta 0.5 and
-    0.9 (volatility.garch_fit's starts), from the parameters kept at the previous refit, and from the optimum of the
-    constant-variance model fitted to the same window; another start replaces the default only when its log-likelihood
-    is more than 0.05 higher (volatility._multi_start_fit's rule), so the numbers of earlier versions stay where no
-    start is better.
-    Measured (GARCH and GJR data; 3,000 refit windows; m1 and m5 of the same folder): the one start of earlier versions
-    stopped more than 0.05 below the best of all the routes tried in 56 windows (36 of the 800 windows of 250 returns
-    with t errors, 14 of the 800 of 500, none of the 800 of 1,000, the default), and there the VaR of a day differed by
-    up to 140% from that of the higher fit (more than 5% on 517 of 48,000 days; the count of violations barely moved,
-    559 against 562). With the starts used now, 2 of the 3,000 windows stayed more than 0.05 below, none was below the
-    one start, and the VaR was bit-identical in the 2,352 windows compared where no start won. garch_fit's full search
-    left 11. Cost: var_garch takes 2.1 to 2.9 times as long (m6).
+    0.9 (volatility.garch_fit's starts), from the optimum of the constant-variance model fitted to the same window and,
+    from the second refit on, from the parameters kept at the previous refit (four starts at the first refit, five
+    after); another start replaces the default when its log-likelihood is more than 0.05 higher, when the default did
+    not converge, or when the default stopped below that constant-variance fit (volatility._multi_start_fit's rules),
+    so the numbers of earlier versions stay where no start is better.
+    Measured (GARCH and GJR data; m1 and m5 of the same folder): in 3,000 refit windows (m5) the one start of earlier
+    versions stopped more than 0.05 below the best of all the routes tried in 56 (36 of the 800 windows of 250 returns
+    with t errors, 14 of the 800 of 500, none of the 800 of 1,000, the default); with the starts used now 2 stayed more
+    than 0.05 below, none was below the one start, and the VaR was bit-identical in the 2,352 windows compared where no
+    start won; garch_fit's full search left 11. Against a wider reference (review r1: 8 more starts, windows of 120 to
+    500) the kept fit was more than 0.05 below in 16 of 1,380 refits and the one start in 50: what is left depends on
+    the reference and grows as the window shrinks. What a lower optimum does to the VaR (m1: 2,400 windows with t
+    errors, the one start against garch_fit's search): a day's VaR differed by up to 140%, by more than 5% on 517 of
+    48,000 days, and the count of violations barely moved (559 against 562). Cost: var_garch takes 2.1 to 2.9 times as
+    long (m6).
     The start from the previous refit uses only past returns (no look-ahead), but it makes a refit depend on the one
     before: two runs that begin at different dates can stop at different optima on the same window.
     Convergence (v2.12.14): a refit whose kept fit did not converge gives no number: VaR, ES and sigma are NaN until
     the next refit, and a WARNING says how many and where (before, the VaR of that fit was returned in silence).
     With the scale chosen from the window no refit failed in the 3,000 windows of m5. With scale=1 on returns in
     decimals arch's default start did not converge in 8% to 40% of windows (m1b), and after the starts 0 to 33 of 100
-    refits still had no converged fit (m6): a WARNING then says to drop scale=.
+    refits still had no converged fit (m6): a WARNING then says to drop scale=. An explicit scale that leaves the SD of
+    scale·r below 0.1 or at 100 or more gets a WARNING, between 0.1 and 0.8 or between 30 and 100 a NOTICE, and from 0.8
+    to 30 nothing (review r1: with scale=100 on returns with a daily SD of 0.6% to 0.8%, 0 of 540 refits failed).
     show=True prints the findings (nothing when there is none)."""
     from arch import arch_model
     from reporting import SKILL_VERSION, _finding, _print_findings
@@ -546,7 +552,9 @@ def dq_test(r: pd.Series, var: pd.Series, alpha: float = 0.01, lags: int = 4, n_
     Size at 5% with the true conditional VaR of a GARCH (violations independent at the right rate; alpha 1% to 5%, n 100
     to 2500): the chi2 p rejected 4.9% to 17.5% (10.0% with 250 days at alpha 1%, the Basel case; 4,000 samples per cell),
     the simulated p 3.1% to 6.4% (1,000 to 2,000 samples per cell; the three highest cells measured again with 2,000 to
-    8,000 samples gave 4.0% to 5.8%), also with a VaR that reacts strongly to its own violations (3.2% to 4.5%) and
+    8,000 samples gave 4.0% to 5.8%), counting "not testable" as no rejection; among the samples with a p, 4.7% to 5.9%
+    in the nine cells measured where some samples are not testable (5.9% with n 100 at alpha 1%, where 40% are not;
+    review r1 found 7.4% to 7.9% there before the null draws were restricted to the testable ones), also with a VaR that reacts strongly to its own violations (3.2% to 4.5%) and
     with a constant VaR, where it is exact (the VaR path does not depend on the violations; elsewhere it does, and the
     simulated law is an approximation). The price of the right level is power: against a 250-day historical VaR on GARCH-t
     data at alpha 1% it rejected 34% (n 500) and 62% (n 1000) where the chi2 p, at its inflated level, rejected 60% and

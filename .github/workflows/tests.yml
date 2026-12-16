@@ -179,6 +179,8 @@ jobs:
           status=0
           files="$(grep -lE 'import (volatility|risk)\b|volatility as|risk as|from (volatility|risk) import' tests/test_*.py)"
           echo "$files" | wc -l
+          # an empty or shrunken list would pass in silence (review r1)
+          test "$(echo "$files" | wc -w)" -ge 17
           for t in $files; do
             echo "::group::$t"
             python "$t" > "$RUNNER_TEMP/one.log" 2>&1 || status=1

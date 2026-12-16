@@ -47,7 +47,7 @@ For 99.5%–99.9% VaR, stress losses or "how bad is a 1-in-1000-days loss?", the
 | Kupiec POF (LR_uc ~ χ²₁) | violation rate = α | Too many violations: risk underestimated. Too few: capital wasted |
 | Christoffersen independence (LR_ind ~ χ²₁) | violations are not clustered | Rejection: the model reacts too slowly to volatility (typical of historical and static models) |
 | Conditional coverage (LR_cc ~ χ²₂) | both | Overall verdict |
-| Dynamic quantile, Engle-Manganelli (`dq_test`, column `p_dq`) | hits not predictable by past hits or by the VaR level | Much more power than LR_ind against slow models: 95% vs 25% for a static historical VaR on GARCH returns (2,000 days at 99%, 300 series). `p_dq` is simulated under H0 since v2.12.14 (the χ² p, kept as `p_dq_chi2` in `dq_test`, rejected a correct 99% VaR in 10% of 250-day samples at the 5% level) |
+| Dynamic quantile, Engle-Manganelli (`dq_test`, column `p_dq`) | hits not predictable by past hits or by the VaR level | Much more power than LR_ind against slow models: 95% vs 25% for a static historical VaR on GARCH returns (2,000 days at 99%, 300 series). `p_dq` is simulated under H0 since v2.12.14 (the χ² p, kept as `p_dq_chi2` in `dq_test`, rejected a correct 99% VaR in 10% of 250-day samples at the 5% level); DQ also rejects an estimated rolling VaR on data without clustering (11% to 28% of 500-day samples), so read a rejection with `p_ind` and the violation rate |
 | Basel traffic light (last 250 days, 99%) | — | Green 0–4 violations, yellow 5–9, red 10+ |
 
 Also reported: P(violation | violation yesterday), which should be close to α; values of 5–10% reveal clustering.
