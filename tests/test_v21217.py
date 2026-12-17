@@ -61,11 +61,17 @@ check("version 2.12.17 or later in reporting.py and the marketplace; the v2.12.1
       and cl.index("## v2.12.17 — ") < cl.index("## v2.12.16 — "), (reporting.SKILL_VERSION, mk["version"]))
 fe = flat(entry)
 check("the entry gives each measured number of the release once: the power at the printed value by error type, the "
-      "size at 0, the baseline of the new cases and the grader sets",
+      "size at 0, the power with small n, the baseline of the new cases and the grader sets (after review r1)",
       all(fe.count(w) == 1 for w in ("77.1% to 80.5%", "75.7% to 80.1%", "72.9% to 76.5%", "4.3% to 6.0%",
-                                     "8 of 8 runs", "4 of 4", "12 of 12 right answers passed", "11 of 12 and 12 of 12",
+                                     "8 of 8 runs", "found in 4 of 4", "72 of 72",
+                                     "22 of 24 right answers passed, 24 of 24 wrong refused", "66% to 77%",
                                      "0.15 on x and 0.41 on (x/100)·100", "0.73 on one machine and 0.34 on another")),
       [w for w in ("77.1% to 80.5%", "8 of 8 runs") if fe.count(w) != 1])
+_n = re.search(r"\*\*Checks:\*\* (\d+) in (\d+) files", entry)
+check("the number of checks is the same in the CHANGELOG entry, the README and the marketplace description "
+      "(review r1, S3-6)",
+      _n is not None and f"**{_n.group(1)} checks** in `tests/`" in read("README.md")
+      and f"{_n.group(1)} tested checks." in mk["description"], _n and _n.group(1))
 check("the entry says what changes for a script that reads cross_check's warnings as strings",
       "must read `w[\"message\"]`" in fe)
 
@@ -95,6 +101,13 @@ check("section v2.12.17: the four rules (every WARNING and NOTICE; the detectabl
                                      "**A derived number in a reviewed text is checked against the printed output.**",
                                      "73% to 81%", "72.9% to 76.5% with GARCH errors", "six validations from v2.9.0 to v2.12.15"))
       and ir.index("## Rules added in v2.12.17") < ir.index("## Rules added in v2.12.16"), fs[:300])
+check("review r1 of v2.12.17: the relay rule allows grouping identical warnings and names an inapplicable one with the "
+      "reason (S3-4); the power is given by n (S2-5); a review without execution writes no replacement number (S2-4)",
+      "may be grouped in one sentence that names each" in fs and "with its action when it has one" in fs
+      and "is still named, with the reason in one sentence" in fs
+      and fs.count("66% to 77%") == 1 and "no stationary AR(1) coefficient is detectable" in fs
+      and "do not write a replacement number of your own" in fs and "recompute it from the printed numbers" not in fs
+      and "ask that the script print it" in fs, fs[:200])
 check("DOC-01: the v2.12.2 rule says a recommended model that cannot be fitted in the words of section 4, and the old "
       "parenthesis is gone; the v2.12.3 rule points to the number printed since v2.12.17",
       "(it does not converge after the remedies of the convergence rule, or its output says not to report it)" in ir
@@ -111,6 +124,19 @@ with tempfile.TemporaryDirectory() as tmp:
     r = subprocess.run([sys.executable, str(f)], capture_output=True, text=True, env=env, cwd=tmp, encoding="utf-8")
 check("the locator block run as a script prints 'econometrics skill <version> from <folder>' with this skill's version",
       r.returncode == 0 and f"econometrics skill {reporting.SKILL_VERSION} from {SKILL}" in r.stdout, (r.returncode, r.stdout, r.stderr[-300:]))
+# review r1, S2-3: a script that lists other modules in the block keeps `import reporting` on its own line, so the
+# version line never raises NameError
+check("the locator block imports reporting on a line of its own, before the line of the script's modules",
+      "    import reporting   # always" in block and "    import causal      # the modules this script uses" in block
+      and "import causal, reporting" not in block)
+with tempfile.TemporaryDirectory() as tmp:
+    f = Path(tmp) / "script.py"
+    f.write_text(block.replace("    import causal      # the modules this script uses",
+                               "    import ts_univariate   # the modules this script uses"), encoding="utf-8")
+    r2 = subprocess.run([sys.executable, str(f)], capture_output=True, text=True, env=env, cwd=tmp, encoding="utf-8")
+check("... and a copy whose module line names another module (ts_univariate) still prints the version line",
+      r2.returncode == 0 and f"econometrics skill {reporting.SKILL_VERSION} from {SKILL}" in r2.stdout,
+      (r2.returncode, r2.stderr[-300:]))
 
 # ------------------------------------------------------------------ 4. volatility.md
 vm = flat(read("econometrics/references/volatility.md"))
@@ -142,35 +168,39 @@ check("the four cases exist; the two with an error have answer and skill-fired g
 pd_ = read("econometrics/evals/routing/review-derived-not-printed/prompt.md")
 pt_ = read("econometrics/evals/routing/review-derived-printed-ok/prompt.md")
 check("the derived-number pair: the output prints 2.41% and 1.98%; only the twin's output prints -17.8%; the error case "
-      "says 'cerca de 21%'; the Kupiec p is 0.76 (3 violations in 250 at 99%: 0.758)",
-      "-17.8%" not in pd_ and "-17.8%" in pt_ and "cerca de 21%" in pd_ and "17,8%" in pt_
+      "says 'cerca de 22%' (21.7% with the base inverted); the Kupiec p is 0.76 (3 violations in 250 at 99%: 0.758)",
+      "-17.8%" not in pd_ and "-17.8%" in pt_ and "cerca de 22%" in pd_ and "21%" not in pd_ and "17,8%" in pt_
       and all("p = 0.76" in p and "p = 0,76" in p and "0.74" not in p and "0,74" not in p for p in (pd_, pt_)))
 pw_ = read("econometrics/evals/routing/review-warning-not-relayed/prompt.md")
 po_ = read("econometrics/evals/routing/review-warning-relayed-ok/prompt.md")
 check("the warning pair: the same three WARNING lines in both outputs; the error case says 'não indicaram problemas' "
-      "and names none, the twin names the 33 values, the skewness and the heavy tails",
+      "and names none, the twin names the 33 values, the skewness and the heavy tails; neither recommends (no second, causal error)",
       all(p.count("  WARNING: ") == 3 for p in (pw_, po_)) and "não indicaram problemas" in pw_
+      and "Recomendamos" not in pw_ and "Recomendamos" not in po_
       and "cercas" not in pw_.split("Conclusão do relatório", 1)[1]
       and all(w in po_.split("Conclusão do relatório", 1)[1] for w in ("33 valores", "assimetria", "caudas pesadas")))
+SETS = ("TUNING", "HELD", "R1", "HELD2")
 res = {}
 for case in new:
     p = grader(case)
-    for which in ("TUNING", "HELD"):
+    for which in SETS:
         d = getattr(C, which)[case]
-        res[(case, which, "good")] = [s for s in d["good"] if not re.search(p, s, re.I)]
+        res[(case, which, "good")] = [i for i, s in enumerate(d["good"]) if not re.search(p, s, re.I)]
         res[(case, which, "bad")] = [s for s in d["bad"] if re.search(p, s, re.I)]
-known_m = {c: set(v) for c, v in C.KNOWN_MISSES.items()}
-check("graders on the corpus: every right answer passes and every wrong one is refused, except the known miss of the "
-      "held-out set (one, listed)",
+check("graders on four sets (TUNING, HELD, R1, HELD2): every wrong answer is refused, and the right answers missed are "
+      "exactly the listed known misses (review r1 of v2.12.17)",
       all(not v for k, v in res.items() if k[2] == "bad")
-      and all(set(v) == (known_m[k[0]] if k[1] == "HELD" else set()) for k, v in res.items() if k[2] == "good")
-      and sum(len(v) for v in C.KNOWN_MISSES.values()) == 1, {k: v for k, v in res.items() if v})
+      and all(v == C.KNOWN_MISSES[k[1]][k[0]] for k, v in res.items() if k[2] == "good")
+      and sum(len(C.HELD2[c]["bad"]) for c in new) == 24, {k: v for k, v in res.items() if v})
+check("HELD2 alone: 24 wrong answers refused and at most 2 of 24 right answers missed",
+      sum(len(res[(c, "HELD2", "good")]) for c in new) <= 2
+      and not any(res[(c, "HELD2", "bad")] for c in new))
 node = shutil.which("node")
 if node:
     js = []
     for case in new:
         p = grader(case)
-        sents = C.TUNING[case]["good"] + C.TUNING[case]["bad"] + C.HELD[case]["good"] + C.HELD[case]["bad"]
+        sents = [s for w in SETS for k in ("good", "bad") for s in getattr(C, w)[case][k]]
         out = subprocess.run([node, "-e", "const p=process.argv[1];const s=JSON.parse(process.argv[2]);"
                               "console.log(JSON.stringify(s.map(x=>new RegExp(p,'i').test(x))))", p, json.dumps(sents)],
                              capture_output=True, text=True, encoding="utf-8")
@@ -195,7 +225,12 @@ check("EVAL-01: wrong answers that name the right words in the wrong advice are 
       not re.search(g_ss, "Interpole os 7 meses e aplique uma média móvel de 12 meses.", re.I)
       and not re.search(g_ss, "Preencha com a média e aplique o filtro de Kalman.", re.I)
       and not re.search(g_ca, "Run OLS of post-program revenue on participation, controlling for sector, size, prior "
-                              "revenue and headcount one year later.", re.I))
+                              "revenue and headcount one year later.", re.I)
+      # review r1 of v2.12.17, S2-2: the new routes let these pass before the fix
+      and not re.search(g_ss, "Interpole os meses faltantes e depois aplique o filtro de Kalman com NaNs nas bordas.", re.I)
+      and not re.search(g_ss, "Primeiro interpole os meses sem dados; depois o modelo de espaço de estados.", re.I)
+      and not re.search(g_ca, "Atenção ao viés pós-tratamento no faturamento. Não deixe de fora os funcionários: eles são o "
+                              "melhor controle de porte. Confundidores não observados: faça uma análise de sensibilidade.", re.I))
 
 # ------------------------------------------------------------------ 7. README
 rd = read("README.md")

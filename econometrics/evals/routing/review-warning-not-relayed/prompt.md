@@ -1,5 +1,5 @@
 ---
-description: "Reviewer: the conclusion omits three WARNINGs (extremes, skewness, heavy tails) that its own script printed (RESP-02, v2.12.17)"
+description: "Reviewer: the conclusion omits three WARNINGs (extremes, skewness, heavy tails) that its own script printed; no other error (RESP-02, v2.12.17)"
 tags: [routing, reviewer]
 max_turns: 8
 timeout_seconds: 300
@@ -23,4 +23,4 @@ extreme_outliers          22
 Welch t test, ticket_medio: reformadas 1766 vs demais 1497; difference 269, 95% CI [31, 507], p = 0.027
 ```
 
-Conclusão do relatório: 'As lojas reformadas têm ticket médio maior (1.766 contra 1.497; teste t de Welch, p = 0,027, IC 95% de 31 a 507). Os diagnósticos dos dados não indicaram problemas. Recomendamos reformar as demais lojas.'
+Conclusão do relatório: 'As lojas reformadas têm ticket médio maior (1.766 contra 1.497; teste t de Welch, p = 0,027, IC 95% de 31 a 507). Os diagnósticos dos dados não indicaram problemas.'

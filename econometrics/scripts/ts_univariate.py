@@ -116,7 +116,9 @@ def _ar1_mde(x, alpha: float, power: float = _AR1_POWER) -> dict:
     constant and x_{t-1} (the same SE as the robust PACF band at lag 1, _pacf_hc3_se). It is the minimum detectable
     effect of THAT test, not the power of a Ljung-Box. Measured (v2.12.17, 2000 samples per cell, n 250 to 2500,
     iid normal, t(5) and GARCH(1,1)-t(6)): with the true coefficient equal to the median printed value, the t test
-    rejected in 73% to 81% of the samples (about 80% is the usual approximation; lower with GARCH errors).
+    rejected in 73% to 81% of the samples (about 80% is the usual approximation; lower with GARCH errors); with
+    n 20 to 200 (review r1 of v2.12.17, 1500 samples per cell) 66% to 77%. A value of 1 or more means that no
+    stationary AR(1) coefficient is detectable at that n, and the printed sentence says so.
     Returns {"coef", "se", "mde", "power", "alpha", "test"}; se and mde are NaN when the regression is singular."""
     x = np.asarray(x, dtype=float)
     xc = x - x.mean()
@@ -191,8 +193,9 @@ def ts_identify(y, nlags: int = 24, alpha: float = ALPHA, max_pq: int = 3, show:
     autocorrelation, and the skill does not compute the power of this joint test. Since v2.12.17 "reading" gives
     the number for one AR coefficient ("ar1_mde"): (z_{1-alpha/2} + z_0.80) × the HC3 SE of the AR(1) coefficient
     (table["pacf_band_robust"] / z at lag 1) is the smallest coefficient that the t test of that coefficient would
-    detect with about 80% power (73% to 81% measured at that value), which says nothing about the power of the
-    Ljung-Box.
+    detect with about 80% power (73% to 81% measured at the typical printed value with n 250 to 2500, 66% to 77%
+    with n 20 to 200), which says nothing about the power of the Ljung-Box. When that number is 1 or more, no
+    stationary AR(1) coefficient is detectable at that n, and "reading" says so instead.
 
     Returns a dict:
         "table": DataFrame by lag: acf, acf_band, acf_sig, acf_band_robust, acf_sig_robust, acf_flag, pacf,

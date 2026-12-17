@@ -137,8 +137,9 @@ V2129 = (
 # v2.12.17 (CHANGELOG v2.12.17): in section 4, "Relay every diagnostic verdict as printed" gains one sentence (every
 # WARNING and NOTICE reaches the answer with its action; RESP-02 of the backlog); in section 6, the correlogram of
 # ts_univariate is described with both bands (DOC-04). The description and the rest are unchanged.
-RELAY_SENTENCE = (" Every WARNING and NOTICE the script prints reaches the answer with its action, or the answer says "
-                  "why it does not apply (`interpretation-rules.md`, v2.12.17).")
+RELAY_SENTENCE = (" Every WARNING and NOTICE the script prints reaches the answer, with its action when it has one; "
+                  "identical warnings may be grouped, and one that does not apply to the question is still named, with "
+                  "the reason (`interpretation-rules.md`, v2.12.17).")
 V21217 = (
     ("a script whose output contradicts the text is a failed deliverable." + RELAY_SENTENCE,
      "a script whose output contradicts the text is a failed deliverable."),

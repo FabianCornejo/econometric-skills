@@ -63,7 +63,7 @@ def sm_hc3(x):
 rng = np.random.default_rng(2121705)              # robust p 0.767, 0.479, 0.812 (seed search, v2.12.17)
 x0 = ar1(rng, 800, 0.0)
 o0, txt0 = shown(tu.ts_identify, x0, max_pq=0)
-m0 = o0["ar1_mde"] or {"coef": np.nan, "se": np.nan, "mde": np.nan, "power": None, "alpha": None}
+m0 = o0.get("ar1_mde") or {"coef": np.nan, "se": np.nan, "mde": np.nan, "power": None, "alpha": None}
 b_ref, se_ref, _ = sm_hc3(x0)
 ZSUM = stats.norm.ppf(0.975) + stats.norm.ppf(0.80)
 check("v2.12.17 ts_identify: the robust Ljung-Box does not reject on white noise and 'ar1_mde' has the documented keys",
@@ -81,7 +81,9 @@ check("v2.12.17 printed: the reading gives the number as printed (3 significant 
       "test it is, the measured 73% to 81%, and that it says nothing about the power of the Ljung-Box",
       f"= {m0['mde']:.3g} (" in o0["reading"] and f"SE (HC3) {m0['se']:.3g}" in o0["reading"]
       and "about 80% power at level 0.05" in o0["reading"] and "the t test of that coefficient" in o0["reading"]
-      and "73% to 81%" in o0["reading"] and o0["reading"].endswith("it says nothing about the power of the Ljung-Box")
+      and "73% to 81%" in o0["reading"] and "66% to 77% with n 20 to 200" in o0["reading"]
+      and "at the typical printed value" in o0["reading"] and " ;" not in o0["reading"]
+      and o0["reading"].endswith("it says nothing about the power of the Ljung-Box")
       and o0["reading"] in txt0, o0["reading"][-400:])
 
 # alpha changes the number: the same series at level 0.01
@@ -89,15 +91,15 @@ o1 = quiet(tu.ts_identify, x0, max_pq=0, alpha=0.01, show=False)
 ratio = (stats.norm.ppf(0.995) + stats.norm.ppf(0.80)) / ZSUM
 check("v2.12.17 alpha = 0.01: the detectable coefficient grows by (z_0.995 + z_0.80) / (z_0.975 + z_0.80) and the "
       "reading says level 0.01",
-      o1["ar1_mde"] is not None and abs((o1["ar1_mde"] or {}).get("mde", np.nan) / m0["mde"] - ratio) < 1e-10
-      and "at level 0.01 is" in o1["reading"], (o1["ar1_mde"], ratio))
+      o1.get("ar1_mde") is not None and abs((o1.get("ar1_mde") or {}).get("mde", np.nan) / m0["mde"] - ratio) < 1e-10
+      and "at level 0.01 is" in o1["reading"], (o1.get("ar1_mde"), ratio))
 
 # rejects: no number
 x_ar = ar1(np.random.default_rng(2121706), 800, 0.4)
 o_ar = quiet(tu.ts_identify, x_ar, max_pq=0, show=False)
 check("v2.12.17 when the robust Ljung-Box rejects (AR(1) 0.4, n 800): 'ar1_mde' is None and the reading has no "
       "detectable coefficient",
-      (o_ar["ljung_box_robust"]["pvalue"] < 0.05).any() and o_ar["ar1_mde"] is None
+      (o_ar["ljung_box_robust"]["pvalue"] < 0.05).any() and "ar1_mde" in o_ar and o_ar["ar1_mde"] is None
       and "smallest coefficient" not in o_ar["reading"], o_ar["reading"][:200])
 
 # known parameter: power at the printed value (band fixed before running: 0.70 to 0.87; M1 gave 0.786 with n 500)
@@ -123,9 +125,23 @@ check("v2.12.17 a series too short for the regression: se and mde are NaN, and t
       "coefficient is given",
       np.isnan(m_short["se"]) and np.isnan(m_short["mde"]) and "no detectable coefficient is given" in note_short
       and note_short.endswith("it says nothing about the power of the Ljung-Box"), (m_short, note_short))
+# review r1, S3-1: (z + z_0.80) x SE of 1 or more is not quoted as a detectable coefficient
+x_deg = np.zeros(300); x_deg[-1] = 1.0
+m_deg = tu._ar1_mde(x_deg, 0.05)
+note_deg, _ = vol._power_note(x_deg, 0.05)
+rng_s = np.random.default_rng(zlib.crc32(b"v21217:ts:small"))
+x_ok = rng_s.standard_normal(500)
+note_ok, m_ok = vol._power_note(x_ok, 0.05)
+check("v2.12.17 (review r1, S3-1) with (z + z_0.80) x SE of 1 or more (a degenerate series), the note says that no "
+      "stationary AR(1) coefficient would be detected and does not call the number the smallest detectable "
+      "coefficient; with a usual series (n 500) it does",
+      m_deg["mde"] >= 1 and "no stationary AR(1) coefficient" in note_deg and "smallest coefficient" not in note_deg
+      and note_deg.endswith("it says nothing about the power of the Ljung-Box")
+      and m_ok["mde"] < 1 and "smallest coefficient" in note_ok and "no stationary" not in note_ok, (m_deg, note_deg))
 doc = " ".join(tu.ts_identify.__doc__.split())
-check("v2.12.17 the docstring names 'ar1_mde' and the measured 73% to 81%",
-      '"ar1_mde"' in doc and "73% to 81%" in doc and "about 80% power" in doc)
+check("v2.12.17 the docstring names 'ar1_mde', the measured 73% to 81% (66% to 77% with small n) and the case of 1 or more",
+      '"ar1_mde"' in doc and "73% to 81%" in doc and "about 80% power" in doc and "66% to 77%" in doc
+      and "no stationary AR(1) coefficient is detectable" in doc)
 
 print(f"\n{sum(ok)}/{len(ok)} checks passed")
 sys.exit(0 if all(ok) else 1)

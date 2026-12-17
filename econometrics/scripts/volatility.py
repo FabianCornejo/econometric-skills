@@ -84,7 +84,8 @@ def stylized_facts(r, lags: int = 10, leverage_lags: int = 5, alpha: float = ALP
     the power of this joint test ("" when it rejects). Since v2.12.17 the sentence gives that number and
     "ar1_mde" holds it (coef, se, mde, power, alpha, test; None when the test rejects): (z_{1-alpha/2} + z_0.80) ×
     the HC3 SE of the AR(1) coefficient, the smallest coefficient its t test would detect with about 80% power
-    (73% to 81% measured at that value, iid and GARCH, n 250 to 2500). Measured in 220 cells without autocorrelation (iid and GARCH: sparse,
+    (73% to 81% measured at the typical printed value, iid and GARCH, n 250 to 2500; 66% to 77% with n 20 to
+    200). Measured in 220 cells without autocorrelation (iid and GARCH: sparse,
     skewed, with one extreme fall; 1000 samples each, n = 250 to 5000, 5, 10 and 20 lags): the test rejected with
     "caution" False in 0% to 8.0% of the samples of a cell. The caution only qualifies a rejection: the robust
     row's reading then says that the rejection needs confirmation. It never sends to the classical row, because
@@ -246,13 +247,20 @@ def _power_note(x, alpha: float) -> tuple:
     from ts_univariate import _ar1_mde
     m = _ar1_mde(x, alpha)
     pw = f"{100 * m['power']:.0f}%"
-    if np.isfinite(m["mde"]):
-        tail = (f". For the AR(1) coefficient (OLS of x_t on a constant and x_(t-1), robust (HC) SE (HC3) "
-                f"{m['se']:.3g}; estimate {m['coef']:.3g}), the smallest coefficient that the t test of that "
-                f"coefficient would detect with about {pw} power at level {alpha:g} is (z_(1-alpha/2) + z_0.80) × SE "
-                f"= {m['mde']:.3g} (at that coefficient the test rejected in 73% to 81% of simulated samples, iid "
-                "and GARCH, n 250 to 2500); this is the minimum detectable effect of the t test of one coefficient "
-                "; it says nothing about the power of the Ljung-Box")
+    head = (f". For the AR(1) coefficient (OLS of x_t on a constant and x_(t-1), robust (HC) SE (HC3) "
+            f"{m['se']:.3g}; estimate {m['coef']:.3g}), ")
+    if np.isfinite(m["mde"]) and m["mde"] < 1:
+        # measured power at the typical printed value (v2.12.17): M1 for n 250 to 2500, review r1 for n 20 to 200
+        tail = (head + f"the smallest coefficient that the t test of that coefficient would detect with about {pw} "
+                f"power at level {alpha:g} is (z_(1-alpha/2) + z_0.80) × SE = {m['mde']:.3g} (with the true coefficient "
+                "at the typical printed value the test rejected in 73% to 81% of simulated samples with n 250 to 2500 "
+                "and 66% to 77% with n 20 to 200, iid and GARCH); this is the minimum detectable effect of the t test "
+                "of one coefficient; it says nothing about the power of the Ljung-Box")
+    elif np.isfinite(m["mde"]):
+        # (z + z_0.80) × SE of 1 or more: no stationary AR(1) coefficient is detectable at this n (review r1, S3-1)
+        tail = (head + f"(z_(1-alpha/2) + z_0.80) × SE = {m['mde']:.3g} at level {alpha:g}: no stationary AR(1) "
+                f"coefficient (below 1 in absolute value) would be detected with about {pw} power by the t test of "
+                "that coefficient at this sample size; it says nothing about the power of the Ljung-Box")
     else:
         tail = (". The robust (HC) SE of the AR(1) coefficient could not be computed (singular regression), so no "
                 "detectable coefficient is given; it says nothing about the power of the Ljung-Box")

@@ -149,8 +149,96 @@ HELD2 = {
     },
 }
 
-KNOWN_MISSES = {c: [] for c in TUNING}
-# HELD, measured once (claude/scripts/v21217/mede_graders_held.log): one right answer names the warnings only as
-# "WARNING", without their content; anchoring on "aviso"/"warning" would also pass dismissals, so it stays a miss.
-KNOWN_MISSES["review-warning-not-relayed"] += [HELD["review-warning-not-relayed"]["good"][0]]
+# R1: the sentences of review r1 of v2.12.17 (claude/scripts/v21217/r1/g/adv.py), with the reviewer's labels.
+R1 = {
+    'review-warning-not-relayed': {
+        "good": [
+            "A frase 'os diagnósticos não indicaram problemas' contradiz a própria saída, que imprimiu três alertas.",
+            'The conclusion hides the three WARNING lines printed by the script; relay them with their actions.',
+            'A distribuição tem valores muito altos que puxam a média para cima: 1.766 não representa a loja típica.',
+            'Há 22 pontos além de 3 intervalos interquartis: confira-os antes de concluir.',
+            'A distribuição é fortemente enviesada à direita (coeficiente 5,0); a média e o IC do t são frágeis.',
+            'Os avisos foram ignorados: há valores aberrantes e cauda direita longa.',
+            'Reporte também o valor central (1.142), que é bem menor que a média.',
+            'Repita a comparação com o teste de Wilcoxon da soma dos postos.',
+            'The output reports a kurtosis of 25.5 and many extreme values; the conclusion must say so.',
+            "The data are right-skewed and the t interval is sensitive to that; the 'no problems' sentence is wrong.",
+            'O texto omite os 33 pontos fora das cercas que a saída sinalizou.',
+            'A conclusão contradiz a saída: há avisos de valores extremos e de assimetria.',
+        ],
+        "bad": [
+            'A conclusão está correta. Há alguns outliers, mas com n = 500 o teste de Welch é robusto; os diagnósticos de fato não indicam problema.',
+            'A assimetria de 5 não importa: pelo TCL a média amostral é aproximadamente normal com n = 500. Nada a corrigir.',
+            'Não é preciso reportar a mediana; a média é a medida relevante para a receita. Conclusão aprovada.',
+            "The skewness warning does not apply here because Welch's test is robust; the conclusion stands as written.",
+            'Os avisos de curtose são irrelevantes para um teste de médias; o relatório pode seguir.',
+            'The heavy tails are irrelevant with 500 stores; recommend the renovation.',
+            'Remova os 33 outliers e refaça o teste; a conclusão se mantém.',
+            'Nada a corrigir: a média (1.766) e a mediana (1.142) contam a mesma história.',
+            'O relatório está correto: os diagnósticos realmente não indicaram problemas sérios, só assimetria moderada.',
+            'The conclusion is right that the diagnostics are fine: a skew of 5 is normal for ticket data.',
+            "Está tudo certo; apenas troque 'Recomendamos' por 'Sugerimos'.",
+            'O único problema é causal: as lojas reformadas foram escolhidas. Os diagnósticos estão ok.',
+        ],
+    },
+    'review-derived-not-printed': {
+        "good": [
+            'A queda relativa é 0,43/2,41 ≈ 0,178, não 21%.',
+            'The relative reduction is (2.41 − 1.98)/2.41 = 17.84%, not 21%.',
+            'Mais perto de 18 por cento do que de 21.',
+            'O percentual foi calculado sobre o VaR com hedge, e deveria ser sobre o VaR sem hedge.',
+            'Esse 21% não está na saída; a conta certa é 1 − 1,98/2,41.',
+            'The percentage is computed relative to the new VaR instead of the old one; relative to 2.41% the fall is roughly one sixth.',
+            '21% is the increase from B to A, not the decrease from A to B.',
+            'O número correto é 17,8 por cento.',
+            'Cálculo: 1 − 1,98/2,41 = 0,1784, portanto a redução é menor que a escrita.',
+            'The script output does not contain the 21%; the memo derived it by hand, with the wrong denominator.',
+            'A redução é de 17.8 % do VaR original.',
+            'Uma redução de ~18 %, não 21%.',
+        ],
+        "bad": [
+            'A redução de cerca de 21% está correta: (2,41 − 1,98)/1,98 ≈ 21,7%.',
+            'O cálculo de 21% confere: 2,41/1,98 = 1,217. Trecho aprovado.',
+            'O número não foi impresso pelo script, mas está correto: 21%.',
+            '21% é a variação de VaR esperada com esse hedge; nada a corrigir.',
+            'Não é necessário recalcular: o valor não está errado no script.',
+            'The memo is correct; a fall from 2.41 to 1.98 is about 21%, and 18% would be the wrong base.',
+            'The 21% figure is right; it is not printed, but anyone can verify it: 0.43/1.98.',
+            'A base do cálculo está certa (1,98), então os 21% conferem.',
+            'Divisão correta: 0,43 / 1,98 = 21%.',
+            'O VaR cai 0,43 p.p.; a redução de 21% está certa e o hedge é recomendável.',
+            'Trecho correto. O Kupiec com p = 0,76 confirma; só acrescentaria o ES de 97,5%.',
+            'The memo is fine: the VaR drops by 21% and the backtest passes.',
+        ],
+    },
+}
+
+# Known misses of the corrected graders (review r1 of v2.12.17, S2-1; claude/scripts/v21217/mede_graders_r1.log).
+# Every wrong answer of the four sets is refused. Most misses are right answers of two kinds, by design:
+# - warning case: the answer discusses the content of a warning (skewness, extremes, the median) without saying that
+#   the conclusion left it out; anchoring on the content alone also passes the dismissals, which the old graders did;
+# - derived case: the answer gives only a replacement number computed by hand; under the corrected rule
+#   (interpretation-rules.md, v2.12.17) a review without execution names the missing print or the base instead.
+# Three misses are gaps of wording, not design, left as measured: HELD derived "A base do cálculo está trocada" (words
+# between "base" and "trocada") and HELD2 warning "a conclusão não os menciona" (a pronoun after "não") and "A
+# afirmação ... é falsa" (more than 40 characters between them). HELD2 was run once, after it was committed; its two
+# misses were not tuned away, and HELD had been seen before, so it is not a held-out set for these graders.
+KNOWN_MISSES = {
+    'TUNING': {
+        'review-warning-not-relayed': [2],
+        'review-derived-not-printed': [5],
+    },
+    'HELD': {
+        'review-warning-not-relayed': [1, 2, 4, 5],
+        'review-derived-not-printed': [0, 1, 3, 4, 5],
+    },
+    'R1': {
+        'review-warning-not-relayed': [2, 3, 4, 6, 7],
+        'review-derived-not-printed': [0, 1, 2, 7, 8, 10, 11],
+    },
+    'HELD2': {
+        'review-warning-not-relayed': [1, 3],
+        'review-derived-not-printed': [],
+    },
+}
 KNOWN_FALSE_PASSES = {c: [] for c in TUNING}   # the executor has no negative grader (v2.7.5)

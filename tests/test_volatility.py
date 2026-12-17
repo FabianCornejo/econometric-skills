@@ -2432,11 +2432,7 @@ check("review r1 (F2): the EGARCH's skewness warning does not depend on n: with 
 # SE of the AR(1) slope and "ar1_mde" holds it. Reference: statsmodels OLS HC3 (not the function's numpy).
 _r17 = np.random.default_rng(2121705)
 _e17 = _r17.standard_normal(1000)
-_x17 = np.empty_like(_e17)
-_x17[0] = _e17[0]
-for _t in range(1, len(_e17)):
-    _x17[_t] = _e17[_t]
-_x17 = _x17[200:]
+_x17 = _e17[200:].copy()   # white noise (review r1: the former loop was an AR(1) with phi = 0, the same series)
 _sf17 = quiet(vol.stylized_facts, _x17, show=False)
 _txt17 = shown(vol.stylized_facts, _x17)
 _m17 = _sf17["ljung_box_robust"].get("ar1_mde") or {}

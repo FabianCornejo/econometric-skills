@@ -896,7 +896,9 @@ def cross_check(estimates, se: float | None = None, tol_se: float = 1.0, rel_tol
         "warning", f"Independent routes disagree on the {label}: " + ", ".join(f"{k} {v:.6g}" for k, v in s.items())
         + f" (spread {spread:.4g}, required {crit})",
         "report every route and the spread, find the assumption that separates them, and do not pick the most "
-        "convenient number")]
+        "convenient number" if kind == "method" else
+        "the same estimator computed twice should agree to numerical precision: look for a coding or data "
+        "difference between the two computations before reporting either number")]
     weak = False
     null = False
     size = float(s.abs().mean())
