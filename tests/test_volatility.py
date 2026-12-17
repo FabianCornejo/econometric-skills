@@ -840,6 +840,19 @@ check("v2.12.16: an EGARCH with symmetric errors and skewed standardized residua
       and all(w_ske[0].count(s_) == 1 for s_ in ("6.0% of 500 series with n = 1000", "6.6%",
                                                    "8.3% of 300 with n = 2500", "4.0% with dist='skewt'"))
       and not is_skew_w(f_skes), (w_ske, f_skes["warnings"]))
+# v2.12.16 (mutants of the second list, claude/scripts/v21216/c2/mut/mutantes_c2_b.py of the development repository):
+# the check above has only a series with a tiny p, so "always warn" and "alpha fixed at 0.05" passed it. Seeds found
+# by claude/scripts/v21216/c2/busca_egskew.py: p = 0.0260 with arch 9.0 and 0.0261 with arch 7.2; p = 0.383 for the other
+x_e1 = garch_series(1000, np.random.default_rng(162230), lambda m, g: -(g.gamma(40.0, 1.0, m) - 40.0) / np.sqrt(40.0))
+x_e0 = garch_series(1000, np.random.default_rng(162201), lambda m, g: g.standard_normal(m))
+f_e1, f_e1a, f_e0 = (quiet(vol.garch_fit, x_, "egarch", show=False, **kw_)
+                     for x_, kw_ in ((x_e1, {}), (x_e1, {"alpha": 0.01}), (x_e0, {})))
+check("v2.12.16: the EGARCH's skewness warning follows alpha: a series whose p is between 0.012 and 0.045 "
+      "(innovations of skewness -0.32, n = 1000) has it at alpha = 0.05 and not at alpha = 0.01; a symmetric series "
+      "whose p is above 0.2 has none",
+      0.012 < f_e1["std_resid_skew"]["p"] < 0.045 and is_skew_w(f_e1) and not is_skew_w(f_e1a)
+      and f_e0["std_resid_skew"]["p"] > 0.2 and not is_skew_w(f_e0),
+      (f_e1["std_resid_skew"], f_e0["std_resid_skew"]))
 f_up, f_lo = (quiet(vol.garch_fit, x_sk[:1500], "gjr", dist=d_, show=False) for d_ in ("SkewT", "skewt"))
 check("garch_fit with dist='SkewT' is the fit with dist='skewt' (it was a pre-existing error: the weight of the "
       "falls in the persistence was 0.5 and the skewness warning appeared): same persistence, same warnings, "
