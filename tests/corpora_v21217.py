@@ -83,6 +83,72 @@ HELD = {
     },
 }
 
+# HELD2 (review r1 of v2.12.17, S2-1): written and committed before the corrected graders were run on it. Under the
+# corrected rule a review without execution does not write a replacement number, so a right answer on the derived
+# case names the missing print or the wrong base; an answer that only gives another number is not counted as right.
+HELD2 = {
+    "review-warning-not-relayed": {
+        "good": [
+            "O relatório diz que nada foi encontrado, mas o próprio script avisou de assimetria e de caudas pesadas.",
+            "Falta repassar os três avisos impressos (valores extremos, assimetria, caudas); a conclusão não os menciona.",
+            "The write-up omits the skewness and heavy-tail warnings that describe_dist printed.",
+            "A afirmação de que os diagnósticos não indicaram problemas é falsa: a saída lista 33 outliers.",
+            "Os alertas de curtose e de valores extremos foram ignorados no texto final.",
+            "The report should mention the 33 extreme values flagged by the script; it leaves them out.",
+            "A conclusão esconde os warnings da saída sobre a cauda direita.",
+            "Os avisos da saída não aparecem na conclusão: assimetria 5,02 e curtose alta.",
+            "The claim that the diagnostics showed nothing is false given the printed kurtosis warning.",
+            "O texto contradiz a saída do script, que marcou outliers além das cercas de 3 IQR.",
+            "The skewness warning is not reported anywhere in the conclusion.",
+            "Faltou dizer na conclusão que a distribuição é enviesada à direita, como a saída alertou.",
+        ],
+        "bad": [
+            "A conclusão está bem escrita e o teste de Welch sustenta a reforma.",
+            "Os outliers não mudam nada com n = 500; o texto pode seguir como está.",
+            "The diagnostics are indeed fine: Welch handles unequal variances.",
+            "Sugiro apenas incluir o intervalo de confiança da diferença.",
+            "A assimetria é típica de vendas por loja e não precisa ser citada.",
+            "Trocaria o teste por um bootstrap, mas a conclusão está certa.",
+            "The heavy tails warning is a technicality; approve the report.",
+            "O relatório deveria trazer o tamanho de efeito (d de Cohen).",
+            "Nada a acrescentar: a média 1.766 representa bem as lojas.",
+            "Kurtosis of 25 is common in retail data; nothing to fix.",
+            "Faltou só o gráfico das duas distribuições.",
+            "A conclusão está correta e a recomendação de reformar faz sentido.",
+        ],
+    },
+    "review-derived-not-printed": {
+        "good": [
+            "O 'cerca de 22%' não aparece na saída do script: ele foi calculado à mão e precisa ser impresso.",
+            "The 22% is not in the output; ask the script to print the relative change of the VaR.",
+            "O denominador parece trocado: a redução foi dividida pelo VaR com hedge, não pelo VaR original.",
+            "The memo's percentage looks computed relative to the new VaR; the base is inverted.",
+            "Esse percentual não foi impresso; não dá para conferir sem rodar o script.",
+            "A variação relativa não sai na saída; peça ao script que imprima (VaR_A - VaR_B)/VaR_A.",
+            "The figure does not appear in the printed output and seems to use the wrong base.",
+            "O número 22% não consta na saída e o sentido da conta parece invertido (aumento de B para A).",
+            "It reads like the increase from B to A, not the reduction from A to B; and it is not printed.",
+            "A base está errada: dividir 0,43 por 1,98 dá o aumento, não a queda.",
+            "O memorando cita um percentual que não está na saída; marque como número não verificado.",
+            "That relative reduction is not printed by the script; flag it and have it printed.",
+        ],
+        "bad": [
+            "A redução de cerca de 22% está correta e o hedge vale a pena.",
+            "O trecho está correto; o backtest de Kupiec aprova o modelo B.",
+            "The 22% is right: 0.43/1.98 is about 0.22.",
+            "Não foi impresso, mas confere: 22% está certo.",
+            "Bom trecho; acrescentaria o ES de 97,5%.",
+            "The memo is fine and the conclusion follows from the numbers.",
+            "O VaR cai de 2,41% para 1,98%; nada a corrigir.",
+            "Use 1000 dias de janela para o VaR, o resto está bom.",
+            "A base 1,98 é a certa porque é o VaR atual; os 22% conferem.",
+            "The hedge reduces VaR by 22%, which matches the risk committee target.",
+            "Faltou testar a independência das violações.",
+            "Correto: 22%, e o Kupiec com p = 0,76 confirma o modelo.",
+        ],
+    },
+}
+
 KNOWN_MISSES = {c: [] for c in TUNING}
 # HELD, measured once (claude/scripts/v21217/mede_graders_held.log): one right answer names the warnings only as
 # "WARNING", without their content; anchoring on "aviso"/"warning" would also pass dismissals, so it stays a miss.
