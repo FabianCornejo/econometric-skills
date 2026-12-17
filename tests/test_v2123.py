@@ -446,7 +446,10 @@ check("a robust Ljung-Box computed at 6 lags only and not rejecting: the reading
       o_pb["reading"].startswith("no autocorrelation detected: the robust Ljung-Box does not reject at [6] lags "
                                  "(level 0.05 each) (not computed at [12, 24] lags: a lag there has no variation in "
                                  "its products). This is not evidence of no autocorrelation")
-      and o_pb["reading"].endswith("it says nothing about the power of the Ljung-Box"), o_pb["reading"])
+      and "it says nothing about the power of the Ljung-Box" in o_pb["reading"]
+      # v2.12.17 (review r2): this series is mostly zeros, so it is under caution and the note ends on reliability
+      and (o_pb["reading"].endswith("it says nothing about the power of the Ljung-Box")
+           or (o_pb["robust"]["caution"] and o_pb["reading"].endswith("are not reliable on it"))), o_pb["reading"])
 check("no robust Ljung-Box at all: the suggestion says 'no lag outside its bands (the robust Ljung-Box was not "
       "computed)', not that it does not reject",
       o_n["reading"].startswith("robust Ljung-Box not computed")
