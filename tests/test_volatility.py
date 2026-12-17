@@ -157,11 +157,15 @@ check("stylized_facts: the table has the classical row and the robust row, and t
       and abs(row(f_g, "Ljung-Box on r (10 lags)")["p"] - cla(pick)) < 1e-12
       and f_g["ljung_box_robust"]["lags"] == 10 and len(f_g["ljung_box_robust"]["t"]) == 10
       and "Dalla, Giraitis and Phillips" in f_g["ljung_box_robust"]["method"])
+# v2.12.17 (review r3): when the robust test does not reject but the t test of lag 1 does (about alpha of the samples
+# without autocorrelation), the row says that instead of the bare "no autocorrelation in returns detected"
+NO_AUTO = ("no autocorrelation in returns detected",
+           "the robust Ljung-Box detects no autocorrelation in returns, but the t test of lag 1 rejects (see the note)")
 check("stylized_facts, volatility clustering without autocorrelation where the classical Ljung-Box rejects at 1% and "
       "the robust one does not (p > 0.30): the reading of the returns is the robust row's ('no autocorrelation in "
       "returns detected'), the classical row says it rejects and sends to the robust row, it never says "
       "'autocorrelation in returns', and the leverage reading has no note about autocorrelated returns",
-      f_g is not None and row(f_g, "robust Ljung-Box on r (10 lags)")["reading"] == "no autocorrelation in returns detected"
+      f_g is not None and row(f_g, "robust Ljung-Box on r (10 lags)")["reading"] in NO_AUTO
       and row(f_g, "Ljung-Box on r (10 lags)")["reading"] == ("rejects; valid only with a constant variance "
                                                                "(under volatility clustering read the robust row)")
       and not f_g["facts"]["reading"].str.contains("autocorrelation in returns (model", regex=False).any()
@@ -179,17 +183,17 @@ f_n = quiet(vol.stylized_facts, pick_no, lags=L_MC)
 check("stylized_facts, neither test rejects: the classical row says 'does not reject' (not 'rejects') and the robust "
       "row does not say 'autocorrelation in returns (model'",
       row(f_n, "Ljung-Box on r (10 lags)")["reading"].startswith("does not reject; valid only")
-      and row(f_n, "robust Ljung-Box on r (10 lags)")["reading"] == "no autocorrelation in returns detected")
+      and row(f_n, "robust Ljung-Box on r (10 lags)")["reading"] in NO_AUTO)
 out_g = shown(vol.stylized_facts, pick, lags=L_MC)
 check("stylized_facts prints both rows, the robust one after the classical one",
       "robust Ljung-Box on r (10 lags)" in out_g and "read the robust row" in out_g
-      and out_g.index("read the robust row") < out_g.index("no autocorrelation in returns detected"), out_g[:600])
+      and out_g.index("read the robust row") < out_g.index("no autocorrelation in returns"), out_g[:600])
 check("stylized_facts: the level of the robust reading is alpha (a p between 0.01 and 0.05 reads 'autocorrelation' at "
       "5% and 'no autocorrelation ... detected' at 1%)",
       (lambda v: v is not None
        and "model the mean" in row(quiet(vol.stylized_facts, v, lags=L_MC), "robust Ljung-Box on r (10 lags)")["reading"]
-       and "detected" in row(quiet(vol.stylized_facts, v, lags=L_MC, alpha=0.01),
-                             "robust Ljung-Box on r (10 lags)")["reading"])(
+       and row(quiet(vol.stylized_facts, v, lags=L_MC, alpha=0.01),
+               "robust Ljung-Box on r (10 lags)")["reading"] in NO_AUTO)(
           next((r_ for r_ in P_ar if 0.012 < rob(r_) < 0.045), None)))
 
 x_big = np.random.default_rng(21240).standard_normal(50000)
@@ -241,7 +245,7 @@ check("stylized_facts, the caution qualifies a rejection only (review r2, S1-1):
       "where the robust test does not reject (at least 10 of the 300), the reading is 'no autocorrelation in "
       "returns detected' and nothing else; no reading of the robust row sends to the classical row",
       len(keep_sp) >= 10
-      and all(row(f_, "robust Ljung-Box on r (10 lags)")["reading"] == "no autocorrelation in returns detected"
+      and all(row(f_, "robust Ljung-Box on r (10 lags)")["reading"] in NO_AUTO
               for f_ in keep_sp)
       and not any("classical row" in row(f_, "robust Ljung-Box on r (10 lags)")["reading"] for f_ in f_sp), len(keep_sp))
 # one extreme fall in a GARCH (review r2, S1-1): bands fixed before running, from mede_regra_cautela in the
@@ -259,7 +263,7 @@ check("stylized_facts, GARCH-t(5) returns with one fall of 20 SDs (200 samples o
       "than 12%; where the robust test does not reject the reading is 'no autocorrelation in returns detected', "
       "and the classical row still says to read the robust row under clustering",
       cr_k > 0.90 and cr_r < 0.10 and cr_c > 0.12
-      and all(row(f_, "robust Ljung-Box on r (10 lags)")["reading"] == "no autocorrelation in returns detected"
+      and all(row(f_, "robust Ljung-Box on r (10 lags)")["reading"] in NO_AUTO
               for f_ in f_cr if f_["ljung_box_robust"]["p"] >= 0.05)
       and all("read the robust row" in row(f_, "Ljung-Box on r (10 lags)")["reading"] for f_ in f_cr), (cr_k, cr_r, cr_c))
 # sparse series whose third moment is zero (review r2, S2-1): 2% of non-zero values, +1 with probability 0.9 and
