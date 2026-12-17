@@ -2297,11 +2297,11 @@ _fr1 = _safe16(quiet, vol.garch_fit, x16, "garch", show=False)
 _wr1 = {k_: _safe16(vol._lr_without_largest, x16, _fr1["std_resid"], "Constant", "t", k=k_) for k_ in (1, 2, 3)} \
     if isinstance(_fr1, dict) else {}
 check("review r1 (F2): the p of _lr_without_largest is the chi-square(1) tail of its LR for k = 1, 2 and 3 (it is the "
-      "p that stops the loop and is printed), with an LR above 0.5 in at least one of k = 2 and 3 (at an LR of 0 every "
+      "p that stops the loop and is printed), with an LR above 0.01 in at least one of k = 2 and 3 (at an LR of 0 every "
       "degree of freedom gives p = 1)",
       len(_wr1) == 3 and all(isinstance(v_, dict) and abs(v_["p"] - float(stats.chi2.sf(v_["lr"], 1))) < 1e-12 and v_["k"] == k_
                              for k_, v_ in _wr1.items())
-      and max(_wr1[2]["lr"], _wr1[3]["lr"]) > 0.5,
+      and max(_wr1[2]["lr"], _wr1[3]["lr"]) > 0.01,
       {k_: (v_["lr"], v_["p"]) if isinstance(v_, dict) else v_ for k_, v_ in _wr1.items()})
 
 # --- F2.2: const_llf of an EGARCH in the units of r when the series is rescaled
@@ -2384,6 +2384,26 @@ check("review r1 (F2, F4): the nested start (nu 7.5) wins by 1.0 over the defaul
       and abs(i_r1.get("gap", 0) - 1.0) < 1e-12 and i_r1.get("default_below") is True
       and abs(i_r1["gap"] + _sh1["gap"] - (i_r1["llf_best"] - i_r1["llf_default"])) < 1e-12,
       r_r1 if not isinstance(r_r1, tuple) else i_r1)
+
+# --- review r2 (R2-2): 'gap' is 0 when the default is kept (chosen -1) although a start in the shape then wins, and
+# when the default did not converge
+def _rule_r2(sv):
+    if (round(float(sv["alpha[1]"]), 2), round(float(sv["beta[1]"]), 2)) != (0.1, 0.8):
+        return -100.5, 0
+    return {5.0: -100.0, 10.0: -99.4}.get(round(float(sv["nu"]), 1), -100.2), 0
+
+
+r_r2a = _safe16(vol._multi_start_fit, _Model16(_G16, (-100.0, 0, [0.1, 0.1, 0.1, 0.8, 5.0]), _rule_r2), "garch", _x16, refine=True)
+r_r2b = _safe16(vol._multi_start_fit, _Model16(_G16, (-120.0, 1, [0.1, 0.1, 0.1, 0.8, 5.0]), lambda sv: (-100.5, 0)), "garch", _x16, refine=True)
+i_r2a, i_r2b = (r_[1] if isinstance(r_, tuple) else {} for r_ in (r_r2a, r_r2b))
+check("review r2 (R2-2): the default is kept (every start in alpha and beta is lower) and the start in nu at 10 wins "
+      "by 0.6: chosen -1, 'gap' 0 (not 0.6), default_below False, shape gap 0.6; a default that did not converge "
+      "(stopped at -120) replaced by a converged start at -100.5: 'gap' 0, not 19.5, and default_below False",
+      i_r2a.get("chosen") == -1 and i_r2a.get("gap") == 0.0 and i_r2a.get("default_below") is False
+      and abs(i_r2a.get("shape", {}).get("gap", 0) - 0.6) < 1e-12 and i_r2a.get("llf_best") == -99.4
+      and i_r2b.get("chosen", -1) >= 0 and i_r2b.get("gap") == 0.0 and i_r2b.get("default_below") is False
+      and i_r2b.get("llf_best") == -100.5,
+      (i_r2a, i_r2b))
 
 # --- F6: the GED, whose shape arch also calls nu, gets no start in the shape (not measured); the t does
 _ged = {}

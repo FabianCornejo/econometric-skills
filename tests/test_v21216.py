@@ -165,7 +165,7 @@ _r1c = ("It is no longer absurd, and it is not a fit to report either", "0.0016 
         "a design with persistence 1.055, where in 8 more of the 34 the check could not be run",
         "a GJR that ends on alpha + gamma = 0 gets none", "8.6% against 5.8%", "1.5 to 1.7 times as long in two cells of 12 series",
         "Normal and GED errors get no start in the shape", "more than 0.1 apart in 38 of 120 checks",
-        "`starts[\"gap\"]` is the gain of the starts in alpha and beta alone")
+        "`starts[\"gap\"]` does not include the gain of a start in the shape")
 _r1d = ("still not at a maximum", "standard errors that are not usable (0.0016 for gamma, z = -45",
         "a design with persistence 1.055", "The LR of the check fits its GARCH from arch's default start alone",
         "The NOTICE covers those three lower bounds only", "1.5 to 1.7 times in two cells of 12 series",

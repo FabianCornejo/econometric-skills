@@ -677,7 +677,7 @@ def _multi_start_fit(am, vol: str, x, nested=None, nested_alt=None, extra=(), re
     default did not converge and a start converged at least as high as the point where it stopped (then the highest).
     info: {"tried", "llf_default", "llf_best" (of the fit kept; -inf if it did not converge), "gap" (log-likelihood of
     the fit kept before the starts in the shape, less llf_default, when another start replaced a converged default,
-    else 0; until review r1 of v2.12.16 it included the gain of a start in the shape), "default_below" (that replacement happened),
+    else 0; the gain of a start in the shape is not in it), "default_below" (that replacement happened),
     "default_failed" (the default did not converge and a converged start at least as high replaced it; review r1,
     S3-6), "default_failed_higher" (the default did not converge and stopped above every start that converged, so it
     is kept, not converged; review r2, K1), "n_converged" (how many of the other starts converged; review r3), "chosen"
@@ -793,7 +793,7 @@ def _multi_start_fit(am, vol: str, x, nested=None, nested_alt=None, extra=(), re
     # the tails are light, arch barely moves it, and the starts above only change alpha and beta. Same rule as the
     # other starts: the fit is replaced only by one more than _START_GAP higher
     # review r1 of v2.12.16 (F6): arch calls the shape of the GED "nu" too; the starts were measured for the t and the
-    # skewed t only, so a GED fit is searched as in v2.12.15
+    # skewed t only, so a GED fit gets no start in the shape, as in v2.12.15
     ged = type(getattr(am, "distribution", None)).__name__ == "GeneralizedError"
     key = None if ged else next((k for k in ("nu", "eta") if k in p0.index), None)
     pre_shape = best
@@ -823,7 +823,7 @@ def _multi_start_fit(am, vol: str, x, nested=None, nested_alt=None, extra=(), re
             shape["from"] = float(base[key])
             best, best_llf = top, top_llf
     llf_best = float(best.loglikelihood) if int(best.convergence_flag) == 0 else -np.inf
-    # review r1 of v2.12.16 (F4): "gap" is the gain of the starts in alpha and beta alone; the gain of a start in the
+    # review r1 of v2.12.16 (F4): "gap" is the gain of the starts tried before those in the shape; the gain of a start in the
     # shape is in shape["gap"], and the two add up to llf_best - llf_default
     gap = float(pre_shape.loglikelihood - llf0) if chosen != -1 and np.isfinite(llf0) else 0.0
     return best, {"tried": 1 + len(cands), "shape": shape,
@@ -1197,7 +1197,7 @@ def garch_fit(r, vol: str = "garch", dist: str = "t", mean: str = "Constant", va
     over nu (scipy's density; tests/test_volatility.py) two of those fits went from 0.22 and 0.20 below to the maximum.
     When the start that wins is the one at arch's bound, nu ends at 499 (eta at 299): read it as tails close to
     normal, not as an estimate. Normal and GED errors get no such start (the GED's shape, which arch also calls nu,
-    was not measured). "gap" of "starts" is the gain of the starts in alpha and beta alone.
+    was not measured). "gap" of "starts" is the gain of the starts tried before those in the shape.
     1.33 times the time of v2.12.15 with t or skewed t errors (1.25 to 1.42 by cell; normal errors have no shape),
     and 1.5 to 1.7 times in two cells of 12 series where vol='garch' meets a real asymmetry (gamma 0.10, n 1500), the
     LR rejects and the checks of two and three observations run.
@@ -1215,7 +1215,7 @@ def garch_fit(r, vol: str = "garch", dist: str = "t", mean: str = "Constant", va
     cell: the constant fit and its refinement, the nested start and the starts in nu). With skewed standardized
     residuals and symmetric errors the EGARCH now gets a warning too, with the measured rejection rates of gamma = 0
     (with n 1000 the refit with dist='skewt' that it asks for did not reject less: 6.4% against 6.0% in one cell and
-    8.6% against 5.8% in another, 500 series each; the gain was measured with n 2500).
+    8.6% against 5.8% in another, with innovations of skewness -1.4, 500 series each; the gain was measured with n 2500).
     Several extreme returns (v2.12.16): when the asymmetry LR rejects and still rejects without the largest |z|, it is
     computed again without the 2 and then the 3 largest (asymmetry_lr["without_largest_k"]: the checks run, k = 1
     first, each with k, labels, values, zs, lr, p and gamma, or None; it stops at the first that no longer rejects,
