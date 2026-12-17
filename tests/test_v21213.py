@@ -300,9 +300,10 @@ try:
 finally:
     vol._multi_start_fit = _orig_msf
 n_, a_ = seen[-1] if seen else (None, None)
-check("garch_fit passes the refined constant fit as the nested model and v2.12.12's as nested_alt; 5 starts",
+check("garch_fit passes the refined constant fit as the nested model and v2.12.12's as nested_alt; 5 starts, or 7 "
+      "since v2.12.16 when arch's default stopped below the nested model (it does with arch 7.2, not with arch 9.0)",
       isinstance(g60, dict) and n_ is not None and a_ is not None and abs(llf(n_) - R_T60) < 1e-3
-      and abs(llf(a_) - llf(o60_12)) < 1e-9 and g60["starts"]["tried"] == 5,
+      and abs(llf(a_) - llf(o60_12)) < 1e-9 and g60["starts"]["tried"] in (5, 7),
       g60 if not isinstance(g60, dict) else g60["starts"])
 check("const_llf of garch_fit is the refined one (R's maximum within 1e-3, in the units of r)",
       isinstance(g60, dict) and abs(g60["const_llf"] - R_T60) < 1e-3, g60 if not isinstance(g60, dict) else g60["const_llf"])

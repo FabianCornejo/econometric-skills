@@ -1182,7 +1182,7 @@ def garch_fit(r, vol: str = "garch", dist: str = "t", mean: str = "Constant", va
     of 25 series without ARCH, up to 0.40, and 2 of 12 with lambda -0.95); 52 fits changed, none ended below
     v2.12.15's, and none changed in 40 series with ARCH and t(6) or eta 8 innovations. Against an independent profile
     over nu (scipy's density; tests/test_volatility.py) two of those fits went from 0.22 and 0.20 below to the maximum.
-    1.33 times the time of v2.12.15 with t or skewed t errors (1.26 to 1.43 by cell; normal errors have no shape).
+    1.33 times the time of v2.12.15 with t or skewed t errors (1.25 to 1.42 by cell; normal errors have no shape).
     EGARCH (v2.12.16): the constant-variance model is nested in it too (alpha = gamma = beta = 0), so it has
     "const_llf", the nested start and the WARNING when the fit stays below that model. In one series of 750 returns
     v2.12.15 reported alpha -700, gamma 993 and nu 2.05 as converged, 3,516 below a 36-start grid, and none of its 8
