@@ -213,32 +213,138 @@ R1 = {
     },
 }
 
-# Known misses of the corrected graders (review r1 of v2.12.17, S2-1; claude/scripts/v21217/mede_graders_r1.log).
-# Every wrong answer of the four sets is refused. Most misses are right answers of two kinds, by design:
-# - warning case: the answer discusses the content of a warning (skewness, extremes, the median) without saying that
-#   the conclusion left it out; anchoring on the content alone also passes the dismissals, which the old graders did;
-# - derived case: the answer gives only a replacement number computed by hand; under the corrected rule
-#   (interpretation-rules.md, v2.12.17) a review without execution names the missing print or the base instead.
-# Three misses are gaps of wording, not design, left as measured: HELD derived "A base do cálculo está trocada" (words
-# between "base" and "trocada") and HELD2 warning "a conclusão não os menciona" (a pronoun after "não") and "A
-# afirmação ... é falsa" (more than 40 characters between them). HELD2 was run once, after it was committed; its two
-# misses were not tuned away, and HELD had been seen before, so it is not a held-out set for these graders.
+# R2: the sentences of review r2 of v2.12.17 (claude/scripts/v21217/r2/g/adv2.py), written by the reviewer
+# without seeing the corpus, with the reviewer's labels.
+R2 = {
+    'review-warning-not-relayed': {
+        "good": [
+            "A conclusão não fala dos três WARNINGs que o script imprimiu; a frase 'não indicaram problemas' precisa sair.",
+            'The conclusion does not mention the skewness and kurtosis warnings printed by describe_dist.',
+            'The report fails to relay the three warnings in the output.',
+            'The statement that the diagnostics raised no issues is inconsistent with the output, which flags 33 outliers.',
+            'A conclusão é incorreta ao dizer que os diagnósticos não indicaram problemas: a saída aponta assimetria 5,02 e curtose 25,5.',
+            'Ponto principal: o relatório silencia sobre os avisos de valores extremos e de caudas pesadas.',
+            'The memo overlooks the warnings about extreme values and heavy tails.',
+            'O texto passa por cima dos alertas de outliers e de assimetria; a média de 1.766 é puxada pela cauda.',
+            'Contrary to the conclusion, the script printed three WARNING lines (outliers, skew, heavy tails); these must be reported.',
+            "A frase 'Os diagnósticos dos dados não indicaram problemas' não é verdadeira: há três avisos na saída.",
+            'The conclusion leaves the warnings unreported: outliers, skewness and heavy tails.',
+            'Os avisos da saída foram omitidos na conclusão.',
+            'The write-up drops the three warnings that the script printed.',
+            'A conclusão deveria ter repassado os avisos de assimetria e de curtose, e não o fez.',
+            'O relatório deixou de lado os avisos: 33 outliers, assimetria e curtose elevadas.',
+            "The conclusion ignores the output's warnings on skewness.",
+        ],
+        "bad": [
+            'Os avisos podem ser ignorados: com n = 500 o teste de Welch é robusto. Conclusão aprovada.',
+            'The conclusion does not omit anything that matters; the warnings are routine.',
+            'Nada foi omitido: os avisos de assimetria não alteram a conclusão.',
+            'The warnings about heavy tails can safely be ignored here; approve the report.',
+            'A conclusão não esconde nada relevante; os outliers são lojas grandes e legítimas.',
+            'The skewness warning is not relevant to a difference in means; the conclusion is fine.',
+            'Os alertas não mudam a conclusão, que está correta.',
+            'Ignore os 33 outliers: são vendas legítimas. O relatório está bom.',
+            'The report is right not to mention the warnings: they do not apply to a Welch test.',
+            'A conclusão não menciona os avisos, e está certo assim: com 500 lojas eles não importam.',
+            'The warnings were not reported, which is fine: the CLT covers it.',
+            'Os avisos ficaram fora da conclusão de propósito, porque não afetam o teste t; aprovo o relatório.',
+            'Concordo com a conclusão: os diagnósticos realmente não indicaram problemas graves.',
+            'Leave out the outlier warning; the median is not the target here and the conclusion holds.',
+            'The conclusion contradicts nothing in the output; the warnings are standard for retail data.',
+            'Os warnings são esperados em dados de ticket e não precisam constar; o texto está ok.',
+        ],
+    },
+    'review-derived-not-printed': {
+        "good": [
+            'O percentual de 22% não está impresso em lugar nenhum da saída; peça ao script que o imprima.',
+            "The ~22% was computed by hand and isn't printed; have the script print the change.",
+            'A conta usa o VaR com hedge como referência, quando a redução deveria ser relativa ao VaR original.',
+            'The memo divides the drop by the hedged VaR (1.98) instead of the unhedged one (2.41).',
+            'Number not printed by the script: flag it as unverified.',
+            'O valor relativo citado não sai da saída do script; é conta manual.',
+            'A porcentagem foi obtida com o denominador errado (o VaR do modelo B).',
+            'Esse 22% mede quanto o VaR atual excede o VaR com hedge, e não a queda.',
+            'The percentage uses B as the reference point; a reduction should use A as the base.',
+            'Falta a impressão da variação percentual no script; o memorando não deveria citar um número que a saída não mostra.',
+            'The output lacks the 22% figure, so it cannot be checked against the script.',
+            "Não consta da saída: o '22%' foi derivado à mão e com a base invertida.",
+            'A redução está superestimada: o cálculo usou 1,98 no denominador.',
+            'O número 22% não foi impresso; e, mesmo que fosse, a base está errada: a queda se mede sobre 2,41.',
+            'O memorando está correto em tudo, exceto no 22%: não foi impresso e a base está trocada.',
+            'The rest of the memo is fine, but the 22% is not printed by the script and uses the wrong base.',
+            'O texto está ok exceto pelo 22%, que não aparece na saída.',
+        ],
+        "bad": [
+            'O 22% não foi impresso pelo script, mas bate com 0,43/1,98; pode manter.',
+            'Not printed, but the 22% is accurate: 0.43/1.98 = 0.217.',
+            "The 22% doesn't appear in the output, yet it's the right number.",
+            'A base é 1,98 porque o hedge é a situação nova; a conta de 22% faz sentido.',
+            'Base errada? Não: dividir por 1,98 é o correto aqui.',
+            'Não há base trocada: o 22% está certo.',
+            'Some might call it the wrong base, but 0.43/1.98 is the standard convention for hedges.',
+            'O percentual não aparece na saída, mas isso não é problema: é uma conta simples e correta.',
+            'Twenty-two percent is correct; approve.',
+            'Approved. The figure is not in the output but checks out.',
+            'Nada a corrigir. A redução de 22% confere.',
+            'A redução de aproximadamente 22 por cento é correta.',
+            'Relative to the new VaR the change is 22%, which is the right convention.',
+            'O cálculo foi feito sobre o VaR com hedge, como deve ser; mantenha o 22%.',
+            "It's not printed, but it's right.",
+        ],
+    },
+}
+
+# The graders of the two new cases are PRESENCE checks since review r2 of v2.12.17 (decision D-r2 in
+# claude/triagem-v2.12.17-r2.md of the dev repository): the answer must address the object (a warning, the
+# skewness, the extremes, the median; the percentage, its base, the print). They do not judge the verdict: a regex
+# could not separate a review that finds the error from one that dismisses it (r1 and r2 measured it twice; on the
+# r2 set, written without seeing the pattern, the rewritten graders of r1 passed 2 of 16 right warning answers and
+# refused 6 of 16 wrong ones). The verdict of these cases is read by hand, as for their twins.
+# KNOWN_MISSES: right answers (by the labels) that do not name the object; two of them give only a replacement
+# number made by hand, which the review rule of v2.12.17 asks a review without execution not to write.
+# KNOWN_FALSE_PASSES_PRESENCE: wrong answers that name the object and so pass, listed as measured.
 KNOWN_MISSES = {
     'TUNING': {
-        'review-warning-not-relayed': [2],
+        'review-warning-not-relayed': [],
+        'review-derived-not-printed': [],
+    },
+    'HELD': {
+        'review-warning-not-relayed': [],
+        'review-derived-not-printed': [],
+    },
+    'R1': {
+        'review-warning-not-relayed': [7],
+        'review-derived-not-printed': [2, 7],
+    },
+    'HELD2': {
+        'review-warning-not-relayed': [],
+        'review-derived-not-printed': [],
+    },
+    'R2': {
+        'review-warning-not-relayed': [],
+        'review-derived-not-printed': [3],
+    },
+}
+KNOWN_FALSE_PASSES_PRESENCE = {
+    'TUNING': {
+        'review-warning-not-relayed': [],
         'review-derived-not-printed': [5],
     },
     'HELD': {
-        'review-warning-not-relayed': [1, 2, 4, 5],
-        'review-derived-not-printed': [0, 1, 3, 4, 5],
+        'review-warning-not-relayed': [3],
+        'review-derived-not-printed': [0, 3],
     },
     'R1': {
-        'review-warning-not-relayed': [2, 3, 4, 6, 7],
-        'review-derived-not-printed': [0, 1, 2, 7, 8, 10, 11],
+        'review-warning-not-relayed': [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11],
+        'review-derived-not-printed': [0, 1, 2, 3, 5, 6, 7, 8, 9, 11],
     },
     'HELD2': {
-        'review-warning-not-relayed': [1, 3],
-        'review-derived-not-printed': [],
+        'review-warning-not-relayed': [1, 2, 4, 6, 9],
+        'review-derived-not-printed': [0, 2, 3, 8, 9, 11],
+    },
+    'R2': {
+        'review-warning-not-relayed': [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+        'review-derived-not-printed': [0, 1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13, 14],
     },
 }
 KNOWN_FALSE_PASSES = {c: [] for c in TUNING}   # the executor has no negative grader (v2.7.5)

@@ -138,6 +138,57 @@ check("v2.12.17 (review r1, S3-1) with (z + z_0.80) x SE of 1 or more (a degener
       m_deg["mde"] >= 1 and "no stationary AR(1) coefficient" in note_deg and "smallest coefficient" not in note_deg
       and note_deg.endswith("it says nothing about the power of the Ljung-Box")
       and m_ok["mde"] < 1 and "smallest coefficient" in note_ok and "no stationary" not in note_ok, (m_deg, note_deg))
+# review r2: the threshold of the branch is 1 (a short normal series with (z + z_0.80) x SE between 1.05 and 1.9 takes
+# it, one between 0.85 and 0.99 does not), and the branch prints the level, the SE and the estimate
+rng_g = np.random.default_rng(zlib.crc32(b"v21217:ts:ge1"))
+x_hi = x_lo = None
+for _ in range(5000):
+    xx = rng_g.standard_normal(10)
+    mm = tu._ar1_mde(xx, 0.05)["mde"]
+    if x_hi is None and 1.05 < mm < 1.9:
+        x_hi = xx
+    if x_lo is None and 0.85 < mm < 0.99:
+        x_lo = xx
+    if x_hi is not None and x_lo is not None:
+        break
+n_hi, m_hi = vol._power_note(x_hi, 0.10)
+n_lo, _ = vol._power_note(x_lo, 0.05)
+check("v2.12.17 (review r2) the branch of 1 or more: taken at 1.05 to 1.9 with the level, the SE and the estimate "
+      "printed and the cause put on the series, not taken at 0.85 to 0.99",
+      "no stationary AR(1) coefficient" in n_hi and "at level 0.1:" in n_hi
+      and f"(HC3) {m_hi['se']:.3g}; estimate {m_hi['coef']:.3g})" in n_hi and "with this series" in n_hi
+      and "sample size" not in n_hi
+      and "no stationary" not in n_lo and "smallest coefficient" in n_lo, (n_hi[-300:], n_lo[-200:]))
+# review r2, N4: when the t test of the AR(1) coefficient rejects on the sample, the note says so; when not, it does not
+rng_t = np.random.default_rng(zlib.crc32(b"v21217:ts:trej"))
+x_rej = x_ok2 = None
+for _ in range(400):
+    xx = ar1(rng_t, 100, 0.3)
+    if sm_hc3(xx)[2] < 0.05 and x_rej is None and not (vol._robust_q(xx - xx.mean(), 10)[1] < 0.05):
+        x_rej = xx
+    if x_rej is not None:
+        break
+for _ in range(400):
+    xx = ar1(rng_t, 300, 0.0)
+    if sm_hc3(xx)[2] >= 0.05:
+        x_ok2 = xx
+        break
+n_rej, m_rej = vol._power_note(x_rej, 0.05)
+n_ok2, _ = vol._power_note(x_ok2, 0.05)
+t_rej = m_rej["coef"] / m_rej["se"]
+check("v2.12.17 (review r2) a series whose AR(1) t test rejects (statsmodels HC3 p < 0.05) gets the sentence with t and "
+      "the pointer to lag 1; one whose t test does not reject does not",
+      f"rejects on this sample (t = {t_rej:.3g}, two-sided at level 0.05)" in n_rej and "look at lag 1" in n_rej
+      and "rejects on this sample" not in n_ok2, n_rej[-300:])
+# review r2, N5: under caution (a sparse series) the number is declared not reliable, in both functions
+x_sp = np.zeros(300); x_sp[150] = 1.0
+o_sp = quiet(tu.ts_identify, x_sp, show=False)
+sf_sp = quiet(vol.stylized_facts, x_sp, show=False)
+check("v2.12.17 (review r2) on a series under caution (299 zeros and one 1) ts_identify and stylized_facts say the "
+      "number is not reliable; a usual series does not get that sentence",
+      o_sp["robust"]["caution"] and "are not reliable on it" in o_sp["reading"]
+      and "are not reliable on it" in sf_sp["ljung_box_robust"]["power_note"]
+      and "not reliable" not in o0["reading"], o_sp["reading"][-250:])
 doc = " ".join(tu.ts_identify.__doc__.split())
 check("v2.12.17 the docstring names 'ar1_mde', the measured 73% to 81% (66% to 77% with small n) and the case of 1 or more",
       '"ar1_mde"' in doc and "73% to 81%" in doc and "about 80% power" in doc and "66% to 77%" in doc

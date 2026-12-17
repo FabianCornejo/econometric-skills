@@ -118,7 +118,8 @@ def _ar1_mde(x, alpha: float, power: float = _AR1_POWER) -> dict:
     iid normal, t(5) and GARCH(1,1)-t(6)): with the true coefficient equal to the median printed value, the t test
     rejected in 73% to 81% of the samples (about 80% is the usual approximation; lower with GARCH errors); with
     n 20 to 200 (review r1 of v2.12.17, 1500 samples per cell) 66% to 77%. A value of 1 or more means that no
-    stationary AR(1) coefficient is detectable at that n, and the printed sentence says so.
+    stationary AR(1) coefficient is detectable with that series (its SE is that large), and the printed sentence
+    says so.
     Returns {"coef", "se", "mde", "power", "alpha", "test"}; se and mde are NaN when the regression is singular."""
     x = np.asarray(x, dtype=float)
     xc = x - x.mean()
@@ -195,7 +196,9 @@ def ts_identify(y, nlags: int = 24, alpha: float = ALPHA, max_pq: int = 3, show:
     (table["pacf_band_robust"] / z at lag 1) is the smallest coefficient that the t test of that coefficient would
     detect with about 80% power (73% to 81% measured at the typical printed value with n 250 to 2500, 66% to 77%
     with n 20 to 200), which says nothing about the power of the Ljung-Box. When that number is 1 or more, no
-    stationary AR(1) coefficient is detectable at that n, and "reading" says so instead.
+    stationary AR(1) coefficient is detectable with that series, and "reading" says so instead. When the t test of
+    that coefficient rejects on the sample, "reading" says so and points to lag 1; under "caution" it says that the
+    number is not reliable (review r2 of v2.12.17).
 
     Returns a dict:
         "table": DataFrame by lag: acf, acf_band, acf_sig, acf_band_robust, acf_sig_robust, acf_flag, pacf,
@@ -285,7 +288,7 @@ def ts_identify(y, nlags: int = 24, alpha: float = ALPHA, max_pq: int = 3, show:
                         "this rejection needs confirmation (look at the series; a single extreme value also trips "
                         "this caution, and then the rejection stands)")
     else:
-        note, ar1_mde = _power_note(x, alpha)
+        note, ar1_mde = _power_note(x, alpha, caution=bool(why))
         reading = (f"no autocorrelation detected: the robust Ljung-Box does not reject at {read_lb} lags (level "
                    f"{alpha:g} each){not_computed}. " + note)
         if rej_cl:

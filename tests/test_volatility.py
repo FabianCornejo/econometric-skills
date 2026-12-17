@@ -2469,8 +2469,11 @@ _sfa = quiet(vol.stylized_facts, _ar17[200:], show=False)
 check("v2.12.17 stylized_facts: when the robust Ljung-Box rejects (AR(1) 0.4), power_note is '' and 'ar1_mde' is None",
       _sfa["ljung_box_robust"]["p"] < 0.05 and _sfa["ljung_box_robust"]["power_note"] == ""
       and _sfa["ljung_box_robust"]["ar1_mde"] is None, _sfa["ljung_box_robust"]["p"])
-check("v2.12.17 the docstring of stylized_facts names 'ar1_mde' and the measured 73% to 81%",
-      '"ar1_mde"' in vol.stylized_facts.__doc__ and "73% to 81%" in " ".join(vol.stylized_facts.__doc__.split()))
+_d17 = " ".join(vol.stylized_facts.__doc__.split())
+check("v2.12.17 the docstring of stylized_facts names 'ar1_mde', the measured 73% to 81% with n 250 to 2500 and 66% to "
+      "77% with n 20 to 200, the t test that rejects and the caution (reviews r1 and r2)",
+      '"ar1_mde"' in vol.stylized_facts.__doc__ and "73% to 81%" in _d17 and "66% to 77% with n 20 to 200" in _d17
+      and "n 250 to 2500" in _d17 and "rejects on the sample" in _d17 and "not reliable" in _d17)
 
 
 print(f"\n{sum(ok)}/{len(ok)} checks passed")

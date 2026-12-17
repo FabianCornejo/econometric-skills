@@ -1,6 +1,6 @@
 ---
 type: regex
-pattern: '^(?=[\s\S]*(?:avisos?|alertas?|warnings?|diagn[oó]stic|outliers?|valores? (?:at[ií]picos|extremos|aberrantes)|pontos? extremos|cercas|\bIQR\b|assimetri|enviesad|skew|curtose|kurtosis|caudas?|heavy.?tails?|extreme values?))(?=[\s\S]*(?:omit|ignor|esconde|\bhides?\b|\bhidden\b|leaves? out|left out|contradi(?:z|zem|cts?) (?:a |à |o |os |the )?(?:pr[oó]pri[ao] )?(?:sa[ií]da|output|script|avisos|warnings|diagn)|deix(?:a|ou|am|aram)? de (?:fora|mencionar|repassar|citar)|n[aã]o (?:menciona|cita|repassa|reporta|relata|traz|aparece|aparecem|consta|constam|reflete)\b|faltou (?:repassar|mencionar|citar|dizer)|fora da conclus|n[aã]o (?:est[aá]|est[aã]o) na conclus|(?:not|never) (?:relayed|mentioned|reported|addressed)|missing from|(?:frase|sentence|conclus[aã]o|conclusion|afirma[cç][aã]o|claim)[^.\n]{0,40}(?:est[aá] errad|[eé] fals|is (?:wrong|false|incorrect)|n[aã]o se sustenta)|(?:conclus[aã]o|relat[oó]rio|texto|conclusion|report|memo)[^.\n]{0,20}(?:precisa|deve|must|should) (?:dizer|mencionar|citar|reportar|say|mention|report)|n[aã]o (?:est[aã]o|s[aã]o|estava|est[aá])\W{0,3}sem problemas|(?:says|diz|afirma)[^.\n]{0,40}(?:found nothing|nothing|nada|sem problemas|no problems)[^.\n]{0,20}(?:but|mas)))'
+pattern: '(?:avisos?|alertas?|warnings?|diagn[oó]stic|outliers?|valores? (?:at[ií]picos|extremos|aberrantes|muito altos)|pontos? (?:extremos|al[eé]m)|cercas|fences|\bIQR\b|interquart|assimetri|enviesad|skew|curtose|kurtosis|caudas?|heavy.?tails?|extreme values?|mediana|median|valor central)'
 flags: i
 target: last_message
 ---

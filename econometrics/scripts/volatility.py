@@ -85,7 +85,8 @@ def stylized_facts(r, lags: int = 10, leverage_lags: int = 5, alpha: float = ALP
     "ar1_mde" holds it (coef, se, mde, power, alpha, test; None when the test rejects): (z_{1-alpha/2} + z_0.80) ×
     the HC3 SE of the AR(1) coefficient, the smallest coefficient its t test would detect with about 80% power
     (73% to 81% measured at the typical printed value, iid and GARCH, n 250 to 2500; 66% to 77% with n 20 to
-    200). Measured in 220 cells without autocorrelation (iid and GARCH: sparse,
+    200). The note also says when the t test of that coefficient rejects on the sample (the two tests disagree:
+    look at lag 1) and, under "caution", that the number is not reliable (review r2 of v2.12.17). Measured in 220 cells without autocorrelation (iid and GARCH: sparse,
     skewed, with one extreme fall; 1000 samples each, n = 250 to 5000, 5, 10 and 20 lags): the test rejected with
     "caution" False in 0% to 8.0% of the samples of a cell. The caution only qualifies a rejection: the robust
     row's reading then says that the rejection needs confirmation. It never sends to the classical row, because
@@ -215,7 +216,7 @@ def stylized_facts(r, lags: int = 10, leverage_lags: int = 5, alpha: float = ALP
     # detect): what a robust Ljung-Box that does not reject leaves open, said by the function
     power_note, ar1_mde = "", None
     if np.isfinite(p_rob) and p_rob >= alpha:
-        note, ar1_mde = _power_note(x, alpha)
+        note, ar1_mde = _power_note(x, alpha, caution=skew_caution)
         power_note = "the robust Ljung-Box does not reject. " + note
     out["ljung_box_robust"]["power_note"] = power_note
     out["ljung_box_robust"]["ar1_mde"] = ar1_mde
@@ -242,8 +243,11 @@ _POWER_NOTE = ("This is not evidence of no autocorrelation, and the skill does n
                "test")
 
 
-def _power_note(x, alpha: float) -> tuple:
-    """The power note with the number (v2.12.17): returns (text, ar1_mde dict of ts_univariate._ar1_mde)."""
+def _power_note(x, alpha: float, caution: bool = False) -> tuple:
+    """The power note with the number (v2.12.17): returns (text, ar1_mde dict of ts_univariate._ar1_mde).
+    caution: the series is very skewed or mostly zeros (the "caution" of the robust test); the number is then
+    declared not reliable. When the t test of the AR(1) coefficient itself rejects on the sample, the note says so
+    (review r2 of v2.12.17)."""
     from ts_univariate import _ar1_mde
     m = _ar1_mde(x, alpha)
     pw = f"{100 * m['power']:.0f}%"
@@ -260,10 +264,21 @@ def _power_note(x, alpha: float) -> tuple:
         # (z + z_0.80) × SE of 1 or more: no stationary AR(1) coefficient is detectable at this n (review r1, S3-1)
         tail = (head + f"(z_(1-alpha/2) + z_0.80) × SE = {m['mde']:.3g} at level {alpha:g}: no stationary AR(1) "
                 f"coefficient (below 1 in absolute value) would be detected with about {pw} power by the t test of "
-                "that coefficient at this sample size; it says nothing about the power of the Ljung-Box")
+                "that coefficient with this series (its HC3 SE is that large); it says nothing about the power of "
+                "the Ljung-Box")
     else:
         tail = (". The robust (HC) SE of the AR(1) coefficient could not be computed (singular regression), so no "
                 "detectable coefficient is given; it says nothing about the power of the Ljung-Box")
+    if np.isfinite(m["mde"]) and np.isfinite(m["se"]) and m["se"] > 0:
+        tstat = m["coef"] / m["se"]
+        if abs(tstat) > stats.norm.ppf(1 - alpha / 2):
+            # review r2 of v2.12.17: the Ljung-Box over all lags and the t test of lag 1 can disagree
+            tail += (f". The t test of that coefficient rejects on this sample (t = {tstat:.3g}, two-sided at "
+                     f"level {alpha:g}): the Ljung-Box and that t test disagree, so look at lag 1 (estimate "
+                     f"{m['coef']:.3g}) before saying there is no autocorrelation")
+    if caution and np.isfinite(m["mde"]):
+        tail += (". The series is under the caution of the robust test (very skewed or mostly zeros): the HC3 SE, "
+                 "and so this number, are not reliable on it")
     return _POWER_NOTE + tail, m
 
 

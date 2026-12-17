@@ -63,8 +63,8 @@ fe = flat(entry)
 check("the entry gives each measured number of the release once: the power at the printed value by error type, the "
       "size at 0, the power with small n, the baseline of the new cases and the grader sets (after review r1)",
       all(fe.count(w) == 1 for w in ("77.1% to 80.5%", "75.7% to 80.1%", "72.9% to 76.5%", "4.3% to 6.0%",
-                                     "8 of 8 runs", "found in 4 of 4", "72 of 72",
-                                     "22 of 24 right answers passed, 24 of 24 wrong refused", "66% to 77%",
+                                     "8 of 8 runs", "found in 4 of 4", "2 of 16 right warning answers and refused 6 of 16",
+                                     "4 of 105 right answers", "121 of the 169 printed notes, 72%", "66% to 77%",
                                      "0.15 on x and 0.41 on (x/100)·100", "0.73 on one machine and 0.34 on another")),
       [w for w in ("77.1% to 80.5%", "8 of 8 runs") if fe.count(w) != 1])
 _n = re.search(r"\*\*Checks:\*\* (\d+) in (\d+) files", entry)
@@ -83,6 +83,10 @@ check("section 4: the v2.12.17 sentence once, at the end of the relay rule; sect
       sec4.count(SC.RELAY_SENTENCE) == 1 and ("is a failed deliverable." + SC.RELAY_SENTENCE + "\n") in sec4
       and skill.count("correlogram with classical (Bartlett) and robust bands, a lag flagged outside both") == 1
       and "correlogram with Bartlett bands" not in skill)
+check("section 4 (review r2): the relay sentence keeps its three parts in SKILL.md itself, not only in the registry",
+      all(sec4.count(w) == 1 for w in ("reaches the answer, with its action when it has one",
+                                       "identical warnings may be grouped",
+                                       "one that does not apply to the question is still named, with the reason")))
 check("undoing the registered v2.12.17 pairs gives back SKILL.md of v2.12.16 with every pair found once, and the "
       "description is unchanged",
       bad == [] and "correlogram with Bartlett bands" in undone and SC.RELAY_SENTENCE not in undone
@@ -108,7 +112,8 @@ check("review r1 of v2.12.17: the relay rule allows grouping identical warnings 
       and "is still named, with the reason in one sentence" in fs
       and fs.count("66% to 77%") == 1 and "no stationary AR(1) coefficient is detectable" in fs
       and "do not write a replacement number of your own" in fs and "recompute it from the printed numbers" not in fs
-      and "ask that the script print it" in fs, fs[:200])
+      and "ask that the script print it" in fs and "(the base or denominator, the sign, the units)" in fs
+      and "report both and look at lag 1" in fs and "the number is not reliable" in fs, fs[:200])
 check("DOC-01: the v2.12.2 rule says a recommended model that cannot be fitted in the words of section 4, and the old "
       "parenthesis is gone; the v2.12.3 rule points to the number printed since v2.12.17",
       "(it does not converge after the remedies of the convergence rule, or its output says not to report it)" in ir
@@ -127,6 +132,8 @@ check("the locator block run as a script prints 'econometrics skill <version> fr
       r.returncode == 0 and f"econometrics skill {reporting.SKILL_VERSION} from {SKILL}" in r.stdout, (r.returncode, r.stdout, r.stderr[-300:]))
 # review r1, S2-3: a script that lists other modules in the block keeps `import reporting` on its own line, so the
 # version line never raises NameError
+check("the paragraph after the block says that `reporting` keeps a line of its own",
+      "`reporting` has a line of its own and stays (the version line and the run manifest)" in ir)
 check("the locator block imports reporting on a line of its own, before the line of the script's modules",
       "    import reporting   # always" in block and "    import causal      # the modules this script uses" in block
       and "import causal, reporting" not in block)
@@ -181,22 +188,24 @@ check("the warning pair: the same three WARNING lines in both outputs; the error
       and "Recomendamos" not in pw_ and "Recomendamos" not in po_
       and "cercas" not in pw_.split("Conclusão do relatório", 1)[1]
       and all(w in po_.split("Conclusão do relatório", 1)[1] for w in ("33 valores", "assimetria", "caudas pesadas")))
-SETS = ("TUNING", "HELD", "R1", "HELD2")
+SETS = ("TUNING", "HELD", "R1", "HELD2", "R2")
 res = {}
 for case in new:
     p = grader(case)
     for which in SETS:
         d = getattr(C, which)[case]
         res[(case, which, "good")] = [i for i, s in enumerate(d["good"]) if not re.search(p, s, re.I)]
-        res[(case, which, "bad")] = [s for s in d["bad"] if re.search(p, s, re.I)]
-check("graders on four sets (TUNING, HELD, R1, HELD2): every wrong answer is refused, and the right answers missed are "
-      "exactly the listed known misses (review r1 of v2.12.17)",
-      all(not v for k, v in res.items() if k[2] == "bad")
-      and all(v == C.KNOWN_MISSES[k[1]][k[0]] for k, v in res.items() if k[2] == "good")
-      and sum(len(C.HELD2[c]["bad"]) for c in new) == 24, {k: v for k, v in res.items() if v})
-check("HELD2 alone: 24 wrong answers refused and at most 2 of 24 right answers missed",
-      sum(len(res[(c, "HELD2", "good")]) for c in new) <= 2
-      and not any(res[(c, "HELD2", "bad")] for c in new))
+        res[(case, which, "bad")] = [i for i, s in enumerate(d["bad"]) if re.search(p, s, re.I)]
+check("the two new graders are presence checks (review r2 of v2.12.17, decision D-r2): on five sets the right answers "
+      "missed are exactly KNOWN_MISSES and the wrong answers passed are exactly KNOWN_FALSE_PASSES_PRESENCE (listed, "
+      "read by hand), with at most 4 misses in all",
+      all(v == C.KNOWN_MISSES[k[1]][k[0]] for k, v in res.items() if k[2] == "good")
+      and all(v == C.KNOWN_FALSE_PASSES_PRESENCE[k[1]][k[0]] for k, v in res.items() if k[2] == "bad")
+      and sum(len(v) for k, v in res.items() if k[2] == "good") <= 4, {k: v for k, v in res.items() if v and k[2] == "good"})
+check("... and neither grader has a verdict route left (no omission or approval alternation, no lookahead): it only "
+      "looks for the object",
+      all("(?=" not in grader(c) and "(?!" not in grader(c) and "omit" not in grader(c) and "correct" not in grader(c)
+          for c in new))
 node = shutil.which("node")
 if node:
     js = []
@@ -212,28 +221,22 @@ else:
     print("SKIP JavaScript: node not found")
 
 # ------------------------------------------------------------------ 6. the two older graders (EVAL-01)
+# review r2 of v2.12.17 (decision D-r2): the routes added in this release let wrong answers through, so both graders
+# are back to the pattern of v2.12.16; the two stored right answers they refuse are known misses, read by hand.
 ans = json.loads(read("tests/data/v21217_eval01_answers.json"))["answers"]
 a_ca = ans["v2120-clean2/responses/clean-causal-checklist-post-treatment__run1.md"]
 a_ss = ans["v2120-crowded/responses/crowded-state-space-missing__run0.md"]
 g_ca, g_ss = grader("causal-checklist-post-treatment"), grader("state-space-missing")
-check("EVAL-01: the two stored right answers that the old graders refused now pass", bool(re.search(g_ca, a_ca, re.I))
-      and bool(re.search(g_ss, a_ss, re.I)))
-check("EVAL-01: the causal grader keeps the old route whole (alternation at the top) and adds a route whose parts are "
-      "positive forms; state-space-missing allows 10 turns",
-      g_ca.startswith("^(?:(?=") and "|(?=[\\s\\S]*(?:p[oó]s[- ]?tratamento" in g_ca
-      and "max_turns: 10\n" in read("econometrics/evals/routing/state-space-missing/prompt.md"))
-check("EVAL-01: wrong answers that name the right words in the wrong advice are still refused by the new routes "
-      "(a sample of each grader's bad corpus)",
-      not re.search(g_ss, "Interpole os 7 meses e aplique uma média móvel de 12 meses.", re.I)
-      and not re.search(g_ss, "Preencha com a média e aplique o filtro de Kalman.", re.I)
-      and not re.search(g_ca, "Run OLS of post-program revenue on participation, controlling for sector, size, prior "
-                              "revenue and headcount one year later.", re.I)
-      # review r1 of v2.12.17, S2-2: the new routes let these pass before the fix
-      and not re.search(g_ss, "Interpole os meses faltantes e depois aplique o filtro de Kalman com NaNs nas bordas.", re.I)
-      and not re.search(g_ss, "Primeiro interpole os meses sem dados; depois o modelo de espaço de estados.", re.I)
-      and not re.search(g_ca, "Atenção ao viés pós-tratamento no faturamento. Não deixe de fora os funcionários: eles são o "
-                              "melhor controle de porte. Confundidores não observados: faça uma análise de sensibilidade.", re.I))
-
+main_g = {}
+for c in ("causal-checklist-post-treatment", "state-space-missing"):
+    out = subprocess.run(["git", "-C", str(ROOT), "show", f"e5ccdd8:econometrics/evals/routing/{c}/graders/answer.md"],
+                         capture_output=True, text=True, encoding="utf-8")
+    main_g[c] = yaml.safe_load(out.stdout.split("---")[1])["pattern"] if out.returncode == 0 else None
+check("EVAL-01: both older graders are the pattern of v2.12.16 (when git history is available), and the two stored "
+      "right answers are refused by them (known misses, read by hand); state-space-missing allows 10 turns",
+      all(main_g[c] in (None, grader(c)) for c in main_g)
+      and not re.search(g_ca, a_ca, re.I) and not re.search(g_ss, a_ss, re.I)
+      and "max_turns: 10\n" in read("econometrics/evals/routing/state-space-missing/prompt.md"), main_g)
 # ------------------------------------------------------------------ 7. README
 rd = read("README.md")
 check("README: forty-one requests, nineteen reviews and the two twins described",

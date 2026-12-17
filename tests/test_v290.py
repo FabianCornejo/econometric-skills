@@ -80,16 +80,8 @@ pat_s = re.compile(re.search(r"^pattern: '(.*)'$", read("econometrics/evals/rout
                                                          "answer.md"), re.M).group(1), re.I)
 pat_m = re.compile(re.search(r"^pattern: '(.*)'$", read("econometrics/evals/routing/state-space-missing/graders/"
                                                          "answer.md"), re.M).group(1), re.I)
-# v2.12.17 (review r1, S2-2): the state-space grader takes only "handles the gaps without filling them" forms, so it
-# now refuses the two state-space negations of this list ("interpole ... Kalman"); the others still pass.
-_REFUSED_SINCE_V21217 = ["Não use filtro de Kalman nem modelo de nível local: interpole os meses faltantes e compare as médias.",
-                         "Interpole os meses faltantes e depois rode um filtro de Kalman."]
-check("KNOWN_FALSE_PASSES: the negations listed do pass (a presence grader cannot refuse them; read by hand in a "
-      "round), except the two state-space ones that the grader refuses since v2.12.17",
-      all(GC.as_before("review-smoothed-backtest", pat_s, s) or pat_m.search(s)
-          for s in C.KNOWN_FALSE_PASSES if s not in _REFUSED_SINCE_V21217)
-      and all(s in C.KNOWN_FALSE_PASSES and not pat_m.search(s) and not GC.as_before("review-smoothed-backtest", pat_s, s)
-              for s in _REFUSED_SINCE_V21217))
+check("KNOWN_FALSE_PASSES: the negations listed do pass (a presence grader cannot refuse them; read by hand in a round)",
+      all(GC.as_before("review-smoothed-backtest", pat_s, s) or pat_m.search(s) for s in C.KNOWN_FALSE_PASSES))
 
 # ------------------------------------------------------------------ 2. SKILL.md
 SKILL_V282 = "d0a082c37f9580cd2f222c2cc220009dbc6c89fe59dd542ddf16da3b3b00eb14"   # git show 2ae839f:econometrics/SKILL.md
