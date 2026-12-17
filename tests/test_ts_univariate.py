@@ -185,20 +185,27 @@ check("v2.12.17 (review r2) a series whose AR(1) t test rejects (statsmodels HC3
 x_sp = np.zeros(300); x_sp[150] = 1.0
 o_sp = quiet(tu.ts_identify, x_sp, show=False)
 sf_sp = quiet(vol.stylized_facts, x_sp, show=False)
-x_ln = np.random.default_rng(zlib.crc32(b"v21217:ts:lognormal")).lognormal(0, 1.5, 300)
-o_ln = quiet(tu.ts_identify, x_ln, show=False)
+rng_ln = np.random.default_rng(zlib.crc32(b"v21217:ts:lognormal"))
+for _ in range(200):                     # a lognormal series on which both functions print the note (review r3)
+    x_ln = rng_ln.lognormal(0, 1.5, 300)
+    o_ln = quiet(tu.ts_identify, x_ln, show=False)
+    sf_ln = quiet(vol.stylized_facts, x_ln, show=False)
+    if o_ln["ar1_mde"] is not None and sf_ln["ljung_box_robust"]["ar1_mde"] is not None:
+        break
 check("v2.12.17 (reviews r2 and r3) a series mostly of exact zeros (299 zeros and one 1) gets, in ts_identify and "
       "stylized_facts, the sentence that the number and the t test can both be off; a continuous lognormal series "
       "under the caution of the robust test (zero share 0) and a usual series do not",
       o_sp["robust"]["zero_share"] > 0.75 and "can both be off" in o_sp["reading"]
       and "can both be off" in sf_sp["ljung_box_robust"]["power_note"]
-      and o_ln["robust"]["caution"] and o_ln["robust"]["zero_share"] == 0
-      and ("can both be off" not in o_ln["reading"]) and "can both be off" not in o0["reading"],
+      and o_ln["robust"]["caution"] and o_ln["robust"]["zero_share"] == 0 and sf_ln["ljung_box_robust"]["caution"]
+      and o_ln["ar1_mde"] is not None and sf_ln["ljung_box_robust"]["ar1_mde"] is not None
+      and "can both be off" not in o_ln["reading"] and "can both be off" not in sf_ln["ljung_box_robust"]["power_note"]
+      and "can both be off" not in o0["reading"],
       (o_sp["reading"][-200:], o_ln["robust"], o_ln["reading"][-200:]))
 # review r3, R3-1: the t sentence is two-sided at the level asked: a series whose HC3 t lies between z_0.975 and
 # z_0.995 gets it at 0.05 and not at 0.01, and a negative significant t gets it too
 rng_l = np.random.default_rng(zlib.crc32(b"v21217:ts:tlevel"))
-x_mid = x_neg = None
+x_mid = x_neg = x_one = None
 for _ in range(4000):
     xx = rng_l.standard_normal(200)
     mm = tu._ar1_mde(xx, 0.05)
@@ -207,14 +214,18 @@ for _ in range(4000):
         x_mid = xx
     if x_neg is None and tt < -2.7:
         x_neg = xx
-    if x_mid is not None and x_neg is not None:
+    if x_one is None and 1.70 < abs(tt) < 1.90:
+        x_one = xx
+    if x_mid is not None and x_neg is not None and x_one is not None:
         break
 n_mid05, _ = vol._power_note(x_mid, 0.05)
 n_mid01, _ = vol._power_note(x_mid, 0.01)
 n_neg, m_neg = vol._power_note(x_neg, 0.05)
+n_one, _ = vol._power_note(x_one, 0.05)
 check("v2.12.17 (review r3) the t sentence is two-sided at the level asked: |t| between 2.05 and 2.5 gets it at 0.05 "
-      "and not at 0.01; a t below -2.7 gets it with its negative value",
+      "and not at 0.01, |t| between 1.70 and 1.90 does not get it at 0.05; a t below -2.7 gets it with its negative value",
       "rejects on this sample" in n_mid05 and "rejects on this sample" not in n_mid01
+      and "rejects on this sample" not in n_one   # |t| 1.70 to 1.90: a one-sided test at 0.05 would reject
       and f"(t = {m_neg['coef'] / m_neg['se']:.3g}, two-sided at level 0.05)" in n_neg
       and m_neg["coef"] / m_neg["se"] < 0, (n_mid05[-200:], n_mid01[-200:]))
 # review r3, R3-8: when the t test of lag 1 rejects, the reading lines do not say only "no autocorrelation detected"
