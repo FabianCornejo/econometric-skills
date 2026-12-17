@@ -174,7 +174,7 @@ with contextlib.redirect_stdout(io.StringIO()):
 check("cross_check takes att_gt's cross_check Series as it is (three routes)", len(c_series["table"]) == 3
       and c_series["agree"] in (True, False))
 check("cross_check with one route reports that nothing was verified (agree=None, warning)",
-      c_one["agree"] is None and "nothing was verified" in c_one["warnings"][0])
+      c_one["agree"] is None and "nothing was verified" in c_one["warnings"][0]["message"])   # findings since v2.12.17
 check("cross_check accepts dicts of result dicts", c_nested["agree"] is True)
 ccc = ca.ccc_test(rv, "y", ["renda"], "uf", "ano", gvar="ano_lei", n_boot=19, show=False)
 src = (ROOT / "econometrics" / "scripts" / "causal.py").read_text(encoding="utf-8")

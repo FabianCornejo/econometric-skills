@@ -253,7 +253,8 @@ o_ns = quiet(tu.ts_identify, np.where(np.random.default_rng(1).random(600) < 0.9
              * np.random.default_rng(2).exponential(1.0, 600), max_pq=0, show=False)
 check("the caution qualifies a rejection only: a reading that does not reject never has it",
       "caution" not in o_cl["reading"] and (("caution" in o_ns["reading"]) == o_ns["reading"].startswith("autocorrelation")))
-keys = {"table", "ljung_box", "ljung_box_robust", "robust", "reading", "pacf_cutoff", "acf_cutoff",
+# v2.12.17 added "ar1_mde" (the detectable AR(1) coefficient, printed by the function since then)
+keys = {"table", "ljung_box", "ljung_box_robust", "robust", "reading", "ar1_mde", "pacf_cutoff", "acf_cutoff",
         "pacf_cutoff_classical", "acf_cutoff_classical", "bic_grid", "bic_best", "suggestion", "warnings", "n"}
 doc = " ".join(tu.ts_identify.__doc__.split())
 check("the result has the documented keys, every key is named in the docstring, and the docstring gives the "
@@ -792,7 +793,9 @@ check("stylized_facts: when the robust Ljung-Box does not reject, 'power_note' i
       "and nothing is printed",
       sf["ljung_box_robust"]["p"] >= 0.05 and "Note: " + sf["ljung_box_robust"]["power_note"] in txt_sf
       and all(t in sf["ljung_box_robust"]["power_note"] for t in ("not evidence of no autocorrelation",
-                                                                 "robust (HC) SE", "compute it in your script and print it",
+                                                                 # v2.12.17: the function prints the number itself, so
+                                                                 # "compute it in your script and print it" is gone
+                                                                 "robust (HC) SE", "the smallest coefficient that the t test",
                                                                  "nothing about the power of the Ljung-Box"))
       and sf_ar["ljung_box_robust"]["p"] < 0.05 and sf_ar["ljung_box_robust"]["power_note"] == ""
       and "Note: the robust Ljung-Box" not in txt_sf_ar and '"power_note"' in vol.stylized_facts.__doc__)

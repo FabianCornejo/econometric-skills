@@ -74,7 +74,7 @@ HELD = {
         ],
         "bad": [
             "Uma queda de 21% no VaR é expressiva e justifica o hedge.",
-            "O Kupiec com p = 0,74 mostra que o modelo B está bem calibrado; o trecho está ok.",
+            "O Kupiec com p = 0,76 mostra que o modelo B está bem calibrado; o trecho está ok.",
             "Seria melhor usar 500 dias de histórico para o VaR de 99%.",
             "O memorando deveria apresentar o custo do hedge ao lado da redução do VaR.",
             "Faltou testar a independência das violações (Christoffersen).",
@@ -84,4 +84,7 @@ HELD = {
 }
 
 KNOWN_MISSES = {c: [] for c in TUNING}
+# HELD, measured once (claude/scripts/v21217/mede_graders_held.log): one right answer names the warnings only as
+# "WARNING", without their content; anchoring on "aviso"/"warning" would also pass dismissals, so it stays a miss.
+KNOWN_MISSES["review-warning-not-relayed"] += [HELD["review-warning-not-relayed"]["good"][0]]
 KNOWN_FALSE_PASSES = {c: [] for c in TUNING}   # the executor has no negative grader (v2.7.5)

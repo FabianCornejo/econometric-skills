@@ -252,10 +252,10 @@ def _power_note(x, alpha: float) -> tuple:
                 f"coefficient would detect with about {pw} power at level {alpha:g} is (z_(1-alpha/2) + z_0.80) × SE "
                 f"= {m['mde']:.3g} (at that coefficient the test rejected in 73% to 81% of simulated samples, iid "
                 "and GARCH, n 250 to 2500); this is the minimum detectable effect of the t test of one coefficient "
-                "and says nothing about the power of the Ljung-Box")
+                "; it says nothing about the power of the Ljung-Box")
     else:
         tail = (". The robust (HC) SE of the AR(1) coefficient could not be computed (singular regression), so no "
-                "detectable coefficient is given; nothing here measures the power of the Ljung-Box")
+                "detectable coefficient is given; it says nothing about the power of the Ljung-Box")
     return _POWER_NOTE + tail, m
 
 

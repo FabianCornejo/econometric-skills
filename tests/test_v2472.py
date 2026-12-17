@@ -48,7 +48,7 @@ c10 = rp.cross_check({"a": 0.18, "b": 0.17}, se=0.1, alpha=0.10, show=False)
 check("cross_check: max |est| = 1.8 SE is compatible with zero at alpha 0.05 (z 1.96) but not at 0.10 (z 1.645)",
       c05["null"] and not c10["null"] and c05["agree"] and c10["agree"])
 check("cross_check: the default message still states the 1.96 threshold",
-      any("1.96 SE" in w for w in c05["warnings"]))
+      any("1.96 SE" in w["message"] for w in c05["warnings"]))   # findings since v2.12.17
 old_rule = [abs(x) < 1.96 * 0.1 for x in (0.19, 0.195, 0.197, 0.2)]
 new_rule = [rp.cross_check({"a": x, "b": x - 0.001}, se=0.1, show=False)["null"] for x in (0.19, 0.195, 0.197, 0.2)]
 check("cross_check: with the default alpha the decisions equal the old fixed 1.96 rule away from the 4th decimal",
