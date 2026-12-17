@@ -279,18 +279,19 @@ check("D2: a refit that does not reach the refined point gives _RefinedConst: co
       "log-likelihood (R's maximum within 1e-3), arch's fixed result underneath, the unrefined fit kept",
       type(cf_).__name__ == "_RefinedConst" and int(cf_.convergence_flag) == 0 and abs(llf(cf_) - R_T60) < 1e-3
       and type(cf_._fixed).__name__ == "ARCHModelFixedResult" and cf_.unrefined is not None, cf_)
-check("garch_fit runs on a _RefinedConst nested model: const_llf finite, 5 starts (both nested starts; review r1, S3-6)",
+check("garch_fit runs on a _RefinedConst nested model: const_llf finite, 5 starts (both nested starts; review r1, S3-6), "
+      "7 since v2.12.16 when arch's default stopped below the nested model (beta 0.5 and 0.9 again, on the nested fit)",
       isinstance(gf_, dict) and gf_.get("const_llf") is not None and np.isfinite(gf_["const_llf"])
-      and gf_["starts"]["tried"] == 5, gf_ if not isinstance(gf_, dict) else gf_.get("starts"))
+      and gf_["starts"]["tried"] in (5, 7), gf_ if not isinstance(gf_, dict) else gf_.get("starts"))
 
 # ------------------------------------------------------------------ 3. the two nested starts of garch_fit
 seen = []
 _orig_msf = vol._multi_start_fit
 
 
-def _rec(am, v_, x_, nested=None, nested_alt=None):
+def _rec(am, v_, x_, nested=None, nested_alt=None, **kw):
     seen.append((nested, nested_alt))
-    return _orig_msf(am, v_, x_, nested, nested_alt)
+    return _orig_msf(am, v_, x_, nested, nested_alt, **kw)
 
 
 vol._multi_start_fit = _rec
