@@ -234,13 +234,14 @@ for c in ("causal-checklist-post-treatment", "state-space-missing"):
     out = subprocess.run(["git", "-C", str(ROOT), "show", f"e5ccdd8:econometrics/evals/routing/{c}/graders/answer.md"],
                          capture_output=True, text=True, encoding="utf-8")
     main_g[c] = yaml.safe_load(out.stdout.split("---")[1])["pattern"] if out.returncode == 0 else None
-# review r3: the CI checks out one commit, so the comparison does not rely on history: the files' SHA-256 at e5ccdd8
+# review r3: the CI checks out one commit, so the comparison does not rely on history: the files' SHA-256 at e5ccdd8,
+# with line ends normalized to LF (a Windows checkout writes CRLF)
 MAIN_SHA = {'causal-checklist-post-treatment': '483a45d68f73f674980abbf4982b94ec581919cae180af55c537e82f731bd474', 'state-space-missing': 'dff6b02070bcc1af1c5cf586f629c072cfd0b5f6f1f7254384f14946678678af'}
 check("EVAL-01: both older graders are byte for byte the files of v2.12.16 (SHA-256 pinned from e5ccdd8; also the "
       "pattern from git when history is available), and the two stored right answers are refused by them (known "
       "misses, read by hand); state-space-missing allows 10 turns",
-      all(hashlib.sha256((ROOT / "econometrics/evals/routing" / c / "graders/answer.md").read_bytes()).hexdigest()
-          == MAIN_SHA[c] for c in MAIN_SHA)
+      all(hashlib.sha256((ROOT / "econometrics/evals/routing" / c / "graders/answer.md").read_bytes()
+                         .replace(b"\r\n", b"\n")).hexdigest() == MAIN_SHA[c] for c in MAIN_SHA)   # LF (Windows checkout)
       and all(main_g[c] in (None, grader(c)) for c in main_g)
       and not re.search(g_ca, a_ca, re.I) and not re.search(g_ss, a_ss, re.I)
       and "max_turns: 10\n" in read("econometrics/evals/routing/state-space-missing/prompt.md"), main_g)
