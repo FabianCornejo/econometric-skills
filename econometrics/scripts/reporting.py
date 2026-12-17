@@ -843,7 +843,7 @@ def cross_check(estimates, se: float | None = None, tol_se: float = 1.0, rel_tol
       "kind"           str: "method" (with a positive se) or "implementation" (without), or None
       "weak"           bool, the tolerance is a large share of the estimate
       "note"           str ("" when there is nothing to add)
-      "warnings"       list of str
+      "warnings"       list of findings, each {"level", "message", "action"} (since v2.12.17; a list of str before)
 
     estimates: a dict or a pandas Series of numbers, e.g. att_gt's res["cross_check"] passed as
     it is (a Series dr/reg/ipw). At least two routes are needed: with one, nothing was checked,
@@ -874,10 +874,12 @@ def cross_check(estimates, se: float | None = None, tol_se: float = 1.0, rel_tol
         estimates = {k: (v.get("estimate") if isinstance(v, dict) else v) for k, v in estimates.items()}
     s = pd.Series(estimates, dtype=float).dropna()
     if len(s) < 2:
-        msg = (f"cross_check received {len(s)} route(s) for the {label}: nothing was verified. Pass at least two "
-               "independent computations (for att_gt: reporting.cross_check(res['cross_check'], se=...)).")
+        msg = _finding("warning", f"cross_check received {len(s)} route(s) for the {label}: nothing was verified",
+                       "pass at least two independent computations (for att_gt: "
+                       "reporting.cross_check(res['cross_check'], se=...)) and do not report an agreement")
         if show:
-            print("\n  WARNING: " + msg)
+            print()
+            _print_findings([msg])
         return {"table": s.rename(label).to_frame(), "spread": np.nan, "agree": None, "criterion": "not checked",
                 "kind": None, "weak": False, "null": False, "note": "", "warnings": [msg]}
     spread = float(s.max() - s.min())
@@ -890,8 +892,11 @@ def cross_check(estimates, se: float | None = None, tol_se: float = 1.0, rel_tol
         scale = max(1.0, float(s.abs().max()))
         agree = spread <= rel_tol * scale
         crit = f"to a relative tolerance of {rel_tol:g}"
-    warns = [] if agree else [f"Independent routes disagree on the {label}: " + ", ".join(
-        f"{k} {v:.6g}" for k, v in s.items()) + f" (spread {spread:.4g}, required {crit})."]
+    warns = [] if agree else [_finding(
+        "warning", f"Independent routes disagree on the {label}: " + ", ".join(f"{k} {v:.6g}" for k, v in s.items())
+        + f" (spread {spread:.4g}, required {crit})",
+        "report every route and the spread, find the assumption that separates them, and do not pick the most "
+        "convenient number")]
     weak = False
     null = False
     size = float(s.abs().mean())
@@ -900,15 +905,20 @@ def cross_check(estimates, se: float | None = None, tol_se: float = 1.0, rel_tol
     z = float(stats.norm.ppf(1 - alpha / 2))
     if kind == "method" and agree and float(s.abs().max()) < z * se:
         null = True
-        warns.append(f"uninformative agreement: every route is compatible with zero at alpha = {alpha:g} "
-                     f"(|{label}| < {z:.3g} SE = {z * se:.4g}); the routes agree, but the effect itself is not measured")
+        warns.append(_finding(
+            "warning", f"uninformative agreement: every route is compatible with zero at alpha = {alpha:g} "
+                       f"(|{label}| < {z:.3g} SE = {z * se:.4g}); the routes agree, but the effect itself is not measured",
+            "do not report the agreement as a confirmation of the effect; report the interval and the effect the "
+            "test could have detected"))
     # weak only for an agreement on an estimate clearly away from zero: for a statistically null estimate
     # (|estimate| below the tolerance) the relative size of the tolerance means nothing
     if kind == "method" and agree and not null and size > tol_se * se and tol_se * se > weak_ratio * size:
         weak = True
-        warns.append(f"weak check: the tolerance ({tol_se:g} SE = {tol_se * se:.4g}) is {tol_se * se / size:.0%} of the "
-                     f"{label}, so routes far apart in practice would still 'agree'; judge the spread ({spread:.4g}) "
-                     "against the difference that matters for the decision")
+        warns.append(_finding(
+            "warning", f"weak check: the tolerance ({tol_se:g} SE = {tol_se * se:.4g}) is {tol_se * se / size:.0%} of "
+                       f"the {label}, so routes far apart in practice would still 'agree'",
+            f"judge the spread ({spread:.4g}) against the difference that matters for the decision, and report the "
+            "spread, not the agreement"))
     note = ("" if kind == "method" else
             "same estimator computed twice: this verifies the arithmetic, not the method, and is not an independent "
             "confirmation; for a headline number add a route with a different method (pass se=).")
@@ -920,6 +930,5 @@ def cross_check(estimates, se: float | None = None, tol_se: float = 1.0, rel_tol
               + f" → {'agree' if agree else 'DISAGREE'} ({crit}; spread {spread:.4g})")
         if note:
             print("  note: " + note)
-        for w in warns:
-            print("  WARNING: " + w)
+        _print_findings(warns)
     return out

@@ -107,6 +107,31 @@ def _pacf_hc3_se(xc: np.ndarray, nlags: int) -> np.ndarray:
     return se
 
 
+_AR1_POWER = 0.80          # power at which the detectable AR(1) coefficient is printed (v2.12.17)
+
+
+def _ar1_mde(x, alpha: float, power: float = _AR1_POWER) -> dict:
+    """Smallest AR(1) coefficient that the two-sided t test of that coefficient would detect with the given power
+    (v2.12.17, RESP-03): (z_{1-alpha/2} + z_power) × the HC3 SE of the slope of the OLS regression of x_t on a
+    constant and x_{t-1} (the same SE as the robust PACF band at lag 1, _pacf_hc3_se). It is the minimum detectable
+    effect of THAT test, not the power of a Ljung-Box. Measured (v2.12.17, 2000 samples per cell, n 250 to 2500,
+    iid normal, t(5) and GARCH(1,1)-t(6)): with the true coefficient equal to the median printed value, the t test
+    rejected in 73% to 81% of the samples (about 80% is the usual approximation; lower with GARCH errors).
+    Returns {"coef", "se", "mde", "power", "alpha", "test"}; se and mde are NaN when the regression is singular."""
+    x = np.asarray(x, dtype=float)
+    xc = x - x.mean()
+    se = float(_pacf_hc3_se(xc, 1)[0]) if len(xc) > 3 else np.nan
+    coef = np.nan
+    if len(xc) > 3:
+        X = np.column_stack([np.ones(len(xc) - 1), xc[:-1]])
+        b, *_ = np.linalg.lstsq(X, xc[1:], rcond=None)
+        coef = float(b[1])
+    zsum = float(stats.norm.ppf(1 - alpha / 2) + stats.norm.ppf(power))
+    mde = zsum * se if np.isfinite(se) else np.nan
+    return {"coef": coef, "se": se, "mde": float(mde), "power": float(power), "alpha": float(alpha),
+            "test": "two-sided t test of the AR(1) coefficient (OLS of x_t on a constant and x_{t-1}, HC3 SE)"}
+
+
 _SKEW_RATIO_MAX = 0.15     # the two limits of volatility.stylized_facts (v2.12.2) for the robust Ljung-Box:
 _ZERO_SHARE_MAX = 0.75     # skewness² / sqrt(n) and the share of exact zeros above which it can reject too often
 
@@ -163,10 +188,11 @@ def ts_identify(y, nlags: int = 24, alpha: float = ALPHA, max_pq: int = 3, show:
     one that is mostly exact zeros (> 75%) it can reject too often (up to 73% in the independent skewed and sparse
     series above); "robust" has "skew_ratio", "zero_share" and "caution", and a rejection under caution is
     qualified in "reading", and the suggestion carries a caution line. When it does not reject, that is not evidence of no
-    autocorrelation, and the skill does not compute the power of this joint test: for one AR coefficient,
-    (z_{1-alpha/2} + z_power) × its robust (HC) SE (table["pacf_band_robust"] / z at lag 1 is the HC3 SE of the
-    AR(1) coefficient) is the smallest coefficient that the test of that coefficient
-    would detect with that power, which says nothing about the power of the Ljung-Box.
+    autocorrelation, and the skill does not compute the power of this joint test. Since v2.12.17 "reading" gives
+    the number for one AR coefficient ("ar1_mde"): (z_{1-alpha/2} + z_0.80) × the HC3 SE of the AR(1) coefficient
+    (table["pacf_band_robust"] / z at lag 1) is the smallest coefficient that the t test of that coefficient would
+    detect with about 80% power (73% to 81% measured at that value), which says nothing about the power of the
+    Ljung-Box.
 
     Returns a dict:
         "table": DataFrame by lag: acf, acf_band, acf_sig, acf_band_robust, acf_sig_robust, acf_flag, pacf,
@@ -176,6 +202,7 @@ def ts_identify(y, nlags: int = 24, alpha: float = ALPHA, max_pq: int = 3, show:
         "ljung_box_robust": DataFrame by lags: stat, pvalue
         "robust": {"skew_ratio", "zero_share", "caution"}
         "reading": str, what the robust Ljung-Box says
+        "ar1_mde": dict or None (only when the robust Ljung-Box does not reject): coef, se, mde, power, alpha, test
         "pacf_cutoff", "acf_cutoff": int or None (both bands); "pacf_cutoff_classical", "acf_cutoff_classical"
         "bic_grid": DataFrame p, q, bic, aic; "bic_best": (p, q) or None
         "suggestion": list of str; "warnings": list of findings (level, message, action); "n": int
@@ -189,7 +216,7 @@ def ts_identify(y, nlags: int = 24, alpha: float = ALPHA, max_pq: int = 3, show:
     statsmodels AutoReg) or drop the start, and report both if they differ."""
     from statsmodels.tsa.stattools import acf, pacf
     from statsmodels.stats.diagnostic import acorr_ljungbox
-    from volatility import _robust_q, _POWER_NOTE
+    from volatility import _robust_q, _power_note
     from reporting import _finding, _print_findings
     s = _series(y)
     n = len(s)
@@ -244,6 +271,7 @@ def ts_identify(y, nlags: int = 24, alpha: float = ALPHA, max_pq: int = 3, show:
     warns = []
     not_computed = (f" (not computed at {missing} lags: a lag there has no variation in its products)"
                     if missing and read_lb else "")
+    ar1_mde = None
     if not read_lb:
         reading = "robust Ljung-Box not computed (no variation in the products of the series with its lags)"
     elif rej_rob:
@@ -254,8 +282,9 @@ def ts_identify(y, nlags: int = 24, alpha: float = ALPHA, max_pq: int = 3, show:
                         "this rejection needs confirmation (look at the series; a single extreme value also trips "
                         "this caution, and then the rejection stands)")
     else:
+        note, ar1_mde = _power_note(x, alpha)
         reading = (f"no autocorrelation detected: the robust Ljung-Box does not reject at {read_lb} lags (level "
-                   f"{alpha:g} each){not_computed}. " + _POWER_NOTE)
+                   f"{alpha:g} each){not_computed}. " + note)
         if rej_cl:
             warns.append(_finding(
                 "notice", f"the classical Ljung-Box rejects at {rej_cl} lags and the robust one does not: the "
@@ -331,7 +360,7 @@ def ts_identify(y, nlags: int = 24, alpha: float = ALPHA, max_pq: int = 3, show:
             "fitted model")
     out = {"table": tab, "ljung_box": lb, "ljung_box_robust": lb_rob,
            "robust": {"skew_ratio": skew_ratio, "zero_share": zero_share, "caution": bool(why)}, "reading": reading,
-           "pacf_cutoff": p_cut, "acf_cutoff": q_cut, "pacf_cutoff_classical": p_cut_cl,
+           "ar1_mde": ar1_mde, "pacf_cutoff": p_cut, "acf_cutoff": q_cut, "pacf_cutoff_classical": p_cut_cl,
            "acf_cutoff_classical": q_cut_cl, "bic_grid": grid, "bic_best": best, "suggestion": suggestion,
            "warnings": warns, "n": n}
     if show:

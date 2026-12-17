@@ -134,11 +134,23 @@ V2129 = (
     ("v2.6.8 and v2.6.10).\n" + R4_RULE + "\n\n## 5. Output contract", "v2.6.8 and v2.6.10).\n\n## 5. Output contract"),
 )
 
+# v2.12.17 (CHANGELOG v2.12.17): in section 4, "Relay every diagnostic verdict as printed" gains one sentence (every
+# WARNING and NOTICE reaches the answer with its action; RESP-02 of the backlog); in section 6, the correlogram of
+# ts_univariate is described with both bands (DOC-04). The description and the rest are unchanged.
+RELAY_SENTENCE = (" Every WARNING and NOTICE the script prints reaches the answer with its action, or the answer says "
+                  "why it does not apply (`interpretation-rules.md`, v2.12.17).")
+V21217 = (
+    ("a script whose output contradicts the text is a failed deliverable." + RELAY_SENTENCE,
+     "a script whose output contradicts the text is a failed deliverable."),
+    ("One series: correlogram with classical (Bartlett) and robust bands, a lag flagged outside both, and a BIC grid,",
+     "One series: correlogram with Bartlett bands and a BIC grid,"),
+)
+
 # Every documented change, per file (path under econometrics/) and version. A new release appends its pairs here and
 # the tests that pin an older hash keep working through undo_since (v2.8.2, S3-8 of review r1 of v2.8.1).
 CHANGES = {
     "SKILL.md": (("2.8.1", V281), ("2.9.0", V290), ("2.10.0", V2100), ("2.11.0", V2110), ("2.12.0", V2120),
-                 ("2.12.9", V2129)),
+                 ("2.12.9", V2129), ("2.12.17", V21217)),
     "statistics/SKILL.md": (("2.8.2", STAT_V282), ("2.11.0", STAT_V2110), ("2.11.2", STAT_V2112)),
 }
 
