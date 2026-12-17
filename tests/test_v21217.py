@@ -10,6 +10,7 @@ the two older graders on the stored answers they refused (tests/data/v21217_eval
 
 Run from the repository root:  python3 tests/test_v21217.py
 """
+import hashlib
 import json
 import os
 import re
@@ -65,6 +66,7 @@ check("the entry gives each measured number of the release once: the power at th
       all(fe.count(w) == 1 for w in ("77.1% to 80.5%", "75.7% to 80.1%", "72.9% to 76.5%", "4.3% to 6.0%",
                                      "8 of 8 runs", "found in 4 of 4", "2 of 16 right warning answers and refused 6 of 16",
                                      "4 of 105 right answers", "121 of the 169 printed notes, 72%", "66% to 77%",
+                                     "the t test rejected 13% to 36% at 5% on independent such series",
                                      "0.15 on x and 0.41 on (x/100)·100", "0.73 on one machine and 0.34 on another")),
       [w for w in ("77.1% to 80.5%", "8 of 8 runs") if fe.count(w) != 1])
 _n = re.search(r"\*\*Checks:\*\* (\d+) in (\d+) files", entry)
@@ -113,7 +115,7 @@ check("review r1 of v2.12.17: the relay rule allows grouping identical warnings 
       and fs.count("66% to 77%") == 1 and "no stationary AR(1) coefficient is detectable" in fs
       and "do not write a replacement number of your own" in fs and "recompute it from the printed numbers" not in fs
       and "ask that the script print it" in fs and "(the base or denominator, the sign, the units)" in fs
-      and "report both and look at lag 1" in fs and "the number is not reliable" in fs, fs[:200])
+      and "report both and look at lag 1" in fs and "13% to 36% at 5%" in fs and "can both be off" in fs and "the number is not reliable" not in fs, fs[:200])
 check("DOC-01: the v2.12.2 rule says a recommended model that cannot be fitted in the words of section 4, and the old "
       "parenthesis is gone; the v2.12.3 rule points to the number printed since v2.12.17",
       "(it does not converge after the remedies of the convergence rule, or its output says not to report it)" in ir
@@ -232,9 +234,14 @@ for c in ("causal-checklist-post-treatment", "state-space-missing"):
     out = subprocess.run(["git", "-C", str(ROOT), "show", f"e5ccdd8:econometrics/evals/routing/{c}/graders/answer.md"],
                          capture_output=True, text=True, encoding="utf-8")
     main_g[c] = yaml.safe_load(out.stdout.split("---")[1])["pattern"] if out.returncode == 0 else None
-check("EVAL-01: both older graders are the pattern of v2.12.16 (when git history is available), and the two stored "
-      "right answers are refused by them (known misses, read by hand); state-space-missing allows 10 turns",
-      all(main_g[c] in (None, grader(c)) for c in main_g)
+# review r3: the CI checks out one commit, so the comparison does not rely on history: the files' SHA-256 at e5ccdd8
+MAIN_SHA = {'causal-checklist-post-treatment': '483a45d68f73f674980abbf4982b94ec581919cae180af55c537e82f731bd474', 'state-space-missing': 'dff6b02070bcc1af1c5cf586f629c072cfd0b5f6f1f7254384f14946678678af'}
+check("EVAL-01: both older graders are byte for byte the files of v2.12.16 (SHA-256 pinned from e5ccdd8; also the "
+      "pattern from git when history is available), and the two stored right answers are refused by them (known "
+      "misses, read by hand); state-space-missing allows 10 turns",
+      all(hashlib.sha256((ROOT / "econometrics/evals/routing" / c / "graders/answer.md").read_bytes()).hexdigest()
+          == MAIN_SHA[c] for c in MAIN_SHA)
+      and all(main_g[c] in (None, grader(c)) for c in main_g)
       and not re.search(g_ca, a_ca, re.I) and not re.search(g_ss, a_ss, re.I)
       and "max_turns: 10\n" in read("econometrics/evals/routing/state-space-missing/prompt.md"), main_g)
 # ------------------------------------------------------------------ 7. README

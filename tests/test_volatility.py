@@ -2473,7 +2473,7 @@ _d17 = " ".join(vol.stylized_facts.__doc__.split())
 check("v2.12.17 the docstring of stylized_facts names 'ar1_mde', the measured 73% to 81% with n 250 to 2500 and 66% to "
       "77% with n 20 to 200, the t test that rejects and the caution (reviews r1 and r2)",
       '"ar1_mde"' in vol.stylized_facts.__doc__ and "73% to 81%" in _d17 and "66% to 77% with n 20 to 200" in _d17
-      and "n 250 to 2500" in _d17 and "rejects on the sample" in _d17 and "not reliable" in _d17)
+      and "n 250 to 2500" in _d17 and "rejects on the sample" in _d17 and "mostly of exact zeros" in _d17 and "can both be off" in _d17)
 
 
 print(f"\n{sum(ok)}/{len(ok)} checks passed")

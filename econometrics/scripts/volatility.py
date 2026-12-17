@@ -86,7 +86,8 @@ def stylized_facts(r, lags: int = 10, leverage_lags: int = 5, alpha: float = ALP
     the HC3 SE of the AR(1) coefficient, the smallest coefficient its t test would detect with about 80% power
     (73% to 81% measured at the typical printed value, iid and GARCH, n 250 to 2500; 66% to 77% with n 20 to
     200). The note also says when the t test of that coefficient rejects on the sample (the two tests disagree:
-    look at lag 1) and, under "caution", that the number is not reliable (review r2 of v2.12.17). Measured in 220 cells without autocorrelation (iid and GARCH: sparse,
+    look at lag 1; the row of the robust test then says so too) and, on a series mostly of exact zeros, that the
+    number and that t test can both be off (reviews r2 and r3 of v2.12.17). Measured in 220 cells without autocorrelation (iid and GARCH: sparse,
     skewed, with one extreme fall; 1000 samples each, n = 250 to 5000, 5, 10 and 20 lags): the test rejected with
     "caution" False in 0% to 8.0% of the samples of a cell. The caution only qualifies a rejection: the robust
     row's reading then says that the rejection needs confirmation. It never sends to the classical row, because
@@ -216,8 +217,13 @@ def stylized_facts(r, lags: int = 10, leverage_lags: int = 5, alpha: float = ALP
     # detect): what a robust Ljung-Box that does not reject leaves open, said by the function
     power_note, ar1_mde = "", None
     if np.isfinite(p_rob) and p_rob >= alpha:
-        note, ar1_mde = _power_note(x, alpha, caution=skew_caution)
+        note, ar1_mde = _power_note(x, alpha, caution=zero_share > _ZERO_SHARE_MAX)
         power_note = "the robust Ljung-Box does not reject. " + note
+        if "rejects on this sample" in note:
+            # review r3: the row does not say "no autocorrelation" when the t test of lag 1 rejects
+            i_rob = facts.index[facts["fact"].str.startswith("robust Ljung-Box on r ")][0]
+            facts.loc[i_rob, "reading"] = ("the robust Ljung-Box detects no autocorrelation in returns, but the t "
+                                           "test of lag 1 rejects (see the note)")
     out["ljung_box_robust"]["power_note"] = power_note
     out["ljung_box_robust"]["ar1_mde"] = ar1_mde
     if show:
@@ -245,9 +251,11 @@ _POWER_NOTE = ("This is not evidence of no autocorrelation, and the skill does n
 
 def _power_note(x, alpha: float, caution: bool = False) -> tuple:
     """The power note with the number (v2.12.17): returns (text, ar1_mde dict of ts_univariate._ar1_mde).
-    caution: the series is very skewed or mostly zeros (the "caution" of the robust test); the number is then
-    declared not reliable. When the t test of the AR(1) coefficient itself rejects on the sample, the note says so
-    (review r2 of v2.12.17)."""
+    When the t test of the AR(1) coefficient itself rejects on the sample, the note says so (review r2).
+    caution: the series is mostly exact zeros (zero share above _ZERO_SHARE_MAX). On such independent series the
+    HC3 SE of the AR(1) coefficient was too small (the t test rejected 13% to 36% at level 5%; review r3 of
+    v2.12.17), so the note says that the detectable coefficient and that t test can both be off; on continuous
+    skewed series and on one extreme value the HC3 SE was right (size 3% to 9%) and nothing is added."""
     from ts_univariate import _ar1_mde
     m = _ar1_mde(x, alpha)
     pw = f"{100 * m['power']:.0f}%"
@@ -277,8 +285,11 @@ def _power_note(x, alpha: float, caution: bool = False) -> tuple:
                      f"level {alpha:g}): the Ljung-Box and that t test disagree, so look at lag 1 (estimate "
                      f"{m['coef']:.3g}) before saying there is no autocorrelation")
     if caution and np.isfinite(m["mde"]):
-        tail += (". The series is under the caution of the robust test (very skewed or mostly zeros): the HC3 SE, "
-                 "and so this number, are not reliable on it")
+        # review r3 of v2.12.17: measured on independent series with 85% and 95% exact zeros
+        tail += (". Most values are exactly zero: on such series the HC3 SE of the AR(1) coefficient was measured "
+                 "too small (on independent series the t test of that coefficient rejected 13% to 36% at level "
+                 "5%), so the detectable coefficient above and that t test can both be off; confirm by looking "
+                 "at the series")
     return _POWER_NOTE + tail, m
 
 

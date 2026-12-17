@@ -303,6 +303,9 @@ R2 = {
 # KNOWN_MISSES: right answers (by the labels) that do not name the object; two of them give only a replacement
 # number made by hand, which the review rule of v2.12.17 asks a review without execution not to write.
 # KNOWN_FALSE_PASSES_PRESENCE: wrong answers that name the object and so pass, listed as measured.
+# Review r3: the right-answer labels of TUNING, HELD and R1 predate the review rule of v2.12.17 and still count as
+# right some answers that give only a replacement number made by hand (13 of them); under the rule they violate it.
+# The presence grader passes them too (17% or 18% is the object), as the CHANGELOG says; they are read by hand.
 KNOWN_MISSES = {
     'TUNING': {
         'review-warning-not-relayed': [],

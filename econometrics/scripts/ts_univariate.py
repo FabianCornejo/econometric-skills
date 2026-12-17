@@ -197,8 +197,8 @@ def ts_identify(y, nlags: int = 24, alpha: float = ALPHA, max_pq: int = 3, show:
     detect with about 80% power (73% to 81% measured at the typical printed value with n 250 to 2500, 66% to 77%
     with n 20 to 200), which says nothing about the power of the Ljung-Box. When that number is 1 or more, no
     stationary AR(1) coefficient is detectable with that series, and "reading" says so instead. When the t test of
-    that coefficient rejects on the sample, "reading" says so and points to lag 1; under "caution" it says that the
-    number is not reliable (review r2 of v2.12.17).
+    that coefficient rejects on the sample, "reading" opens with that and points to lag 1 (review r2 of v2.12.17);
+    on a series mostly of exact zeros it says that the number and that t test can both be off (review r3).
 
     Returns a dict:
         "table": DataFrame by lag: acf, acf_band, acf_sig, acf_band_robust, acf_sig_robust, acf_flag, pacf,
@@ -288,9 +288,12 @@ def ts_identify(y, nlags: int = 24, alpha: float = ALPHA, max_pq: int = 3, show:
                         "this rejection needs confirmation (look at the series; a single extreme value also trips "
                         "this caution, and then the rejection stands)")
     else:
-        note, ar1_mde = _power_note(x, alpha, caution=bool(why))
-        reading = (f"no autocorrelation detected: the robust Ljung-Box does not reject at {read_lb} lags (level "
-                   f"{alpha:g} each){not_computed}. " + note)
+        note, ar1_mde = _power_note(x, alpha, caution=zero_share > _ZERO_SHARE_MAX)
+        t_rej = "rejects on this sample" in note
+        reading = (("the robust Ljung-Box detects no autocorrelation, but the t test of lag 1 rejects" if t_rej
+                    else "no autocorrelation detected")
+                   + f": the robust Ljung-Box does not reject at {read_lb} lags (level {alpha:g} each){not_computed}. "
+                   + note)
         if rej_cl:
             warns.append(_finding(
                 "notice", f"the classical Ljung-Box rejects at {rej_cl} lags and the robust one does not: the "
@@ -353,7 +356,9 @@ def ts_identify(y, nlags: int = 24, alpha: float = ALPHA, max_pq: int = 3, show:
                               "over several lags")
         elif read_lb:
             suggestion.append("no lag outside its bands and the robust Ljung-Box does not reject: no "
-                              "autocorrelation detected (not evidence of none)")
+                              "autocorrelation detected (not evidence of none)"
+                              + ("; but the t test of lag 1 rejects: look at lag 1" if ar1_mde is not None
+                                 and "rejects on this sample" in reading else ""))
         else:
             suggestion.append("no lag outside its bands (the robust Ljung-Box was not computed)")
     if why and not any("under the caution" in t for t in suggestion):

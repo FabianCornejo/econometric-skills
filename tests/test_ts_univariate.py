@@ -180,15 +180,54 @@ check("v2.12.17 (review r2) a series whose AR(1) t test rejects (statsmodels HC3
       "the pointer to lag 1; one whose t test does not reject does not",
       f"rejects on this sample (t = {t_rej:.3g}, two-sided at level 0.05)" in n_rej and "look at lag 1" in n_rej
       and "rejects on this sample" not in n_ok2, n_rej[-300:])
-# review r2, N5: under caution (a sparse series) the number is declared not reliable, in both functions
+# review r3, R3-2/R3-5: the caution sentence follows the share of exact zeros only (there the HC3 SE was measured too
+# small); a continuous skewed series (also under the caution of the robust test) does not get it
 x_sp = np.zeros(300); x_sp[150] = 1.0
 o_sp = quiet(tu.ts_identify, x_sp, show=False)
 sf_sp = quiet(vol.stylized_facts, x_sp, show=False)
-check("v2.12.17 (review r2) on a series under caution (299 zeros and one 1) ts_identify and stylized_facts say the "
-      "number is not reliable; a usual series does not get that sentence",
-      o_sp["robust"]["caution"] and "are not reliable on it" in o_sp["reading"]
-      and "are not reliable on it" in sf_sp["ljung_box_robust"]["power_note"]
-      and "not reliable" not in o0["reading"], o_sp["reading"][-250:])
+x_ln = np.random.default_rng(zlib.crc32(b"v21217:ts:lognormal")).lognormal(0, 1.5, 300)
+o_ln = quiet(tu.ts_identify, x_ln, show=False)
+check("v2.12.17 (reviews r2 and r3) a series mostly of exact zeros (299 zeros and one 1) gets, in ts_identify and "
+      "stylized_facts, the sentence that the number and the t test can both be off; a continuous lognormal series "
+      "under the caution of the robust test (zero share 0) and a usual series do not",
+      o_sp["robust"]["zero_share"] > 0.75 and "can both be off" in o_sp["reading"]
+      and "can both be off" in sf_sp["ljung_box_robust"]["power_note"]
+      and o_ln["robust"]["caution"] and o_ln["robust"]["zero_share"] == 0
+      and ("can both be off" not in o_ln["reading"]) and "can both be off" not in o0["reading"],
+      (o_sp["reading"][-200:], o_ln["robust"], o_ln["reading"][-200:]))
+# review r3, R3-1: the t sentence is two-sided at the level asked: a series whose HC3 t lies between z_0.975 and
+# z_0.995 gets it at 0.05 and not at 0.01, and a negative significant t gets it too
+rng_l = np.random.default_rng(zlib.crc32(b"v21217:ts:tlevel"))
+x_mid = x_neg = None
+for _ in range(4000):
+    xx = rng_l.standard_normal(200)
+    mm = tu._ar1_mde(xx, 0.05)
+    tt = mm["coef"] / mm["se"]
+    if x_mid is None and 2.05 < abs(tt) < 2.5:
+        x_mid = xx
+    if x_neg is None and tt < -2.7:
+        x_neg = xx
+    if x_mid is not None and x_neg is not None:
+        break
+n_mid05, _ = vol._power_note(x_mid, 0.05)
+n_mid01, _ = vol._power_note(x_mid, 0.01)
+n_neg, m_neg = vol._power_note(x_neg, 0.05)
+check("v2.12.17 (review r3) the t sentence is two-sided at the level asked: |t| between 2.05 and 2.5 gets it at 0.05 "
+      "and not at 0.01; a t below -2.7 gets it with its negative value",
+      "rejects on this sample" in n_mid05 and "rejects on this sample" not in n_mid01
+      and f"(t = {m_neg['coef'] / m_neg['se']:.3g}, two-sided at level 0.05)" in n_neg
+      and m_neg["coef"] / m_neg["se"] < 0, (n_mid05[-200:], n_mid01[-200:]))
+# review r3, R3-8: when the t test of lag 1 rejects, the reading lines do not say only "no autocorrelation detected"
+o_rej = quiet(tu.ts_identify, x_rej, show=False)
+sf_rej = quiet(vol.stylized_facts, x_rej, show=False)
+row_rej = sf_rej["facts"].set_index("fact")["reading"]
+check("v2.12.17 (review r3) when the t test of lag 1 rejects, ts_identify's reading opens with it and the suggestion "
+      "points to lag 1, and the row of the robust test in stylized_facts says so",
+      "rejects on this sample" in o_rej["reading"]
+      and o_rej["reading"].startswith("the robust Ljung-Box detects no autocorrelation, but the t test of lag 1 rejects")
+      and any("lag 1" in s for s in o_rej["suggestion"])
+      and any(v.startswith("the robust Ljung-Box detects no autocorrelation in returns, but the t test of lag 1")
+              for k, v in row_rej.items() if k.startswith("robust Ljung-Box on r ")), o_rej["reading"][:200])
 doc = " ".join(tu.ts_identify.__doc__.split())
 check("v2.12.17 the docstring names 'ar1_mde', the measured 73% to 81% (66% to 77% with small n) and the case of 1 or more",
       '"ar1_mde"' in doc and "73% to 81%" in doc and "about 80% power" in doc and "66% to 77%" in doc
