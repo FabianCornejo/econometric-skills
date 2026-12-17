@@ -2427,5 +2427,45 @@ check("review r1 (F2): the EGARCH's skewness warning does not depend on n: with 
       f_ske9["std_resid_skew"] if isinstance(f_ske9, dict) else f_ske9)
 
 
+# ================================================================ v2.12.17: stylized_facts prints the detectable AR(1) coefficient
+# RESP-03 of the backlog: when the robust Ljung-Box does not reject, power_note gives (z_{1-alpha/2} + z_0.80) x the HC3
+# SE of the AR(1) slope and "ar1_mde" holds it. Reference: statsmodels OLS HC3 (not the function's numpy).
+_r17 = np.random.default_rng(2121705)
+_e17 = _r17.standard_normal(1000)
+_x17 = np.empty_like(_e17)
+_x17[0] = _e17[0]
+for _t in range(1, len(_e17)):
+    _x17[_t] = _e17[_t]
+_x17 = _x17[200:]
+_sf17 = quiet(vol.stylized_facts, _x17, show=False)
+_txt17 = shown(vol.stylized_facts, _x17)
+_m17 = _sf17["ljung_box_robust"].get("ar1_mde") or {}
+_ref17 = sm.OLS(_x17[1:], sm.add_constant(_x17[:-1])).fit(cov_type="HC3")
+_z17 = stats.norm.ppf(0.975) + stats.norm.ppf(0.80)
+check("v2.12.17 stylized_facts: robust Ljung-Box does not reject; 'ar1_mde' has coef and HC3 SE equal to statsmodels "
+      "OLS HC3 to 1e-10 and mde = (z_0.975 + z_0.80) x SE",
+      _sf17["ljung_box_robust"]["p"] >= 0.05 and abs(_m17.get("coef", np.nan) - _ref17.params[1]) < 1e-10
+      and abs(_m17.get("se", np.nan) / _ref17.bse[1] - 1) < 1e-10
+      and abs(_m17.get("mde", np.nan) - _z17 * _ref17.bse[1]) < 1e-10, (_sf17["ljung_box_robust"]["p"], _m17))
+check("v2.12.17 stylized_facts prints the note with the number as stored (3 significant digits), about 80% power, the "
+      "test it belongs to and the measured 73% to 81%",
+      "Note: " + _sf17["ljung_box_robust"]["power_note"] in _txt17
+      and f"= {_m17.get('mde', np.nan):.3g} (" in _sf17["ljung_box_robust"]["power_note"]
+      and all(s in _sf17["ljung_box_robust"]["power_note"] for s in (
+          "about 80% power at level 0.05", "the t test of that coefficient", "73% to 81%",
+          "it says nothing about the power of the Ljung-Box")), _sf17["ljung_box_robust"]["power_note"][-300:])
+_ar17 = np.empty(1000)
+_ar17[0] = 0.0
+_ea = np.random.default_rng(2121706).standard_normal(1000)
+for _t in range(1, 1000):
+    _ar17[_t] = 0.4 * _ar17[_t - 1] + _ea[_t]
+_sfa = quiet(vol.stylized_facts, _ar17[200:], show=False)
+check("v2.12.17 stylized_facts: when the robust Ljung-Box rejects (AR(1) 0.4), power_note is '' and 'ar1_mde' is None",
+      _sfa["ljung_box_robust"]["p"] < 0.05 and _sfa["ljung_box_robust"]["power_note"] == ""
+      and _sfa["ljung_box_robust"]["ar1_mde"] is None, _sfa["ljung_box_robust"]["p"])
+check("v2.12.17 the docstring of stylized_facts names 'ar1_mde' and the measured 73% to 81%",
+      '"ar1_mde"' in vol.stylized_facts.__doc__ and "73% to 81%" in " ".join(vol.stylized_facts.__doc__.split()))
+
+
 print(f"\n{sum(ok)}/{len(ok)} checks passed")
 sys.exit(0 if all(ok) else 1)

@@ -1,0 +1,131 @@
+"""Module tests of ts_univariate (rule T4, since v2.12.17; the older checks of this module stay in their version files).
+
+v2.12.17 (RESP-03): when the robust Ljung-Box does not reject, ts_identify prints the smallest AR(1) coefficient that
+the t test of that coefficient would detect with about 80% power, (z_{1-alpha/2} + z_0.80) × the HC3 SE of the slope
+of x_t on (1, x_{t-1}), and returns it in "ar1_mde". Replication: the SE and the coefficient against statsmodels OLS
+with cov_type="HC3" (another library, not the function's numpy); known parameter: with the true coefficient at the
+median printed value, the rejection rate of statsmodels' HC3 t test is near 80% (band fixed before running, from the
+M1 measurement of claude/scripts/v21217/m1_mde_ar1.log: 78.6% with n 500 and normal errors).
+"""
+import contextlib
+import io
+import sys
+import zlib
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "econometrics" / "scripts"))
+sys.path.insert(0, str(ROOT / "tests"))
+import _console  # noqa: E402,F401  (non-ASCII text on a Windows console)
+import numpy as np  # noqa: E402
+import statsmodels.api as sm  # noqa: E402
+from scipy import stats  # noqa: E402
+
+import ts_univariate as tu  # noqa: E402
+import volatility as vol  # noqa: E402
+
+ok = []
+
+
+def check(name, cond, info=""):
+    ok.append(bool(cond))
+    print(("PASS " if cond else "FAIL ") + name + ("" if cond else f"  {info}"))
+
+
+def shown(f, *a, **k):
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        r = f(*a, **k)
+    return r, buf.getvalue()
+
+
+def quiet(f, *a, **k):
+    with contextlib.redirect_stdout(io.StringIO()):
+        return f(*a, **k)
+
+
+def ar1(rng, n, phi, burn=200):
+    e = rng.standard_normal(n + burn)
+    x = np.empty_like(e)
+    x[0] = e[0]
+    for t in range(1, len(e)):
+        x[t] = phi * x[t - 1] + e[t]
+    return x[burn:]
+
+
+def sm_hc3(x):
+    """The reference: statsmodels OLS of x_t on a constant and x_{t-1}, HC3 covariance."""
+    r = sm.OLS(x[1:], sm.add_constant(x[:-1])).fit(cov_type="HC3")
+    return float(r.params[1]), float(r.bse[1]), float(r.pvalues[1])
+
+
+# ================================================================ v2.12.17: the detectable AR(1) coefficient
+rng = np.random.default_rng(2121705)              # robust p 0.767, 0.479, 0.812 (seed search, v2.12.17)
+x0 = ar1(rng, 800, 0.0)
+o0, txt0 = shown(tu.ts_identify, x0, max_pq=0)
+m0 = o0["ar1_mde"] or {"coef": np.nan, "se": np.nan, "mde": np.nan, "power": None, "alpha": None}
+b_ref, se_ref, _ = sm_hc3(x0)
+ZSUM = stats.norm.ppf(0.975) + stats.norm.ppf(0.80)
+check("v2.12.17 ts_identify: the robust Ljung-Box does not reject on white noise and 'ar1_mde' has the documented keys",
+      not (o0["ljung_box_robust"]["pvalue"] < 0.05).any() and isinstance(m0, dict)
+      and set(m0) == {"coef", "se", "mde", "power", "alpha", "test"}, (o0["ljung_box_robust"], m0))
+check("v2.12.17 replication: coefficient and HC3 SE equal statsmodels OLS HC3 of x_t on (1, x_{t-1}) to 1e-10 "
+      "(the function is numpy by hand); mde = (z_0.975 + z_0.80) x SE",
+      abs(m0["coef"] - b_ref) < 1e-10 and abs(m0["se"] / se_ref - 1) < 1e-10
+      and abs(m0["mde"] - ZSUM * se_ref) < 1e-10 * ZSUM * se_ref and m0["power"] == 0.80 and m0["alpha"] == 0.05,
+      (m0, b_ref, se_ref))
+z = stats.norm.ppf(0.975)
+check("v2.12.17 the SE is the robust PACF band at lag 1 divided by z (one SE, not two computations)",
+      abs(o0["table"]["pacf_band_robust"].iloc[0] / z - m0["se"]) < 1e-12 * m0["se"])
+check("v2.12.17 printed: the reading gives the number as printed (3 significant digits), says about 80% power, which "
+      "test it is, the measured 73% to 81%, and that it says nothing about the power of the Ljung-Box",
+      f"= {m0['mde']:.3g} (" in o0["reading"] and f"SE (HC3) {m0['se']:.3g}" in o0["reading"]
+      and "about 80% power at level 0.05" in o0["reading"] and "the t test of that coefficient" in o0["reading"]
+      and "73% to 81%" in o0["reading"] and o0["reading"].endswith("it says nothing about the power of the Ljung-Box")
+      and o0["reading"] in txt0, o0["reading"][-400:])
+
+# alpha changes the number: the same series at level 0.01
+o1 = quiet(tu.ts_identify, x0, max_pq=0, alpha=0.01, show=False)
+ratio = (stats.norm.ppf(0.995) + stats.norm.ppf(0.80)) / ZSUM
+check("v2.12.17 alpha = 0.01: the detectable coefficient grows by (z_0.995 + z_0.80) / (z_0.975 + z_0.80) and the "
+      "reading says level 0.01",
+      o1["ar1_mde"] is not None and abs((o1["ar1_mde"] or {}).get("mde", np.nan) / m0["mde"] - ratio) < 1e-10
+      and "at level 0.01 is" in o1["reading"], (o1["ar1_mde"], ratio))
+
+# rejects: no number
+x_ar = ar1(np.random.default_rng(2121706), 800, 0.4)
+o_ar = quiet(tu.ts_identify, x_ar, max_pq=0, show=False)
+check("v2.12.17 when the robust Ljung-Box rejects (AR(1) 0.4, n 800): 'ar1_mde' is None and the reading has no "
+      "detectable coefficient",
+      (o_ar["ljung_box_robust"]["pvalue"] < 0.05).any() and o_ar["ar1_mde"] is None
+      and "smallest coefficient" not in o_ar["reading"], o_ar["reading"][:200])
+
+# known parameter: power at the printed value (band fixed before running: 0.70 to 0.87; M1 gave 0.786 with n 500)
+R0, R1, n = 300, 1000, 500
+rngp = np.random.default_rng(zlib.crc32(b"v21217:ts:power"))
+med = float(np.median([tu._ar1_mde(ar1(rngp, n, 0.0), 0.05)["mde"] for _ in range(R0)]))
+rej = 0
+for _ in range(R1):
+    _, _, p = sm_hc3(ar1(rngp, n, med))
+    rej += p < 0.05
+rate = rej / R1
+check("v2.12.17 known parameter: with the true AR(1) coefficient at the median printed value (n 500, normal errors), "
+      "statsmodels' HC3 t test rejects in 70% to 87% of 1000 samples (about 80%)",
+      0.70 <= rate <= 0.87, (med, rate))
+rej0 = sum(sm_hc3(ar1(rngp, n, 0.0))[2] < 0.05 for _ in range(400)) / 400
+check("v2.12.17 ... and at coefficient 0 the same test rejects at its level (2% to 8.5% of 400 samples), so the "
+      "rate above is power, not size", 0.02 <= rej0 <= 0.085, rej0)
+
+# too short a series: no number, said so
+m_short = tu._ar1_mde(np.array([1.0, 2.0, 0.5]), 0.05)
+note_short, _ = vol._power_note(np.array([1.0, 2.0, 0.5]), 0.05)
+check("v2.12.17 a series too short for the regression: se and mde are NaN, and the note says no detectable "
+      "coefficient is given",
+      np.isnan(m_short["se"]) and np.isnan(m_short["mde"]) and "no detectable coefficient is given" in note_short
+      and note_short.endswith("it says nothing about the power of the Ljung-Box"), (m_short, note_short))
+doc = " ".join(tu.ts_identify.__doc__.split())
+check("v2.12.17 the docstring names 'ar1_mde' and the measured 73% to 81%",
+      '"ar1_mde"' in doc and "73% to 81%" in doc and "about 80% power" in doc)
+
+print(f"\n{sum(ok)}/{len(ok)} checks passed")
+sys.exit(0 if all(ok) else 1)
