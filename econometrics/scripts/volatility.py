@@ -262,19 +262,29 @@ def _robust_q(x, lags: int):
     return q, float(stats.chi2.sf(q, lags)), t
 
 
-def _lr_without_largest(s: pd.Series, std_resid: pd.Series, mean: str, dist: str):
-    """LR of the GJR against the GARCH(1,1) on s with the observation of the largest |standardized residual| set
-    to the sample mean (v2.12.3): {"label", "value", "z", "lr", "p", "gamma"}, or None when it cannot be computed
-    (no standardized residual, or a fit that fails or does not converge). The observation is found and replaced by
-    position, so a repeated index label does not matter. The GJR is searched from arch's start and from the GARCH
-    estimates with γ = 0, as in garch_fit."""
+_WITHOUT_LARGEST_K = 3
+_AT_BOUND = 1e-6      # v2.12.16: alpha or beta of the QML at or below this (omega: this times the variance) is at its bound
+
+
+def _lr_without_largest(s: pd.Series, std_resid: pd.Series, mean: str, dist: str, k: int = 1):
+    """LR of the GJR against the GARCH(1,1) on s with the k observations of the largest |standardized residual| set
+    to the sample mean (v2.12.3; k since v2.12.16): {"label", "value", "z", "lr", "p", "gamma", "k", "labels",
+    "values", "zs"} ("label", "value" and "z" are those of the largest one; the lists have the k of them, largest
+    first), or None when it cannot be computed (no standardized residual, fewer than k finite ones, or a fit that
+    fails or does not converge). The observations are found and replaced by position, so a repeated index label does
+    not matter. The GJR is searched from arch's start and from the GARCH estimates with γ = 0; the GARCH is arch's
+    default start alone, without the other starts of garch_fit, so this LR is not the one garch_fit would give on the
+    same reduced series (review r1 of v2.12.16, F3: the two differed by more than 0.1 in 38 of 120 checks of the
+    reviewer's, by 1.44 at most, and the verdict at 5% in 2; backlog)."""
     from arch import arch_model
     zr = np.asarray(std_resid, float)
-    if len(zr) != len(s) or not np.isfinite(zr).any():
+    k = int(k)
+    if len(zr) != len(s) or k < 1 or int(np.isfinite(zr).sum()) < k:
         return None
-    pos = int(np.nanargmax(np.abs(zr)))
+    order = np.argsort(-np.where(np.isfinite(zr), np.abs(zr), -np.inf), kind="stable")[:k]
+    pos = int(order[0])
     s2 = s.copy()
-    s2.iloc[pos] = float(s.mean())
+    s2.iloc[order] = float(s.mean())
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
@@ -294,7 +304,9 @@ def _lr_without_largest(s: pd.Series, std_resid: pd.Series, mean: str, dist: str
             return None
         lr = max(0.0, 2 * (float(r1.loglikelihood) - float(r0.loglikelihood)))
         return {"label": s.index[pos], "value": float(s.iloc[pos]), "z": float(zr[pos]), "lr": lr,
-                "p": float(stats.chi2.sf(lr, 1)), "gamma": float(r1.params["gamma[1]"])}
+                "p": float(stats.chi2.sf(lr, 1)), "gamma": float(r1.params["gamma[1]"]), "k": k,
+                "labels": [s.index[i] for i in order], "values": [float(s.iloc[i]) for i in order],
+                "zs": [float(zr[i]) for i in order]}
     except Exception:  # noqa: BLE001 — this check must never break the main fit
         return None
 
@@ -636,7 +648,7 @@ def _half_life(p) -> float:
     return float(np.log(0.5) / np.log(p))
 
 
-EGARCH_MIN_N = 500
+EGARCH_MIN_N = 750
 # v2.12.7: starts besides arch's default, (alpha, beta); omega from the sample variance, gamma 0, the mean and the
 # distribution's parameters taken from the default fit. Measured (claude/scripts/v2127/mede_partidas.py, 150 series per
 # cell, t(6) errors): GARCH n 200 and GJR n 300, the default plus beta 0.5 and 0.9 lost nothing against 8 starts (the
@@ -651,18 +663,27 @@ _START_GAP = 0.05
 # differ by more than this, through nu or eta (0.003 to 0.005 in 2 of 4,800 series, review r2, S3-3), and then the
 # WARNING is conservative
 _NESTED_TOL = 1e-3
+# v2.12.16: starts in the tail shape (nu of the t, eta of the skewed t), tried from the fit kept with the other
+# parameters as fitted, plus one with the shape (and lambda) of the constant-variance fit. Measured on 225 GARCH and GJR
+# series and 500 EGARCH series (claude/scripts/v21216/m1_forma.py of the development repository): fits more than 0.05
+# below the best point known went from 56 to 4 (GARCH, GJR) and from 44 to 11 (EGARCH, with the nested start); none
+# ended below the fit of v2.12.15. A bounded one-dimensional search in the shape left 12 and 17
+_SHAPE_STARTS = {"nu": (10.0, 30.0, 100.0, 499.0), "eta": (10.0, 30.0, 100.0, 299.0)}
 
 
-def _multi_start_fit(am, vol: str, x, nested=None, nested_alt=None, extra=()):
+def _multi_start_fit(am, vol: str, x, nested=None, nested_alt=None, extra=(), refine: bool = False):
     """Fit `am` from arch's default start and from _STARTS[vol]; return (the fit kept, info). The default fit is kept
     unless another start converged to a log-likelihood more than _START_GAP higher (then the highest such), or the
     default did not converge and a start converged at least as high as the point where it stopped (then the highest).
-    info: {"tried", "llf_default", "llf_best" (of the fit kept; -inf if it did not converge), "gap" (llf_best -
-    llf_default when another start replaced a converged default, else 0), "default_below" (that replacement happened),
+    info: {"tried", "llf_default", "llf_best" (of the fit kept; -inf if it did not converge), "gap" (log-likelihood of
+    the fit kept before the starts in the shape, less llf_default, when another start replaced a converged default,
+    else 0; the gain of a start in the shape is not in it), "default_below" (that replacement happened),
     "default_failed" (the default did not converge and a converged start at least as high replaced it; review r1,
     S3-6), "default_failed_higher" (the default did not converge and stopped above every start that converged, so it
     is kept, not converged; review r2, K1), "n_converged" (how many of the other starts converged; review r3), "chosen"
-    (-1 for the default, else the index in _STARTS[vol]; len(_STARTS[vol]) for the nested start)}.
+    (-1 for the default, else the position in the list of starts tried: those of _STARTS[vol], then the nested
+    start, then nested_alt's when there is one, then `extra`, then, with refine, the starts of _STARTS[vol] built
+    again on the nested fit; so the same number can name different starts in two fits)}.
     nested (v2.12.9, 'garch' and 'gjr'): the converged constant-variance fit of the same mean and distribution. One more
     start is then tried at its optimum (its mean and distribution parameters, omega = 0.98 sigma2, alpha = beta = 0.01,
     gamma = 0), under the same rule as the others: with a flat likelihood in nu (nearly normal data) the other starts
@@ -673,7 +694,15 @@ def _multi_start_fit(am, vol: str, x, nested=None, nested_alt=None, extra=()):
     development repository), and from the best unrefined fit (with the start from the sample moments) in 4 of 7,280
     (m3e.py); the check against the nested model still uses `nested`.
     extra (v2.12.14, used by risk.var_garch): more starting vectors (in the order of the model's parameters), tried
-    after the others under the same rule (chosen counts on from the last start above)."""
+    after the others under the same rule (chosen counts on from the last start above).
+    refine (v2.12.16; garch_fit passes True, risk.var_garch does not, so its numbers are those of v2.12.15):
+    (1) the nested start and the switch below the nested model also for the EGARCH (omega = 0.99 ln sigma2); (2) when
+    the default fit did not converge or stopped below `nested`, the starts of _STARTS[vol] are tried again with the
+    mean and the distribution's parameters of `nested` (counted in "tried"); (3) after all of them, for t and skewed-t errors (not the GED, whose shape arch
+    also calls nu: not measured), starts in the tail shape alone (_SHAPE_STARTS, and the shape and lambda of `nested`)
+    from the fit kept, which replace it only when
+    more than _START_GAP higher. info["shape"]: {"tried", "gap", "switch", "param" ('nu', 'eta' or None), "from",
+    "to"}; "tried" above does not count them."""
     def fit(sv):
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
@@ -703,13 +732,14 @@ def _multi_start_fit(am, vol: str, x, nested=None, nested_alt=None, extra=()):
         if "gamma[1]" in sv.index:
             sv["gamma[1]"] = 0.0
         cands.append(sv)
-    for nf in ((nested, nested_alt) if nested is not None and vol in ("garch", "gjr") else ()):
+    for nf in ((nested, nested_alt) if nested is not None and (refine or vol in ("garch", "gjr")) else ()):
         if nf is None:
             continue
         sv = p0.copy()
         for k, val in nf.params.items():
             if k == "sigma2":
-                sv["omega"] = 0.98 * float(val)
+                # EGARCH: ln sigma2_t = omega + ... + beta ln sigma2_{t-1}, so omega = (1 - beta) ln sigma2
+                sv["omega"] = 0.99 * np.log(float(val)) if vol == "egarch" else 0.98 * float(val)
             elif k in sv.index:
                 sv[k] = float(val)
         sv["alpha[1]"], sv["beta[1]"] = 0.01, 0.01
@@ -720,6 +750,23 @@ def _multi_start_fit(am, vol: str, x, nested=None, nested_alt=None, extra=()):
         sv = np.asarray(sv, float)
         if sv.shape == (len(p0),) and np.all(np.isfinite(sv)):
             cands.append(pd.Series(sv, index=p0.index))
+    # v2.12.16: a default fit that did not converge, or that stopped below the nested model, is no base for the other
+    # starts (they take the mean and the distribution's parameters from it: in an EGARCH-t series the default stopped
+    # at nu = 2.05 and alpha = -700, and none of the starts built on it converged). The same starts are then also
+    # tried with the mean and the distribution's parameters of the nested fit
+    if refine and nested is not None and not (np.isfinite(llf0) and llf0 >= float(nested.loglikelihood) - _NESTED_TOL):
+        s2n = float(nested.params["sigma2"]) if "sigma2" in nested.params.index else v
+        for a, b in _STARTS[vol]:
+            sv = p0.copy()
+            for k, val in nested.params.items():
+                if k != "sigma2" and k in sv.index:
+                    sv[k] = float(val)
+            if "omega" in sv.index:
+                sv["omega"] = (1 - b) * np.log(s2n) if vol == "egarch" else s2n * max(1 - a - b, 0.01)
+            sv["alpha[1]"], sv["beta[1]"] = a, b
+            if "gamma[1]" in sv.index:
+                sv["gamma[1]"] = 0.0
+            cands.append(sv)
     conv_fits = [(-1, res0)] if np.isfinite(llf0) else []
     for i, sv in enumerate(cands):
         f = fit(sv.to_numpy(float))
@@ -734,7 +781,7 @@ def _multi_start_fit(am, vol: str, x, nested=None, nested_alt=None, extra=()):
     # keeps the default's numbers does not apply there: the highest converged start is kept (before, a nested start that
     # converged above the nested model but less than 0.05 above the default was dropped, and the LR came out negative)
     below_nested = False
-    if nested is not None and vol in ("garch", "gjr") and conv_fits:
+    if nested is not None and (refine or vol in ("garch", "gjr")) and conv_fits:
         # only for a converged fit: a default that did not converge and stopped above every converged start stays, as
         # decided in v2.12.7 (K1)
         kept = float(best.loglikelihood) if int(best.convergence_flag) == 0 else np.nan
@@ -742,9 +789,45 @@ def _multi_start_fit(am, vol: str, x, nested=None, nested_alt=None, extra=()):
             i_hi, f_hi = max(conv_fits, key=lambda t: t[1].loglikelihood)
             if f_hi.loglikelihood > kept:
                 best, best_llf, chosen, below_nested = f_hi, f_hi.loglikelihood, i_hi, True
+    # v2.12.16: starts in the tail shape alone (nu or eta), from the fit kept. The likelihood is nearly flat in it when
+    # the tails are light, arch barely moves it, and the starts above only change alpha and beta. Same rule as the
+    # other starts: the fit is replaced only by one more than _START_GAP higher
+    # review r1 of v2.12.16 (F6): arch calls the shape of the GED "nu" too; the starts were measured for the t and the
+    # skewed t only, so a GED fit gets no start in the shape, as in v2.12.15
+    ged = type(getattr(am, "distribution", None)).__name__ == "GeneralizedError"
+    key = None if ged else next((k for k in ("nu", "eta") if k in p0.index), None)
+    pre_shape = best
+    shape = {"tried": 0, "gap": 0.0, "switch": False, "param": key, "from": np.nan, "to": np.nan}
+    if refine and key is not None and int(best.convergence_flag) == 0:
+        base, base_llf = best.params.copy(), float(best.loglikelihood)
+        svs = []
+        for v0 in _SHAPE_STARTS[key]:
+            sv = base.copy()
+            sv[key] = v0
+            svs.append(sv)
+        if nested is not None and key in nested.params.index:
+            sv = base.copy()
+            sv[key] = float(nested.params[key])
+            if "lambda" in sv.index and "lambda" in nested.params.index:
+                sv["lambda"] = float(nested.params["lambda"])
+            svs.append(sv)
+        top, top_llf = None, base_llf
+        for sv in svs:
+            f = fit(sv.to_numpy(float))
+            shape["tried"] += 1
+            if f is not None and int(f.convergence_flag) == 0 and np.isfinite(f.loglikelihood) \
+                    and float(f.loglikelihood) > top_llf:
+                top, top_llf = f, float(f.loglikelihood)
+        if top is not None and top_llf > base_llf + _START_GAP:
+            shape.update(gap=top_llf - base_llf, switch=True, to=float(top.params[key]))
+            shape["from"] = float(base[key])
+            best, best_llf = top, top_llf
     llf_best = float(best.loglikelihood) if int(best.convergence_flag) == 0 else -np.inf
-    gap = float(llf_best - llf0) if chosen != -1 and np.isfinite(llf0) else 0.0
-    return best, {"tried": 1 + len(cands), "llf_default": float(res0.loglikelihood), "llf_best": llf_best,
+    # review r1 of v2.12.16 (F4): "gap" is the gain of the starts tried before those in the shape; the gain of a start in the
+    # shape is in shape["gap"], and the two add up to llf_best - llf_default
+    gap = float(pre_shape.loglikelihood - llf0) if chosen != -1 and np.isfinite(llf0) else 0.0
+    return best, {"tried": 1 + len(cands), "shape": shape,
+                  "llf_default": float(res0.loglikelihood), "llf_best": llf_best,
                   "gap": gap, "default_below": bool(chosen != -1 and np.isfinite(llf0)),
                   "default_failed": bool(chosen != -1 and not np.isfinite(llf0)),
                   "default_failed_higher": bool(chosen == -1 and not np.isfinite(llf0) and any_conv),
@@ -808,7 +891,13 @@ def _const_fit(x, mean: str, dist: str):
     When the fit returned is not v2.12.12's (the refinement moved nu or eta, or the start from the sample moments was
     higher), it keeps v2.12.12's fit (the best of arch's default start and the starts above, before the sample moments)
     as .unrefined, the second nested start of garch_fit: from the best unrefined fit instead, the GARCH stopped below
-    v2.12.12's fit in 4 of 7,280 series (up to 1.55; claude/scripts/v21213/m3e.py, m3e_diag.py, review r2 triage)."""
+    v2.12.12's fit in 4 of 7,280 series (up to 1.55; claude/scripts/v21213/m3e.py, m3e_diag.py, review r2 triage).
+    v2.12.16: garch_fit calls it for the EGARCH too. Measured on v2.12.15 (claude/scripts/v21216/p0_const.py of the
+    development repository): it returned None (no converged constant fit; garch_fit then prints a NOTICE) in 3 of
+    1,440 hard series (tails of nu 2.2 to 3, n 60 to 1000, a skew up to 0.97, one absurd return, three data formats);
+    the hint of a strong skew alone switched the longer search on in 4 of 160 series (1.13 times the time in that
+    cell, no gain or loss of log-likelihood); and with n 100 and 250 the result was more than 0.05 below an
+    independent maximum in none of 300 series (0.0055 at most)."""
     from arch import arch_model
     best = n12 = None
     try:
@@ -1027,16 +1116,18 @@ def garch_fit(r, vol: str = "garch", dist: str = "t", mean: str = "Constant", va
     γ̂ > 0. When the LR rejects it is computed again with the return of the largest |z| set to the sample mean
     (asymmetry_lr["without_largest"]: label, value, z, lr, p, gamma; None when it cannot be computed, and then a
     warning says so); when that LR does not reject, a warning says that the rejection rests on one observation
-    (a rejection without it: 1.8% to 4.4% of those samples). Limits, measured in the review: the check is of ONE
-    observation (with two or three extreme returns the LR rejected without the warning in 25% to 48% of symmetric
-    samples, and in 14% with the fall at the second observation); with a real asymmetry and no extreme return
+    (a rejection without it: 1.8% to 4.4% of those samples). Limits, measured in the review: until v2.12.15 the check
+    was of ONE observation (with two or three extreme returns the LR rejected without the warning in 25% to 48% of
+    symmetric samples, and in 14% with the fall at the second observation; since v2.12.16 it goes on to the two
+    and the three largest |z|, see the last paragraph); with a real asymmetry and no extreme return
     planted the warning came in 1% to 5% of the rejections (γ = 0.10, n = 1000 and 2000), in 18% with n = 500
     and in 32% with γ = 0.25 and n = 150 (small samples: the warning does not rule out asymmetry); and an extreme
     return can also hide a real asymmetry (the LR fell from 88% to 35% to 48% of rejections, n = 1000), which
     this check does not see. Also returned for news_impact: "vol", "dist", "converged", "param_cov", "scale"; and
     "starts" (dict, None with variance_dummies), "nested_llf" (float, only with variance_dummies; v2.12.7) and
-    "const_llf" (float, the constant-variance model's log-likelihood in the units of r; vol 'garch' and 'gjr' without
-    variance_dummies, None otherwise or when arch's fit of it did not converge; v2.12.9).
+    "const_llf" (float, the constant-variance model's log-likelihood in the units of r; without variance_dummies,
+    for 'garch' and 'gjr' since v2.12.9 and for 'egarch' since v2.12.16; None with variance_dummies or when arch's
+    fit of it did not converge).
     Units (v2.12.4): when the SD of r is outside [1, 10) the fit runs on c·r ("scale" = c, a power of ten that
     puts the SD in [1, 10)) and every number is reported in the units of r: μ ÷ c, ω, the variances and the
     variance regressors ÷ c², the EGARCH ω - 2·ln(c)·(1 - β), the log-likelihood + n·ln c, the covariance through
@@ -1054,7 +1145,8 @@ def garch_fit(r, vol: str = "garch", dist: str = "t", mean: str = "Constant", va
     log-likelihood is more than 0.05 higher, or when the default did not converge and another start converged at least
     as high as where it stopped (a NOTICE says either; when every converged start is lower, the default is kept, not
     converged, with a NOTICE; "starts" in the result has the details). With n 500 the
-    EGARCH still stopped below a 36-start grid in 1% to 4% of series without a warning. With fewer than 500 returns the
+    EGARCH still stopped below a 36-start grid in 1% to 4% of series without a warning (v2.12.7 to v2.12.15, when
+    the WARNING came only below 500 returns). With fewer than 750 returns (EGARCH_MIN_N; 500 until v2.12.15) the
     EGARCH gets a WARNING: no number of starts settles its maximum there (a 36-start grid beat the 9 starts in 23% to
     32% of series with n 200 and 300); use vol='gjr'. With variance_dummies the fit's log-likelihood is compared with
     that of the same model without the regressors, fitted by arch ("nested_llf"), which it must reach: with persistence
@@ -1088,7 +1180,59 @@ def garch_fit(r, vol: str = "garch", dist: str = "t", mean: str = "Constant", va
     errors (the most with n 20000), in 0% to 0.5% with ARCH and in none with normal errors; the WARNING came in 2
     series (4 in v2.12.12), one of them new and true: with n 20000 the fit was 0.0015 below the refined nested model,
     where v2.12.12's was 0.0030 below and its low "const_llf" hid it. 29% to 50% more time with t or skewed t errors
-    (tempo_r3.py, 30 series per cell), none with normal errors."""
+    (tempo_r3.py, 30 series per cell), none with normal errors.
+    Starts in the tail shape (v2.12.16; every number of this version is from the code as delivered,
+    claude/scripts/v21216/c2 of the development repository): the likelihood is nearly flat in nu or eta when the tails
+    are light, arch barely moves it, and the starts above only change alpha and beta. With normal innovations and
+    the default dist='t' the fit of v2.12.15 stopped more than 0.05 below another optimum in 6 of 20 series (n 1000),
+    8 of 20 (n 2500) and 14 of 20 of a GJR (up to 0.35), with converged=True and no warning: the log-likelihood, AIC,
+    BIC and nu were those of the lower point (the persistence differed by 0.0005 at most). After the starts above,
+    the fit kept is tried again from nu (or eta) = 10, 30, 100 and arch's bound with the other parameters as fitted,
+    and from the shape (and lambda) of the constant-variance fit; one of them replaces the fit only when more than
+    0.05 higher, and a NOTICE then gives nu before and after ("starts"["shape"]: tried, gap, switch, param, from, to;
+    "tried" of "starts" still counts only the starts in alpha and beta). On 225 GARCH and GJR series with t and
+    skewed t errors (13 cells), 56 fits of v2.12.15 were more than 0.05 below the best point known and 4 are now (2
+    of 25 series without ARCH, up to 0.40, and 2 of 12 with lambda -0.95); 52 fits changed, none ended below
+    v2.12.15's, and none changed in 40 series with ARCH and t(6) or eta 8 innovations. Against an independent profile
+    over nu (scipy's density; tests/test_volatility.py) two of those fits went from 0.22 and 0.20 below to the maximum.
+    When the start that wins is the one at arch's bound, nu ends at 499 (eta at 299): read it as tails close to
+    normal, not as an estimate. Normal and GED errors get no such start (the GED's shape, which arch also calls nu,
+    was not measured). "gap" of "starts" is the gain of the starts tried before those in the shape.
+    1.33 times the time of v2.12.15 with t or skewed t errors (1.25 to 1.42 by cell; normal errors have no shape),
+    and 1.5 to 1.7 times in two cells of 12 series where vol='garch' meets a real asymmetry (gamma 0.10, n 1500), the
+    LR rejects and the checks of two and three observations run.
+    EGARCH (v2.12.16): the constant-variance model is nested in it too (alpha = gamma = beta = 0), so it has
+    "const_llf", the nested start and the WARNING when the fit stays below that model. In one series of 750 returns
+    v2.12.15 reported alpha -700, gamma 993 and nu 2.05 as converged, 3,516 below a 36-start grid, and none of its 8
+    starts, which take the mean and nu from the default fit, converged (2 such fits in 500 series, the other with n
+    500). When the default fit does not converge or stops below the nested model, the starts are tried again with the
+    mean and the shape of the nested fit. That series then ends 3.07 below the grid, still not at a maximum, with
+    converged=True, no WARNING (n is 750) and standard errors that are not usable (0.0016 for gamma, z = -45, where
+    the median of the cell is 0.03): the fit is no longer absurd, it is not a fit to report either. In those 500 EGARCH-t series (true
+    persistence 0.90 and 0.97) the fit was more than 0.05 below the grid in 44 with v2.12.15 and in 11 now, none
+    below v2.12.15's: 3.3% of the series with n 500 (10 of 300), 1% with n 750 (1 of 100) and none with n 1000 (0 of
+    100), so the WARNING of a short sample comes below 750 returns. 2.4 times the time of v2.12.15 (2.2 to 2.5 by
+    cell: the constant fit and its refinement, the nested start and the starts in nu). With skewed standardized
+    residuals and symmetric errors the EGARCH now gets a warning too, with the measured rejection rates of gamma = 0
+    (with n 1000 the refit with dist='skewt' that it asks for did not reject less: 6.4% against 6.0% in one cell and
+    8.6% against 5.8% in another, with innovations of skewness -1.4, 500 series each; the gain was measured with n 2500).
+    Several extreme returns (v2.12.16): when the asymmetry LR rejects and still rejects without the largest |z|, it is
+    computed again without the 2 and then the 3 largest (asymmetry_lr["without_largest_k"]: the checks run, k = 1
+    first, each with k, labels, values, zs, lr, p and gamma, or None; it stops at the first that no longer rejects,
+    and a warning says on how many observations the rejection rests). With falls of 12 SDs planted in a symmetric
+    GARCH-t(5), the warning came in 36 of 39 rejections with 2 falls and n 500 (16 with the check of one alone), 23
+    of 26 with n 2000 (13), and with 3 falls in 34 of 38 (6) and 46 of 46 (22); the LR rejected without a warning in
+    0% to 6.7% of those series (22% to 53% with the check of one). The price: with a real asymmetry and no extreme
+    return planted the warning came in 14 of 51 rejections with gamma 0.10 and n 500 (7 with the check of one), 7 of
+    34 with gamma 0.05 and n 1000 (5), 3 of 34 with gamma 0.25 and n 1000 (2; a design with persistence 1.055, where
+    in 8 more of the 34 the check could not be run) and 1 of 80 with gamma 0.10 and n 2000 (0): in a short sample the
+    warning does not rule out asymmetry. The LR of the check fits its GARCH from arch's default start alone, so it
+    is not the LR garch_fit would give on the reduced series (_lr_without_largest).
+    Bounds of the QML (v2.12.16): with variance_dummies a NOTICE says when alpha or beta (at or under 1e-6) or omega
+    (1e-6 of the variance) is at its bound, where the standard errors do not have their usual reading (26 of 90 fits
+    of the measurement, 11 of them in a design without ARCH; there they differed by up to 4.1% from a sandwich of
+    analytic scores, against 0.04% in the 64 interior fits, the reference of the test). The NOTICE covers those
+    three lower bounds only: a GJR that ends on alpha + gamma = 0, or a persistence at its upper bound, gets none."""
     from statsmodels.stats.diagnostic import acorr_ljungbox
     s = _returns(r)
     dist = _dist_name(dist)       # arch takes "SkewT" or "StudentsT"; the checks below compare the skill's names
@@ -1114,38 +1258,43 @@ def garch_fit(r, vol: str = "garch", dist: str = "t", mean: str = "Constant", va
         # v2.12.9: the constant-variance model of the same mean and distribution is nested in the GARCH and the GJR
         # (alpha = beta = 0, and gamma = 0), so the fit must reach its log-likelihood; its optimum is also one more
         # start (claude/scripts/v2129/mede_v2.py: without it, GARCH-t fits stopped below it in 2% to 8% of series
-        # without ARCH, always with converged=True)
-        const_fit = _const_fit(sc, mean, dist) if vol in ("garch", "gjr") else None
+        # without ARCH, always with converged=True). v2.12.16: in the EGARCH too (alpha = gamma = beta = 0)
+        const_fit = _const_fit(sc, mean, dist)
         res, starts = _multi_start_fit(am, vol, sc, nested=const_fit,
-                                       nested_alt=getattr(const_fit, "unrefined", None))
+                                       nested_alt=getattr(const_fit, "unrefined", None), refine=True)
         const_llf = None if const_fit is None else float(const_fit.loglikelihood) + float(res.nobs) * np.log(c)
-        if vol in ("garch", "gjr"):
-            lam_c = (float(const_fit.params["lambda"]) if const_fit is not None and "lambda" in const_fit.params.index
-                     else np.nan)
-            if np.isfinite(lam_c) and abs(lam_c) >= _LAMBDA_EDGE:
-                # v2.12.13 (review r1, S2-1): near |lambda| = 1 the constant skewed t's maximum is not reliably found
-                warn.append(f"NOTICE: the constant-variance model with skewed t errors has lambda = {lam_c:.3f}, at or "
-                            f"above {_LAMBDA_EDGE} in size: near |lambda| = 1 its maximum is not reliably found (const_llf "
-                            "was up to 0.66 below it with |lambda| of 0.97 to 0.999, n 1000 and 3000, in the measurement "
-                            "of v2.12.13; that is not a bound), so neither the absence of the WARNING against it nor an "
-                            "LR against constant variance from const_llf is settled; with n of a few hundred and a "
-                            "strong skew it comes often, and its absence was measured only up to |lambda| 0.99 and n "
-                            "250 to 3000")
-            if const_fit is None:
-                warn.append("NOTICE: the check against the constant-variance model (nested in this one) could not be "
-                            "run: arch's fit of it did not converge")
-            elif int(res.convergence_flag) == 0 and float(res.loglikelihood) < float(const_fit.loglikelihood) - _NESTED_TOL:
-                warn.append(f"WARNING: this fit's log-likelihood is "
-                            f"{float(const_fit.loglikelihood) - float(res.loglikelihood):.3g} below that of the "
-                            "constant-variance model with the same mean and errors, which is nested in it: the optimiser "
-                            "stopped short of the maximum. Do not report this fit, its persistence or an LR against "
-                            "constant variance computed from it")
+        lam_c = (float(const_fit.params["lambda"]) if const_fit is not None and "lambda" in const_fit.params.index
+                 else np.nan)
+        if np.isfinite(lam_c) and abs(lam_c) >= _LAMBDA_EDGE:
+            # v2.12.13 (review r1, S2-1): near |lambda| = 1 the constant skewed t's maximum is not reliably found
+            warn.append(f"NOTICE: the constant-variance model with skewed t errors has lambda = {lam_c:.3f}, at or "
+                        f"above {_LAMBDA_EDGE} in size: near |lambda| = 1 its maximum is not reliably found (const_llf "
+                        "was up to 0.66 below it with |lambda| of 0.97 to 0.999, n 1000 and 3000, in the measurement "
+                        "of v2.12.13; that is not a bound), so neither the absence of the WARNING against it nor an "
+                        "LR against constant variance from const_llf is settled; with n of a few hundred and a "
+                        "strong skew it comes often, and its absence was measured only up to |lambda| 0.99 and n "
+                        "250 to 3000")
+        if const_fit is None:
+            warn.append("NOTICE: the check against the constant-variance model (nested in this one) could not be "
+                        "run: arch's fit of it did not converge")
+        elif int(res.convergence_flag) == 0 and float(res.loglikelihood) < float(const_fit.loglikelihood) - _NESTED_TOL:
+            warn.append(f"WARNING: this fit's log-likelihood is "
+                        f"{float(const_fit.loglikelihood) - float(res.loglikelihood):.3g} below that of the "
+                        "constant-variance model with the same mean and errors, which is nested in it: the optimiser "
+                        "stopped short of the maximum. Do not report this fit, its persistence or an LR against "
+                        "constant variance computed from it")
         if starts["default_below"]:
             warn.append(f"NOTICE: the optimiser's default start stopped at a log-likelihood {starts['gap']:.3g} below "
                         f"the best of the {starts['tried']} starts tried; the fit reported is the best one (with one "
                         "start, as before v2.12.7, the numbers would have been those of the lower optimum)"
                         + ("; the default was below the constant-variance model nested in this one, so the higher "
                            "start is kept even with a gain under 0.05" if starts.get("below_nested_switch") else ""))
+        if starts["shape"]["switch"]:
+            sh = starts["shape"]
+            warn.append(f"NOTICE: a start in the tail shape alone raised the log-likelihood by {sh['gap']:.3g}: "
+                        f"{sh['param']} went from {sh['from']:.4g} to {sh['to']:.4g} (the likelihood is nearly flat in "
+                        f"{sh['param']} when the tails are light, and the other starts do not move it; before v2.12.16 "
+                        "the lower fit was reported). The log-likelihood, AIC and BIC are those of the higher fit")
         if starts["default_failed"]:
             warn.append(f"NOTICE: the optimiser's default start did not converge; the fit reported converged from another "
                         f"of the {starts['tried']} starts tried, at least as high as where the default stopped (with one "
@@ -1157,8 +1306,9 @@ def garch_fit(r, vol: str = "garch", dist: str = "t", mean: str = "Constant", va
         if vol == "egarch" and len(sc) < EGARCH_MIN_N:
             warn.append(f"WARNING: EGARCH with {len(sc)} returns, fewer than {EGARCH_MIN_N}: its likelihood has several "
                         "optima at this size and no number of starts settles which is the maximum (EGARCH-t "
-                        "simulations, v2.12.7: a grid of 36 starts found a higher one than the 9 used here in 23% to "
-                        "32% of series with n 200 and 300, 1.7% with 500). Do not report this fit nor any of its "
+                        "simulations: a grid of 36 starts found a higher one than the starts used here in 23% to "
+                        "32% of series with n 200 and 300 in v2.12.7, and, with the starts of v2.12.16, in 3.3% with "
+                        "n 500, 1% with 750 and none with 1000). Do not report this fit nor any of its "
                         "coefficients (the asymmetry gamma included); use vol='gjr', which "
                         "models the same asymmetry, or a longer sample")
         params_s = res.params
@@ -1216,6 +1366,16 @@ def garch_fit(r, vol: str = "garch", dist: str = "t", mean: str = "Constant", va
                         "without the regressors (arch), which is nested in it: the optimiser stopped short of the "
                         "maximum (it happens with a persistence near 1). Do not report this fit or its regressor "
                         "tests; the model without the regressors is garch_fit without variance_dummies")
+        # v2.12.16: a variance parameter at its bound. The sandwich standard errors assume an interior optimum
+        v_sc = float(np.var(sc.to_numpy()))
+        at_bound = [nm for nm, val in zip(names, th) if (nm in ("alpha[1]", "beta[1]") and val <= _AT_BOUND)
+                    or (nm == "omega" and val <= _AT_BOUND * v_sc)]
+        if at_bound:
+            warn.append(f"NOTICE: {', '.join(at_bound)} {'is' if len(at_bound) == 1 else 'are'} at the lower bound of "
+                        "the parameter space: the standard errors, tests and intervals of this fit (the regressor "
+                        "tests included) assume an optimum inside it and do not have their usual reading here (in "
+                        "the measurement of v2.12.16 they also differed by up to 4% from standard errors computed "
+                        "from analytic scores in such fits, against 0.04% in the others)")
         dn = [f"delta[{col}]" for col in Dd.columns]
         names = names + dn + (["nu"] if dist == "t" else [])
         params, param_cov = _from_scaled(pd.Series(th, index=names), cov_s, vol, c)
@@ -1281,22 +1441,43 @@ def garch_fit(r, vol: str = "garch", dist: str = "t", mean: str = "Constant", va
         if ok_fit and p_lr < alpha:
             # v2.12.3: one extreme return can make the LR reject in a symmetric GARCH (see the docstring). The LR is
             # computed again with the observation of the largest |z| set to the sample mean; when it no longer
-            # rejects, a warning qualifies the rejection (it does not replace the LR). The check is of ONE
-            # observation: with two or three extreme returns it does not protect
-            asym["without_largest"] = _lr_without_largest(sc, res.std_resid, mean, dist)
-            wl = asym["without_largest"]
-            if wl is not None:
-                wl["value"] = wl["value"] / c          # the fit ran on c·r; the return is reported in r's units
-            if wl is None:
-                warn.append("the check of whether the asymmetry LR rests on one observation could not be run (a fit "
-                            "without the return of the largest |z| failed): look at the extreme returns before "
-                            "reading the LR")
-            elif np.isfinite(wl["p"]) and wl["p"] >= alpha:
+            # rejects, a warning qualifies the rejection (it does not replace the LR). v2.12.16: the same with the
+            # two and the three largest |z| (with two or three extreme returns the check of one did not protect),
+            # stopping at the first that no longer rejects
+            checks = []
+            for k_wl in range(1, _WITHOUT_LARGEST_K + 1):
+                w_k = _lr_without_largest(sc, res.std_resid, mean, dist, k=k_wl)
+                if w_k is not None:
+                    w_k["value"] = w_k["value"] / c    # the fit ran on c·r; the returns are reported in r's units
+                    w_k["values"] = [v_ / c for v_ in w_k["values"]]
+                checks.append(w_k)
+                if w_k is not None and np.isfinite(w_k["p"]) and w_k["p"] >= alpha:
+                    break
+            asym["without_largest"] = checks[0]
+            asym["without_largest_k"] = checks
+            wl = checks[-1]
+            stopped = wl is not None and np.isfinite(wl["p"]) and wl["p"] >= alpha
+            if stopped and wl["k"] == 1:
                 warn.append(f"the asymmetry LR rests on one observation: with the return of the largest |z| "
                             f"({wl['label']}: {wl['value']:.4g}, z = {wl['z']:.1f}) set to the sample mean, LR = "
                             f"{wl['lr']:.2f}, p = {wl['p']:.2g} (it was {lr:.2f}, p = {p_lr:.2g}). A single extreme "
                             "return, up or down, can produce this rejection without any asymmetric response; look "
                             "at that date and do not read the LR or γ as evidence of asymmetry on this sample alone")
+            elif stopped:
+                obs = "; ".join(f"{lb}: {vv:.4g}, z = {zz:.1f}" for lb, vv, zz in zip(wl["labels"], wl["values"], wl["zs"]))
+                warn.append(f"the asymmetry LR rests on {wl['k']} observations: with the returns of the {wl['k']} "
+                            f"largest |z| ({obs}) set to the sample mean, LR = {wl['lr']:.2f}, p = {wl['p']:.2g} (it "
+                            f"was {lr:.2f}, p = {p_lr:.2g}). A few extreme returns can produce this rejection without "
+                            "any asymmetric response; look at those dates and do not read the LR or γ as evidence of "
+                            "asymmetry on this sample alone. With a real asymmetry this warning also comes (see the "
+                            "docstring for how often)")
+            elif any(w_k is None for w_k in checks):
+                warn.append("the check of whether the asymmetry LR rests on one observation could not be run (a fit "
+                            "without the return of the largest |z| failed): look at the extreme returns before "
+                            "reading the LR" if checks[0] is None and all(w_k is None for w_k in checks) else
+                            "the check of whether the asymmetry LR rests on a few observations could not be run for "
+                            f"k = {', '.join(str(i + 1) for i, w_k in enumerate(checks) if w_k is None)} of the largest "
+                            "|z| (a fit without them failed): look at the extreme returns before reading the LR")
             warn.append(f"asymmetry omitted: the GJR improves on this symmetric GARCH (LR = {lr:.2f}, p = {p_lr:.2g}, "
                         f"γ = {asym['gamma']:.4f}); use 'gjr' or 'egarch'"
                         + (f" — the sign-bias tests miss it here (joint p = {sb['joint_p']:.3f}): they have little "
@@ -1313,6 +1494,14 @@ def garch_fit(r, vol: str = "garch", dist: str = "t", mean: str = "Constant", va
                     "may reject too often in long samples (measured with innovations of skewness -1: 6%, 8% and 14% "
                     "at 5% with n = 500, 2000 and 5000; 7%, 5% and 5% with dist='skewt'); refit with dist='skewt' "
                     "before reading asymmetry_lr or γ")
+    if vol == "egarch" and dist not in _SKEWT and skew_p < alpha:
+        # v2.12.16: the same reading for the EGARCH's γ, measured (claude/scripts/v21216/p0_vol14.py, M3)
+        warn.append(f"the standardized residuals are skewed (self-normalized t of z³ = {skew_t:.2f}, p = {skew_p:.2g}) "
+                    f"and '{dist}' errors are symmetric: in long samples γ can absorb part of the skewness (measured "
+                    "with a symmetric response, γ = 0, and innovations of skewness -1: the test of γ = 0 rejected at "
+                    "5% in 6.0% of 500 series with n = 1000, as often as with symmetric innovations, 6.6%, and in "
+                    "8.3% of 300 with n = 2500, against 4.0% with dist='skewt'); refit with dist='skewt' before "
+                    "reading γ in a long sample")
     if vol == "gjr" and dist in _SKEWT and not np.isfinite(kappa):
         warn.append("E[z²·1(z<0)] of the fitted skewed t could not be computed: the persistence uses γ/2, which is "
                     "exact only for symmetric errors")
