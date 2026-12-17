@@ -2290,6 +2290,122 @@ check("v2.12.16 (TST-05): the verdict of the asymmetry LR does not depend on the
       and all(abs(v_[1] - r_[0][1]) < 1e-3 and (v_[2] < 0.05) == (r_[0][2] < 0.05) and v_[3:] == r_[0][3:]
               for r_ in _t05.values() for v_ in r_[1:])
       and _t05[162127][0][4] == 1 and _t05[162001][0][4] == 0, _t05)
+# ============================================================ v2.12.16, review r1: the checks its mutants asked for
+# (claude/revisao-v2.12.16-r1.md of the development repository, F2, F4 and F6)
+# --- F2.1: the p of the real _lr_without_largest is the chi-square(1) tail of its LR, whatever k
+_fr1 = _safe16(quiet, vol.garch_fit, x16, "garch", show=False)
+_wr1 = {k_: _safe16(vol._lr_without_largest, x16, _fr1["std_resid"], "Constant", "t", k=k_) for k_ in (1, 2, 3)} \
+    if isinstance(_fr1, dict) else {}
+check("review r1 (F2): the p of _lr_without_largest is the chi-square(1) tail of its LR for k = 1, 2 and 3 (it is the "
+      "p that stops the loop and is printed), with an LR above 0.5 in at least one of k = 2 and 3 (at an LR of 0 every "
+      "degree of freedom gives p = 1)",
+      len(_wr1) == 3 and all(isinstance(v_, dict) and abs(v_["p"] - float(stats.chi2.sf(v_["lr"], 1))) < 1e-12 and v_["k"] == k_
+                             for k_, v_ in _wr1.items())
+      and max(_wr1[2]["lr"], _wr1[3]["lr"]) > 0.5,
+      {k_: (v_["lr"], v_["p"]) if isinstance(v_, dict) else v_ for k_, v_ in _wr1.items()})
+
+# --- F2.2: const_llf of an EGARCH in the units of r when the series is rescaled
+fce_s = _safe16(quiet, vol.garch_fit, pd.Series(_rc16 * 0.01), "egarch", show=False)
+check("review r1 (F2): const_llf of an EGARCH is in the units of r: the same series times 0.01 is rescaled by "
+      "garch_fit and its const_llf is higher by n ln 100, to 1e-3",
+      isinstance(fce, dict) and isinstance(fce_s, dict) and fce_s["scale"] != 1.0 and fce_s["const_llf"] is not None
+      and abs(fce_s["const_llf"] - fce["const_llf"] - len(_rc16) * np.log(100.0)) < 1e-3,
+      (fce_s if not isinstance(fce_s, dict) else (fce_s["scale"], fce_s["const_llf"]), fce["const_llf"] if isinstance(fce, dict) else fce))
+
+# --- F2.3 and F2.4: the bound NOTICE under rescaling, and never for gamma
+x16c = x16b * 0.001
+
+
+def _bound_notes_on(x_, v_name, vals):
+    vol._garch_mle = _mle_with(vals)
+    try:
+        f = _safe16(quiet, vol.garch_fit, x_, v_name, dist="normal", variance_dummies=_D16, show=False)
+    finally:
+        vol._garch_mle = _mle16
+    return [w for w in f["warnings"] if "at the lower bound of the parameter space" in w] if isinstance(f, dict) else f
+
+
+fq16c = _safe16(quiet, vol.garch_fit, x16c, "garch", dist="normal", variance_dummies=_D16, show=False)
+_c16c = fq16c["scale"] if isinstance(fq16c, dict) else np.nan
+_v16c = float(np.var(x16c.to_numpy() * _c16c))
+_bnc = {k_: _bound_notes_on(x16c, "garch", {"omega": m_ * _v16c}) for k_, m_ in (("0.5e-6", 0.5e-6), ("2e-6", 2e-6))}
+check("review r1 (F2): the bound of omega is relative to the variance of the series as fitted: the series in units of "
+      "0.001 is rescaled (scale above 1), and omega at 0.5e-6 of the rescaled variance gets the NOTICE, at 2e-6 none "
+      "(with the variance of the series as given, about 1e-5, neither would)",
+      _c16c > 1.0 and float(np.var(x16c.to_numpy())) < 1e-4 and _v16c > 1e-2
+      and isinstance(_bnc["0.5e-6"], list) and len(_bnc["0.5e-6"]) == 1 and _bnc["0.5e-6"][0].startswith("NOTICE: omega is at")
+      and _bnc["2e-6"] == [], (_c16c, _v16c, _bnc))
+_bng = {k_: _bound_notes_on(x16b, "gjr", v_) for k_, v_ in (("gamma -0.05", {"gamma[1]": -0.05}), ("gamma 0", {"gamma[1]": 0.0}),
+                                                             ("gamma 0, alpha 0", {"gamma[1]": 0.0, "alpha[1]": 0.0}))}
+check("review r1 (F2): the NOTICE never names gamma, which has no lower bound at 0 in a GJR: none with gamma at -0.05 "
+      "or at 0 and the others interior; with alpha at 0 too it names alpha[1] alone",
+      _bng["gamma -0.05"] == [] and _bng["gamma 0"] == [] and isinstance(_bng["gamma 0, alpha 0"], list)
+      and len(_bng["gamma 0, alpha 0"]) == 1 and _bng["gamma 0, alpha 0"][0].startswith("NOTICE: alpha[1] is at the lower bound"),
+      _bng)
+
+# --- F2.5 and F2.6: the NOTICE of the shape with a skewed t names eta
+vol._multi_start_fit = lambda *a, **kw: (lambda rr: (rr[0], dict(rr[1], shape={
+    "tried": 5, "gap": 0.12345, "switch": True, "param": "eta", "from": 12.3456, "to": 250.04})))(_msf16(*a, **kw))
+try:
+    _fe = _safe16(quiet, vol.garch_fit, x16, "garch", dist="skewt", show=False)
+finally:
+    vol._multi_start_fit = _msf16
+_ne = [w for w in _fe["warnings"] if "tail shape alone" in w] if isinstance(_fe, dict) else _fe
+check("review r1 (F2): with a skewed t the NOTICE of the shape names eta ('eta went from 12.35 to 250 (', 'nearly "
+      "flat in eta') and not nu",
+      isinstance(_ne, list) and len(_ne) == 1 and "raised the log-likelihood by 0.123: eta went from 12.35 to 250 (" in _ne[0]
+      and "nearly flat in eta" in _ne[0] and "nu" not in _ne[0].replace("numbers", ""), _ne)
+
+# --- F2.7, F2.8, F4 and a mutant of the shape's "tried": a start in alpha and beta wins first (the nested one, whose
+# nu is not the default's), then two starts in the shape are above it and one raises
+_G16 = ["mu", "omega", "alpha[1]", "beta[1]", "nu"]
+
+
+def _rule_r1(sv):
+    if (round(float(sv["alpha[1]"]), 2), round(float(sv["beta[1]"]), 2)) != (0.01, 0.01):
+        return -100.5, 0
+    nu_ = round(float(sv["nu"]), 1)
+    if nu_ == 30.0:
+        raise RuntimeError("a start in the shape that fails")
+    return {7.5: -99.0, 10.0: -98.8, 100.0: -98.5, 499.0: -98.7}[nu_], 0
+
+
+m_r1 = _Model16(_G16, (-100.0, 0, [0.1, 0.1, 0.1, 0.8, 5.0]), _rule_r1)
+r_r1 = _safe16(vol._multi_start_fit, m_r1, "garch", _x16, nested=_Nested16(-101.0, mu=0.02, sigma2=4.0, nu=7.5), refine=True)
+b_r1, i_r1 = r_r1 if isinstance(r_r1, tuple) else (None, {})
+_sh1 = i_r1.get("shape", {})
+check("review r1 (F2, F4): the nested start (nu 7.5) wins by 1.0 over the default (nu 5), then the starts in nu at 10 "
+      "(+0.2), 100 (+0.5) and 499 (+0.3) are above it and the one at 30 raises: the fit kept is the highest (nu 100), "
+      "shape = tried 5 (the failed start counts), gap 0.5, from 7.5 (the fit kept, not the default's 5), to 100; "
+      "'gap' of the starts is 1.0, the gain before the shape, and the two gaps add up to llf_best - llf_default",
+      b_r1 is not None and b_r1.loglikelihood == -98.5 and float(b_r1.params["nu"]) == 100.0
+      and _sh1.get("tried") == 5 and _sh1.get("switch") is True and abs(_sh1.get("gap", 0) - 0.5) < 1e-12
+      and _sh1.get("from") == 7.5 and _sh1.get("to") == 100.0 and i_r1.get("chosen") == len(vol._STARTS["garch"])
+      and abs(i_r1.get("gap", 0) - 1.0) < 1e-12 and i_r1.get("default_below") is True
+      and abs(i_r1["gap"] + _sh1["gap"] - (i_r1["llf_best"] - i_r1["llf_default"])) < 1e-12,
+      r_r1 if not isinstance(r_r1, tuple) else i_r1)
+
+# --- F6: the GED, whose shape arch also calls nu, gets no start in the shape (not measured); the t does
+_ged = {}
+for _d in ("ged", "t"):
+    _am = _arch16.arch_model(x16, mean="Constant", vol="GARCH", p=1, o=0, q=1, dist=_d)
+    _r = _safe16(vol._multi_start_fit, _am, "garch", x16.to_numpy(), refine=True)
+    _ged[_d] = _r[1]["shape"] if isinstance(_r, tuple) else _r
+_fged = _safe16(quiet, vol.garch_fit, x16, "garch", dist="ged", show=False)
+check("review r1 (F6): with GED errors no start in the shape is tried (param None, tried 0, also through garch_fit) "
+      "although arch names its shape nu; with t errors param is 'nu' and 4 or 5 starts are tried",
+      isinstance(_ged["ged"], dict) and _ged["ged"]["param"] is None and _ged["ged"]["tried"] == 0
+      and isinstance(_ged["t"], dict) and _ged["t"]["param"] == "nu" and _ged["t"]["tried"] in (4, 5)
+      and isinstance(_fged, dict) and _fged["starts"]["shape"]["tried"] == 0 and "nu" in _fged["params"]["coef"].index,
+      _ged)
+
+# --- a mutant of the reviewer's: the EGARCH's skewness warning at an n under 1000
+f_ske9 = _safe16(quiet, vol.garch_fit, x_sk[:900], "egarch", show=False)
+check("review r1 (F2): the EGARCH's skewness warning does not depend on n: with 900 returns of the skewed series "
+      "(p below 0.05) it is printed once",
+      isinstance(f_ske9, dict) and f_ske9["std_resid_skew"]["p"] < 0.05 and sum("standardized residuals are skewed" in w for w in f_ske9["warnings"]) == 1,
+      f_ske9["std_resid_skew"] if isinstance(f_ske9, dict) else f_ske9)
+
 
 print(f"\n{sum(ok)}/{len(ok)} checks passed")
 sys.exit(0 if all(ok) else 1)

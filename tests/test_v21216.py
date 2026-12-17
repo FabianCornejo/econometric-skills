@@ -64,12 +64,12 @@ _cw = ("6 of 20 series with n 1000, 8 of 20 with n 2500 and 14 of 20 of a GJR (u
        "36 of 39 rejections with 2 falls and n 500 (16 with the check of one)", "23 of 26 with n 2000 (13)",
        "34 of 38 (6) and 46 of 46 (22)", "0% to 6.7% of those series (22% to 53% before)",
        "14 of 51 rejections with gamma 0.10 and n 500 (7 before)", "7 of 34 with gamma 0.05 and n 1000 (5)",
-       "3 of 34 with gamma 0.25 and n 1000 (2)", "1 of 80 with gamma 0.10 and n 2000 (0)",
+       "3 of 34 with gamma 0.25 and n 1000 (2; a design with persistence 1.055", "1 of 80 with gamma 0.10 and n 2000 (0)",
        "26 of 90 fits of the measurement were at a bound, 11 of them in a design without ARCH",
        "6.0% of 500 series with n 1000", "(6.6%)", "8.3% of 300 series with n 2500", "4.0% with `dist=\"skewt\"`",
        "4.3e-4 at most in 64 interior fits", "up to 4.1% at a bound", "3 of 1,440 hard series", "4 of 160 series",
        "1.13 times the time in that cell", "in 300 series", "1.33 times as long", "(1.25 to 1.42 by cell)",
-       "2.37 times (2.17 to 2.44", "52 of 225 above", "`risk.var_garch` gives the numbers of v2.12.15")
+       "2.37 times (2.17 to 2.45", "52 of 225 above", "`risk.var_garch` gives the numbers of v2.12.15")
 check("the CHANGELOG entry states each measured number once (the logs: m1b_resumo, m2b_resumo, tempo_sozinho, "
       "perfil_nu_2500, vol19_caso and vol22 of the development repository; p0_resumo and m3_resumo for the rest)",
       once(entry, _cw) == [], once(entry, _cw))
@@ -84,14 +84,14 @@ _dw = ("Starts in the tail shape (v2.12.16;", "6 of 20 series (n 1000), 8 of 20 
        "52 fits changed, none ended below v2.12.15's", "went from 0.22 and 0.20 below to the maximum",
        "1.33 times the time of v2.12.15 with t or skewed t errors (1.25 to 1.42 by cell",
        "EGARCH (v2.12.16):", "alpha -700, gamma 993 and nu 2.05 as converged, 3,516 below a 36-start grid",
-       "2 such fits in 500 series", "that series ends 3.07 below the grid", "in 44 with v2.12.15 and in 11 now",
+       "2 such fits in 500 series", "That series then ends 3.07 below the grid", "in 44 with v2.12.15 and in 11 now",
        "3.3% of the series with n 500 (10 of 300), 1% with n 750 (1 of 100) and none with n 1000 (0 of 100)",
-       "2.4 times the time of v2.12.15 (2.2 to 2.4 by cell", "With fewer than 750 returns (EGARCH_MIN_N; 500 until v2.12.15)",
+       "2.4 times the time of v2.12.15 (2.2 to 2.5 by cell", "With fewer than 750 returns (EGARCH_MIN_N; 500 until v2.12.15)",
        "Several extreme returns (v2.12.16):", 'asymmetry_lr["without_largest_k"]',
        "36 of 39 rejections with 2 falls and n 500 (16 with the check of one alone)", "23 of 26 with n 2000 (13)",
        "34 of 38 (6) and 46 of 46 (22)", "0% to 6.7% of those series (22% to 53% with the check of one)",
        "14 of 51 rejections with gamma 0.10 and n 500 (7 with the check of one)", "7 of 34 with gamma 0.05 and n 1000 (5)",
-       "3 of 34 with gamma 0.25 and n 1000 (2)", "1 of 80 with gamma 0.10 and n 2000 (0)",
+       "3 of 34 with gamma 0.25 and n 1000 (2; a design with persistence 1.055", "1 of 80 with gamma 0.10 and n 2000 (0)",
        "Bounds of the QML (v2.12.16):", "26 of 90 fits of the measurement, 11 of them in a design without ARCH",
        "up to 4.1% from a sandwich of analytic scores, against 0.04% in the 64 interior fits",
        "for 'garch' and 'gjr' since v2.12.9 and for 'egarch' since v2.12.16")
@@ -124,8 +124,8 @@ ir = read("econometrics/references/interpretation-rules.md")
 sec = ir.split("## Rules added in v2.12.16\n", 1)[1].split("\n## ", 1)[0] if "## Rules added in v2.12.16\n" in ir else ""
 sec7 = ir[ir.index("## Rules added in v2.12.7"):ir.index("## Rules added in v2.12.9")]
 _iw = ("**A fit whose nu moved is the higher one; do not compare its criteria with an older run.**",
-       "in 6 to 14 of 20 series", "(0.0005 at most in those series)",
-       "**An EGARCH fitted to fewer than 750 returns is not reported.**", "3.3% of series with n 500, 1% with 750 and none with 1000",
+       "in 6 to 14 of 20 series", "(0.0005 at most in the series measured, all with n 1000 or more)",
+       "**An EGARCH fitted to fewer than 750 returns is not reported.**", "3.3% of series with n 500 (10 of 300), 1% with 750 (1 of 100) and none with 1000 (0 of 100)",
        "**An asymmetry LR that rests on two or three observations is not evidence of asymmetry either.**",
        "14 of 51 rejections with n 500 and in 1 of 80 with n 2000",
        "**Standard errors at a bound are not read as tests.**", "do not write that a regressor is or is not significant",
@@ -159,6 +159,26 @@ check("the module test has the section of v2.12.16 and no longer requires the EG
       "warning or without const_llf",
       tv.count("# ============================================================ v2.12.16: the tail shape") == 1
       and "not for an EGARCH (not measured there)" not in tv and "const_llf None)" not in tv)
+
+# review r1 (claude/revisao-v2.12.16-r1.md of the development repository): what the texts now say
+_r1c = ("It is no longer absurd, and it is not a fit to report either", "0.0016 for gamma, z = -45",
+        "a design with persistence 1.055, where in 8 more of the 34 the check could not be run",
+        "a GJR that ends on alpha + gamma = 0 gets none", "8.6% against 5.8%", "1.5 to 1.7 times as long in two cells of 12 series",
+        "Normal and GED errors get no start in the shape", "more than 0.1 apart in 38 of 120 checks",
+        "`starts[\"gap\"]` is the gain of the starts in alpha and beta alone")
+_r1d = ("still not at a maximum", "standard errors that are not usable (0.0016 for gamma, z = -45",
+        "a design with persistence 1.055", "The LR of the check fits its GARCH from arch's default start alone",
+        "The NOTICE covers those three lower bounds only", "1.5 to 1.7 times in two cells of 12 series",
+        "8.6% against 5.8% in another", "read it as tails close to normal, not as an estimate")
+wdoc = flat(vol._lr_without_largest)
+check("review r1: the CHANGELOG and the docstrings say that the EGARCH series of the fix is still not a fit to report, "
+      "name the non-stationary design of one cell, the bounds the NOTICE does not cover, the time with a real "
+      "asymmetry, that the GED gets no start in the shape, and that the LR of the check of k observations uses one "
+      "start (each phrase once); 'ordinary coefficients' and 'as in garch_fit' are gone",
+      once(entry, _r1c) == [] and once(gdoc, _r1d) == [] and "ordinary coefficients" not in entry
+      and "as in garch_fit" not in wdoc and "arch's default start alone" in wdoc
+      and "not the GED" in mdoc and "then the nested start, then nested_alt's" in mdoc,
+      (once(entry, _r1c), once(gdoc, _r1d)))
 
 # every file of econometrics/ but the two scripts and the two references changed equals v2.12.15's (091c5d6; hashed
 # from git there, LF)
