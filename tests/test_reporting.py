@@ -867,6 +867,8 @@ check("v2.12.17 cross_check: each finding has the action of its kind, and the pr
 check("v2.12.17 cross_check: the weak check gives the spread in the action and the tolerance's share in the message",
       "(0.3)" in _k["weak"]["warnings"][0]["action"] and "43%" in _k["weak"]["warnings"][0]["message"],
       _k["weak"]["warnings"])
+check("v2.12.17 (review r1) the disagreement's message gives the spread and the required criterion",
+      "(spread 2, required " in _k["disagree"]["warnings"][0]["message"], _k["disagree"]["warnings"][0]["message"])
 _ki, _ti = quiet(rp.cross_check, {"a": 1.0, "b": 1.1})
 check("v2.12.17 (review r1, S3-3) cross_check without se (kind 'implementation') that disagrees: the action looks for a "
       "coding or data difference and does not speak of methods or assumptions",

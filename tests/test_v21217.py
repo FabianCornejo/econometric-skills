@@ -99,7 +99,8 @@ check("section v2.12.17: the four rules (every WARNING and NOTICE; the detectabl
                                      "**A detectable coefficient comes from the script, with its test named.**",
                                      "**`reporting.cross_check` returns findings.**",
                                      "**A derived number in a reviewed text is checked against the printed output.**",
-                                     "73% to 81%", "72.9% to 76.5% with GARCH errors", "six validations from v2.9.0 to v2.12.15"))
+                                     "73% to 81%", "72.9% to 76.5% with GARCH errors", "six validations from v2.9.0 to v2.12.15",
+                                     "with about 80% power. Quote that number"))
       and ir.index("## Rules added in v2.12.17") < ir.index("## Rules added in v2.12.16"), fs[:300])
 check("review r1 of v2.12.17: the relay rule allows grouping identical warnings and names an inapplicable one with the "
       "reason (S3-4); the power is given by n (S2-5); a review without execution writes no replacement number (S2-4)",
@@ -146,6 +147,7 @@ check("volatility.md: lr_test takes only mle results and refuses a garch_fit res
       all(vm.count(w) == 1 for w in ("takes only `mle` results and refuses a `garch_fit` result (v2.12.17)",
                                      "**A flat likelihood in ν moves the LR between machines (v2.12.17).**",
                                      "0.15 on x and 0.41 on (x/100)·100", "0.73 on one machine and 0.34 on another",
+                                     "(ν 106 to 121, arch 7.2; v2.12.4)", "ν of 130 to 175, bootstrap p 0.60 against 0.71; v2.12.8",
                                      "Read the conclusion and the order of magnitude, not the second decimal.")))
 sys.path.insert(0, str(SKILL / "scripts"))
 import estimation  # noqa: E402

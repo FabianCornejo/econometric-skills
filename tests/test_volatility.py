@@ -2450,6 +2450,16 @@ check("v2.12.17 stylized_facts prints the note with the number as stored (3 sign
       and all(s in _sf17["ljung_box_robust"]["power_note"] for s in (
           "about 80% power at level 0.05", "the t test of that coefficient", "73% to 81%",
           "it says nothing about the power of the Ljung-Box")), _sf17["ljung_box_robust"]["power_note"][-300:])
+_sf17b = quiet(vol.stylized_facts, _x17, alpha=0.01, show=False)
+_m17b = _sf17b["ljung_box_robust"].get("ar1_mde") or {}
+check("v2.12.17 (review r1) stylized_facts passes its alpha to the note: at alpha 0.01 the number is "
+      "(z_0.995 + z_0.80) / (z_0.975 + z_0.80) times the one at 0.05, the note says 'at level 0.01', and the estimate "
+      "printed is the coefficient, not the SE",
+      abs(_m17b.get("mde", np.nan) / _m17.get("mde", np.nan)
+          - (stats.norm.ppf(0.995) + stats.norm.ppf(0.8)) / (stats.norm.ppf(0.975) + stats.norm.ppf(0.8))) < 1e-10
+      and "at level 0.01 is" in _sf17b["ljung_box_robust"]["power_note"]
+      and f"estimate {_m17.get('coef', np.nan):.3g})" in _sf17["ljung_box_robust"]["power_note"]
+      and f"(HC3) {_m17.get('se', np.nan):.3g};" in _sf17["ljung_box_robust"]["power_note"], (_m17b, _m17))
 _ar17 = np.empty(1000)
 _ar17[0] = 0.0
 _ea = np.random.default_rng(2121706).standard_normal(1000)
