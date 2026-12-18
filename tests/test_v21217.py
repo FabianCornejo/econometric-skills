@@ -69,8 +69,10 @@ check("the entry gives each measured number of the release once: the power at th
                                      "the t test rejected 13% to 36% at 5% on independent such series",
                                      "0.15 on x and 0.41 on (x/100)·100", "0.73 on one machine and 0.34 on another")),
       [w for w in ("77.1% to 80.5%", "8 of 8 runs") if fe.count(w) != 1])
-_n = re.search(r"\*\*Checks:\*\* (\d+) in (\d+) files", entry)
-check("the number of checks is the same in the CHANGELOG entry, the README and the marketplace description "
+# changed in v2.12.18: the count is read from the newest entry that declares one (the entry of v2.12.17 against the
+# current README held only while v2.12.17 was the last version)
+_n = re.search(r"\*\*Checks:\*\* (\d+) in (\d+) files", cl)
+check("the number of checks of the newest CHANGELOG entry is the one in the README and the marketplace description "
       "(review r1, S3-6)",
       _n is not None and f"**{_n.group(1)} checks** in `tests/`" in read("README.md")
       and f"{_n.group(1)} tested checks." in mk["description"], _n and _n.group(1))

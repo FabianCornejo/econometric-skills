@@ -904,5 +904,28 @@ check("v2.12.18 the same call left to converge: the estimates moved away from th
       and len(_l_c18) == 1 and f"every |t| is {np.mean(_q_c18):.2f} (one size" in _l_c18[0],
       (e_c18["params"].tolist(), e_s18["params"].tolist(), _q_c18, _l_c18))
 
+# v2.12.18 (TST-07): the z of the wide-band check with m columns is the normal quantile whose tail is that of
+# HAC_BAND_Z divided by m (3.585 with 8 columns). Two matrices found by a saved search (development repository,
+# claude/scripts/v21218/busca_zm.py: seven iid columns and one AR(1) with 0.10, n 1500; seeds copied from its log)
+# sit on each side: the first is flagged with that z and would not be with the tail divided by m^1.1 (z 3.639), the
+# second is not flagged and would be with m^0.9. A mutant that changes the exponent lived since v2.12.0.
+def _band_x18(seed):
+    g = np.random.default_rng([2718, 10, seed])
+    X = g.standard_normal((1500, 8))
+    e = g.standard_normal(1500)
+    for i in range(1, 1500):
+        e[i] = 0.10 * e[i - 1] + np.sqrt(1 - 0.10 ** 2) * e[i]
+    X[:, 3] = e
+    return X
+
+
+_bz_a18 = est._hac_band(_band_x18(162), None, "parzen", False)
+_bz_b18 = est._hac_band(_band_x18(16), None, "parzen", False)
+check("v2.12.18 _hac_band with 8 columns, the z of the family (tail of HAC_BAND_Z over m): a column whose excess is "
+      "between the z of m and the z of m^1.1 is flagged (column 3, ratio 1.366, 15 lags), and one between the z of "
+      "m^0.9 and the z of m is not",
+      _bz_a18[0] is True and _bz_a18[1] == 3 and abs(_bz_a18[2] - 1.3661) < 5e-4 and _bz_a18[3] == 15
+      and _bz_b18[0] is False, (_bz_a18, _bz_b18))
+
 print(f"\n{sum(ok)}/{len(ok)} checks passed")
 sys.exit(0 if all(ok) else 1)
