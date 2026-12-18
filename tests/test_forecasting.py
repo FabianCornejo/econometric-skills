@@ -488,16 +488,206 @@ _rw1 = fc.rolling_origin(_ya, order=(1, 0, 0), start=60, window=30, refit_every=
 check("v2.12.10 (review r1 S3-2): with a window every origin is re-estimated, refit_every ignored (the docstring says "
       "so)", _rw3.equals(_rw1) and not _rw3.equals(fc.rolling_origin(_ya, order=(1, 0, 0), start=60, refit_every=3)))
 _xe = pd.DataFrame({"x": _g15.normal(size=80)}, index=_ya.index).shift(1)
-_re = fc.rolling_origin(_ya, order=(1, 0, 0), start=50, exog=_xe)
-_re2 = fc.rolling_origin(_ya.iloc[1:], order=(1, 0, 0), start=50, exog=_xe.iloc[1:])
-# a gap in the middle of exog is dropped too, but statsmodels then refuses to forecast ("No supported index is
-# available"), with a date or an integer index: a loud error, in the Backlog (review r1 triage), not tested here
+def _ro_or_empty(*a, **k):
+    """rolling_origin, or an empty frame when it raises (v2.12.19: so that a broken function fails the check that
+    follows, not the file)."""
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            return fc.rolling_origin(*a, **k)
+    except Exception:  # noqa: BLE001
+        return pd.DataFrame()
+
+
+_re = _ro_or_empty(_ya, order=(1, 0, 0), start=50, exog=_xe)
+_re2 = _ro_or_empty(_ya.iloc[1:], order=(1, 0, 0), start=50, exog=_xe.iloc[1:])
+# a gap in the middle of exog: refused by the skill since v2.12.19 (FC-01; the block at the end of this file)
 check("v2.12.10 (review r1 S3-2): rolling_origin with a lagged exog drops its first row (missing) and equals the run "
       "on the data without it (79 rows, 29 forecasts from position 50)", _re.equals(_re2) and len(_re) == 29,
       (len(_re), len(_re2)))
 _ro_s = fc.rolling_origin(_yy, order=(0, 0, 0), start=0.8)
 check("v2.12.10: rolling_origin with start as a share: 0.8 of 60 is the position 48 (12 forecasts)",
       len(_ro_s) == 12 and _ro_s.index[0] == _yy.index[48], (len(_ro_s), _ro_s.index[0]))
+
+# ------------------------------------------------------------------ v2.12.19 (FC-01): a hole in the middle of exog
+# Before: the rows with a missing regressor were dropped wherever they were, and with one in the middle statsmodels
+# refused the forecast ("No supported index is available"). Now the skill refuses, names the dates, and still drops
+# the incomplete rows at the two ends (what lag_exog leaves).
+
+
+def _err_text(f, *a, **k):
+    """The message of the ValueError that f raises; "" when it raises nothing; "other: ..." for another exception."""
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            f(*a, **k)
+    except ValueError as _e:
+        return str(_e)
+    except Exception as _e:  # noqa: BLE001
+        return f"other: {type(_e).__name__}: {_e}"
+    return ""
+
+
+_xf = pd.DataFrame({"x": _g15.normal(size=80), "w": _g15.normal(size=80)}, index=_ya.index)
+_x1 = _xf.copy()
+_x1.iloc[40, 1] = np.nan
+_m1 = _err_text(fc.rolling_origin, _ya, order=(1, 0, 0), start=60, exog=_x1)
+check("v2.12.19 FC-01: one missing value in the middle of exog (date index): ValueError of the skill that counts the "
+      "row, gives its date and says what to do; not the statsmodels message",
+      _m1.startswith("rolling_origin: exog has 1 row(s) with a missing value between complete rows")
+      and str(_ya.index[40]) in _m1 and "fill those values" in _m1 and "No supported index" not in _m1, _m1)
+_yi = pd.Series(_ya.to_numpy().copy())     # a copy: without copy-on-write (pandas 2.2) the array is shared
+_xi = pd.DataFrame(_xf.to_numpy().copy(), columns=["x", "w"])
+_xi.iloc[[30, 31, 33, 35, 36, 38, 39], 0] = np.nan
+_m2 = _err_text(fc.rolling_origin, _yi, order=(1, 0, 0), start=60, exog=_xi)
+check("v2.12.19 FC-01: seven rows with a hole (integer index): the message counts 7, lists the first five positions "
+      "(30, 31, 33, 35, 36) and then '...', and does not list the sixth (38)",
+      _m2.startswith("rolling_origin: exog has 7 row(s)") and "(at 30, 31, 33, 35, 36, ...)" in _m2
+      and "38" not in _m2, _m2)
+_x5 = _xf.copy()
+_x5.iloc[[10, 20, 30, 40, 50], 0] = np.nan
+_m5 = _err_text(fc.rolling_origin, _ya, order=(1, 0, 0), start=60, exog=_x5)
+check("v2.12.19 FC-01: exactly five rows with a hole: all five dates and no '...'",
+      _m5.startswith("rolling_origin: exog has 5 row(s)") and all(str(_ya.index[_i]) in _m5 for _i in
+                                                                  (10, 20, 30, 40, 50)) and "..." not in _m5, _m5)
+# the two ends: rows 0, 1 (start) and 78, 79 (end) incomplete; the run equals the one on rows 2..77
+_x2 = _xf.copy()
+_x2.iloc[[0, 1], 0] = np.nan
+_x2.iloc[[78, 79], 1] = np.nan
+_ra = _ro_or_empty(_ya, order=(1, 0, 0), start=50, exog=_x2)
+_rb = _ro_or_empty(_ya.iloc[2:78], order=(1, 0, 0), start=50, exog=_xf.iloc[2:78])
+check("v2.12.19 FC-01: incomplete rows at the start (2) and at the end (2) are dropped: the run equals the one on the "
+      "76 complete rows (26 forecasts from position 50, the last target is row 77)",
+      len(_ra) == 26 and _ra.equals(_rb) and _ra.index[-1] == _ya.index[77], (len(_ra), len(_rb)))
+# an end hole next to a middle hole: only the middle one is an error, and it is located in the original index
+_x3 = _xf.copy()
+_x3.iloc[0, 0] = np.nan
+_x3.iloc[2, 0] = np.nan
+_m3 = _err_text(fc.rolling_origin, _ya, order=(1, 0, 0), start=60, exog=_x3)
+check("v2.12.19 FC-01: row 0 missing (an end) and row 2 missing (between complete rows 1 and 3): the error counts 1 "
+      "row and gives the date of row 2, not of row 0",
+      _m3.startswith("rolling_origin: exog has 1 row(s)") and str(_ya.index[2]) in _m3
+      and str(_ya.index[0]) not in _m3, _m3)
+_x4 = _xf.copy()
+_x4["x"] = np.nan
+_m4 = _err_text(fc.rolling_origin, _ya, order=(1, 0, 0), start=60, exog=_x4)
+check("v2.12.19 FC-01: no complete row at all: a ValueError that says so",
+      _m4.startswith("rolling_origin: no row of exog is complete"), _m4)
+# exog on another index: after the reindex every row is missing; the same message points at the index
+_x6 = pd.DataFrame(_xf.to_numpy().copy(), columns=["x", "w"])
+_m6 = _err_text(fc.rolling_origin, _ya, order=(1, 0, 0), start=60, exog=_x6)
+check("v2.12.19 FC-01: exog with another index (integers against dates): the message says to check that exog and y "
+      "share their index", "share their index" in _m6, _m6)
+_rc = _ro_or_empty(_ya, order=(1, 0, 0), start=60, exog=_xf)
+check("v2.12.19 FC-01: a complete exog runs as before (20 forecasts from position 60, all finite)",
+      len(_rc) == 20 and bool(np.isfinite(_rc["forecast"]).all()) and _m1 != "" and _m4 != "")
+
+# ------------------------------------------------------------------ v2.12.19 (TS-02): auto_arima, lags and AICc note
+# The residual check used min(10, n/5) lags whatever the seasonal period, so with a period of 12 it never looked at
+# the seasonal lag. It now uses twice the period when that is more than 10 (still at most n/5). References: the
+# statistic written here with loops, simulation with known truth (bands fixed before running from
+# claude/scripts/v21219/mede_teste_ts02.log in the development repository, other seeds: with the seasonal order
+# right 6.7% of 1000 rejected; with the seasonal term left out 100% of 300 with 24 lags and 32.7% with 10).
+import zlib  # noqa: E402
+import volatility as _vol19  # noqa: E402
+
+
+def _shown19(f, *a, **k):
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf), warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = f(*a, **k)
+    return r, buf.getvalue()
+
+
+def _sar19(seed, n, phi, Phi, s=12, burn=300):
+    """(1 - phi L)(1 - Phi L^s) y = e, e iid normal."""
+    e = np.random.default_rng(seed).standard_normal(n + burn)
+    u, y = np.zeros(n + burn), np.zeros(n + burn)
+    for t in range(s, n + burn):
+        u[t] = Phi * u[t - s] + e[t]
+    for t in range(1, n + burn):
+        y[t] = phi * y[t - 1] + u[t]
+    return pd.Series(y[burn:])
+
+
+def _q_loops(v, lags):
+    m = math.fsum(v) / len(v)
+    q = 0.0
+    for k in range(1, lags + 1):
+        e = [(v[i] - m) * (v[i - k] - m) for i in range(k, len(v))]
+        q += math.fsum(e) ** 2 / math.fsum(x * x for x in e)
+    return q
+
+
+_lag_rows = []
+for _n, _s in ((400, 12), (400, 4), (400, 7), (100, 12), (55, 12), (400, None), (30, None), (60, 12)):
+    (_b, _rk), _txt = _shown19(fc.auto_arima, _sar19(2121960 + _n + (_s or 0), _n, 0.0, 0.6, s=_s or 12), d=0, D=0,
+                               seasonal_period=_s, max_p=0, max_q=0, max_P=1, max_Q=0)
+    _P = (_rk.iloc[0]["seasonal"] or (0, 0, 0, 0))[0]
+    _lag_rows.append((_n, _s, _b.residual_check["lags"], _b.residual_check["model_df"], _P,
+                      "fewer than the seasonal period" in _txt, f"Ljung-Box({_b.residual_check['lags']})" in _txt))
+check("v2.12.19 TS-02, lags of the residual check: twice the period when that is above 10 and n/5 allows (period 12: "
+      "24 with n 400, 20 with n 100), 14 with period 7, 10 with period 4 and without a period (6 with n 30); with "
+      "n 55 and period 12 they are 11 = n/5, below the period, and with n 60 they are 12, the period itself",
+      [r[2] for r in _lag_rows] == [24, 10, 14, 20, 11, 10, 6, 12] and all(r[6] for r in _lag_rows), _lag_rows)
+check("v2.12.19 TS-02: the seasonal P is in model_df exactly when the lags reach the period (all the cases with a "
+      "period but n 55, where P = 1 was selected and model_df is 0; with n 60 the 12 lags reach the period 12), "
+      "and the line 'fewer than the seasonal period' is printed in the case of n 55 alone",
+      all(r[4] == 1 for r in _lag_rows[:5]) and _lag_rows[7][4] == 1
+      and [r[3] for r in _lag_rows] == [1, 1, 1, 1, 0, 0, 0, 1]
+      and [r[5] for r in _lag_rows] == [False, False, False, False, True, False, False, False], _lag_rows)
+(_b24, _rk24), _t24 = _shown19(fc.auto_arima, _sar19(2121961, 400, 0.0, 0.6), d=0, D=0, seasonal_period=12, max_p=0,
+                               max_q=0, max_P=1, max_Q=0)
+_res24 = [float(x) for x in np.asarray(_b24.resid, float)]
+_p24 = float(stats.chi2.sf(_q_loops(_res24, 24), 24 - 1))
+check("v2.12.19 TS-02: with 24 lags robust_p is the chi2(24 - 1) tail of the statistic written with loops over the "
+      "400 residuals (1e-10), and it is not the one of 10 lags",
+      _b24.residual_check["lags"] == 24 and _b24.residual_check["model_df"] == 1 and len(_res24) == 400
+      and abs(_b24.residual_check["robust_p"] / _p24 - 1) < 1e-10
+      and abs(float(stats.chi2.sf(_q_loops(_res24, 10), 9)) / _p24 - 1) > 1e-3
+      and f"robust Ljung-Box(24) on residuals p = {_b24.residual_check['robust_p']:.3f}" in _t24,
+      (_b24.residual_check, _p24))
+_r24 = _r10 = _n_om = 0
+for _i in range(60):
+    _bo, _ = fc.auto_arima(_sar19(zlib.crc32(f"v21219-omit-{_i}".encode()), 300, 0.5, 0.5), d=0, D=0,
+                           seasonal_period=12, max_p=1, max_q=0, max_P=0, max_Q=0, show=False)
+    _n_om += _bo.residual_check["lags"] == 24
+    _r24 += _bo.residual_check["robust_p"] < 0.05
+    _r10 += stats.chi2.sf(_vol19._robust_q(np.asarray(_bo.resid, float), 10)[0], 10 - _bo.residual_check["model_df"]) < 0.05
+check("v2.12.19 TS-02, a seasonal AR of 0.5 at period 12 left out of the model (60 series, n = 300): the check, with "
+      "24 lags, rejects in at least 54 of them; the 10 lags of before, on the same residuals, in at most 36",
+      _n_om == 60 and _r24 >= 54 and _r10 <= 36, (_n_om, _r24, _r10))
+print(f"     (series {_n_om}, rejected with 24 lags {_r24}, with 10 lags {_r10})")
+_rej19 = _sel19 = 0
+for _i in range(400):
+    _bs, _rks = fc.auto_arima(_sar19(zlib.crc32(f"v21219-size-{_i}".encode()), 200, 0.0, 0.5), d=0, D=0,
+                              seasonal_period=12, max_p=0, max_q=0, max_P=1, max_Q=0, show=False)
+    _sel19 += _rks.iloc[0]["seasonal"][0] == 1 and _bs.residual_check["lags"] == 24 and _bs.residual_check["model_df"] == 1
+    _rej19 += _bs.residual_check["robust_p"] < 0.05
+check("v2.12.19 TS-02, the seasonal order right (400 series, seasonal AR 0.5 at period 12, n = 200, 24 lags, P "
+      "discounted): the check rejects at 5% in at most 11% of them (44)",
+      _sel19 == 400 and _rej19 <= 44, (_sel19, _rej19))
+print(f"     (series with the seasonal term selected and 24 lags {_sel19}, rejected {_rej19})")
+# the note on the selected order: white noise with n = 120 and p, q up to 1; seeds from claude/scripts/v21219/busca_fc.log
+_wn = lambda seed: pd.Series(np.random.default_rng(seed).standard_normal(120))  # noqa: E731
+(_, _rkA), _tA = _shown19(fc.auto_arima, _wn(2121931), d=0, max_p=1, max_q=1)
+(_, _rkB), _tB = _shown19(fc.auto_arima, _wn(2121930), d=0, max_p=1, max_q=1)
+(_, _rkC), _tC = _shown19(fc.auto_arima, _wn(2121949), d=0, max_p=1, max_q=1, ic="bic")
+(_, _rkD), _tD = _shown19(fc.auto_arima, _wn(2121931), d=0, max_p=1, max_q=1, ic="aic")
+(_, _rkE), _tE = _shown19(fc.auto_arima, _wn(2121949), d=0, max_p=1, max_q=1)
+check("v2.12.19 TS-02, the selected order: when AICc selects an AR or MA term (white noise, seed 2121931: (1, 0, 1)) "
+      "the function prints once the share of series without autocorrelation in which it does so (65% to 83% with "
+      "the default grid, three or more terms in 47% to 65%, BIC 7% to 13%); not when AICc selects (0, 0, 0), not "
+      "with ic='bic' even when BIC selects a term (seed 2121949: (0, 0, 1)), not with ic='aic' (not measured)",
+      _rkA.iloc[0]["order"] == (1, 0, 1) and _tA.count(fc._AICC_RATE) == 1
+      and "in 65% to 83% of simulated series" in fc._AICC_RATE and "three or more terms in 47% to 65%" in fc._AICC_RATE
+      and "BIC in 7% to 13%" in fc._AICC_RATE and "p and q up to 5 (the default)" in fc._AICC_RATE
+      and _rkB.iloc[0]["order"] == (0, 0, 0) and fc._AICC_RATE not in _tB and "Selected: ARIMA(0, 0, 0)" in _tB
+      and _rkC.iloc[0]["order"] == (0, 0, 1) and fc._AICC_RATE not in _tC
+      and _rkD.iloc[0]["order"] == (1, 0, 1) and fc._AICC_RATE not in _tD, (_rkA.iloc[0]["order"], _rkC.iloc[0]["order"]))
+check("v2.12.19 TS-02, the selected order: an MA term alone counts (seed 2121949, AICc selects (0, 0, 1): the note is "
+      "printed once)", _rkE.iloc[0]["order"] == (0, 0, 1) and _tE.count(fc._AICC_RATE) == 1, _rkE.iloc[0]["order"])
 
 print(f"\n{sum(results)}/{len(results)} checks passed")
 sys.exit(0 if all(results) else 1)

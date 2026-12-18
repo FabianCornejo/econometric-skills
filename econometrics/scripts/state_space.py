@@ -285,7 +285,8 @@ def unobserved_components(y, trend: str = "local level", ar: int = 0, seasonal: 
       "states"            DataFrame, index of y, columns "<state>_filtered", "<state>_filtered_se", "<state>_smoothed",
                           "<state>_smoothed_se" for state in level, trend, seasonal, ar (those in the model)
       "innovations"       Series, standardized one-step-ahead prediction errors (NaN where y is missing or diffuse)
-      "diagnostics"       dict, keys ["ljung_box_p", "ljung_box_lags", "normality_p", "heteroskedasticity_p"]
+      "diagnostics"       dict, keys ["ljung_box_p", "ljung_box_robust_p", "ljung_box_lags", "normality_p",
+                          "heteroskedasticity_p"] ("ljung_box_p" is the classical one, as before v2.12.19)
       "loglik"            float, log-likelihood (exact diffuse) in the units of y
       "n"                 int, observed values minus the diffuse states (what a likelihood-ratio test compares)
       "k"                 int, estimated parameters
@@ -318,11 +319,25 @@ def unobserved_components(y, trend: str = "local level", ar: int = 0, seasonal: 
     slope of a local linear trend against "local level with drift", its level against "smooth trend", a seasonal
     against stochastic_seasonal=False; the LR of such a pair does not follow the 50:50 mixture of chi2(0) and chi2(1)
     (at 5% it rejected 1.5% to 6.5% of the time under the null, review r2 of v2.9.0): use a parametric bootstrap of
-    the LR from the nested fit. Extra starts (each component variance near zero) guard against local optima."""
+    the LR from the nested fit. Extra starts (each component variance near zero) guard against local optima.
+    Autocorrelation of the innovations (v2.12.19): the warning comes from "ljung_box_robust_p", the robust
+    Ljung-Box of volatility._robust_q on the standardized innovations (each lag with only the pairs of dates that
+    are both observed), read against chi2(lags) with nothing discounted for the estimated parameters.
+    "ljung_box_p" is the classical statistic (statsmodels, chi2(lags - k + 1)), printed next to it: it assumes
+    innovations with a constant variance. Measured without autocorrelation (v2.12.19; 69 cells of 400 or 1000
+    series: local level, local linear trend, latent AR and seasonal of 12; n = 60 to 2000; measurement error iid
+    normal, t(5) or GARCH(1,1)-t(6), a stochastic volatility or a threefold break in the scale of every shock;
+    with 10% of the dates missing): the robust test rejected 1.5% to 6.8% at 5% (1.5% to 3.8% with a latent AR:
+    conservative); the classical one 4.0% to 10.0% with a constant variance and 8.1% to 55.0% with a variance
+    that changes, more as n grew. Discounting the parameters took the robust test up to 10.0% (chi2(lags - k + 1))
+    and 13.0% (chi2(lags - k)). Power of the robust test for a local level, n = 300: 53% with an AR(1) measurement
+    error of 0.5 (34% when that error is also GARCH) and 84% with a fixed seasonal of period 12 left out; with
+    n = 1000, 93% to 100%. Not rejecting is not evidence of no autocorrelation."""
     import warnings as _w
     import statsmodels.api as sm
     from scipy import stats
     from reporting import _finding, _print_findings
+    from volatility import _robust_q
     if trend not in _TRENDS:
         raise ValueError(f"trend must be one of {list(_TRENDS)}")
     if int(ar) != ar or ar < 0:
@@ -483,6 +498,14 @@ def unobserved_components(y, trend: str = "local level", ar: int = 0, seasonal: 
             lb = float(np.asarray(res.test_serial_correlation("ljungbox", df_adjust=True, lags=[lags]))[0, 1, -1])
         except Exception:
             lb = np.nan
+        # v2.12.19 (SS-01): the classical statistic gives each autocorrelation the variance 1/n of innovations with a
+        # constant variance; the robust one decides the warning. The products of a lag are those of two observed
+        # dates (the diffuse periods and the missing dates are NaN in innov)
+        try:
+            q_rob = _robust_q(innov, lags, pairwise=True)[0]
+            lb_rob = float(stats.chi2.sf(q_rob, lags)) if np.isfinite(q_rob) else np.nan
+        except ValueError:
+            lb_rob = np.nan
         try:
             nrm = float(np.asarray(res.test_normality("jarquebera"))[0, 1])
         except Exception:
@@ -491,7 +514,8 @@ def unobserved_components(y, trend: str = "local level", ar: int = 0, seasonal: 
             het = float(np.asarray(res.test_heteroskedasticity("breakvar"))[0, 1])
         except Exception:
             het = np.nan
-    diagnostics = {"ljung_box_p": lb, "ljung_box_lags": lags, "normality_p": nrm, "heteroskedasticity_p": het}
+    diagnostics = {"ljung_box_p": lb, "ljung_box_robust_p": lb_rob, "ljung_box_lags": lags, "normality_p": nrm,
+                   "heteroskedasticity_p": het}
     loglik = float(res.llf) - n_eff * np.log(s)
     warns = []
     if not converged:
@@ -547,11 +571,25 @@ def unobserved_components(y, trend: str = "local level", ar: int = 0, seasonal: 
                 "do not interpret the AR coefficients or the split of the variance between AR and noise; report the "
                 "profile of the log-likelihood over the AR coefficient, or drop the AR component and compare by "
                 "one-step-ahead forecast errors"))
-    if np.isfinite(lb) and lb < alpha:
-        warns.append(_finding("warning", f"the standardized innovations are autocorrelated (Ljung-Box p = {lb:.3g}, "
-                                         f"{lags} lags): the model leaves dynamics out",
+    # the robust statistic decides; the classical one only when the robust one could not be computed
+    lb_dec, lb_name = (lb_rob, "robust Ljung-Box") if np.isfinite(lb_rob) else \
+        (lb, "classical Ljung-Box, the robust one could not be computed")
+    if np.isfinite(lb_dec) and lb_dec < alpha:
+        warns.append(_finding("warning", f"the standardized innovations are autocorrelated ({lb_name} p = "
+                                         f"{lb_dec:.3g}, {lags} lags): the model leaves dynamics out",
                               "add a component (AR, seasonal, slope) or a regressor and refit; until then the bands "
                               "and the variances are not reliable"))
+    elif np.isfinite(lb) and lb < alpha:           # here the robust p is finite and not below alpha
+        warns.append(_finding(
+            "notice", f"the classical Ljung-Box on the innovations rejects (p = {lb:.3g}) and the robust one does "
+            f"not (p = {lb_rob:.3g}, {lags} lags): the classical statistic assumes innovations with a constant "
+            "variance, and with a variance that changes over time it rejects without any autocorrelation (8% "
+            "to 55% of simulated series, where the robust one rejected 1.5% to 6.8%); with a constant variance "
+            "the two disagree in this way in 1% to 6% of series",
+            "read the robust one: this is not evidence of a missing component, and not rejecting is not evidence "
+            "of no autocorrelation; look at the variance of the innovations (the heteroskedasticity p; "
+            "volatility.stylized_facts on the innovations without their missing values) before adding an AR, "
+            "seasonal or slope term"))
     if np.isfinite(nrm) and nrm < alpha:
         warns.append(_finding("notice", f"the standardized innovations are not normal (Jarque-Bera p = {nrm:.3g})",
                               "look for outliers or level breaks in the innovations (values beyond 3) and model them "
@@ -583,8 +621,8 @@ def unobserved_components(y, trend: str = "local level", ar: int = 0, seasonal: 
         if snr:
             print("Signal-to-noise (component variance / measurement-error variance): "
                   + ", ".join(f"{k_} {v_:.3g}" for k_, v_ in snr.items()))
-        print(f"Innovations: Ljung-Box p = {lb:.3g} ({lags} lags), normality p = {nrm:.3g}, "
-              f"heteroskedasticity p = {het:.3g}")
+        print(f"Innovations: robust Ljung-Box p = {lb_rob:.3g} ({lags} lags; classical p = {lb:.3g}, valid only "
+              f"with a constant variance), normality p = {nrm:.3g}, heteroskedasticity p = {het:.3g}")
         for lab in ("level", "trend"):
             if f"{lab}_filtered" in states:
                 print(f"Last {lab}: filtered {states[f'{lab}_filtered'].iloc[-1]:.4g} (SE "

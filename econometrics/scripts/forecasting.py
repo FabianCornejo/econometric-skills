@@ -76,6 +76,16 @@ def _aicc(res):
     return res.aic + (2 * k * (k + 1)) / max(n - k - 1, 1)
 
 
+# v2.12.19 (TS-02), measured on series without autocorrelation with the defaults of auto_arima (150 series per
+# cell: iid normal with n = 200 and 500, GARCH(1,1)-t(6) with n = 500; claude/scripts/v21219/m3_agregado.txt in the
+# development repository): AICc picked p + q > 0 in 65.3%, 68.0% and 83.3%, three or more terms in 47.3%, 56.7%
+# and 65.3%; BIC picked p + q > 0 in 10.7%, 7.3% and 12.7%. With p and q up to 2 (v2.12.3, iid): 41% to 47%
+_AICC_RATE = ("Note: on series with no autocorrelation the AICc search over p and q up to 5 (the default) picked "
+              "some AR or MA term in 65% to 83% of simulated series (n = 200 and 500, iid and GARCH errors; three or "
+              "more terms in 47% to 65%), and BIC in 7% to 13%: the selected order is a candidate to compare out "
+              "of sample, not evidence of dynamics.")
+
+
 def auto_arima(y: pd.Series, exog: pd.DataFrame | None = None, max_p: int = 5, max_q: int = 5,
                d: int | None = None, seasonal_period: int | None = None, D: int | None = None,
                max_P: int = 1, max_Q: int = 1, ic: str = "aicc", trend: str | None = None,
@@ -86,20 +96,32 @@ def auto_arima(y: pd.Series, exog: pd.DataFrame | None = None, max_p: int = 5, m
     is significant, otherwise 'n').
 
     Residual check (v2.12.3): the printed reading comes from the robust Ljung-Box on the residuals
-    (volatility._robust_q, min(10, n/5) lags), read against chi2(lags - p - q), which stays close to its level
+    (volatility._robust_q; 10 lags, or twice seasonal_period when that is more (v2.12.19), and never more than
+    n/5), read against chi2(lags - p - q), which stays close to its level
     when the variance of the errors changes over time; the classical p is printed next to it and assumes a
     constant variance (on the residuals of a correctly specified AR(1) or MA(1) with GARCH errors, n = 500 and
     2000, it rejected in 23% to 70% of samples, the robust one in 3% to 8%). Discounting the ARMA parameters in a
     self-normalized statistic is a measured approximation, not a theorem (with dependent errors the limit is a
-    weighted sum of chi-squares). The seasonal P + Q are discounted only when the lags reach the seasonal period;
-    with fewer lags than the period the check does not look at the seasonal lag, so it has little power against
-    an omitted seasonal term (18% to 25% measured in the review); with a period of 10 or less the seasonal lag
-    is among the lags and P + Q are discounted, and then a correctly specified model with P + Q = 2 rejected in
-    4% to 9% of samples (periods 4, 7 and 10, in the review). `best.residual_check` has "lags", "model_df",
+    weighted sum of chi-squares). The seasonal P + Q are discounted only when the lags reach the seasonal period.
+    Since v2.12.19 they reach it whenever n/5 does. Measured with the seasonal order right (periods 4, 7 and 12,
+    n = 120 to 400, iid and GARCH errors, 400 samples per cell): the robust check rejected 3.5% to 7.8% at 5%
+    (period 12, 24 lags: 4.0% to 7.8%, where the 10 lags of before gave 3.2% to 6.0%; period 7, 14 lags: 3.8% to
+    6.0%, where 10 lags gave 3.8% to 7.2%). A seasonal AR term at period 12 left out of the model was rejected in
+    32% to 98% of samples with a coefficient of 0.3 (11% to 17% with 10 lags) and in 79% to 100% with 0.5 (25% to
+    36%); with period 7, which 10 lags already reached, the 14 lags lost up to 6 points of power. In a
+    series shorter than five periods the lags stay below the period, P + Q are not discounted, the check does
+    not look at the seasonal lag and the printed line says so. Without seasonal_period the function does not know
+    the period and uses 10 lags. `best.residual_check` has "lags", "model_df",
     "robust_p" and "classical_p" (NaN when the lags do not exceed the discounted parameters or the residuals
     left after the differencing). A check on the
     residuals of a model chosen by an information criterion is conservative, and "no residual autocorrelation
     detected" is not evidence of none.
+
+    The selected order (v2.12.19): on series with no autocorrelation the default search (AICc, p and q up to 5)
+    picked some AR or MA term in 65% to 83% of simulated series (iid, n = 200 and 500; GARCH errors, n = 500),
+    three or more terms in 47% to 65%, and BIC in 7% to 13% (150 series per cell; with p and q up to 2, 41% to
+    47%, v2.12.3). When AICc selects p + q > 0 the function prints this; the order is a candidate to compare out
+    of sample (rolling_origin, evaluate), not evidence of dynamics, and ic="bic" is the parsimonious choice.
     """
     y = pd.Series(y).astype(float)
     d = select_d(y) if d is None else d
@@ -149,7 +171,10 @@ def auto_arima(y: pd.Series, exog: pd.DataFrame | None = None, max_p: int = 5, m
     # the robust one in 3% to 8%; with independent errors both gave 4% to 8%, with the same power against an
     # omitted lag (61% and 61% with n = 500); under GARCH errors the robust one had 34% to 94% power in those cells
     from volatility import _robust_q
-    lb_lag = min(10, max(1, len(y) // 5))
+    # v2.12.19 (TS-02): with a seasonal period the check goes up to twice the period (at most n/5 lags), so that
+    # it looks at the seasonal lag: with 10 lags and a period of 12 an omitted seasonal AR of 0.3 was rejected in
+    # 11% to 17% of samples (n = 120 to 400), with 24 lags in 32% to 98%. Without a period: 10 lags, as before
+    lb_lag = min(max(10, 2 * int(seasonal_period or 0)), max(1, len(y) // 5))
     # the seasonal parameters are discounted only when the lags reach the seasonal period: below it they barely
     # restrict the residual autocorrelations, and discounting them made a correctly specified (1,0,0)(1,0,1,12)
     # reject in 9% to 15% of samples (review of v2.12.3; 3% to 6% without them)
@@ -181,9 +206,15 @@ def auto_arima(y: pd.Series, exog: pd.DataFrame | None = None, max_p: int = 5, m
             # the arrow stays inside the print call: tests/test_windows_console.py finds the modules that print
             # characters cp1252 cannot encode by reading the print calls, and then runs this module under cp1252
             print(f"{sel} | robust Ljung-Box({lb_lag}) on residuals p = {rbp:.3f} → {reading}")
+            if seasonal_period and lb_lag < seasonal_period:
+                print(f"Note: the residual check has {lb_lag} lags (n/5), fewer than the seasonal period "
+                      f"({seasonal_period}): it does not test the seasonal lag; look at the ACF of the residuals "
+                      "at the period.")
         else:
             print(f"{sel} | Ljung-Box({lb_lag}) on residuals not computed (the model has {k_arma} ARMA parameters "
                   "for that many lags, the residuals do not vary, or too few are left after the differencing)")
+        if crit == "AICc" and best_row["order"][0] + best_row["order"][2] > 0:
+            print(_AICC_RATE)
         if crit != "BIC" and rank.iloc[0]["order"] != rank.sort_values("BIC").iloc[0]["order"]:
             print("Note: BIC prefers a more parsimonious model; for forecasting, test both out of sample.")
     best.trend_used = trend
@@ -221,14 +252,31 @@ def rolling_origin(y: pd.Series, order=(1, 0, 0), start: int | float = 0.8, h: i
                   origin is re-estimated, and refit_every is ignored (v2.12.10: written here).
     exog        : must already be lagged (see lag_exog) so it is known at the origin;
                   for h > 1 the regressor values over the horizon are taken from exog,
-                  which is only legitimate if they are lagged by >= h.
+                  which is only legitimate if they are lagged by >= h. Rows with a missing
+                  regressor are dropped at the start and at the end of the sample (what
+                  lag_exog leaves); a missing value between two complete rows raises
+                  ValueError (v2.12.19: dropping it would join dates that are not neighbours).
     Returns DataFrame indexed by target date: actual, forecast, origin.
     """
     y = pd.Series(y).astype(float)
     if exog is not None:
         exog = exog.reindex(y.index)
-        ok = exog.notna().all(axis=1)
-        y, exog = y[ok], exog[ok]
+        ok = exog.notna().all(axis=1).to_numpy()
+        if not ok.any():
+            raise ValueError("rolling_origin: no row of exog is complete on the index of y (every row has a missing "
+                             "regressor after exog.reindex(y.index)): check that exog and y share their index")
+        first, last = int(np.argmax(ok)), len(ok) - 1 - int(np.argmax(ok[::-1]))
+        holes = np.flatnonzero(~ok[first:last + 1]) + first
+        if len(holes):
+            # v2.12.19 (FC-01): the rows were dropped and statsmodels then refused the forecast with "No supported
+            # index is available"; dropped silently they would also make y_t follow a y that is not its neighbour
+            where = ", ".join(str(y.index[i]) for i in holes[:5]) + (", ..." if len(holes) > 5 else "")
+            raise ValueError(f"rolling_origin: exog has {len(holes)} row(s) with a missing value between complete "
+                             f"rows (at {where}): the walk-forward needs every regressor at every date from the "
+                             "first complete row to the last; fill those values with what was known at the time, "
+                             "or start the sample after them (missing rows at the start or at the end, as "
+                             "lag_exog leaves, are dropped)")
+        y, exog = y.iloc[first:last + 1], exog.iloc[first:last + 1]
     n = len(y)
     s = int(start * n) if isinstance(start, float) else int(start)
     rows, res = [], None
