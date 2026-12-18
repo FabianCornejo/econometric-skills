@@ -1658,13 +1658,36 @@ _mc15 = _try15(est.mle, lambda t: -0.5 * (_yc15 - t[_gc15]) ** 2, _yc15.reshape(
 _mc15 = _mc15 if isinstance(_mc15, str) else _mc15[0]
 _nan15 = [] if isinstance(_mc15, str) else [n for n in _mc15["table"].index if np.isnan(_mc15["table"].loc[n, "se"])]
 _wz15 = [] if isinstance(_mc15, str) else [w for w in _mc15["warnings"] if "is zero or negative" in w]
-check("v2.12.15 (r1) mle, a clustered variance that is exactly 0 (one mean per cluster): the rows without a standard "
-      "error are NaN AND named in one warning with the action (they were NaN without a word); the diagonal of cov "
-      "keeps what was computed",
-      not isinstance(_mc15, str) and len(_nan15) >= 1 and len(_wz15) == 1
-      and _wz15[0].startswith(f"the estimated variance of {', '.join(_nan15)} is zero or negative")
-      and "do not report a p-value" in _wz15[0]
-      and all(_mc15["cov"].loc[n, n] <= 0 for n in _nan15), (_mc15 if isinstance(_mc15, str) else _mc15["warnings"]))
+_wo15 = [] if isinstance(_mc15, str) else [w for w in _mc15["warnings"] if "add to zero within every cluster" in w]
+# changed on purpose in v2.12.18: these rows are parameters of single clusters, named by that version's warning (it
+# was the warning "is zero or negative", and the diagonal of cov kept the zeros); the warning of v2.12.15 is checked
+# below with a parameter whose score is zero in every observation
+check("v2.12.15 (r1), as changed in v2.12.18: mle, a clustered variance that is exactly 0 (one mean per cluster): the "
+      "8 rows are NaN AND named in one warning with the action, the one for parameters of single clusters, not the "
+      "one for a variance <= 0; their diagonal of cov is NaN",
+      not isinstance(_mc15, str) and len(_nan15) == 8 and len(_wz15) == 0 and len(_wo15) == 1
+      and _wo15[0].startswith(f"the scores of {', '.join(_nan15)} add to zero within every cluster")
+      and "or leave them out of the table" in _wo15[0]
+      and all(np.isnan(_mc15["cov"].loc[n, n]) for n in _nan15), (_mc15 if isinstance(_mc15, str) else _mc15["warnings"]))
+# v2.12.18: the warning of v2.12.15 in mle by another route. A parameter that enters the likelihood only through a
+# term whose score is zero in every observation at the maximum (-0.5 pen^2 in each row): its Hessian is -n, its
+# column of scores is exactly zero, so the sandwich and the clustered variance are exactly 0
+_yp18 = np.random.default_rng(1815).normal(2.0, 1.0, 32)
+_rp18 = {}
+for _ct in ("sandwich", "cluster"):
+    _r = _try15(est.mle, lambda t: -0.5 * (_yp18 - t[0]) ** 2 - 0.5 * t[1] ** 2, [float(_yp18.mean()), 0.0],
+                score=lambda t: np.column_stack([_yp18 - t[0], np.full(32, -t[1])]), names=["m", "pen"],
+                cov_type=_ct, **({"cluster": _gc15} if _ct == "cluster" else {}))
+    _rp18[_ct] = _r if isinstance(_r, str) else (
+        [w for w in _r[0]["warnings"] if "is zero or negative" in w],
+        [w for w in _r[0]["warnings"] if "add to zero within every cluster" in w],
+        _r[0]["table"]["se"].tolist(), float(_r[0]["cov"].loc["pen", "pen"]))
+check("v2.12.18 mle, a parameter whose score is zero in every observation, with 'sandwich' and with 'cluster': its "
+      "variance is exactly 0, the row is NaN and named in the warning of v2.12.15 ('is zero or negative', with the "
+      "action), not in the one for parameters of single clusters; the mean keeps a finite standard error",
+      all(not isinstance(v, str) and len(v[0]) == 1 and v[0][0].startswith("the estimated variance of pen is zero or "
+          "negative") and "do not report a p-value" in v[0][0] and v[1] == [] and np.isfinite(v[2][0])
+          and np.isnan(v[2][1]) and v[3] == 0.0 for v in _rp18.values()), _rp18)
 check("v2.12.15 (r1) the text for 'no standard error' names the four causes, a parameter held fixed among them",
       all(w in est._no_se_text(["a"])[1] for w in ("not positive semi-definite", "does not depend on the parameters",
                                                     "an exact fit", "a parameter that was held fixed")), est._no_se_text(["a"]))
@@ -1751,12 +1774,15 @@ _mm15 = _try15(est.mle, lambda t: -0.5 * (_ym15 - _Dm15 @ t) ** 2, np.r_[_ym15.r
                names=[f"m{j}" for j in range(8)] + ["slope"])
 _mm15 = _mm15 if isinstance(_mm15, str) else _mm15[0]
 _mmn15 = [] if isinstance(_mm15, str) else [n for n in _mm15["table"].index if np.isnan(_mm15["table"].loc[n, "se"])]
-_mmw15 = [] if isinstance(_mm15, str) else [w for w in _mm15["warnings"] if "is zero or negative" in w]
-check("v2.12.15 (r2) mle, a mixed table: the warning names exactly the rows without a standard error (at least five "
-      "cluster means) and not the slope, whose se is sqrt(1/32) by hand (0.1768); the text does not say what the row "
-      "showed 'before v2.12.15' (mle already gave NaN)",
-      not isinstance(_mm15, str) and len(_mmn15) >= 5 and "slope" not in _mmn15 and len(_mmw15) == 1
-      and _mmw15[0].startswith(f"the estimated variance of {', '.join(_mmn15)} is zero or negative")
+_mmw15 = [] if isinstance(_mm15, str) else [w for w in _mm15["warnings"] if "add to zero within every cluster" in w]
+# changed on purpose in v2.12.18: the rows are named by the warning for parameters of single clusters (all 8 means:
+# it was the warning "is zero or negative", for the five or more whose variance came out exactly 0)
+check("v2.12.15 (r2), as changed in v2.12.18: mle, a mixed table: the warning names exactly the rows without a "
+      "standard error (the eight cluster means) and not the slope, whose se is sqrt(1/32) by hand (0.1768); no "
+      "warning 'is zero or negative', and the text of that one still says what a row showed 'before v2.12.15'",
+      not isinstance(_mm15, str) and len(_mmn15) == 8 and "slope" not in _mmn15 and len(_mmw15) == 1
+      and _mmw15[0].startswith(f"the scores of {', '.join(_mmn15)} add to zero within every cluster")
+      and not any("is zero or negative" in w for w in _mm15["warnings"])
       and "before v2.12.15" not in _mmw15[0] and "before v2.12.15" in est._no_se_text(["a"])[0]
       and abs(_mm15["table"].loc["slope", "se"] - np.sqrt(1 / 32)) < 1e-9,
       _mm15 if isinstance(_mm15, str) else (_mm15["table"]["se"].tolist(), _mm15["warnings"]))
@@ -1800,6 +1826,240 @@ check("v2.12.15 (r2) gmm with a finite standard error (b = 0.484, se 0.060): a b
       and len(_gbd15["near lower"][1]) == 1 and _gbd15["near lower"][1][0].endswith(") of its lower bound 0.45")
       and len(_gbd15["near upper"][1]) == 1 and _gbd15["near upper"][1][0].endswith(") of its upper bound 0.52")
       and _gbd15["far"][1] == [], _gbd15)
+
+# =================================================================================================================
+# v2.12.18: mle with cov_type="cluster" and a parameter of single clusters; gmm: hac_lags by name, an interval
+# that passes a bound. References written here by another route: the within estimator of least squares and its
+# cluster-robust variance, the closed form of the variance of log sigma, sigma / sqrt(n_g) for the Hessian.
+# =================================================================================================================
+OWN18 = "add to zero within every cluster"
+
+
+def _fe18(seed, G_=8, per=25, slope=False, scale=1.0, labels=None, unbalanced=False):
+    """y = mu_g + 0.5 x + e in units of `scale`; parameters: the G_ cluster means, (the slope), log sigma."""
+    g = np.random.default_rng(seed)
+    sizes = g.integers(3, 30, G_) if unbalanced else np.full(G_, per)
+    gi = np.repeat(np.arange(G_), sizes)
+    n = len(gi)
+    x = 1.0 + g.standard_normal(n)
+    y = (1.0 + 0.3 * (gi % 5) + (0.5 * x if slope else 0.0) + g.standard_normal(n)) * scale
+    k = G_ + (2 if slope else 1)
+
+    def ll(th):
+        mu = th[:G_][gi] + (th[G_] * x if slope else 0.0)
+        s = np.exp(th[-1])
+        return -0.5 * np.log(2 * np.pi) - np.log(s) - 0.5 * ((y - mu) / s) ** 2
+
+    th0 = np.r_[np.full(G_, y.mean()), ([0.0] if slope else []), np.log(y.std())]
+    nm = [f"mu{j}" for j in range(G_)] + (["b"] if slope else []) + ["log_s"]
+    cl = gi if labels is None else np.asarray(labels)[gi]
+    return ll, th0, nm, cl, gi, x, y, k
+
+
+def _mle18(ll, th0, nm, **kw):
+    """(result, warnings) or the error as text."""
+    try:
+        r = est.mle(ll, th0, names=nm, **kw)
+        return r, list(r["warnings"])
+    except Exception as e:  # noqa: BLE001
+        return f"{type(e).__name__}: {e}", []
+
+
+_ll, _th0, _nm, _cl, _gi, _x, _y, _k = _fe18(1801)
+_r18, _w18 = _mle18(_ll, _th0, _nm, cov_type="cluster", cluster=_cl)
+_own_w18 = [w for w in _w18 if OWN18 in w]
+_bad18 = isinstance(_r18, str)
+_tb18 = None if _bad18 else _r18["table"]
+check("v2.12.18 mle, one mean per cluster with cov_type='cluster' (8 clusters of 25): converged; the 8 means have NaN "
+      "in se, z, p and both ends of the interval (on main: se of 1e-13 to 1e-12, |z| of 1e13 and p = 0)",
+      not _bad18 and _r18["converged"] and bool(_tb18.iloc[:8][["se", "z", "p", "ci_low", "ci_high"]].isna().all().all())
+      and bool(np.all(np.isfinite(_tb18.iloc[:8]["estimate"]))), _r18 if _bad18 else _tb18.iloc[:8])
+check("v2.12.18 that fit has ONE warning for it, which names the 8 means and no other parameter, says the other "
+      "parameters keep their clustered standard errors and what to report instead",
+      len(_own_w18) == 1 and _own_w18[0].startswith("the scores of mu0, mu1, mu2, mu3, mu4, mu5, mu6, mu7 " + OWN18)
+      and "log_s" not in _own_w18[0] and "the other parameters keep their clustered standard errors" in _own_w18[0]
+      and "report the standard error of a fit with cov_type='hessian' or 'sandwich', which take the observations of a "
+          "cluster as independent, and say so; or leave them out of the table" in _own_w18[0], _own_w18)
+check("v2.12.18 that fit: no second warning for the same rows (neither 'zero or negative' nor 'is not a number')",
+      not any("zero or negative" in w or "is not a number" in w for w in _w18), _w18)
+# closed form for log sigma: score e^2 - 1, Hessian -2n, clustered meat sum_g (sum_i (e_i^2 - 1))^2, times G/(G-1)
+if not _bad18:
+    _e18 = (_y - np.array([_y[_gi == g_].mean() for g_ in range(8)])[_gi])
+    _s2_18 = float(np.mean(_e18 ** 2))
+    _sg18 = np.array([np.sum(_e18[_gi == g_] ** 2 / _s2_18 - 1) for g_ in range(8)])
+    _se_ref18 = float(np.sqrt(np.sum(_sg18 ** 2) / (2 * len(_y)) ** 2 * 8 / 7))
+check("v2.12.18 that fit: log sigma keeps its clustered standard error, equal to the closed form "
+      "sqrt(sum_g (sum_i (e_i^2/s^2 - 1))^2 G/(G-1)) / (2n) (relative 1e-6)",
+      not _bad18 and abs(_tb18.loc["log_s", "se"] / _se_ref18 - 1) < 1e-6,
+      None if _bad18 else (_tb18.loc["log_s", "se"], _se_ref18))
+check("v2.12.18 that fit: in 'cov' the rows and columns of the 8 means are NaN and the variance of log sigma is the "
+      "square of its standard error",
+      not _bad18 and bool(_r18["cov"].iloc[:8, :].isna().all().all()) and bool(_r18["cov"].iloc[:, :8].isna().all().all())
+      and abs(_r18["cov"].loc["log_s", "log_s"] / _se_ref18 ** 2 - 1) < 1e-6, None if _bad18 else _r18["cov"].iloc[-1, -1])
+# the action followed: the same model with cov_type="hessian" and "sandwich"
+_rh18, _wh18 = _mle18(_ll, _th0, _nm, cov_type="hessian")
+_rs18, _ws18 = _mle18(_ll, _th0, _nm, cov_type="sandwich")
+check("v2.12.18 the action followed: with cov_type='hessian' the means have the standard error s / sqrt(25) of the "
+      "closed form (relative 1e-5), no such warning; with 'sandwich' they are finite and within 40% of it, no warning",
+      not isinstance(_rh18, str) and not isinstance(_rs18, str)
+      and float(np.max(np.abs(_rh18["table"]["se"].iloc[:8] / (np.sqrt(_s2_18) / 5) - 1))) < 1e-5
+      and not any(OWN18 in w for w in _wh18 + _ws18) and bool(np.all(np.isfinite(_rs18["table"]["se"])))
+      and float(np.max(np.abs(_rs18["table"]["se"].iloc[:8] / (np.sqrt(_s2_18) / 5) - 1))) < 0.4,
+      None if isinstance(_rh18, str) else (_rh18["table"]["se"].iloc[:3].tolist(), np.sqrt(_s2_18) / 5))
+
+# cluster means AND a common slope: the means are named, the slope keeps the within estimator's clustered SE
+_ll, _th0, _nm, _cl, _gi, _x, _y, _k = _fe18(1802, slope=True)
+_r18b, _w18b = _mle18(_ll, _th0, _nm, cov_type="cluster", cluster=_cl)
+_bad18b = isinstance(_r18b, str)
+if not _bad18b:
+    _xt18 = _x - np.array([_x[_gi == g_].mean() for g_ in range(8)])[_gi]
+    _yt18 = _y - np.array([_y[_gi == g_].mean() for g_ in range(8)])[_gi]
+    _b18 = float(_xt18 @ _yt18 / (_xt18 @ _xt18))
+    _u18 = _yt18 - _b18 * _xt18
+    _vb18 = float(sum((_xt18[_gi == g_] @ _u18[_gi == g_]) ** 2 for g_ in range(8)) / (_xt18 @ _xt18) ** 2 * 8 / 7)
+    _ownb18 = [w for w in _w18b if OWN18 in w]
+check("v2.12.18 mle, cluster means and a common slope, cov_type='cluster': the slope is the within estimator "
+      "(relative 1e-6) and its standard error is that estimator's cluster-robust one with G/(G-1) (relative 1e-5)",
+      not _bad18b and abs(_r18b["params"]["b"] / _b18 - 1) < 1e-6
+      and abs(_r18b["table"].loc["b", "se"] / np.sqrt(_vb18) - 1) < 1e-5,
+      _r18b if _bad18b else (_r18b["params"]["b"], _b18, _r18b["table"].loc["b", "se"], np.sqrt(_vb18)))
+check("v2.12.18 that fit (a mixed table): the 8 means are NaN and named in the one warning; the slope and log sigma "
+      "are not named and keep finite standard errors (on main the means had plausible standard errors several "
+      "times too small, and no warning)",
+      not _bad18b and len(_ownb18) == 1 and _ownb18[0].startswith("the scores of mu0, mu1, mu2, mu3, mu4, mu5, mu6, mu7 add")
+      and bool(_r18b["table"]["se"].iloc[:8].isna().all()) and bool(np.all(np.isfinite(_r18b["table"]["se"].iloc[8:])))
+      and bool(np.isfinite(_r18b["cov"].loc["b", "log_s"])) and bool(np.isnan(_r18b["cov"].loc["b", "mu0"])),
+      None if _bad18b else _w18b)
+
+# a dummy for ONE cluster next to a common intercept: only the dummy is named
+_g18 = np.random.default_rng(1803)
+_gi18 = np.repeat(np.arange(30), 10)
+_yd18 = 1.0 + 0.8 * (_gi18 == 4) + _g18.standard_normal(30)[_gi18] * 0.5 + _g18.standard_normal(300)
+_lld18 = lambda th: (-0.5 * np.log(2 * np.pi) - th[2] - 0.5 * ((_yd18 - th[0] - th[1] * (_gi18 == 4)) / np.exp(th[2])) ** 2)
+_rd18, _wd18 = _mle18(_lld18, [0.0, 0.0, 0.0], ["const", "d_cluster4", "log_s"], cov_type="cluster", cluster=_gi18)
+check("v2.12.18 mle, a dummy for one of 30 clusters next to a common intercept: only the dummy is named and NaN; the "
+      "intercept keeps a finite clustered standard error",
+      not isinstance(_rd18, str) and [w for w in _wd18 if OWN18 in w]
+      and [w for w in _wd18 if OWN18 in w][0].startswith("the scores of d_cluster4 add to zero")
+      and bool(np.isnan(_rd18["table"].loc["d_cluster4", "se"])) and bool(np.isfinite(_rd18["table"].loc["const", "se"]))
+      and bool(np.isfinite(_rd18["table"].loc["log_s", "se"])), _wd18)
+
+# units, labels and unbalanced clusters: the same parameters named
+_eq18 = {}
+for _key, _kw in (("unit 1", {}), ("unit 1e6", {"scale": 1e6}), ("unit 1e-6", {"scale": 1e-6}),
+                  ("text labels", {"labels": [f"firm {c}" for c in "abcdefgh"]}), ("unbalanced", {"unbalanced": True})):
+    _ll, _th0, _nm, _cl, _gi, _x, _y, _k = _fe18(1804, slope=True, **_kw)
+    _r, _w = _mle18(_ll, _th0, _nm, cov_type="cluster", cluster=_cl)
+    _eq18[_key] = _r if isinstance(_r, str) else (
+        [w.split(" add to zero")[0] for w in _w if OWN18 in w], _r["table"]["se"].isna().tolist(),
+        float(_r["table"].loc["b", "se"] / abs(_r["params"]["b"])), float(_r["table"].loc["log_s", "se"]), _r["converged"])
+_names18 = ["the scores of " + ", ".join(f"mu{j}" for j in range(8))]
+check("v2.12.18 mle by cluster with y in units of 1, 1e6 and 1e-6, with text labels and with clusters of 3 to 29: every "
+      "fit converges, names the 8 means and only them, and leaves NaN in those 8 rows only",
+      all(not isinstance(v, str) and v[4] and v[0] == _names18 and v[1] == [True] * 8 + [False, False]
+          for v in _eq18.values()), {k_: (v if isinstance(v, str) else v[0]) for k_, v in _eq18.items()})
+check("v2.12.18 the same in three units: the standard error of log sigma and the relative one of the slope are equal "
+      "to 1e-5 (the slope's value is in units of y per unit of x, so it is compared relative to the estimate)",
+      all(not isinstance(_eq18[k_], str) for k_ in ("unit 1", "unit 1e6", "unit 1e-6"))
+      and all(abs(_eq18[k_][2] / _eq18["unit 1"][2] - 1) < 1e-5 and abs(_eq18[k_][3] / _eq18["unit 1"][3] - 1) < 1e-5
+              for k_ in ("unit 1e6", "unit 1e-6")),
+      {k_: (v if isinstance(v, str) else v[2:4]) for k_, v in _eq18.items()})
+
+# the other side: parameters common to the clusters are never named, even with errors correlated -0.99 within the cluster
+_g18 = np.random.default_rng(1805)
+_gic18 = np.repeat(np.arange(50), 20)
+_ec18 = _g18.standard_normal(1000)
+for _i in range(1, 1000):
+    if _gic18[_i] == _gic18[_i - 1]:
+        _ec18[_i] = -0.99 * _ec18[_i - 1] + np.sqrt(1 - 0.99 ** 2) * _ec18[_i]
+_xc18 = _g18.standard_normal(50)[_gic18] + _g18.standard_normal(1000)
+_yc18 = 1.0 + 0.5 * _xc18 + _ec18
+_llc18 = lambda th: -0.5 * np.log(2 * np.pi) - th[2] - 0.5 * ((_yc18 - th[0] - th[1] * _xc18) / np.exp(th[2])) ** 2
+_rc18, _wc18 = _mle18(_llc18, [0.0, 0.0, 0.0], ["const", "b", "log_s"], cov_type="cluster", cluster=_gic18)
+_olsc18 = sm.OLS(_yc18, sm.add_constant(_xc18)).fit(cov_type="cluster", cov_kwds={"groups": _gic18, "use_correction": False})
+check("v2.12.18 mle by cluster, parameters common to 50 clusters whose errors are correlated -0.99 inside the cluster "
+      "(the clustered sums nearly cancel): none is named, and the clustered standard errors of the intercept and the "
+      "slope equal statsmodels' OLS cluster ones with G/(G-1) (relative 1e-4)",
+      not isinstance(_rc18, str) and not any(OWN18 in w for w in _wc18)
+      and float(np.max(np.abs(_rc18["table"]["se"].iloc[:2].to_numpy() / (_olsc18.bse * np.sqrt(50 / 49)) - 1))) < 1e-4,
+      _rc18 if isinstance(_rc18, str) else (_rc18["table"]["se"].tolist(), (_olsc18.bse * np.sqrt(50 / 49)).tolist()))
+
+# the cut itself, one case on each side, on scores built to have a known ratio: per cluster two rows (1, -1 + d),
+# so the clustered sum of squares is G d^2 and the plain one G (1 + (1 - d)^2)
+def _own_of18(ratio):
+    d = np.sqrt(2 * ratio)
+    col = np.tile([1.0, -1.0 + d], 40)
+    Gm = np.column_stack([col, np.random.default_rng(1806).standard_normal(80), np.zeros(80)])
+    meat, _ = est._cluster_meat(Gm, np.repeat(np.arange(40), 2))
+    real = float(meat[0, 0] / np.sum(col ** 2))
+    return est._cluster_own(Gm, meat), real
+
+
+_lo18, _hi18 = _own_of18(0.5e-6), _own_of18(2e-6)
+check("v2.12.18 _cluster_own, the cut of 1e-6 from both sides: a score column whose clustered sum of squares is "
+      "0.5e-6 of the plain one is listed, one with 2e-6 is not; an ordinary column and a column of zeros never",
+      _lo18[0] == [0] and _hi18[0] == [] and 0.4e-6 < _lo18[1] < 0.6e-6 and 1.8e-6 < _hi18[1] < 2.2e-6
+      and est.CLUSTER_OWN_RATIO == 1e-6, (_lo18, _hi18))
+
+# a fit stopped early is not judged by this rule (its scores do not add to zero yet)
+_ll, _th0, _nm, _cl, _gi, _x, _y, _k = _fe18(1807)
+_rn18, _wn18 = _mle18(_ll, _th0 + 0.4, _nm, cov_type="cluster", cluster=_cl, maxiter=1, method="newton")
+check("v2.12.18 mle by cluster stopped after one Newton step from a start 0.4 away: not converged, and the fit says "
+      "that (the rule of this version needs the scores at a maximum; nothing is reported as converged)",
+      not isinstance(_rn18, str) and _rn18["converged"] is False
+      and any("did not report convergence" in w or "could not be verified" in w for w in _wn18), _wn18)
+
+# ---- gmm: hac_lags by name, and other values that are not a number of lags
+_hl18 = {}
+for _v in ("andrews", "auto", "4", [2], float("nan"), float("inf"), 2.5, -1, None, 2, 2.0, np.int64(2)):
+    _r = _try15(est.gmm, _mom15, [0.0, 0.5], args=(_yg15, _z15), names=["a", "b"], hac_lags=_v, show=False)
+    _hl18[repr(_v)] = _r if isinstance(_r, str) else float(_r[0]["table"].loc["b", "se"])
+_ref18 = "ValueError: hac_lags must be None or a non-negative integer (a number of lags), not "
+check("v2.12.18 gmm, hac_lags by name ('andrews', 'auto', '4'): the skill's ValueError, which says what gmm takes, "
+      "that those rules exist in emm and indirect_inference only, and how to choose the lags (on main: Python's "
+      "'invalid literal for int()')",
+      all(isinstance(_hl18[repr(v)], str) and _hl18[repr(v)].startswith(_ref18 + repr(v) + ": the rules 'auto' and "
+          "'andrews' exist in emm and indirect_inference only. In gmm, take the lags from the problem")
+          and "report the number used" in _hl18[repr(v)] for v in ("andrews", "auto", "4")), _hl18)
+check("v2.12.18 gmm, hac_lags that is a list, NaN, inf, 2.5 or -1: the same ValueError without the sentence about "
+      "the rules by name",
+      all(isinstance(_hl18[k_], str) and _hl18[k_].startswith(_ref18) and "exist in emm" not in _hl18[k_]
+          and "invalid literal" not in _hl18[k_] and "cannot convert" not in _hl18[k_]
+          for k_ in (repr([2]), "nan", "inf", "2.5", "-1")), _hl18)
+check("v2.12.18 gmm, hac_lags None, 2 and numpy's 2 are taken as before, and 2.0 as 2 (on main it passed the check "
+      "and ended in Python's TypeError inside range()): the three ways of writing 2 give the same standard error, "
+      "which differs from the one without lags",
+      all(isinstance(_hl18[k_], float) for k_ in ("None", "2", "2.0", repr(np.int64(2))))
+      and _hl18["2"] == _hl18["2.0"] == _hl18[repr(np.int64(2))] and _hl18["2"] != _hl18["None"], _hl18)
+
+# ---- gmm: an interval that passes a bound the estimate is not within one SE of (b = 0.484, se 0.060)
+_ci18 = {}
+for _key, _bd in (("passes lower", [(-10, 10), (0.40, 5)]), ("passes upper", [(-10, 10), (-5, 0.57)]),
+                  ("inside", [(-10, 10), (0.30, 0.70)]), ("within one SE", [(-10, 10), (0.45, 5)])):
+    _r = _try15(est.gmm, _mom15, [0.0, 0.5], args=(_yg15, _z15), names=["a", "b"], bounds=_bd, show=True)
+    _ci18[_key] = _r if isinstance(_r, str) else (
+        [(w["level"], w["message"], w["action"]) for w in _r[0]["warnings"] if "passes its" in w["message"]],
+        [w["message"] for w in _r[0]["warnings"] if "within one SE" in w["message"]],
+        (float(_r[0]["table"].loc["b", "ci_low"]), float(_r[0]["table"].loc["b", "ci_high"])), _r[1])
+_okci18 = all(not isinstance(v, str) for v in _ci18.values())
+check("v2.12.18 gmm with the interval of b [0.366, 0.602] and a lower bound 0.40 (0.084 from the estimate, more than "
+      "one SE): one NOTICE that gives the interval and the bound and says the normal interval does not know it, "
+      "printed with its action; the same for an upper bound 0.57",
+      _okci18 and len(_ci18["passes lower"][0]) == 1 and _ci18["passes lower"][0][0][0] == "notice"
+      and _ci18["passes lower"][0][0][1].startswith("the interval of b [")
+      and "passes its lower bound 0.4: the normal interval does not know the bound" in _ci18["passes lower"][0][0][1]
+      and "report the interval cut at the bound with this caveat" in _ci18["passes lower"][0][0][2]
+      and _ci18["passes lower"][3].count("passes its lower bound 0.4") == 1
+      and "report the interval cut at the bound" in _ci18["passes lower"][3]
+      and len(_ci18["passes upper"][0]) == 1 and "passes its upper bound 0.57" in _ci18["passes upper"][0][0][1]
+      and _ci18["passes lower"][1] == [] and _ci18["passes upper"][1] == []
+      and abs(_ci18["passes lower"][2][0] - 0.366) < 2e-3 and abs(_ci18["passes lower"][2][1] - 0.602) < 2e-3,
+      {k_: (v if isinstance(v, str) else v[:3]) for k_, v in _ci18.items()})
+check("v2.12.18 gmm: bounds outside the interval give no notice; a bound within one SE of the estimate gives the "
+      "warning 'within one SE' and no notice (one message per bound, as in emm)",
+      _okci18 and _ci18["inside"][0] == [] and _ci18["inside"][1] == []
+      and _ci18["within one SE"][0] == [] and len(_ci18["within one SE"][1]) == 1,
+      {k_: (v if isinstance(v, str) else v[:2]) for k_, v in _ci18.items()})
 
 print(f"\n{sum(ok)}/{len(ok)} checks passed")
 sys.exit(0 if all(ok) else 1)

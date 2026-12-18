@@ -201,6 +201,12 @@ def _jacobian(fun, theta, h=None):
 # v2.12.15: cuts measured before they were fixed (claude/scripts/v21215/mede_cortes.py in the development repository)
 DELTA_CANCEL = 1e-9      # delta_method: Var(g) at or below this share of sum |J||V||J'| is what a cancellation leaves
 NLS_EXACT_EPS = 2.0      # nls: sqrt(SSR / sum y^2) at or below this many machine epsilons is an exact fit
+# v2.12.18: mle with cov_type="cluster". For parameter j, the clustered sum of squares of its scores (sum over clusters
+# of the squared within-cluster sum) over the plain one (sum over observations of the squared score). Measured on both
+# sides (development repository, claude/scripts/v21218/m3c_razao.log): cluster fixed effects in converged fits 1.8e-10
+# at most (about 0.2 step_se^2, so 1e-8 at the convergence limit of 1e-4); parameters common to the clusters 2.5e-3 at
+# least, that with errors correlated -0.99 within the cluster (0.09 at least without within-cluster correlation).
+CLUSTER_OWN_RATIO = 1e-6
 
 
 def _no_se_text(names, before: bool = True) -> tuple:
@@ -213,6 +219,18 @@ def _no_se_text(names, before: bool = True) -> tuple:
             "do not report a p-value or an interval for it: look for a covariance that is not positive semi-definite, "
             "a quantity that does not depend on the parameters, an exact fit, or a parameter that was held fixed (then "
             "say that it was fixed, not estimated)")
+
+
+def _cluster_own_text(who) -> str:
+    """The warning of mle for parameters whose scores add to zero within every cluster (v2.12.18)."""
+    who = ", ".join(str(n) for n in who)
+    return (f"the scores of {who} add to zero within every cluster: a parameter that belongs to single clusters, such as "
+            "a cluster fixed effect or a dummy for one cluster. The clustered variance does not measure its uncertainty "
+            "(it gave a standard error of rounding size with p = 0, or one several times too small when other "
+            "parameters are estimated with it), so its standard error, statistic, p and interval are NaN, and so are "
+            "its rows and columns of 'cov'; the other parameters keep their clustered standard errors. For these "
+            "parameters report the standard error of a fit with cov_type='hessian' or 'sandwich', which take the "
+            "observations of a cluster as independent, and say so; or leave them out of the table")
 
 
 def _table(est, cov, names, alpha=ALPHA, dist="z", df_resid=None):
@@ -248,6 +266,18 @@ def _cluster_meat(G, groups):
     return S.T @ S, n_g
 
 
+def _cluster_own(G, meat):
+    """Indices of the parameters whose scores add to zero within every cluster (v2.12.18): the diagonal of the clustered
+    meat at or under CLUSTER_OWN_RATIO of the plain sum of squared scores. A parameter that belongs to single clusters
+    (a cluster fixed effect, a dummy for one cluster) has its first-order condition inside its own cluster, so its
+    clustered scores are zero up to convergence, and the clustered variance has nothing to measure its uncertainty
+    with. A score column that is zero everywhere is not listed (the parameter enters nothing: other warnings)."""
+    plain = np.sum(np.asarray(G, float) ** 2, axis=0)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        ratio = np.diag(meat) / plain
+    return [int(j) for j in np.nonzero((plain > 0) & np.isfinite(ratio) & (ratio <= CLUSTER_OWN_RATIO))[0]]
+
+
 # =============================================================================
 # Maximum likelihood
 # =============================================================================
@@ -267,6 +297,12 @@ def mle(loglik, theta0, args=(), names=None, method="newton", cov_type="hessian"
     cov_type "hessian" (inverse of the observed information; correct if the model is right),
              "opg" (outer product of gradients, BHHH), "sandwich" (robust to misspecification of
              the density, QMLE), or "cluster" (sandwich with scores summed within `cluster`).
+             With "cluster" (v2.12.18), a parameter whose scores add to zero within every cluster (a cluster
+             fixed effect, a dummy for one cluster) gets no clustered standard error: NaN in the table and in
+             its rows and columns of "cov", with a warning that names it; the other parameters are not touched.
+             Its clustered variance was rounding (se 1e-13, p = 0) or, with a common slope in the model, a
+             plausible number several times too small (the 95% interval covered 29% to 51% in three designs,
+             200 samples each, against 94% to 95% with "hessian").
     Report the sandwich when the likelihood is a convenient approximation (e.g. Poisson QMLE for
     overdispersed counts): the point estimate stays consistent if the mean is right, the Hessian
     SEs do not.
@@ -478,6 +514,7 @@ def mle(loglik, theta0, args=(), names=None, method="newton", cov_type="hessian"
         Hinv = np.linalg.pinv(-H)
         warn.append("singular information matrix: parameters may not be identified")
     n_clusters = None
+    own = []
     if cov_type == "hessian":
         V = Hinv
     elif cov_type == "opg":
@@ -489,6 +526,7 @@ def mle(loglik, theta0, args=(), names=None, method="newton", cov_type="hessian"
             raise ValueError("cov_type='cluster' needs cluster= (one label per observation)")
         meat, n_clusters = _cluster_meat(G, cluster)
         V = Hinv @ meat @ Hinv * n_clusters / (n_clusters - 1)
+        own = _cluster_own(G, meat)
         if n_clusters < 40:
             warn.append(f"only {n_clusters} clusters: clustered SEs are fragile (see wild_cluster_bootstrap)")
     else:
@@ -501,13 +539,24 @@ def mle(loglik, theta0, args=(), names=None, method="newton", cov_type="hessian"
     # ... and without a negative definite Hessian none of them has one, whatever cov_type: the sandwich of a
     # Hessian that is not negative definite is positive and means nothing (review r2, S3-1)
     Vt = np.array(V, float)
+    # v2.12.18: a parameter of single clusters has no clustered standard error. Its clustered variance is rounding
+    # (se 1e-13, p = 0) when nothing else is estimated with it, and a plausible number several times too small when a
+    # common slope is (measured: se 0.06 to 0.07 against a spread of 0.21 to 0.32, the 95% interval covering 29% to
+    # 51%; claude/scripts/v21218/m3b_causa.log). Named in a warning, NaN in the table and in its rows and columns
+    # of "cov"; the other parameters are not touched.
+    if own and np.isfinite(step_se):
+        warn.append(_cluster_own_text([names[j] for j in own]))
+        V = np.array(V, float)
+        V[own, :] = np.nan
+        V[:, own] = np.nan
+        Vt = np.array(V, float)
     # v2.12.15, review r1 (F1): with a usable Hessian, a variance that is zero or negative is named in a warning, as
     # in the other callers of _table (the rows were NaN without a word)
     if np.isfinite(step_se):
         no_var = [names[j] for j in np.nonzero(np.diag(Vt) <= 0)[0]]
         if no_var:
             warn.append("; ".join(_no_se_text(no_var, before=False)))
-        nan_var = [names[j] for j in np.nonzero(np.isnan(np.diag(Vt)))[0]]       # review r2 (R5)
+        nan_var = [names[j] for j in np.nonzero(np.isnan(np.diag(Vt)))[0] if j not in own]       # review r2 (R5)
         if nan_var:
             warn.append(f"the estimated variance of {', '.join(str(n) for n in nan_var)} is not a number (the scores "
                         "or the likelihood overflow in these units): there is no standard error, and the statistic, "
@@ -1659,7 +1708,8 @@ def gmm(moments, theta0, args=(), names=None, steps: str = "two-step", weight=No
              repeat until the estimate stops moving (Hansen, Heaton and Yaron 1996); "one-step": `weight`
              only, sandwich SEs, and no J (J needs the efficient weight).
     hac_lags None: S = covariance of the contributions (independent observations, any heteroskedasticity);
-             an integer L: HAC with L lags, `kernel` "bartlett" (Newey-West 1987, always positive
+             an integer L: HAC with L lags (a number only: the rules "auto" and "andrews" of emm and
+             indirect_inference do not exist here, and a name is refused with that message, v2.12.18), `kernel` "bartlett" (Newey-West 1987, always positive
              semidefinite), "parzen" (v2.12.0; smoother weights, also positive semidefinite) or "truncated"
              (equal weights, Hansen-Singleton 1982 with a known MA(L) error; may be indefinite). Multi-period Euler equations have MA(n - 1) errors: hac_lags >= n - 1.
     center   True: S from the demeaned contributions (Hall 2000; keeps J consistent under misspecification).
@@ -1670,7 +1720,8 @@ def gmm(moments, theta0, args=(), names=None, steps: str = "two-step", weight=No
     is the RIGHT tail (j_p). "Prob" columns in Hansen-Singleton (1982, 1983) are the CDF (j_cdf): a Prob of 0.967
     is p = 0.033, a rejection at 5%.
     Findings: exactly identified; a parameter at or within one SE of a bound (J, Wald and LR leave the chi2;
-    Andrews 1999); a Jacobian whose rank test does not reject rank < k (may not be identified); fewer than 10
+    Andrews 1999); an interval that passes a bound the estimate is not near (a notice, v2.12.18: the normal interval
+    does not know the bound); a Jacobian whose rank test does not reject rank < k (may not be identified); fewer than 10
     observations per moment; S not positive definite; no convergence (report no number). The rank test (with lags,
     always on a Bartlett long-run covariance) only detects rank deficiency: identification can be weak even when it
     rejects. Weakness is judged by the criterion over a grid or an identification-robust S test (Stock and Wright
@@ -1685,8 +1736,23 @@ def gmm(moments, theta0, args=(), names=None, steps: str = "two-step", weight=No
         raise ValueError(f"steps must be one of {_GMM_STEPS}")
     if kernel not in _GMM_KERNELS:
         raise ValueError(f"kernel must be one of {_GMM_KERNELS}")
-    if hac_lags is not None and (int(hac_lags) != hac_lags or hac_lags < 0):
-        raise ValueError("hac_lags must be None or a non-negative integer")
+    if hac_lags is not None:
+        # v2.12.18: a rule by name ("andrews", "auto") ended in Python's "invalid literal for int()"
+        bad = isinstance(hac_lags, str) or not np.isscalar(hac_lags)
+        if not bad:
+            try:
+                bad = not np.isfinite(hac_lags) or int(hac_lags) != hac_lags or hac_lags < 0
+            except (TypeError, ValueError, OverflowError):
+                bad = True
+        if bad:
+            raise ValueError(
+                f"hac_lags must be None or a non-negative integer (a number of lags), not {hac_lags!r}"
+                + (": the rules 'auto' and 'andrews' exist in emm and indirect_inference only" if isinstance(hac_lags, str)
+                   else "")
+                + ". In gmm, take the lags from the problem (an Euler equation over h periods has MA(h - 1) errors: "
+                "hac_lags >= h - 1), or raise them until the standard errors stop changing, and report the number used")
+        # a whole number written as a float (2.0) passed the check and then failed in range() with Python's TypeError
+        hac_lags = int(hac_lags)
     theta0 = np.atleast_1d(np.asarray(theta0, float)).copy()
     k = len(theta0)
     names = list(names) if names is not None else [f"theta{j}" for j in range(k)]
@@ -1887,6 +1953,9 @@ def gmm(moments, theta0, args=(), names=None, steps: str = "two-step", weight=No
                     "warning", f"{names[j]} = {th[j]:.6g} {where} its {side} bound {b:g}",
                     "near a bound the t-ratio, the CI and the chi2 references of J, Wald and LR are not valid "
                     "(Andrews 1999); report the bound as binding and use a boundary-aware test or a bootstrap"))
+    # v2.12.18: as in emm and indirect_inference since v2.12.1, a notice when the interval passes a bound the estimate
+    # is not within one SE of
+    warns += _ci_bound_findings(names, tab, lo, hi, _finding)
     th_start = np.clip(theta0, np.nextafter(lo, np.inf), np.nextafter(hi, -np.inf))
     at_start = np.array_equal(th, th_start)
     zero_cols = [j for j in range(k) if jacobian is None and not np.any(D[:, j]) and th[j] == th_start[j]]
@@ -2525,12 +2594,23 @@ def emm(simulate, shocks, y, aux_loglik, rho0, theta0=None, theta=None, aux_scor
     94% to 100% (median standard error 1.3 to 1.6 times the spread of the estimates); hac_lags="andrews" changed
     the coverage little there and cut the warning about the scores from 56%-93% of the samples to 23%-37%. With
     n = 20000 (60 samples per weight) the bias of s_y was -0.04 (simulation SE 0.007): it shrinks slowly, and
-    whether it goes away was not established. There the outer-product standard errors were about half the spread
-    of the estimates, the intervals covered 67% to 80% and J rejected 18%, with the warning about serially
-    correlated scores in every sample; with hac_lags="andrews" they covered 90% to 97% and J rejected 8% (the
-    warning in 65%; 5 and 11 rejections in 60): follow that warning. The median standard error was still 0.5 to
-    0.65 of the spread with either weight: the coverage with "andrews" comes from standard errors several times
-    larger in the samples whose scores are persistent. m >= k is necessary, not sufficient:
+    whether it goes away was not established. There, with the outer product, the mean standard error was 0.58 to
+    0.92 of the spread of the estimates, the intervals covered 67% to 80% and J rejected 18%, with the warning
+    about serially correlated scores in every sample; with hac_lags="andrews" the mean standard error was 0.85 to
+    1.21 of the spread, the intervals covered 90% to 97% and J rejected 8% (the warning in 65%; 5 and 11 rejections
+    in 60): follow that warning. The median standard error was 0.5 to 0.65 of the spread with either weight, a
+    median against a standard deviation: the standard errors are skewed, several times larger in the samples whose
+    scores are persistent.
+    The interval of s_y is short of 95% at every n measured, and no warning separates the samples where it misses
+    (v2.12.18, the same samples with the record of each one kept): with "andrews" it covered 82% of the samples
+    with the warning about the scores and 84% of those without at n = 1000, 86% and 87% at n = 2000, 92% and 86% at
+    n = 20000. The bias of s_y does not come from the length of the simulation (N = 25n, 100n and 250n gave -0.099,
+    -0.103 and -0.101 at n = 1000) nor from the starting values (from the true ones: -0.100). The errors of s_y
+    and of a move together (correlation 0.23, 0.40 and 0.77 at n = 1000, 2000 and 20000): the scale and the
+    persistence of a latent variable are poorly separated through this auxiliary model, which no finding of this
+    function reports. In a model of that kind, check an interval by simulating data sets at the estimate and
+    estimating again (a bootstrap from the simulator); there is no function for it yet, so write the loop and say so.
+    m >= k is necessary, not sufficient:
     the search runs from rho0 and from `starts` (default 0.75 rho0 and 1.25 rho0; a zero component moves to -0.25
     and 0.25), and the standard errors are NaN, with a warning, when the rank test does not reject rank < k at 5%
     (alpha sets the confidence level only), when m = k and the criterion is not zero, when a column of the Jacobian
@@ -2898,7 +2978,11 @@ def indirect_inference(simulate, shocks, y, statistic, rho0, cov=None, influence
     larger of 60 and 20 per statistic, since the inverse of an estimated covariance is too large; with the
     efficient weight and B sets for m statistics, B > m + 2, J is divided by (B - 1) / (B - m - 2) and the
     covariance of the estimates multiplied by it (v2.12.1, "used"["cov_shocks_factor"]), which corrects the
-    average but not the extra spread a noisy weight gives the estimate).
+    average but not the extra spread a noisy weight gives the estimate. From that size up the inference was within
+    the simulation error (v2.12.18: an AR(1) matched by its first 2, 4, 8 and 12 autocorrelations, n 500 and 2000,
+    B at the size of the warning, twice it and 1000, 10 simulated sets, 1000 samples per cell: the 95% interval
+    covered 93% to 96%, the mean standard error was 0.96 to 1.04 of the spread of the estimates and J rejected
+    3.8% to 6.6% at 5%).
     With none, only the estimates are returned (standard errors NaN, a warning).
     weight: the inverse of that covariance by default (efficient; J available); another positive definite matrix
     gives sandwich standard errors and no J.

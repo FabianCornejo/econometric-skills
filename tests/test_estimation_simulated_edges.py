@@ -855,5 +855,54 @@ check("indirect_inference: distance_t is NaN for a statistic the estimate matche
       np.isnan(dt[0]) and np.allclose(dt[1:], (f_d["statistic"] - f_d["simulated"]).to_numpy()[1:] / np.sqrt(np.diag(V_d)), rtol=1e-6)
       and abs(f_d["j"] - np.sum(dt[1:] ** 2)) < 1e-6, (dt, f_d["j"]))
 
+# ============================================================================================ v2.12.18 (EST-02)
+# emm that really did not converge, with m - k = 1: the optimizer itself is stopped early (scipy's least_squares
+# with max_nfev = 2: a real state, not a relabelled result), and the printed line under the quasi-t is read.
+def _shown18(f, *a, **kw):
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf), warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = f(*a, **kw)
+    return r, buf.getvalue()
+
+
+_ls18 = est.optimize.least_squares
+_calls18 = []
+
+
+def _ls_short18(fun, x0, **kw):
+    kw["max_nfev"] = 2
+    r = _ls18(fun, x0, **kw)
+    _calls18.append(int(r.status))
+    return r
+
+
+est.optimize.least_squares = _ls_short18
+try:
+    e_s18, txt_s18 = _shown18(est.emm, sim_ar1, eps1, y1, ll_ar2, [0.3, 2.0], theta=th1, bounds=B_AR, starts=[],
+                              show=True)
+finally:
+    est.optimize.least_squares = _ls18
+e_c18, txt_c18 = _shown18(est.emm, sim_ar1, eps1, y1, ll_ar2, [0.3, 2.0], theta=th1, bounds=B_AR, starts=[], show=True)
+_l_s18 = [ln for ln in txt_s18.splitlines() if ln.startswith("  m - k = 1")]
+_l_c18 = [ln for ln in txt_c18.splitlines() if ln.startswith("  m - k = 1")]
+_q_s18, _q_c18 = np.abs(e_s18["quasi_t"].to_numpy()), np.abs(e_c18["quasi_t"].to_numpy())
+check("v2.12.18 emm stopped by the optimizer's own limit (least_squares with max_nfev = 2, status 0 in every call): "
+      "converged False and the warning 'did not converge from any starting value'",
+      len(_calls18) >= 1 and all(s == 0 for s in _calls18) and e_s18["converged"] is False
+      and has(e_s18, "did not converge from any starting value", "warning"), (_calls18, e_s18["warnings"]))
+check("v2.12.18 the same fit, m - k = 1, away from the optimum: the quasi-t are finite and differ (spread over 10% of "
+      "the largest), and the one printed line says they differ and to read them with J, not 'every |t| is'",
+      e_s18["j_df"] == 1 and bool(np.all(np.isfinite(_q_s18))) and np.ptp(_q_s18) > 0.1 * _q_s18.max()
+      and len(_l_s18) == 1 and "but the |t| differ (a bound, no convergence, or a weight estimated at another point"
+      in _l_s18[0] and "read them with J, not one by one" in _l_s18[0] and "every |t| is" not in txt_s18,
+      (_q_s18, _l_s18))
+check("v2.12.18 the same call left to converge: the estimates moved away from the stopped ones, every |quasi-t| is "
+      "sqrt(J) (relative 1e-3) and the line gives that one size",
+      e_c18["converged"] is True and float(np.max(np.abs(e_c18["params"].to_numpy() - e_s18["params"].to_numpy()))) > 1e-3
+      and float(np.max(np.abs(_q_c18 - np.sqrt(e_c18["j"])))) <= 1e-3 * np.sqrt(e_c18["j"])
+      and len(_l_c18) == 1 and f"every |t| is {np.mean(_q_c18):.2f} (one size" in _l_c18[0],
+      (e_c18["params"].tolist(), e_s18["params"].tolist(), _q_c18, _l_c18))
+
 print(f"\n{sum(ok)}/{len(ok)} checks passed")
 sys.exit(0 if all(ok) else 1)
