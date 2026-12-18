@@ -2110,15 +2110,21 @@ check("v2.12.18 (r2) delta_method with that cov: b - mu0 (a negative derivative 
       "NaN, and 2b keeps twice the slope's standard error (one function that is not finite made all of them NaN)",
       _okd18r and bool(np.isnan(_d18r["b - mu0"]["se"].iloc[0]))
       and np.isnan(_d18r["[log(b - 10), 2b, b - mu0]"]["se"]).tolist() == [True, False, True]
+      and bool(np.all(np.isnan(_d18r["[log(b - 10), 2b, b - mu0]"].attrs["cov"][0, :])))
+      and bool(np.all(np.isnan(_d18r["[log(b - 10), 2b, b - mu0]"].attrs["cov"][:, 0])))
+      and not any("zero or negative" in w["message"] for w in _d18r["[log(b - 10), 2b, b - mu0]"].attrs["warnings"])
       and abs(_d18r["[log(b - 10), 2b, b - mu0]"]["se"].iloc[1] / (2 * _r18b["table"].loc["b", "se"]) - 1) < 1e-6,
       {k_: (v if isinstance(v, str) else v["se"].tolist()) for k_, v in _d18r.items()})
 _Vn18 = np.array([[np.nan, np.nan], [np.nan, 4.0]])
 _dn18 = _try15(est.delta_method, lambda t: 3 * t[1], [1.0, 2.0], _Vn18, show=False)
 _dn18b = _try15(est.delta_method, lambda t: t[0] * t[1], [1.0, 2.0], _Vn18, show=False)
 _dn18c = _try15(est.delta_method, lambda t: 3 * t[1], [1.0, 2.0], np.full((2, 2), np.nan), show=False)
+_dn18d = _try15(est.delta_method, lambda t: 1e-9 * t[0] + 3 * t[1], [1.0, 2.0], _Vn18, show=False)
 check("v2.12.18 (r1) delta_method with a typed covariance [[NaN, NaN], [NaN, 4]]: 3 theta1 has se 6 (the closed "
-      "form 3 x 2); theta0 theta1 is NaN with one warning; a covariance that is all NaN gives NaN as before",
-      not any(isinstance(v, str) for v in (_dn18, _dn18b, _dn18c)) and abs(_dn18[0]["se"].iloc[0] - 6.0) < 1e-9
+      "form 3 x 2); theta0 theta1 is NaN with one warning; a covariance that is all NaN gives NaN as before; "
+      "1e-9 theta0 + 3 theta1 uses theta0, however little, and is NaN (review r2: no threshold on the derivative)",
+      not any(isinstance(v, str) for v in (_dn18, _dn18b, _dn18c, _dn18d)) and abs(_dn18[0]["se"].iloc[0] - 6.0) < 1e-9
+      and bool(np.isnan(_dn18d[0]["se"].iloc[0]))
       and bool(np.isnan(_dn18b[0]["se"].iloc[0])) and len(_dn18b[0].attrs["warnings"]) == 1
       and bool(np.isnan(_dn18c[0]["se"].iloc[0])) and len(_dn18c[0].attrs["warnings"]) == 1,
       (_dn18 if isinstance(_dn18, str) else _dn18[0]["se"].tolist(), _dn18b if isinstance(_dn18b, str) else _dn18b[0]["se"].tolist()))
@@ -2220,7 +2226,7 @@ check("v2.12.18 gmm, hac_lags by name ('andrews', 'auto', '4'): the skill's Valu
               "(an Euler equation over h periods has MA(h - 1) errors: hac_lags >= h - 1); without such a number, keep "
               "them few relative to n (a usual rule with the Bartlett kernel is 4 (n / 100)^(2/9), "
               "diagnostics.newey_west_lags(n)): with many "
-              "lags the HAC variance is noise and too small. Report the number used and why"))
+              "lags the HAC variance is noise and too small. Report the number used and why",))   # a tuple of ONE text
           and "stop changing" not in _hl18[repr(v)] for v in ("andrews", "auto", "4")), _hl18)
 check("v2.12.18 (r1) gmm, hac_lags = 0 is a number of lags and is taken (the review's mutant that refused it was "
       "caught by the source anchor only): a finite standard error",
