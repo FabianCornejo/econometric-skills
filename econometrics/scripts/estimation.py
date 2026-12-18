@@ -204,8 +204,11 @@ NLS_EXACT_EPS = 2.0      # nls: sqrt(SSR / sum y^2) at or below this many machin
 # v2.12.18: mle with cov_type="cluster". For parameter j, the clustered sum of squares of its scores (sum over clusters
 # of the squared within-cluster sum) over the plain one (sum over observations of the squared score). Measured on both
 # sides (development repository, claude/scripts/v21218/m3c_razao.log): cluster fixed effects in converged fits 1.8e-10
-# at most (about 0.2 step_se^2, so 1e-8 at the convergence limit of 1e-4); parameters common to the clusters 2.5e-3 at
-# least, that with errors correlated -0.99 within the cluster (0.07 at least without within-cluster correlation).
+# at most (the ratio is at most about step_se^2: 0.2 and 0.9 of it measured, so about 1e-8 at the convergence limit of
+# 1e-4, and under the cut up to a step of about 1e-3); parameters common to the clusters 2.5e-3 at least, that with
+# errors correlated -0.99 within the cluster, the strongest tried (0.07 at least without within-cluster correlation).
+# A common parameter whose scores cancel almost exactly inside every cluster by design (antithetic pairs with noise of
+# 1e-3 of the spread: ratio 4.6e-7, review r1) is under the cut too: its clustered variance is then close to zero.
 CLUSTER_OWN_RATIO = 1e-6
 
 
@@ -224,13 +227,21 @@ def _no_se_text(names, before: bool = True) -> tuple:
 def _cluster_own_text(who) -> str:
     """The warning of mle for parameters whose scores add to zero within every cluster (v2.12.18)."""
     who = ", ".join(str(n) for n in who)
-    return (f"the scores of {who} add to zero within every cluster: a parameter that belongs to single clusters, such as "
-            "a cluster fixed effect or a dummy for one cluster. The clustered variance does not measure its uncertainty "
-            "(it gave a standard error of rounding size with p = 0, or one several times too small when other "
-            "parameters are estimated with it), so its standard error, statistic, p and interval are NaN, and so are "
-            "its rows and columns of 'cov'; the other parameters keep their clustered standard errors. For these "
-            "parameters report the standard error of a fit with cov_type='hessian' or 'sandwich', which take the "
-            "observations of a cluster as independent, and say so; or leave them out of the table")
+    return (f"the scores of {who} add to zero within every cluster, as for a cluster fixed effect, a dummy for one "
+            "cluster, or a parameter fixed by a constraint that holds inside every cluster. The clustered variance does "
+            "not measure its uncertainty (it gave a standard error of rounding size with p = 0, or one several times "
+            "too small when other parameters are estimated with it), so its standard error, statistic, p and interval "
+            "are NaN, and so are its rows and columns of 'cov'; the other parameters keep their clustered standard "
+            "errors. For a nuisance parameter such as a fixed effect, report the standard error of a fit with "
+            "cov_type='hessian' or 'sandwich', which take the observations of a cluster as independent, and say so; or "
+            "leave it out of the table. If it is an effect of interest that varies inside one cluster only, this fit "
+            "has no cluster-robust inference for it: say so")
+
+
+_ONE_CLUSTER_TEXT = ("one cluster only: a clustered variance compares the sums of the scores across clusters and there is "
+                     "nothing to compare, so no parameter has a clustered standard error (all NaN; they were shown as "
+                     "infinite before v2.12.18). Use cov_type='sandwich' or 'hessian', or a cluster variable with "
+                     "several clusters")
 
 
 def _table(est, cov, names, alpha=ALPHA, dist="z", df_resid=None):
@@ -258,8 +269,17 @@ def _table(est, cov, names, alpha=ALPHA, dist="z", df_resid=None):
 
 
 def _cluster_meat(G, groups):
-    """Sum over clusters of (sum of scores in cluster)(...)'. Returns meat and number of clusters."""
-    g = pd.Series(groups).astype("category").cat.codes.to_numpy()
+    """Sum over clusters of (sum of scores in cluster)(...)'. Returns meat and number of clusters. A missing label is
+    refused (v2.12.18, review r1: its rows were added to the last cluster without a word), and so is a number of
+    labels that is not the number of observations."""
+    lab = pd.Series(np.asarray(groups, dtype=object).ravel() if not isinstance(groups, pd.Series) else groups.to_numpy())
+    if len(lab) != G.shape[0]:
+        raise ValueError(f"cluster has {len(lab)} labels for {G.shape[0]} observations: give one label per observation, "
+                         "in the order of the data")
+    if lab.isna().any():
+        raise ValueError(f"cluster has {int(lab.isna().sum())} missing label(s): drop those observations from the data "
+                         "and from cluster, or give them a label; a missing label is not a cluster of its own")
+    g = lab.astype("category").cat.codes.to_numpy()
     n_g = g.max() + 1
     S = np.zeros((n_g, G.shape[1]))
     np.add.at(S, g, G)
@@ -298,7 +318,11 @@ def mle(loglik, theta0, args=(), names=None, method="newton", cov_type="hessian"
              the density, QMLE), or "cluster" (sandwich with scores summed within `cluster`).
              With "cluster" (v2.12.18), a parameter whose scores add to zero within every cluster (a cluster
              fixed effect, a dummy for one cluster) gets no clustered standard error: NaN in the table and in
-             its rows and columns of "cov", with a warning that names it; the other parameters are not touched.
+             its rows and columns of "cov", with a warning that names it; the other parameters are not touched,
+             and delta_method on a function of the others only still has its standard error. In a fit
+             that did not converge the rule may name only some of them (the warnings about convergence stand:
+             report no number of that table). One cluster gives no standard error at all, and a missing label
+             in `cluster` is refused.
              Its clustered variance was rounding (se 1e-13, p = 0) or, with a common slope in the model, a
              plausible number several times too small (the 95% interval covered 29% to 51% in three designs,
              200 samples each, against 94% to 95% with "hessian").
@@ -524,9 +548,14 @@ def mle(loglik, theta0, args=(), names=None, method="newton", cov_type="hessian"
         if cluster is None:
             raise ValueError("cov_type='cluster' needs cluster= (one label per observation)")
         meat, n_clusters = _cluster_meat(G, cluster)
-        V = Hinv @ meat @ Hinv * n_clusters / (n_clusters - 1)
-        own = _cluster_own(G, meat)
-        if n_clusters < 40:
+        if n_clusters < 2:                       # review r1: n_clusters / (n_clusters - 1) gave infinite standard errors
+            V = np.full_like(Hinv, np.nan)
+        else:
+            V = Hinv @ meat @ Hinv * n_clusters / (n_clusters - 1)
+            own = _cluster_own(G, meat)
+        if n_clusters < 2:
+            warn.append(_ONE_CLUSTER_TEXT)
+        elif n_clusters < 40:
             warn.append(f"only {n_clusters} clusters: clustered SEs are fragile (see wild_cluster_bootstrap)")
     else:
         raise ValueError("cov_type must be 'hessian', 'opg', 'sandwich' or 'cluster'")
@@ -542,7 +571,11 @@ def mle(loglik, theta0, args=(), names=None, method="newton", cov_type="hessian"
     # (se 1e-13, p = 0) when nothing else is estimated with it, and a plausible number several times too small when a
     # common slope is (measured: se 0.06 to 0.07 against a spread of 0.21 to 0.32, the 95% interval covering 29% to
     # 51%; claude/scripts/v21218/m3b_causa.log). Named in a warning, NaN in the table and in its rows and columns
-    # of "cov"; the other parameters are not touched.
+    # of "cov"; the other parameters are not touched. With a usable Hessian, converged or not (review r1): the ratio of
+    # a cluster effect is about the square of its step in standard errors, so a fit stopped early may have only some
+    # of them named (a step of 5e-4: all; of 0.04: none), never a common parameter, whose ratio only grows away from
+    # the maximum; the unnamed ones then show a number next to the warnings about convergence. Asking for convergence
+    # here was tried and is worse: at a step of 5e-4 the effects showed a standard error of 1e-4 against a spread of 0.2.
     if own and np.isfinite(step_se):
         warn.append(_cluster_own_text([names[j] for j in own]))
         V = np.array(V, float)
@@ -556,7 +589,7 @@ def mle(loglik, theta0, args=(), names=None, method="newton", cov_type="hessian"
         if no_var:
             warn.append("; ".join(_no_se_text(no_var, before=False)))
         nan_var = [names[j] for j in np.nonzero(np.isnan(np.diag(Vt)))[0] if j not in own]       # review r2 (R5)
-        if nan_var:
+        if nan_var and n_clusters != 1:
             warn.append(f"the estimated variance of {', '.join(str(n) for n in nan_var)} is not a number (the scores "
                         "or the likelihood overflow in these units): there is no standard error, and the statistic, "
                         "p and the interval are NaN; rescale the data or the parameters and fit again, and do not "
@@ -842,6 +875,9 @@ def delta_method(g, theta, cov, names=None, alpha=ALPHA, df=None, show: bool = T
     one and show is True.
     Example (d = the result): d.loc["g0", "ci_low"]; d.attrs["warnings"]
 
+    v2.12.18: a NaN row and column of cov (a parameter without a standard error) makes NaN only the functions whose
+    derivative with respect to that parameter is not zero; a function of the other parameters keeps its standard error.
+
     v2.12.15, two findings (both "warning"). A variance J V J' that is zero or negative (a covariance that is not
     positive semi-definite, a g that does not depend on theta) has no standard error: se, the statistic, p and the
     interval are NaN (before: an infinite statistic and p = 0). A positive variance that is 1e-9 or less of the terms
@@ -880,7 +916,17 @@ def delta_method(g, theta, cov, names=None, alpha=ALPHA, df=None, show: bool = T
     # eps^(1/3) max(|theta|, 1) gave an SE of 1/theta 10% too large at theta = 2e-5 and 54 times too large at 6e-6
     se = np.sqrt(np.clip(np.diag(np.atleast_2d(V)), 0, None))
     J = _jacobian(g, th, _stable_steps(lambda t: np.atleast_1d(np.asarray(g(t), float)).reshape(1, -1), th, se))
-    Vg = J @ V @ J.T
+    # v2.12.18 (review r1): a parameter without a variance (NaN in its row and column of cov, as mle by cluster gives a
+    # parameter of single clusters) reaches a function only if the function depends on it. 0 x NaN is NaN, so the
+    # product was NaN for every function, also one of the other parameters alone.
+    V2 = np.atleast_2d(V)
+    miss = np.isnan(V2)
+    if miss.any() and np.all(np.isfinite(J)):
+        used = (J != 0).astype(float)
+        Vg = J @ np.where(miss, 0.0, V2) @ J.T
+        Vg[(used @ miss.astype(float) @ used.T) > 0] = np.nan
+    else:
+        Vg = J @ V @ J.T
     idx = list(names) if names is not None else [f"g{j}" for j in range(len(est))]
     out = _table(est, Vg, idx, alpha) if df is None else _table(est, Vg, idx, alpha, dist="t", df_resid=df)
     out.attrs["cov"] = Vg
@@ -897,9 +943,10 @@ def delta_method(g, theta, cov, names=None, alpha=ALPHA, df=None, show: bool = T
             "entries, or g is not finite near theta): there is no standard error, and the statistic, p and the "
             "interval are NaN",
             "read the warnings of the fit the covariance came from (an exact fit, a Hessian that is not negative "
-            "definite): it has no standard errors to carry over. Report the estimate without a p-value or an interval"))
+            "definite, a parameter of single clusters after cov_type='cluster'): the function uses a parameter that "
+            "has no standard error to carry over. Report the estimate without a p-value or an interval"))
     # v2.12.15: a variance that survives a cancellation of terms 1e9 times larger (measured, see DELTA_CANCEL)
-    Va = np.abs(np.atleast_2d(V))
+    Va = np.abs(np.where(miss, 0.0, V2))                 # the missing entries a function does not use count as 0
     with np.errstate(invalid="ignore", over="ignore"):
         terms = np.einsum("ja,ab,jb->j", np.abs(J), Va, np.abs(J))
         vg = np.diag(Vg)
@@ -1748,7 +1795,9 @@ def gmm(moments, theta0, args=(), names=None, steps: str = "two-step", weight=No
                 + (": the rules 'auto' and 'andrews' exist in emm and indirect_inference only" if isinstance(hac_lags, str)
                    else "")
                 + ". In gmm, take the lags from the problem (an Euler equation over h periods has MA(h - 1) errors: "
-                "hac_lags >= h - 1), or raise them until the standard errors stop changing, and report the number used")
+                "hac_lags >= h - 1); without such a number, keep them few relative to n (a usual rule with the Bartlett "
+                "kernel is about 4 (n / 100)^(2/9)): with many lags the HAC variance is noise and too small. Report the number used and "
+                "why")
         # a whole number written as a float (2.0) passed the check and then failed in range() with Python's TypeError
         hac_lags = int(hac_lags)
     theta0 = np.atleast_1d(np.asarray(theta0, float)).copy()
@@ -1953,7 +2002,7 @@ def gmm(moments, theta0, args=(), names=None, steps: str = "two-step", weight=No
                     "(Andrews 1999); report the bound as binding and use a boundary-aware test or a bootstrap"))
     # v2.12.18: as in emm and indirect_inference since v2.12.1, a notice when the interval passes a bound the estimate
     # is not within one SE of
-    warns += _ci_bound_findings(names, tab, lo, hi, _finding)
+    warns += _ci_bound_findings(names, tab, lo, hi, _finding, how="a bootstrap")
     th_start = np.clip(theta0, np.nextafter(lo, np.inf), np.nextafter(hi, -np.inf))
     at_start = np.array_equal(th, th_start)
     zero_cols = [j for j in range(k) if jacobian is None and not np.any(D[:, j]) and th[j] == th_start[j]]
@@ -2440,9 +2489,10 @@ def _bound_findings(names, est, se, lo, hi, _finding):
     return out
 
 
-def _ci_bound_findings(names, tab, lo, hi, _finding):
+def _ci_bound_findings(names, tab, lo, hi, _finding, how="a bootstrap from the simulator"):
     """v2.12.1: a notice for each parameter whose normal interval crosses a bound it is not already near (those
-    have the warning of _bound_findings): the interval covers values the model excludes."""
+    have the warning of _bound_findings): the interval covers values the model excludes. how: the bootstrap the
+    caller has (gmm has no simulator: review r1 of v2.12.18)."""
     out = []
     for j, nm in enumerate(names):
         cl, ch, b_lo, b_hi = tab["ci_low"].iloc[j], tab["ci_high"].iloc[j], lo[j], hi[j]
@@ -2456,8 +2506,8 @@ def _ci_bound_findings(names, tab, lo, hi, _finding):
             out.append(_finding(
                 "notice", f"the interval of {nm} [{cl:.6g}, {ch:.6g}] passes its {bnd}: the normal interval does not "
                 "know the bound, so part of it is outside the values the model allows",
-                "report the interval cut at the bound with this caveat, or use a profile of the criterion or a "
-                "bootstrap from the simulator for an interval that respects it"))
+                "report the interval cut at the bound with this caveat, or use a profile of the criterion or "
+                f"{how} for an interval that respects it"))
     return out
 
 
@@ -2599,8 +2649,9 @@ def emm(simulate, shocks, y, aux_loglik, rho0, theta0=None, theta=None, aux_scor
     in 60): follow that warning. The median standard error was 0.5 to 0.65 of the spread with either weight, a
     median against a standard deviation: the standard errors are skewed, several times larger in the samples whose
     scores are persistent.
-    The interval of s_y is short of 95% at every n measured, and no warning separates the samples where it misses
-    (v2.12.18, the same samples with the record of each one kept): with "andrews" it covered 82% of the samples
+    The interval of s_y is short of 95% at n = 1000 and 2000 (165 of 198 and 173 of 200 samples) and covered 90% at
+    n = 20000 (54 of 60, which alone does not establish a shortfall), and no warning separates the samples where it
+    misses (v2.12.18, the same samples with the record of each one kept): with "andrews" it covered 82% of the samples
     with the warning about the scores and 84% of those without at n = 1000, 86% and 87% at n = 2000, 92% and 86% at
     n = 20000. The bias of s_y does not come from the length of the simulation (N = 25n, 100n and 250n gave -0.099,
     -0.103 and -0.101 at n = 1000) nor from the starting values (from the true ones: -0.100). The errors of s_y
@@ -2976,11 +3027,12 @@ def indirect_inference(simulate, shocks, y, statistic, rho0, cov=None, influence
     larger of 60 and 20 per statistic, since the inverse of an estimated covariance is too large; with the
     efficient weight and B sets for m statistics, B > m + 2, J is divided by (B - 1) / (B - m - 2) and the
     covariance of the estimates multiplied by it (v2.12.1, "used"["cov_shocks_factor"]), which corrects the
-    average but not the extra spread a noisy weight gives the estimate. From that size up the inference was within
-    the simulation error (v2.12.18: an AR(1) matched by its first 2, 4, 8 and 12 autocorrelations, n 500 and 2000,
+    average but not the extra spread a noisy weight gives the estimate. From that size up the inference was close
+    to nominal (v2.12.18: an AR(1) matched by its first 2, 4, 8 and 12 autocorrelations, n 500 and 2000,
     B at the size of the warning, twice it and 1000, 10 simulated sets, 1000 samples per cell: the 95% interval
     covered 93% to 96%, the mean standard error was 0.96 to 1.04 of the spread of the estimates and J rejected
-    3.8% to 6.6% at 5%).
+    3.8% to 6.6% at 5%; over the 24 cells J rejected 5.5%, more than 5% by more than the simulation error, and at
+    the size of the warning the interval covered 94.0% with a mean standard error 0.97 of the spread).
     With none, only the estimates are returned (standard errors NaN, a warning).
     weight: the inverse of that covariance by default (efficient; J available); another positive definite matrix
     gives sandwich standard errors and no J.

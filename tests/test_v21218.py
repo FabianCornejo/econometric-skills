@@ -53,12 +53,16 @@ _cw = ("0.071, 0.060 and 0.020 against a spread of the estimates of 0.210, 0.320
        "the 95% interval covered 47%, 29% and 51%", "it covered 94.5%, 93.5% and 94.9%",
        "1.8e-10 at most", "2.5e-3 at least", "0.07 at least without within-cluster correlation",
        "9.1e-14 to 6.4e-3", "1,520 fits on GitHub Actions, none failed",
-       "covered 83% (n 1,000), 87% (n 2,000) and 90% (n 20,000)", "82% with it and 84% without, 86% and 87%, 92% and 86%",
+       "covered 83% (n 1,000), 87% (n 2,000) and 90% (n 20,000;", "82% with it and 84% without, 86% and 87%, 92% and 86%",
        "-0.099, -0.103, -0.101 at n 1,000", "from the true ones: -0.100", "correlation 0.23, 0.40, 0.77",
        "0.85 to 1.21 of the spread", "0.58 to 0.92 with the outer product", "1,000 samples per cell, 24 cells",
        "the 95% interval covered 93% to 96%", "0.96 to 1.04 of the spread of the estimates", "J rejected 3.8% to 6.6% at 5%",
-       "here 1.018 and 6.1%, and 0.971 and 5.0% with n 2,000", "60% to 70% of the time")
-check("CHANGELOG v2.12.18: each measured number is there once (21 phrases)", missing(entry, _cw) == [], missing(entry, _cw))
+       "here 1.018 and 6.1%, and 0.971 and 5.0% with n 2,000", "60% to 70% of the time",
+       # review r1: the numbers behind the sentences that said more than was measured
+       "6 of them without a standard error", "54 of 60 samples", "70% against 92% and 72% against 99%",
+       "67%, 67% and 75% against 97%, 97% and 100%", "J rejected 5.5% (1,311 of 24,000)", "covered 94.0%",
+       "ratio 4.6e-7", "a standard error of 1e-4 against a spread of 0.2")
+check("CHANGELOG v2.12.18: each measured number is there once (29 phrases)", missing(entry, _cw) == [], missing(entry, _cw))
 check("CHANGELOG v2.12.18 has the sections 'What changes for a script written before', 'Levels in `VALIDATION.md` after "
       "this release', 'Checks' and 'Not done (backlog)', and says that no warning was added to emm",
       missing(entry, ("**What changes for a script written before:**", "**Levels in `VALIDATION.md` after this release**",
@@ -80,12 +84,15 @@ check("emm's docstring: the numbers of v2.12.1 that other tests read are still t
                     "82% of the samples with the warning about the scores and 84% of those without at n = 1000, 86% and "
                     "87% at n = 2000, 92% and 86% at n = 20000", "-0.099, -0.103 and -0.101 at n = 1000",
                     "from the true ones: -0.100", "correlation 0.23, 0.40 and 0.77",
+                    "165 of 198 and 173 of 200 samples", "54 of 60, which alone does not establish a shortfall",
                     "there is no function for it yet, so write the loop and say so")) == []
       and "about half the spread" not in _de, missing(_de, ("a median against a standard deviation",)))
 _di = flat(est.indirect_inference.__doc__)
 check("indirect_inference's docstring carries the measurement from the size of the warning up",
       missing(_di, ("covered 93% to 96%", "0.96 to 1.04 of the spread of the estimates", "3.8% to 6.6% at 5%",
-                    "B at the size of the warning, twice it and 1000")) == [], _di[:200])
+                    "B at the size of the warning, twice it and 1000", "over the 24 cells J rejected 5.5%",
+                    "the interval covered 94.0% with a mean standard error 0.97 of the spread")) == []
+      and "within the simulation error (v2.12.18" not in _di, _di[:200])
 _dg = flat(est.gmm.__doc__)
 check("gmm's docstring says that hac_lags is a number only and names the notice for an interval past a bound",
       missing(_dg, ('the rules "auto" and "andrews" of emm and indirect_inference do not exist here',
@@ -98,7 +105,12 @@ check("interpretation-rules.md has the section of v2.12.18, before v2.12.17's, w
       and missing(sec, ("the 95% interval covered 29% to 51%, against 94% to 95% with `cov_type=\"hessian\"`",
                         "covered 83%, 87% and 90% with 1,000, 2,000 and 20,000 observations",
                         "J rejected 3% to 8%", "there is no function for that loop yet",
-                        "`gmm` refuses a name", "report the number used and that reason")) == [], sec[:300])
+                        "`gmm` refuses a name", "Report the number used and that reason",
+                        # review r1: the fact, the effect of interest, the bound on the lags
+                        "a parameter fixed by a constraint that holds inside every cluster",
+                        "say that this fit has no cluster-robust inference for it",
+                        "keep them few relative to n")) == []
+      and "stop changing" not in sec and "belongs to single clusters" not in sec, sec[:300])
 th = read("econometrics/references/estimation-theory.md")
 check("estimation-theory.md: section 1 says why a parameter of single clusters has no clustered standard error, with the "
       "two sides of the cut; section 9.1 has the per-sample numbers of emm, before section 9.2",
