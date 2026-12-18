@@ -2103,6 +2103,17 @@ check("v2.12.18 (r1) delta_method with a typed covariance [[NaN, NaN], [NaN, 4]]
       and bool(np.isnan(_dn18c[0]["se"].iloc[0])) and len(_dn18c[0].attrs["warnings"]) == 1,
       (_dn18 if isinstance(_dn18, str) else _dn18[0]["se"].tolist(), _dn18b if isinstance(_dn18b, str) else _dn18b[0]["se"].tolist()))
 
+# the cancellation flag of v2.12.15 still works next to a parameter without a variance that the function does not use
+_rho18 = 1 - 1e-10
+_Vt18 = np.array([[np.nan, np.nan, np.nan], [np.nan, 1.0, _rho18], [np.nan, _rho18, 1.0]])
+_dt18 = _try15(est.delta_method, lambda t: t[1] - t[2], [1.0, 2.0, 3.0], _Vt18, show=False)
+check("v2.12.18 (r1) delta_method, theta1 - theta2 with correlation 1 - 1e-10 and a NaN row for theta0, which the "
+      "function does not use: the variance is the closed form 2e-10 (1e-4) and the cancellation warning of v2.12.15 "
+      "comes (the terms were NaN with the NaN entries counted, and the flag was lost)",
+      not isinstance(_dt18, str) and abs(_dt18[0]["se"].iloc[0] ** 2 / 2e-10 - 1) < 1e-4
+      and len(_dt18[0].attrs["warnings"]) == 1 and "1e-9 or less of the terms that cancel" in _dt18[0].attrs["warnings"][0]["message"],
+      _dt18 if isinstance(_dt18, str) else (_dt18[0]["se"].tolist(), _dt18[0].attrs["warnings"]))
+
 # ---- review r1 (S2-3, S3-1): labels that are missing or too few; one cluster
 _ll, _th0, _nm, _cl, _gi, _x, _y, _k = _fe18(1809)
 _lab18 = {}
