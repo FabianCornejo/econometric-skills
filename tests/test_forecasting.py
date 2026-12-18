@@ -679,13 +679,56 @@ _wn = lambda seed: pd.Series(np.random.default_rng(seed).standard_normal(120))  
 check("v2.12.19 TS-02, the selected order: when AICc selects an AR or MA term (white noise, seed 2121931: (1, 0, 1)) "
       "the function prints once the share of series without autocorrelation in which it does so (65% to 83% with "
       "the default grid, three or more terms in 47% to 65%, BIC 7% to 13%); not when AICc selects (0, 0, 0), not "
-      "with ic='bic' even when BIC selects a term (seed 2121949: (0, 0, 1)), not with ic='aic' (not measured)",
+      "with ic='bic' even when BIC selects a term (seed 2121949: (0, 0, 1))",
       _rkA.iloc[0]["order"] == (1, 0, 1) and _tA.count(fc._AICC_RATE) == 1
-      and "in 65% to 83% of simulated series" in fc._AICC_RATE and "three or more terms in 47% to 65%" in fc._AICC_RATE
-      and "BIC in 7% to 13%" in fc._AICC_RATE and "p and q up to 5 (the default)" in fc._AICC_RATE
+      and "picked some AR or MA term in 65% to 83% of them" in fc._AICC_RATE
+      and "three or more terms in 47% to 65%" in fc._AICC_RATE
+      and "BIC in 7% to 13%" in fc._AICC_RATE and "AICc over p and q up to 5 (the default grid)" in fc._AICC_RATE
       and _rkB.iloc[0]["order"] == (0, 0, 0) and fc._AICC_RATE not in _tB and "Selected: ARIMA(0, 0, 0)" in _tB
-      and _rkC.iloc[0]["order"] == (0, 0, 1) and fc._AICC_RATE not in _tC
-      and _rkD.iloc[0]["order"] == (1, 0, 1) and fc._AICC_RATE not in _tD, (_rkA.iloc[0]["order"], _rkC.iloc[0]["order"]))
+      and _rkC.iloc[0]["order"] == (0, 0, 1) and fc._AICC_RATE not in _tC,
+      (_rkA.iloc[0]["order"], _rkC.iloc[0]["order"]))
+# review r1 (F8): the shares are those of the default grid and the note came with any grid; it now names the two
+# grids that were measured, and comes with ic="aic" too (the penalty of AIC is smaller than the one of AICc: in the
+# series of seed 2121931 AIC selects the same (1, 0, 1))
+check("v2.12.19 TS-02 (review r1, F8): the note names the grids that were measured (p and q up to 5: 65% to 83%; up "
+      "to 2: 41% to 47%), says that 4% to 9% of the series were differenced first, and is printed once with "
+      "ic='aic' when AIC selects a term",
+      "over p and q up to 2, AICc picked one in 41% to 47%" in fc._AICC_RATE
+      and "4% to 9% of the series were differenced first, and all of those got a term" in fc._AICC_RATE
+      and "A smaller grid does not pick a term more often, and AIC penalizes each parameter less than AICc"
+      in fc._AICC_RATE and _rkD.iloc[0]["order"] == (1, 0, 1) and _tD.count(fc._AICC_RATE) == 1, _rkD.iloc[0]["order"])
+# review r1 (F9): nothing is printed with show=False (the note was inside the block of show, with no check)
+_q19 = [_shown19(fc.auto_arima, _wn(_sd), d=0, max_p=1, max_q=1, show=False) for _sd in (2121931, 2121949)]
+check("v2.12.19 TS-02 (review r1, F9): with show=False auto_arima prints nothing, also when AICc selects a term "
+      "(seeds 2121931 and 2121949), and selects the same orders",
+      [_t for _, _t in _q19] == ["", ""]
+      and [_r[1].iloc[0]["order"] for _r, _ in _q19] == [(1, 0, 1), (0, 0, 1)], [_t[:80] for _, _t in _q19])
+_t55 = next(_txt for _txt in [_shown19(fc.auto_arima, _sar19(2121960 + 55 + 12, 55, 0.0, 0.6), d=0, D=0,
+                                       seasonal_period=12, max_p=0, max_q=0, max_P=1, max_Q=0)[1]])
+check("v2.12.19 TS-02 (review r1, F9): with n = 55 and period 12 the note is the whole sentence: 11 lags (n/5), "
+      "fewer than the period, 'it does not test the seasonal lag', and where to look",
+      "Note: the residual check has 11 lags (n/5), fewer than the seasonal period (12): it does not test the "
+      "seasonal lag; look at the ACF of the residuals at the period." in " ".join(_t55.split()), _t55[-300:])
+# review r1 (F6): two calls that ran before v2.12.19 and are now refused, and the advice of the message
+_x7 = _xf.copy()
+_x7.iloc[78, 0] = np.nan                 # the last-but-one row: it was dropped, and the last date was forecast
+_m7 = _err_text(fc.rolling_origin, _ya, order=(1, 0, 0), start=60, exog=_x7)   # from a window ending two dates before
+_x8 = _xf.copy()
+_x8.iloc[1, 0] = np.nan                  # row 1, with a rolling window of 40 from position 60: no window has it
+_m8 = _err_text(fc.rolling_origin, _ya, order=(1, 0, 0), start=60, exog=_x8, window=40, h=3)
+_adv19 = ("the walk-forward needs every regressor at every date from the first complete row to the last; fill those "
+          "values with what was known at the time, or start the sample after them, or end it before them (missing "
+          "rows at the start or at the end, as lag_exog leaves, are dropped)")
+check("v2.12.19 FC-01 (review r1, F6): a hole in the last-but-one row, and a hole in row 1 with a rolling window that "
+      "never contains it, are refused with the date of the hole (both ran before v2.12.19: CHANGELOG)",
+      _m7.startswith("rolling_origin: exog has 1 row(s) with a missing value between complete rows (at "
+                     + str(_ya.index[78]) + ")")
+      and _m8.startswith("rolling_origin: exog has 1 row(s) with a missing value between complete rows (at "
+                         + str(_ya.index[1]) + ")"), (_m7[:120], _m8[:120]))
+check("v2.12.19 FC-01 (review r1, F9): the message ends with the whole advice: fill with what was known at the time "
+      "(no value of a later date), or start the sample after the holes, or end it before them",
+      all(_m.endswith(": " + _adv19) for _m in (_m1, _m2, _m5, _m3, _m7, _m8))
+      and "next date" not in _m1 and "later" not in _m1, _m1[-260:])
 check("v2.12.19 TS-02, the selected order: an MA term alone counts (seed 2121949, AICc selects (0, 0, 1): the note is "
       "printed once)", _rkE.iloc[0]["order"] == (0, 0, 1) and _tE.count(fc._AICC_RATE) == 1, _rkE.iloc[0]["order"])
 

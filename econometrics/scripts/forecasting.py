@@ -80,10 +80,19 @@ def _aicc(res):
 # cell: iid normal with n = 200 and 500, GARCH(1,1)-t(6) with n = 500; claude/scripts/v21219/m3_agregado.txt in the
 # development repository): AICc picked p + q > 0 in 65.3%, 68.0% and 83.3%, three or more terms in 47.3%, 56.7%
 # and 65.3%; BIC picked p + q > 0 in 10.7%, 7.3% and 12.7%. With p and q up to 2 (v2.12.3, iid): 41% to 47%
-_AICC_RATE = ("Note: on series with no autocorrelation the AICc search over p and q up to 5 (the default) picked "
-              "some AR or MA term in 65% to 83% of simulated series (n = 200 and 500, iid and GARCH errors; three or "
-              "more terms in 47% to 65%), and BIC in 7% to 13%: the selected order is a candidate to compare out "
-              "of sample, not evidence of dynamics.")
+# review r1 of v2.12.19 (F8): the shares are those of the default grid, so the sentence names the grids that were
+# measured; 4.0% to 9.3% of those series were differenced by select_d, and every one of them got a term (with d = 0
+# selected: 56.0%, 64.0% and 78.0% of all series; tri1/t3_recontas.log). Two facts that are not measurements: with
+# the same d, trend and seasonal grid, a grid of p and q inside another cannot select a term more often (if (0, 0)
+# wins in the larger grid it wins in the smaller), and the penalty of AICc is the one of AIC plus a term that grows
+# with the number of parameters. The note is therefore printed with any grid and with ic="aic" too
+_AICC_RATE = ("Note: an information criterion finds AR and MA terms in noise. On simulated series with no "
+              "autocorrelation, AICc over p and q up to 5 (the default grid) picked some AR or MA term in 65% to 83% of "
+              "them (n = 200 and 500, iid and GARCH errors; three or more terms in 47% to 65%; 4% to 9% of the "
+              "series were differenced first, and all of those got a term), and BIC in 7% to 13%; over p and q up "
+              "to 2, AICc picked one in 41% to 47%. A smaller grid does not pick a term more often, and AIC "
+              "penalizes each parameter less than AICc. The selected order is a candidate to compare out of "
+              "sample, not evidence of dynamics.")
 
 
 def auto_arima(y: pd.Series, exog: pd.DataFrame | None = None, max_p: int = 5, max_q: int = 5,
@@ -120,8 +129,10 @@ def auto_arima(y: pd.Series, exog: pd.DataFrame | None = None, max_p: int = 5, m
     The selected order (v2.12.19): on series with no autocorrelation the default search (AICc, p and q up to 5)
     picked some AR or MA term in 65% to 83% of simulated series (iid, n = 200 and 500; GARCH errors, n = 500),
     three or more terms in 47% to 65%, and BIC in 7% to 13% (150 series per cell; with p and q up to 2, 41% to
-    47%, v2.12.3). When AICc selects p + q > 0 the function prints this; the order is a candidate to compare out
-    of sample (rolling_origin, evaluate), not evidence of dynamics, and ic="bic" is the parsimonious choice.
+    47%, v2.12.3; 4% to 9% of the series were differenced by select_d first, and all of those got a term). When
+    AICc or AIC selects p + q > 0 the function prints this, whatever the grid (a smaller grid does not pick a
+    term more often, and AIC penalizes each parameter less than AICc); the order is a candidate to compare out of sample
+    (rolling_origin, evaluate), not evidence of dynamics, and ic="bic" is the parsimonious choice.
     """
     y = pd.Series(y).astype(float)
     d = select_d(y) if d is None else d
@@ -213,7 +224,7 @@ def auto_arima(y: pd.Series, exog: pd.DataFrame | None = None, max_p: int = 5, m
         else:
             print(f"{sel} | Ljung-Box({lb_lag}) on residuals not computed (the model has {k_arma} ARMA parameters "
                   "for that many lags, the residuals do not vary, or too few are left after the differencing)")
-        if crit == "AICc" and best_row["order"][0] + best_row["order"][2] > 0:
+        if crit in ("AICc", "AIC") and best_row["order"][0] + best_row["order"][2] > 0:
             print(_AICC_RATE)
         if crit != "BIC" and rank.iloc[0]["order"] != rank.sort_values("BIC").iloc[0]["order"]:
             print("Note: BIC prefers a more parsimonious model; for forecasting, test both out of sample.")
@@ -274,8 +285,8 @@ def rolling_origin(y: pd.Series, order=(1, 0, 0), start: int | float = 0.8, h: i
             raise ValueError(f"rolling_origin: exog has {len(holes)} row(s) with a missing value between complete "
                              f"rows (at {where}): the walk-forward needs every regressor at every date from the "
                              "first complete row to the last; fill those values with what was known at the time, "
-                             "or start the sample after them (missing rows at the start or at the end, as "
-                             "lag_exog leaves, are dropped)")
+                             "or start the sample after them, or end it before them (missing rows at the start "
+                             "or at the end, as lag_exog leaves, are dropped)")
         y, exog = y.iloc[first:last + 1], exog.iloc[first:last + 1]
     n = len(y)
     s = int(start * n) if isinstance(start, float) else int(start)
