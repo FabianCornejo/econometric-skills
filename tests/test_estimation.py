@@ -1986,18 +1986,19 @@ check("v2.12.18 mle by cluster, parameters common to 50 clusters whose errors ar
 
 # the cut itself, one case on each side, on scores built to have a known ratio: per cluster two rows (1, -1 + d),
 # so the clustered sum of squares is G d^2 and the plain one G (1 + (1 - d)^2)
-def _own_of18(ratio):
+def _own_of18(ratio, unit):
     d = np.sqrt(2 * ratio)
-    col = np.tile([1.0, -1.0 + d], 40)
+    col = unit * np.tile([1.0, -1.0 + d], 40)         # the ratio is of squares: it does not depend on the unit of the score
     Gm = np.column_stack([col, np.random.default_rng(1806).standard_normal(80), np.zeros(80)])
     meat, _ = est._cluster_meat(Gm, np.repeat(np.arange(40), 2))
     real = float(meat[0, 0] / np.sum(col ** 2))
     return est._cluster_own(Gm, meat), real
 
 
-_lo18, _hi18 = _own_of18(0.5e-6), _own_of18(2e-6)
+_lo18, _hi18 = _own_of18(0.5e-6, 100.0), _own_of18(2e-6, 0.01)
 check("v2.12.18 _cluster_own, the cut of 1e-6 from both sides: a score column whose clustered sum of squares is "
-      "0.5e-6 of the plain one is listed, one with 2e-6 is not; an ordinary column and a column of zeros never",
+      "0.5e-6 of the plain one is listed (scores of size 100), one with 2e-6 is not (scores of size 0.01); an "
+      "ordinary column and a column of zeros never",
       _lo18[0] == [0] and _hi18[0] == [] and 0.4e-6 < _lo18[1] < 0.6e-6 and 1.8e-6 < _hi18[1] < 2.2e-6
       and est.CLUSTER_OWN_RATIO == 1e-6, (_lo18, _hi18))
 

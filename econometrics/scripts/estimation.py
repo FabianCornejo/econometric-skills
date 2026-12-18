@@ -1739,7 +1739,7 @@ def gmm(moments, theta0, args=(), names=None, steps: str = "two-step", weight=No
     if hac_lags is not None:
         # v2.12.18: a rule by name ("andrews", "auto") ended in Python's "invalid literal for int()"
         try:
-            bad = isinstance(hac_lags, str) or int(hac_lags) != hac_lags or hac_lags < 0
+            bad = int(hac_lags) != hac_lags or hac_lags < 0          # int("4") != "4": a name is never a number here
         except Exception:  # noqa: BLE001  (NaN, inf, a list: whatever is not a whole number of lags)
             bad = True
         if bad:
