@@ -204,8 +204,11 @@ NLS_EXACT_EPS = 2.0      # nls: sqrt(SSR / sum y^2) at or below this many machin
 # v2.12.18: mle with cov_type="cluster". For parameter j, the clustered sum of squares of its scores (sum over clusters
 # of the squared within-cluster sum) over the plain one (sum over observations of the squared score). Measured on both
 # sides (development repository, claude/scripts/v21218/m3c_razao.log): cluster fixed effects in converged fits 1.8e-10
-# at most (the ratio is at most about step_se^2: 0.2 and 0.9 of it measured, so about 1e-8 at the convergence limit of
-# 1e-4, and under the cut up to a step of about 1e-3); parameters common to the clusters 2.5e-3 at least, that with
+# at most. For an effect left c standard errors from the maximum the ratio is about c^2 times the inflation of its
+# variance by the other parameters (1.2 to 3 in the designs measured by review r2, 86 to 8,400 with a regressor that
+# varies mostly between clusters), so the cut is reached at a step between 1e-5 and 1e-3, while searches from ordinary
+# starts ended at a step of 2e-9 or less (180 fits; a fit placed by hand 5e-5 from the maximum, inside the convergence
+# limit of 1e-4, kept numbers for 3 of 8 effects); parameters common to the clusters 2.5e-3 at least, that with
 # errors correlated -0.99 within the cluster, the strongest tried (0.07 at least without within-cluster correlation).
 # A common parameter whose scores cancel almost exactly inside every cluster by design (antithetic pairs with noise of
 # 1e-3 of the spread: ratio 4.6e-7, review r1) is under the cut too: its clustered variance is then close to zero.
@@ -271,15 +274,21 @@ def _table(est, cov, names, alpha=ALPHA, dist="z", df_resid=None):
 def _cluster_meat(G, groups):
     """Sum over clusters of (sum of scores in cluster)(...)'. Returns meat and number of clusters. A missing label is
     refused (v2.12.18, review r1: its rows were added to the last cluster without a word), and so is a number of
-    labels that is not the number of observations."""
-    lab = pd.Series(np.asarray(groups, dtype=object).ravel() if not isinstance(groups, pd.Series) else groups.to_numpy())
+    labels that is not the number of observations. The labels are read as before (one entry of a list, array or
+    Series per observation; a tuple is one label: review r2), and a category that no row has is not a cluster (it was
+    counted as one when it sorted before a used one, which made G / (G - 1) too small)."""
+    try:
+        lab = (groups if isinstance(groups, pd.Series) else pd.Series(groups)).reset_index(drop=True)
+    except Exception as e:  # noqa: BLE001  (a 2-D array, a DataFrame: pandas refuses each in its own words)
+        raise ValueError("cluster must have one label per observation, in the order of the data (a list, a 1-D "
+                         f"array or a Series; for two variables, a list of tuples): {type(e).__name__}: {e}") from None
     if len(lab) != G.shape[0]:
         raise ValueError(f"cluster has {len(lab)} labels for {G.shape[0]} observations: give one label per observation, "
                          "in the order of the data")
     if lab.isna().any():
         raise ValueError(f"cluster has {int(lab.isna().sum())} missing label(s): drop those observations from the data "
                          "and from cluster, or give them a label; a missing label is not a cluster of its own")
-    g = lab.astype("category").cat.codes.to_numpy()
+    g = lab.astype("category").cat.remove_unused_categories().cat.codes.to_numpy()
     n_g = g.max() + 1
     S = np.zeros((n_g, G.shape[1]))
     np.add.at(S, g, G)
@@ -321,7 +330,7 @@ def mle(loglik, theta0, args=(), names=None, method="newton", cov_type="hessian"
              its rows and columns of "cov", with a warning that names it; the other parameters are not touched,
              and delta_method on a function of the others only still has its standard error. In a fit
              that did not converge the rule may name only some of them (the warnings about convergence stand:
-             report no number of that table). One cluster gives no standard error at all, and a missing label
+             report no number of that table); searches from ordinary starts end far inside the limit. One cluster gives no standard error at all, and a missing label
              in `cluster` is refused.
              Its clustered variance was rounding (se 1e-13, p = 0) or, with a common slope in the model, a
              plausible number several times too small (the 95% interval covered 29% to 51% in three designs,
@@ -572,10 +581,11 @@ def mle(loglik, theta0, args=(), names=None, method="newton", cov_type="hessian"
     # common slope is (measured: se 0.06 to 0.07 against a spread of 0.21 to 0.32, the 95% interval covering 29% to
     # 51%; claude/scripts/v21218/m3b_causa.log). Named in a warning, NaN in the table and in its rows and columns
     # of "cov"; the other parameters are not touched. With a usable Hessian, converged or not (review r1): the ratio of
-    # a cluster effect is about the square of its step in standard errors, so a fit stopped early may have only some
-    # of them named (a step of 5e-4: all; of 0.04: none), never a common parameter, whose ratio only grows away from
-    # the maximum; the unnamed ones then show a number next to the warnings about convergence. Asking for convergence
-    # here was tried and is worse: at a step of 5e-4 the effects showed a standard error of 1e-4 against a spread of 0.2.
+    # a cluster effect grows with the square of its step in standard errors (see CLUSTER_OWN_RATIO), so a fit stopped
+    # early may have only some of them named (a step of 5e-4: all; of 0.04: none, in a normal, a Poisson and a logit
+    # design); no common parameter was named in 1,253 fits that did not converge (review r2). The unnamed ones then
+    # show a number next to the warnings about convergence. Asking for convergence here was tried and is worse: at a
+    # step of 5e-4 the effects showed standard errors of 1e-4 (no slope) and 0.065 (with one) against a spread of 0.2.
     if own and np.isfinite(step_se):
         warn.append(_cluster_own_text([names[j] for j in own]))
         V = np.array(V, float)
@@ -877,6 +887,8 @@ def delta_method(g, theta, cov, names=None, alpha=ALPHA, df=None, show: bool = T
 
     v2.12.18: a NaN row and column of cov (a parameter without a standard error) makes NaN only the functions whose
     derivative with respect to that parameter is not zero; a function of the other parameters keeps its standard error.
+    The derivative is a central difference: a function that is flat in that parameter at the estimate, or moves by less
+    than rounding, counts as not using it. NaN entries only: an infinite variance still makes every function NaN.
 
     v2.12.15, two findings (both "warning"). A variance J V J' that is zero or negative (a covariance that is not
     positive semi-definite, a g that does not depend on theta) has no standard error: se, the statistic, p and the
@@ -921,10 +933,15 @@ def delta_method(g, theta, cov, names=None, alpha=ALPHA, df=None, show: bool = T
     # product was NaN for every function, also one of the other parameters alone.
     V2 = np.atleast_2d(V)
     miss = np.isnan(V2)
-    if miss.any() and np.all(np.isfinite(J)):
-        used = (J != 0).astype(float)
-        Vg = J @ np.where(miss, 0.0, V2) @ J.T
+    if V.ndim == 2 and miss.any():
+        # row by row (review r2): a function that is not finite near theta is NaN and leaves the others alone
+        fin = np.all(np.isfinite(J), axis=1)
+        Jf = np.where(fin[:, None], J, 0.0)
+        used = (Jf != 0).astype(float)
+        Vg = Jf @ np.where(miss, 0.0, V2) @ Jf.T
         Vg[(used @ miss.astype(float) @ used.T) > 0] = np.nan
+        Vg[~fin, :] = np.nan
+        Vg[:, ~fin] = np.nan
     else:
         Vg = J @ V @ J.T
     idx = list(names) if names is not None else [f"g{j}" for j in range(len(est))]
@@ -943,8 +960,9 @@ def delta_method(g, theta, cov, names=None, alpha=ALPHA, df=None, show: bool = T
             "entries, or g is not finite near theta): there is no standard error, and the statistic, p and the "
             "interval are NaN",
             "read the warnings of the fit the covariance came from (an exact fit, a Hessian that is not negative "
-            "definite, a parameter of single clusters after cov_type='cluster'): the function uses a parameter that "
-            "has no standard error to carry over. Report the estimate without a p-value or an interval"))
+            "definite, a parameter of single clusters after cov_type='cluster'): a parameter the function uses has no "
+            "standard error to carry over, or g is not finite near theta. Report the estimate without a p-value or an "
+            "interval"))
     # v2.12.15: a variance that survives a cancellation of terms 1e9 times larger (measured, see DELTA_CANCEL)
     Va = np.abs(np.where(miss, 0.0, V2))                 # the missing entries a function does not use count as 0
     with np.errstate(invalid="ignore", over="ignore"):
@@ -1796,7 +1814,7 @@ def gmm(moments, theta0, args=(), names=None, steps: str = "two-step", weight=No
                    else "")
                 + ". In gmm, take the lags from the problem (an Euler equation over h periods has MA(h - 1) errors: "
                 "hac_lags >= h - 1); without such a number, keep them few relative to n (a usual rule with the Bartlett "
-                "kernel is about 4 (n / 100)^(2/9)): with many lags the HAC variance is noise and too small. Report the number used and "
+                "kernel is 4 (n / 100)^(2/9), diagnostics.newey_west_lags(n)): with many lags the HAC variance is noise and too small. Report the number used and "
                 "why")
         # a whole number written as a float (2.0) passed the check and then failed in range() with Python's TypeError
         hac_lags = int(hac_lags)

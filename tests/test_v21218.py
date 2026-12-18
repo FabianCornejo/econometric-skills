@@ -61,8 +61,14 @@ _cw = ("0.071, 0.060 and 0.020 against a spread of the estimates of 0.210, 0.320
        # review r1: the numbers behind the sentences that said more than was measured
        "6 of them without a standard error", "54 of 60 samples", "70% against 92% and 72% against 99%",
        "67%, 67% and 75% against 97%, 97% and 100%", "J rejected 5.5% (1,311 of 24,000)", "covered 94.0%",
-       "ratio 4.6e-7", "a standard error of 1e-4 against a spread of 0.2")
-check("CHANGELOG v2.12.18: each measured number is there once (29 phrases)", missing(entry, _cw) == [], missing(entry, _cw))
+       "ratio 4.6e-7", "a standard error of 1e-4 against a spread of 0.2",
+       # review r2: the other numbers and sentences the fixes added
+       "73% against 92% and 81% against 94%", "74% against 89% and 72% against 97%", "the interval covered 94.6%",
+       "0.86 to 0.90 against a true 0.90", "92%, 76% and 82%", "7,524 of 8,000", "0.065 with a slope in the model",
+       "kept numbers for 3 of 8 effects", "a standard error of 0.0346 for 0.0364",
+       "raises a ValueError; a categorical label with unused categories gives the number of clusters that have rows",
+       "With these exceptions, estimates, standard errors, J and every other number are the same as in v2.12.17")
+check("CHANGELOG v2.12.18: each measured number is there once (40 phrases)", missing(entry, _cw) == [], missing(entry, _cw))
 check("CHANGELOG v2.12.18 has the sections 'What changes for a script written before', 'Levels in `VALIDATION.md` after "
       "this release', 'Checks' and 'Not done (backlog)', and says that no warning was added to emm",
       missing(entry, ("**What changes for a script written before:**", "**Levels in `VALIDATION.md` after this release**",
@@ -76,7 +82,14 @@ _dm = flat(est.mle.__doc__)
 check("mle's docstring says what cov_type='cluster' does with a parameter of single clusters, with the measured coverage",
       missing(_dm, ("a parameter whose scores add to zero within every cluster", "NaN in the table and in its rows and "
                     "columns of \"cov\"", "the 95% interval covered 29% to 51% in three designs, 200 samples each, "
-                    "against 94% to 95% with \"hessian\"")) == [], _dm[:300])
+                    "against 94% to 95% with \"hessian\"",
+                    # review r2: the sentences added after the first review
+                    "delta_method on a function of the others only still has its standard error",
+                    "One cluster gives no standard error at all, and a missing label in `cluster` is refused",
+                    "searches from ordinary starts end far inside the limit")) == []
+      and missing(flat(est.delta_method.__doc__),
+                  ("makes NaN only the functions whose derivative with respect to that parameter is not zero",
+                   "counts as not using it", "an infinite variance still makes every function NaN")) == [], _dm[:300])
 _de = flat(est.emm.__doc__)
 check("emm's docstring: the numbers of v2.12.1 that other tests read are still there, the median standard error is "
       "called a median against a standard deviation, and the per-sample numbers of v2.12.18 are there once each",
@@ -109,7 +122,8 @@ check("interpretation-rules.md has the section of v2.12.18, before v2.12.17's, w
                         # review r1: the fact, the effect of interest, the bound on the lags
                         "a parameter fixed by a constraint that holds inside every cluster",
                         "say that this fit has no cluster-robust inference for it",
-                        "keep them few relative to n")) == []
+                        "keep them few relative to n", "4 (n / 100)^(2/9), `diagnostics.newey_west_lags(n)`",
+                        "`gmm` has no check of the lags")) == []
       and "stop changing" not in sec and "belongs to single clusters" not in sec, sec[:300])
 th = read("econometrics/references/estimation-theory.md")
 check("estimation-theory.md: section 1 says why a parameter of single clusters has no clustered standard error, with the "
