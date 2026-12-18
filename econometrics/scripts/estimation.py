@@ -205,9 +205,9 @@ NLS_EXACT_EPS = 2.0      # nls: sqrt(SSR / sum y^2) at or below this many machin
 # of the squared within-cluster sum) over the plain one (sum over observations of the squared score). Measured on both
 # sides (development repository, claude/scripts/v21218/m3c_razao.log): cluster fixed effects in converged fits 1.8e-10
 # at most. For an effect left c standard errors from the maximum the ratio is about c^2 times the inflation of its
-# variance by the other parameters (1.2 to 3 in the designs measured by review r2, 86 to 8,400 with a regressor that
+# variance by the other parameters (1.2 to 9 in the designs measured by review r2, 86 to 8,400 with a regressor that
 # varies mostly between clusters), so the cut is reached at a step between 1e-5 and 1e-3, while searches from ordinary
-# starts ended at a step of 2e-9 or less (180 fits; a fit placed by hand 5e-5 from the maximum, inside the convergence
+# starts ended at a step of about 2e-9 or less (180 fits; a fit placed by hand 5e-5 from the maximum, inside the convergence
 # limit of 1e-4, kept numbers for 3 of 8 effects); parameters common to the clusters 2.5e-3 at least, that with
 # errors correlated -0.99 within the cluster, the strongest tried (0.07 at least without within-cluster correlation).
 # A common parameter whose scores cancel almost exactly inside every cluster by design (antithetic pairs with noise of
@@ -288,7 +288,11 @@ def _cluster_meat(G, groups):
     if lab.isna().any():
         raise ValueError(f"cluster has {int(lab.isna().sum())} missing label(s): drop those observations from the data "
                          "and from cluster, or give them a label; a missing label is not a cluster of its own")
-    g = lab.astype("category").cat.remove_unused_categories().cat.codes.to_numpy()
+    try:
+        g = lab.astype("category").cat.remove_unused_categories().cat.codes.to_numpy()
+    except TypeError as e:                 # review r3: a list of lists ended in Python's "unhashable type: 'list'"
+        raise ValueError("cluster labels must be values that can be compared for equality, one per observation (for "
+                         f"two variables, a list of tuples, not of lists): {type(e).__name__}: {e}") from None
     n_g = g.max() + 1
     S = np.zeros((n_g, G.shape[1]))
     np.add.at(S, g, G)
@@ -887,8 +891,10 @@ def delta_method(g, theta, cov, names=None, alpha=ALPHA, df=None, show: bool = T
 
     v2.12.18: a NaN row and column of cov (a parameter without a standard error) makes NaN only the functions whose
     derivative with respect to that parameter is not zero; a function of the other parameters keeps its standard error.
-    The derivative is a central difference: a function that is flat in that parameter at the estimate, or moves by less
-    than rounding, counts as not using it. NaN entries only: an infinite variance still makes every function NaN.
+    The derivative is a central difference: a function that is flat in that parameter at the estimate, is symmetric
+    around it (a kink or an extremum there), or moves by less than rounding, counts as not using it. NaN entries only:
+    an infinite variance still makes NaN the functions that do not use that parameter (0 x inf), and gives an infinite
+    standard error with no warning to those that do.
 
     v2.12.15, two findings (both "warning"). A variance J V J' that is zero or negative (a covariance that is not
     positive semi-definite, a g that does not depend on theta) has no standard error: se, the statistic, p and the

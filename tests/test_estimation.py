@@ -2156,6 +2156,18 @@ for _key, _c in (("NaN", _clf), ("None", _clo), ("pandas NaN", pd.Series(_clf)),
     _r, _w = _mle18(_ll, _th0, _nm, cov_type="cluster", cluster=_c)
     _lab18[_key] = _r if isinstance(_r, str) else (int(_r["n_clusters"]), len([w for w in _w if OWN18 in w]),
                                                    float(_r["table"].loc["log_s", "se"]))
+# review r3: a list of lists (pandas takes it; the labels cannot be hashed) and a 0-d covariance
+_r, _w = _mle18(_ll, _th0, _nm, cov_type="cluster", cluster=[[int(g_) // 2, int(g_) % 2] for g_ in _gi])
+_lol18 = _r if isinstance(_r, str) else "no error"
+_d0n18 = _try15(est.delta_method, lambda t: 2 * t[0], [2.0], np.array(np.nan), show=False)
+_d0f18 = _try15(est.delta_method, lambda t: 2 * t[0], [2.0], np.array(0.04), show=False)
+check("v2.12.18 (r3) mle by cluster with a list of lists as labels: the skill's ValueError, which says to use tuples "
+      "(it ended in Python's TypeError 'unhashable type'); delta_method with a 0-d covariance raises with NaN as it "
+      "does with a number (the first fix of the NaN rule took the NaN one)",
+      _lol18.startswith("ValueError: cluster labels must be values that can be compared for equality, one per "
+                        "observation (for two variables, a list of tuples, not of lists)")
+      and isinstance(_d0n18, str) and isinstance(_d0f18, str) and _d0n18.split(":")[0] == _d0f18.split(":")[0],
+      (_lol18, _d0n18, _d0f18))
 _lab18 = {k_: (v if isinstance(v, str) or k_ not in ("NaN", "None", "pandas NaN", "short", "ok text") else v[:2])
           for k_, v in _lab18.items()}
 check("v2.12.18 (r2) mle by cluster, labels read as before: a list of tuples (two variables) is one label per row "

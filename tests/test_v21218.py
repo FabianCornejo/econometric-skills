@@ -67,8 +67,15 @@ _cw = ("0.071, 0.060 and 0.020 against a spread of the estimates of 0.210, 0.320
        "0.86 to 0.90 against a true 0.90", "92%, 76% and 82%", "7,524 of 8,000", "0.065 with a slope in the model",
        "kept numbers for 3 of 8 effects", "a standard error of 0.0346 for 0.0364",
        "raises a ValueError; a categorical label with unused categories gives the number of clusters that have rows",
-       "With these exceptions, estimates, standard errors, J and every other number are the same as in v2.12.17")
-check("CHANGELOG v2.12.18: each measured number is there once (40 phrases)", missing(entry, _cw) == [], missing(entry, _cw))
+       "With these exceptions, estimates, standard errors, J and every other number are the same as in v2.12.17",
+       # review r3: sentences and numbers the second round of fixes added
+       "6 clusters counted for 4", "180 searches from ordinary starts ended at a step of about 2e-9 or less",
+       "is no longer counted as a cluster", "a constant function then gets the warning \"is zero or negative\"",
+       "in 1,253 fits that did not converge", "as in the rule of `diagnostics.newey_west_lags`",
+       "gives an infinite standard error with no warning to those that do",
+       "A label written as a tuple with a missing component")
+check("CHANGELOG v2.12.18: each of these numbers and sentences is there once (48 phrases; not every sentence of the "
+      "entry is read)", missing(entry, _cw) == [], missing(entry, _cw))
 check("CHANGELOG v2.12.18 has the sections 'What changes for a script written before', 'Levels in `VALIDATION.md` after "
       "this release', 'Checks' and 'Not done (backlog)', and says that no warning was added to emm",
       missing(entry, ("**What changes for a script written before:**", "**Levels in `VALIDATION.md` after this release**",
@@ -89,7 +96,9 @@ check("mle's docstring says what cov_type='cluster' does with a parameter of sin
                     "searches from ordinary starts end far inside the limit")) == []
       and missing(flat(est.delta_method.__doc__),
                   ("makes NaN only the functions whose derivative with respect to that parameter is not zero",
-                   "counts as not using it", "an infinite variance still makes every function NaN")) == [], _dm[:300])
+                   "counts as not using it", "is symmetric around it (a kink or an extremum there)",
+                   "an infinite variance still makes NaN the functions that do not use that parameter (0 x inf), and "
+                   "gives an infinite standard error with no warning to those that do")) == [], _dm[:300])
 _de = flat(est.emm.__doc__)
 check("emm's docstring: the numbers of v2.12.1 that other tests read are still there, the median standard error is "
       "called a median against a standard deviation, and the per-sample numbers of v2.12.18 are there once each",
@@ -123,7 +132,9 @@ check("interpretation-rules.md has the section of v2.12.18, before v2.12.17's, w
                         "a parameter fixed by a constraint that holds inside every cluster",
                         "say that this fit has no cluster-robust inference for it",
                         "keep them few relative to n", "4 (n / 100)^(2/9), `diagnostics.newey_west_lags(n)`",
-                        "`gmm` has no check of the lags")) == []
+                        "`gmm` has no check that the lags are enough for the standard errors (in `emm` and `indirect_inference` "
+                        "the warning about serially correlated scores names the lags and is checked again after each "
+                        "change)")) == []
       and "stop changing" not in sec and "belongs to single clusters" not in sec, sec[:300])
 th = read("econometrics/references/estimation-theory.md")
 check("estimation-theory.md: section 1 says why a parameter of single clusters has no clustered standard error, with the "
