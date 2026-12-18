@@ -761,6 +761,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import skillmd_changes as SC  # noqa: E402
 V2129_R4 = "\n" + SC.R4_RULE
 sec4_v250 = sec4.replace(V2129_R4, "", 1)
+# v2.12.17 (CHANGELOG v2.12.17) added one sentence to "Relay every diagnostic verdict as printed"; remove exactly that.
+V21217_RELAY = SC.RELAY_SENTENCE
+sec4_v250 = sec4_v250.replace(V21217_RELAY, "", 1)
 sec4_v250 = sec4_v250.replace(V251_ASK, "", 1).replace(V251_DID, "", 1)
 sec4_v250 = sec4_v250.replace(V270_MAN, "", 1)
 for piece in V266:
@@ -768,7 +771,7 @@ for piece in V266:
 sec4_v250 = sec4_v250.replace(V2610_NUM, "", 1)
 for now, then in V2610_SUBS:
     sec4_v250 = sec4_v250.replace(now, then, 1)
-check("SKILL.md section 4 (non-negotiable rules), minus the documented v2.5.1, v2.6.6, v2.6.10, v2.7.0 and v2.12.9 changes, is "
+check("SKILL.md section 4 (non-negotiable rules), minus the documented v2.5.1, v2.6.6, v2.6.10, v2.7.0, v2.12.9 and v2.12.17 changes, is "
       "byte-identical to v2.5.0 (SHA-256 pinned, works in a shallow CI checkout)", V251_ASK in sec4 and V251_DID in sec4
       and sec4.count(V2610_NUM) == 1 and all(sec4.count(now) == 1 for now, _ in V2610_SUBS)
       and "a cited source." + V2610_NUM + "\n" in sec4
@@ -778,6 +781,7 @@ check("SKILL.md section 4 (non-negotiable rules), minus the documented v2.5.1, v
       and "`dml_benchmark`" + V266_DML + ")." + V266_SUM in sec4
       and sec4.count(V270_MAN) == 1 and "(data hashes, versions, seed)" + V270_MAN + "." in sec4
       and sec4.count(V2129_R4) == 1 and "v2.6.10)." + V2129_R4 + "\n" in sec4
+      and sec4.count(V21217_RELAY) == 1 and "is a failed deliverable." + V21217_RELAY + "\n" in sec4
       and hashlib.sha256(sec4_v250.encode("utf-8")).hexdigest()
       == "a820ccbfddb871b324a556bb963a15e75ed594799a292d50c82ec217c83538f1")
 agent = (SKILL / "agents" / "econometrician.md").read_text(encoding="utf-8")

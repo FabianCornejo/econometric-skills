@@ -843,5 +843,43 @@ with _tf15.TemporaryDirectory() as _td:
 check("v2.12.15 study card: 'treatments' is kept as given and the notice asks 'did you mean treatment?'",
       "treatments (did you mean treatment?)" in _c["warnings"][0]["message"] and _c["fields"]["treatments"] == "D", _c["warnings"])
 
+# ================================================================ v2.12.17: cross_check returns findings (RESP-05)
+_k = {}
+_k["one"], _t1 = quiet(rp.cross_check, {"a": 1.0}, se=0.2)
+_k["disagree"], _t2 = quiet(rp.cross_check, {"a": 1.0, "b": 3.0}, se=0.2)
+_k["null"], _t3 = quiet(rp.cross_check, {"a": 0.10, "b": 0.12}, se=0.2)
+_k["weak"], _t4 = quiet(rp.cross_check, {"a": 1.0, "b": 1.3}, se=0.5)
+_k["tight"], _t5 = quiet(rp.cross_check, {"a": 1.0, "b": 1.03}, se=0.1)
+_heads = {"one": "nothing was verified", "disagree": "Independent routes disagree", "null": "uninformative agreement",
+          "weak": "weak check"}
+check("v2.12.17 cross_check: every entry of 'warnings' is a finding (level 'warning', message, action), one per case, "
+      "with the message of its kind; a tight agreement has none",
+      all(len(_k[c]["warnings"]) == 1 and set(_k[c]["warnings"][0]) == {"level", "message", "action"}
+          and _k[c]["warnings"][0]["level"] == "warning" and _heads[c] in _k[c]["warnings"][0]["message"]
+          for c in _heads) and _k["tight"]["warnings"] == [], {c: _k[c]["warnings"] for c in _k})
+_acts = {"one": "do not report an agreement", "disagree": "do not pick the most convenient number",
+         "null": "do not report the agreement as a confirmation", "weak": "report the spread, not the agreement"}
+check("v2.12.17 cross_check: each finding has the action of its kind, and the printed output has 'WARNING:' and "
+      "'action:' for each",
+      all(_acts[c] in _k[c]["warnings"][0]["action"] for c in _acts)
+      and all(("WARNING: " + _k[c]["warnings"][0]["message"]) in tx and ("action: " + _k[c]["warnings"][0]["action"]) in tx
+              for c, tx in (("one", _t1), ("disagree", _t2), ("null", _t3), ("weak", _t4))), _t4)
+check("v2.12.17 cross_check: the weak check gives the spread in the action and the tolerance's share in the message",
+      "(0.3)" in _k["weak"]["warnings"][0]["action"] and "43%" in _k["weak"]["warnings"][0]["message"],
+      _k["weak"]["warnings"])
+check("v2.12.17 (review r1) the disagreement's message gives the spread and the required criterion",
+      "(spread 2, required " in _k["disagree"]["warnings"][0]["message"], _k["disagree"]["warnings"][0]["message"])
+_ki, _ti = quiet(rp.cross_check, {"a": 1.0, "b": 1.1})
+check("v2.12.17 (review r1, S3-3) cross_check without se (kind 'implementation') that disagrees: the action looks for a "
+      "coding or data difference and does not speak of methods or assumptions",
+      _ki["kind"] == "implementation" and len(_ki["warnings"]) == 1
+      and "coding or data difference" in _ki["warnings"][0]["action"]
+      and "assumption" not in _ki["warnings"][0]["action"]
+      and ("action: " + _ki["warnings"][0]["action"]) in _ti
+      and "find the assumption that separates them" in _k["disagree"]["warnings"][0]["action"], _ki["warnings"])
+check("v2.12.17 cross_check docstring: 'warnings' is a list of findings since v2.12.17",
+      "list of findings, each {\"level\", \"message\", \"action\"} (since v2.12.17" in rp.cross_check.__doc__)
+
+
 print(f"\n{sum(results)}/{len(results)} checks passed")
 sys.exit(0 if all(results) else 1)

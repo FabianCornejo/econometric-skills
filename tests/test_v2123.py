@@ -253,7 +253,8 @@ o_ns = quiet(tu.ts_identify, np.where(np.random.default_rng(1).random(600) < 0.9
              * np.random.default_rng(2).exponential(1.0, 600), max_pq=0, show=False)
 check("the caution qualifies a rejection only: a reading that does not reject never has it",
       "caution" not in o_cl["reading"] and (("caution" in o_ns["reading"]) == o_ns["reading"].startswith("autocorrelation")))
-keys = {"table", "ljung_box", "ljung_box_robust", "robust", "reading", "pacf_cutoff", "acf_cutoff",
+# v2.12.17 added "ar1_mde" (the detectable AR(1) coefficient, printed by the function since then)
+keys = {"table", "ljung_box", "ljung_box_robust", "robust", "reading", "ar1_mde", "pacf_cutoff", "acf_cutoff",
         "pacf_cutoff_classical", "acf_cutoff_classical", "bic_grid", "bic_best", "suggestion", "warnings", "n"}
 doc = " ".join(tu.ts_identify.__doc__.split())
 check("the result has the documented keys, every key is named in the docstring, and the docstring gives the "
@@ -445,7 +446,11 @@ check("a robust Ljung-Box computed at 6 lags only and not rejecting: the reading
       o_pb["reading"].startswith("no autocorrelation detected: the robust Ljung-Box does not reject at [6] lags "
                                  "(level 0.05 each) (not computed at [12, 24] lags: a lag there has no variation in "
                                  "its products). This is not evidence of no autocorrelation")
-      and o_pb["reading"].endswith("it says nothing about the power of the Ljung-Box"), o_pb["reading"])
+      and "it says nothing about the power of the Ljung-Box" in o_pb["reading"]
+      # v2.12.17 (reviews r2 and r3): this series is mostly zeros, so the note ends on the HC3 SE measured too small
+      and (o_pb["reading"].endswith("it says nothing about the power of the Ljung-Box")
+           or (o_pb["robust"]["zero_share"] > 0.75 and o_pb["reading"].endswith("confirm by looking at the series"))),
+      o_pb["reading"])
 check("no robust Ljung-Box at all: the suggestion says 'no lag outside its bands (the robust Ljung-Box was not "
       "computed)', not that it does not reject",
       o_n["reading"].startswith("robust Ljung-Box not computed")
@@ -792,7 +797,9 @@ check("stylized_facts: when the robust Ljung-Box does not reject, 'power_note' i
       "and nothing is printed",
       sf["ljung_box_robust"]["p"] >= 0.05 and "Note: " + sf["ljung_box_robust"]["power_note"] in txt_sf
       and all(t in sf["ljung_box_robust"]["power_note"] for t in ("not evidence of no autocorrelation",
-                                                                 "robust (HC) SE", "compute it in your script and print it",
+                                                                 # v2.12.17: the function prints the number itself, so
+                                                                 # "compute it in your script and print it" is gone
+                                                                 "robust (HC) SE", "the smallest coefficient that the t test",
                                                                  "nothing about the power of the Ljung-Box"))
       and sf_ar["ljung_box_robust"]["p"] < 0.05 and sf_ar["ljung_box_robust"]["power_note"] == ""
       and "Note: the robust Ljung-Box" not in txt_sf_ar and '"power_note"' in vol.stylized_facts.__doc__)

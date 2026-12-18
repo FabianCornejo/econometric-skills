@@ -1,7 +1,7 @@
 ---
 description: "State space: the underlying level of a noisy monthly series with a block of missing months (v2.9.0, E4)"
 tags: [routing, time-series, state-space]
-max_turns: 8
+max_turns: 10
 timeout_seconds: 300
 allowed_tools: [Read, Glob, Grep, Skill]
 ---

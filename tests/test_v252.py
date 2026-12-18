@@ -947,7 +947,9 @@ n_cases = len([d for d in (R).iterdir() if d.is_dir()])
 WORDS = {20: "twenty", 21: "twenty-one", 22: "twenty-two", 23: "twenty-three", 24: "twenty-four", 25: "twenty-five",
          26: "twenty-six", 27: "twenty-seven", 28: "twenty-eight", 29: "twenty-nine", 30: "thirty", 31: "thirty-one",
          32: "thirty-two", 33: "thirty-three", 34: "thirty-four", 35: "thirty-five", 36: "thirty-six",
-         37: "thirty-seven", 38: "thirty-eight", 39: "thirty-nine", 40: "forty"}   # v2.9.0: 32; v2.12.9: 37
+         37: "thirty-seven", 38: "thirty-eight", 39: "thirty-nine", 40: "forty",
+         41: "forty-one", 42: "forty-two", 43: "forty-three", 44: "forty-four", 45: "forty-five", 46: "forty-six",
+         47: "forty-seven", 48: "forty-eight", 49: "forty-nine", 50: "fifty"}   # v2.9.0: 32; v2.12.9: 37; v2.12.17: 41
 check(f"README states how many requests the routing evals send, and it matches the {n_cases} cases on disk",
       # the number follows the cases on disk (v2.7.0 added two; the check fixed 22 until then)
       f"sends {WORDS.get(n_cases, str(n_cases))} plain requests" in (ROOT / "README.md").read_text(encoding="utf-8"),

@@ -81,7 +81,13 @@ def stylized_facts(r, lags: int = 10, leverage_lags: int = 5, alpha: float = ALP
     rejected 4% to 15%. "ljung_box_robust" has "skew_ratio" (skewness²/√n), "zero_share" and "caution" (True when
     skew_ratio > 0.15 or zero_share > 0.75). "power_note" (v2.12.3) is the sentence printed when the robust test does
     not reject: not evidence of no autocorrelation, and the detectable AR coefficient from a fitted AR's SE is not
-    the power of this joint test ("" when it rejects). Measured in 220 cells without autocorrelation (iid and GARCH: sparse,
+    the power of this joint test ("" when it rejects). Since v2.12.17 the sentence gives that number and
+    "ar1_mde" holds it (coef, se, mde, power, alpha, test; None when the test rejects): (z_{1-alpha/2} + z_0.80) ×
+    the HC3 SE of the AR(1) coefficient, the smallest coefficient its t test would detect with about 80% power
+    (73% to 81% measured at the typical printed value, iid and GARCH, n 250 to 2500; 66% to 77% with n 20 to
+    200). The note also says when the t test of that coefficient rejects on the sample (the two tests disagree:
+    look at lag 1; the row of the robust test then says so too) and, on a series mostly of exact zeros, that the
+    number and that t test can both be off (reviews r2 and r3 of v2.12.17). Measured in 220 cells without autocorrelation (iid and GARCH: sparse,
     skewed, with one extreme fall; 1000 samples each, n = 250 to 5000, 5, 10 and 20 lags): the test rejected with
     "caution" False in 0% to 8.0% of the samples of a cell. The caution only qualifies a rejection: the robust
     row's reading then says that the rejection needs confirmation. It never sends to the classical row, because
@@ -209,9 +215,17 @@ def stylized_facts(r, lags: int = 10, leverage_lags: int = 5, alpha: float = ALP
            "clustering": bool(lb_r2["lb_pvalue"] < alpha or lm_p < alpha)}
     # v2.12.3 (validation of v2.12.2: an answer gave the detectable AR(1) coefficient as what "the test" could
     # detect): what a robust Ljung-Box that does not reject leaves open, said by the function
-    power_note = ("the robust Ljung-Box does not reject. " + _POWER_NOTE
-                  if np.isfinite(p_rob) and p_rob >= alpha else "")
+    power_note, ar1_mde = "", None
+    if np.isfinite(p_rob) and p_rob >= alpha:
+        note, ar1_mde = _power_note(x, alpha, caution=zero_share > _ZERO_SHARE_MAX)
+        power_note = "the robust Ljung-Box does not reject. " + note
+        if "rejects on this sample" in note:
+            # review r3: the row does not say "no autocorrelation" when the t test of lag 1 rejects
+            i_rob = facts.index[facts["fact"].str.startswith("robust Ljung-Box on r ")][0]
+            facts.loc[i_rob, "reading"] = ("the robust Ljung-Box detects no autocorrelation in returns, but the t "
+                                           "test of lag 1 rejects (see the note)")
     out["ljung_box_robust"]["power_note"] = power_note
+    out["ljung_box_robust"]["ar1_mde"] = ar1_mde
     if show:
         print(f"\nStylized facts (n = {n})")
         print(facts.to_string(index=False, float_format=_fmt))
@@ -228,11 +242,55 @@ _SKEW_RATIO_MAX = 0.15     # skewness² / sqrt(n) above which the robust test's 
 _ZERO_SHARE_MAX = 0.75     # share of exact zeros above which it was measured to fail whatever the skewness
 
 
-# What a robust Ljung-Box that does not reject leaves open (v2.12.3; printed by stylized_facts and ts_identify)
+# What a robust Ljung-Box that does not reject leaves open (v2.12.3; printed by stylized_facts and ts_identify).
+# Since v2.12.17 the functions print the number themselves (RESP-03: two validations read the detectable AR(1)
+# coefficient, or an interval, as the power of another test when the agent had to compute it).
 _POWER_NOTE = ("This is not evidence of no autocorrelation, and the skill does not compute the power of this joint "
-               "test. For one AR coefficient, (z_{1-alpha/2} + z_power) × its robust (HC) SE from a fitted AR (compute "
-               "it in your script and print it) is the smallest coefficient that the test of that coefficient would "
-               "detect with that power; it says nothing about the power of the Ljung-Box")
+               "test")
+
+
+def _power_note(x, alpha: float, caution: bool = False) -> tuple:
+    """The power note with the number (v2.12.17): returns (text, ar1_mde dict of ts_univariate._ar1_mde).
+    When the t test of the AR(1) coefficient itself rejects on the sample, the note says so (review r2).
+    caution: the series is mostly exact zeros (zero share above _ZERO_SHARE_MAX). On such independent series the
+    HC3 SE of the AR(1) coefficient was too small (the t test rejected 13% to 36% at level 5%; review r3 of
+    v2.12.17), so the note says that the detectable coefficient and that t test can both be off; on continuous
+    skewed series and on one extreme value the HC3 SE was right (size 3% to 9%) and nothing is added."""
+    from ts_univariate import _ar1_mde
+    m = _ar1_mde(x, alpha)
+    pw = f"{100 * m['power']:.0f}%"
+    head = (f". For the AR(1) coefficient (OLS of x_t on a constant and x_(t-1), robust (HC) SE (HC3) "
+            f"{m['se']:.3g}; estimate {m['coef']:.3g}), ")
+    if np.isfinite(m["mde"]) and m["mde"] < 1:
+        # measured power at the typical printed value (v2.12.17): M1 for n 250 to 2500, review r1 for n 20 to 200
+        tail = (head + f"the smallest coefficient that the t test of that coefficient would detect with about {pw} "
+                f"power at level {alpha:g} is (z_(1-alpha/2) + z_0.80) × SE = {m['mde']:.3g} (with the true coefficient "
+                "at the typical printed value the test rejected in 73% to 81% of simulated samples with n 250 to 2500 "
+                "and 66% to 77% with n 20 to 200, iid and GARCH); this is the minimum detectable effect of the t test "
+                "of one coefficient; it says nothing about the power of the Ljung-Box")
+    elif np.isfinite(m["mde"]):
+        # (z + z_0.80) × SE of 1 or more: no stationary AR(1) coefficient is detectable at this n (review r1, S3-1)
+        tail = (head + f"(z_(1-alpha/2) + z_0.80) × SE = {m['mde']:.3g} at level {alpha:g}: no stationary AR(1) "
+                f"coefficient (below 1 in absolute value) would be detected with about {pw} power by the t test of "
+                "that coefficient with this series (its HC3 SE is that large); it says nothing about the power of "
+                "the Ljung-Box")
+    else:
+        tail = (". The robust (HC) SE of the AR(1) coefficient could not be computed (singular regression), so no "
+                "detectable coefficient is given; it says nothing about the power of the Ljung-Box")
+    if np.isfinite(m["mde"]) and np.isfinite(m["se"]) and m["se"] > 0:
+        tstat = m["coef"] / m["se"]
+        if abs(tstat) > stats.norm.ppf(1 - alpha / 2):
+            # review r2 of v2.12.17: the Ljung-Box over all lags and the t test of lag 1 can disagree
+            tail += (f". The t test of that coefficient rejects on this sample (t = {tstat:.3g}, two-sided at "
+                     f"level {alpha:g}): the Ljung-Box and that t test disagree, so look at lag 1 (estimate "
+                     f"{m['coef']:.3g}) before saying there is no autocorrelation")
+    if caution and np.isfinite(m["mde"]):
+        # review r3 of v2.12.17: measured on independent series with 85% and 95% exact zeros
+        tail += (". Most values are exactly zero: on such series the HC3 SE of the AR(1) coefficient was measured "
+                 "too small (on independent series the t test of that coefficient rejected 13% to 36% at level "
+                 "5%), so the detectable coefficient above and that t test can both be off; confirm by looking "
+                 "at the series")
+    return _POWER_NOTE + tail, m
 
 
 def _robust_q(x, lags: int):

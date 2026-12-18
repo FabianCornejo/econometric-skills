@@ -142,7 +142,7 @@ check("var_analysis: a trend-stationary series in a VAR with trend 'c' is told t
 # ---------------------------------------------------------------- 3. cross_check with routes compatible with zero
 c = rp.cross_check({"VAR": 0.145309, "local projection": 0.0964425}, se=0.1235, label="IPCA h=12", show=False)
 check("cross_check: VAR 0.145 and local projection 0.096 with SE 0.12 → agreement flagged as uninformative",
-      c["agree"] and c["null"] and any("uninformative agreement" in w for w in c["warnings"]))
+      c["agree"] and c["null"] and any("uninformative agreement" in w["message"] for w in c["warnings"]))   # findings since v2.12.17
 c2 = rp.cross_check({"a": 5.32, "b": 5.46}, se=2.093, show=False)
 c3 = rp.cross_check({"a": 1.0, "b": 3.0}, se=0.1, show=False)
 c4 = rp.cross_check({"a": 0.15, "b": 0.17}, se=0.1, show=False)

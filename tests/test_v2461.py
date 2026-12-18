@@ -156,7 +156,7 @@ check("a break in the middle: no edge warning, no CUSUM caveat", sw3["p_bootstra
 # ---------------------------------------------------------------- 4. cross_check with a loose tolerance
 c = rp.cross_check({"combination": 5.32, "AR bootstrap": 5.46}, se=2.093, label="12-month IPCA", show=False)
 check("cross_check: the IPCA case is flagged as a weak check, with the spread",
-      c["agree"] and c["weak"] and any("weak check" in w and "0.14" in w for w in c["warnings"]))
+      c["agree"] and c["weak"] and any("weak check" in w["message"] and "0.14" in w["action"] for w in c["warnings"]))   # findings since v2.12.17
 c2 = rp.cross_check({"dr": 1.00, "reg": 1.03}, se=0.1, show=False)
 check("cross_check: a tight tolerance (10% of the estimate) is not flagged", c2["agree"] and not c2["weak"] and not c2["warnings"])
 c0 = rp.cross_check({"a": 0.002, "b": 0.0021}, se=0.01, show=False)

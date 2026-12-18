@@ -157,11 +157,15 @@ check("stylized_facts: the table has the classical row and the robust row, and t
       and abs(row(f_g, "Ljung-Box on r (10 lags)")["p"] - cla(pick)) < 1e-12
       and f_g["ljung_box_robust"]["lags"] == 10 and len(f_g["ljung_box_robust"]["t"]) == 10
       and "Dalla, Giraitis and Phillips" in f_g["ljung_box_robust"]["method"])
+# v2.12.17 (review r3): when the robust test does not reject but the t test of lag 1 does (about alpha of the samples
+# without autocorrelation), the row says that instead of the bare "no autocorrelation in returns detected"
+NO_AUTO = ("no autocorrelation in returns detected",
+           "the robust Ljung-Box detects no autocorrelation in returns, but the t test of lag 1 rejects (see the note)")
 check("stylized_facts, volatility clustering without autocorrelation where the classical Ljung-Box rejects at 1% and "
       "the robust one does not (p > 0.30): the reading of the returns is the robust row's ('no autocorrelation in "
       "returns detected'), the classical row says it rejects and sends to the robust row, it never says "
       "'autocorrelation in returns', and the leverage reading has no note about autocorrelated returns",
-      f_g is not None and row(f_g, "robust Ljung-Box on r (10 lags)")["reading"] == "no autocorrelation in returns detected"
+      f_g is not None and row(f_g, "robust Ljung-Box on r (10 lags)")["reading"] in NO_AUTO
       and row(f_g, "Ljung-Box on r (10 lags)")["reading"] == ("rejects; valid only with a constant variance "
                                                                "(under volatility clustering read the robust row)")
       and not f_g["facts"]["reading"].str.contains("autocorrelation in returns (model", regex=False).any()
@@ -179,17 +183,17 @@ f_n = quiet(vol.stylized_facts, pick_no, lags=L_MC)
 check("stylized_facts, neither test rejects: the classical row says 'does not reject' (not 'rejects') and the robust "
       "row does not say 'autocorrelation in returns (model'",
       row(f_n, "Ljung-Box on r (10 lags)")["reading"].startswith("does not reject; valid only")
-      and row(f_n, "robust Ljung-Box on r (10 lags)")["reading"] == "no autocorrelation in returns detected")
+      and row(f_n, "robust Ljung-Box on r (10 lags)")["reading"] in NO_AUTO)
 out_g = shown(vol.stylized_facts, pick, lags=L_MC)
 check("stylized_facts prints both rows, the robust one after the classical one",
       "robust Ljung-Box on r (10 lags)" in out_g and "read the robust row" in out_g
-      and out_g.index("read the robust row") < out_g.index("no autocorrelation in returns detected"), out_g[:600])
+      and out_g.index("read the robust row") < out_g.index("no autocorrelation in returns"), out_g[:600])
 check("stylized_facts: the level of the robust reading is alpha (a p between 0.01 and 0.05 reads 'autocorrelation' at "
       "5% and 'no autocorrelation ... detected' at 1%)",
       (lambda v: v is not None
        and "model the mean" in row(quiet(vol.stylized_facts, v, lags=L_MC), "robust Ljung-Box on r (10 lags)")["reading"]
-       and "detected" in row(quiet(vol.stylized_facts, v, lags=L_MC, alpha=0.01),
-                             "robust Ljung-Box on r (10 lags)")["reading"])(
+       and row(quiet(vol.stylized_facts, v, lags=L_MC, alpha=0.01),
+               "robust Ljung-Box on r (10 lags)")["reading"] in NO_AUTO)(
           next((r_ for r_ in P_ar if 0.012 < rob(r_) < 0.045), None)))
 
 x_big = np.random.default_rng(21240).standard_normal(50000)
@@ -241,7 +245,7 @@ check("stylized_facts, the caution qualifies a rejection only (review r2, S1-1):
       "where the robust test does not reject (at least 10 of the 300), the reading is 'no autocorrelation in "
       "returns detected' and nothing else; no reading of the robust row sends to the classical row",
       len(keep_sp) >= 10
-      and all(row(f_, "robust Ljung-Box on r (10 lags)")["reading"] == "no autocorrelation in returns detected"
+      and all(row(f_, "robust Ljung-Box on r (10 lags)")["reading"] in NO_AUTO
               for f_ in keep_sp)
       and not any("classical row" in row(f_, "robust Ljung-Box on r (10 lags)")["reading"] for f_ in f_sp), len(keep_sp))
 # one extreme fall in a GARCH (review r2, S1-1): bands fixed before running, from mede_regra_cautela in the
@@ -259,7 +263,7 @@ check("stylized_facts, GARCH-t(5) returns with one fall of 20 SDs (200 samples o
       "than 12%; where the robust test does not reject the reading is 'no autocorrelation in returns detected', "
       "and the classical row still says to read the robust row under clustering",
       cr_k > 0.90 and cr_r < 0.10 and cr_c > 0.12
-      and all(row(f_, "robust Ljung-Box on r (10 lags)")["reading"] == "no autocorrelation in returns detected"
+      and all(row(f_, "robust Ljung-Box on r (10 lags)")["reading"] in NO_AUTO
               for f_ in f_cr if f_["ljung_box_robust"]["p"] >= 0.05)
       and all("read the robust row" in row(f_, "Ljung-Box on r (10 lags)")["reading"] for f_ in f_cr), (cr_k, cr_r, cr_c))
 # sparse series whose third moment is zero (review r2, S2-1): 2% of non-zero values, +1 with probability 0.9 and
@@ -2425,6 +2429,55 @@ check("review r1 (F2): the EGARCH's skewness warning does not depend on n: with 
       "(p below 0.05) it is printed once",
       isinstance(f_ske9, dict) and f_ske9["std_resid_skew"]["p"] < 0.05 and sum("standardized residuals are skewed" in w for w in f_ske9["warnings"]) == 1,
       f_ske9["std_resid_skew"] if isinstance(f_ske9, dict) else f_ske9)
+
+
+# ================================================================ v2.12.17: stylized_facts prints the detectable AR(1) coefficient
+# RESP-03 of the backlog: when the robust Ljung-Box does not reject, power_note gives (z_{1-alpha/2} + z_0.80) x the HC3
+# SE of the AR(1) slope and "ar1_mde" holds it. Reference: statsmodels OLS HC3 (not the function's numpy).
+_r17 = np.random.default_rng(2121705)
+_e17 = _r17.standard_normal(1000)
+_x17 = _e17[200:].copy()   # white noise (review r1: the former loop was an AR(1) with phi = 0, the same series)
+_sf17 = quiet(vol.stylized_facts, _x17, show=False)
+_txt17 = shown(vol.stylized_facts, _x17)
+_m17 = _sf17["ljung_box_robust"].get("ar1_mde") or {}
+_ref17 = sm.OLS(_x17[1:], sm.add_constant(_x17[:-1])).fit(cov_type="HC3")
+_z17 = stats.norm.ppf(0.975) + stats.norm.ppf(0.80)
+check("v2.12.17 stylized_facts: robust Ljung-Box does not reject; 'ar1_mde' has coef and HC3 SE equal to statsmodels "
+      "OLS HC3 to 1e-10 and mde = (z_0.975 + z_0.80) x SE",
+      _sf17["ljung_box_robust"]["p"] >= 0.05 and abs(_m17.get("coef", np.nan) - _ref17.params[1]) < 1e-10
+      and abs(_m17.get("se", np.nan) / _ref17.bse[1] - 1) < 1e-10
+      and abs(_m17.get("mde", np.nan) - _z17 * _ref17.bse[1]) < 1e-10, (_sf17["ljung_box_robust"]["p"], _m17))
+check("v2.12.17 stylized_facts prints the note with the number as stored (3 significant digits), about 80% power, the "
+      "test it belongs to and the measured 73% to 81%",
+      "Note: " + _sf17["ljung_box_robust"]["power_note"] in _txt17
+      and f"= {_m17.get('mde', np.nan):.3g} (" in _sf17["ljung_box_robust"]["power_note"]
+      and all(s in _sf17["ljung_box_robust"]["power_note"] for s in (
+          "about 80% power at level 0.05", "the t test of that coefficient", "73% to 81%",
+          "it says nothing about the power of the Ljung-Box")), _sf17["ljung_box_robust"]["power_note"][-300:])
+_sf17b = quiet(vol.stylized_facts, _x17, alpha=0.01, show=False)
+_m17b = _sf17b["ljung_box_robust"].get("ar1_mde") or {}
+check("v2.12.17 (review r1) stylized_facts passes its alpha to the note: at alpha 0.01 the number is "
+      "(z_0.995 + z_0.80) / (z_0.975 + z_0.80) times the one at 0.05, the note says 'at level 0.01', and the estimate "
+      "printed is the coefficient, not the SE",
+      abs(_m17b.get("mde", np.nan) / _m17.get("mde", np.nan)
+          - (stats.norm.ppf(0.995) + stats.norm.ppf(0.8)) / (stats.norm.ppf(0.975) + stats.norm.ppf(0.8))) < 1e-10
+      and "at level 0.01 is" in _sf17b["ljung_box_robust"]["power_note"]
+      and f"estimate {_m17.get('coef', np.nan):.3g})" in _sf17["ljung_box_robust"]["power_note"]
+      and f"(HC3) {_m17.get('se', np.nan):.3g};" in _sf17["ljung_box_robust"]["power_note"], (_m17b, _m17))
+_ar17 = np.empty(1000)
+_ar17[0] = 0.0
+_ea = np.random.default_rng(2121706).standard_normal(1000)
+for _t in range(1, 1000):
+    _ar17[_t] = 0.4 * _ar17[_t - 1] + _ea[_t]
+_sfa = quiet(vol.stylized_facts, _ar17[200:], show=False)
+check("v2.12.17 stylized_facts: when the robust Ljung-Box rejects (AR(1) 0.4), power_note is '' and 'ar1_mde' is None",
+      _sfa["ljung_box_robust"]["p"] < 0.05 and _sfa["ljung_box_robust"]["power_note"] == ""
+      and _sfa["ljung_box_robust"]["ar1_mde"] is None, _sfa["ljung_box_robust"]["p"])
+_d17 = " ".join(vol.stylized_facts.__doc__.split())
+check("v2.12.17 the docstring of stylized_facts names 'ar1_mde', the measured 73% to 81% with n 250 to 2500 and 66% to "
+      "77% with n 20 to 200, the t test that rejects and the caution (reviews r1 and r2)",
+      '"ar1_mde"' in vol.stylized_facts.__doc__ and "73% to 81%" in _d17 and "66% to 77% with n 20 to 200" in _d17
+      and "n 250 to 2500" in _d17 and "rejects on the sample" in _d17 and "mostly of exact zeros" in _d17 and "can both be off" in _d17)
 
 
 print(f"\n{sum(ok)}/{len(ok)} checks passed")
