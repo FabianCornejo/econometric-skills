@@ -205,7 +205,7 @@ NLS_EXACT_EPS = 2.0      # nls: sqrt(SSR / sum y^2) at or below this many machin
 # of the squared within-cluster sum) over the plain one (sum over observations of the squared score). Measured on both
 # sides (development repository, claude/scripts/v21218/m3c_razao.log): cluster fixed effects in converged fits 1.8e-10
 # at most (about 0.2 step_se^2, so 1e-8 at the convergence limit of 1e-4); parameters common to the clusters 2.5e-3 at
-# least, that with errors correlated -0.99 within the cluster (0.09 at least without within-cluster correlation).
+# least, that with errors correlated -0.99 within the cluster (0.07 at least without within-cluster correlation).
 CLUSTER_OWN_RATIO = 1e-6
 
 
@@ -1708,10 +1708,11 @@ def gmm(moments, theta0, args=(), names=None, steps: str = "two-step", weight=No
              repeat until the estimate stops moving (Hansen, Heaton and Yaron 1996); "one-step": `weight`
              only, sandwich SEs, and no J (J needs the efficient weight).
     hac_lags None: S = covariance of the contributions (independent observations, any heteroskedasticity);
-             an integer L: HAC with L lags (a number only: the rules "auto" and "andrews" of emm and
-             indirect_inference do not exist here, and a name is refused with that message, v2.12.18), `kernel` "bartlett" (Newey-West 1987, always positive
+             an integer L: HAC with L lags, `kernel` "bartlett" (Newey-West 1987, always positive
              semidefinite), "parzen" (v2.12.0; smoother weights, also positive semidefinite) or "truncated"
              (equal weights, Hansen-Singleton 1982 with a known MA(L) error; may be indefinite). Multi-period Euler equations have MA(n - 1) errors: hac_lags >= n - 1.
+             A number only (v2.12.18): the rules "auto" and "andrews" of emm and indirect_inference do not exist
+             here, and a name is refused with a message that says so.
     center   True: S from the demeaned contributions (Hall 2000; keeps J consistent under misspecification).
     bounds   optional list of (low, high) per parameter (None for no bound), e.g. a discount factor in (0, 1].
     Standard errors: (D'WD)^-1 D'WSWD (D'WD)^-1 / n with the final W and S at the estimate (= (D'S^-1 D)^-1 / n

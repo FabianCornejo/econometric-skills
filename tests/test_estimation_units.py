@@ -865,6 +865,16 @@ UNDO += [('''            if _near_bound(th[j], se[j], b):       # review r1 (F3)
           '''            if np.isfinite(b) and np.isfinite(se[j]) and abs(th[j] - b) <= max(se[j], 1e-8 * (1 + abs(b))):
                 warns.append(_finding(
                     "warning", f"{names[j]} = {th[j]:.6g} is within one SE ({se[j]:.3g}) of its {side} bound {b:g}",''')]
+# v2.12.18: four documented edits in gmm. The check of hac_lags (a name such as "andrews" ended in Python's
+# "invalid literal for int()", and 2.0 in a TypeError inside range(): the skill's message, and int()), the
+# notice for an interval that passes a bound (the helper of emm and indirect_inference), and two sentences of
+# the docstring. Undone here new -> old.
+UNDO += [('    if hac_lags is not None:\n        # v2.12.18: a rule by name ("andrews", "auto") ended in Python\'s "invalid literal for int()"\n        bad = isinstance(hac_lags, str) or not np.isscalar(hac_lags)\n        if not bad:\n            try:\n                bad = not np.isfinite(hac_lags) or int(hac_lags) != hac_lags or hac_lags < 0\n            except (TypeError, ValueError, OverflowError):\n                bad = True\n        if bad:\n            raise ValueError(\n                f"hac_lags must be None or a non-negative integer (a number of lags), not {hac_lags!r}"\n                + (": the rules \'auto\' and \'andrews\' exist in emm and indirect_inference only" if isinstance(hac_lags, str)\n                   else "")\n                + ". In gmm, take the lags from the problem (an Euler equation over h periods has MA(h - 1) errors: "\n                "hac_lags >= h - 1), or raise them until the standard errors stop changing, and report the number used")\n        # a whole number written as a float (2.0) passed the check and then failed in range() with Python\'s TypeError\n        hac_lags = int(hac_lags)\n',
+          '    if hac_lags is not None and (int(hac_lags) != hac_lags or hac_lags < 0):\n        raise ValueError("hac_lags must be None or a non-negative integer")\n'),
+         ('    # v2.12.18: as in emm and indirect_inference since v2.12.1, a notice when the interval passes a bound the estimate\n    # is not within one SE of\n    warns += _ci_bound_findings(names, tab, lo, hi, _finding)\n', ''),
+         ('Andrews 1999); an interval that passes a bound the estimate is not near (a notice, v2.12.18: the normal interval\n    does not know the bound); a Jacobian',
+          'Andrews 1999); a Jacobian'),
+         ('\n             A number only (v2.12.18): the rules "auto" and "andrews" of emm and indirect_inference do not exist\n             here, and a name is refused with a message that says so.', '')]
 once = tail_once and all(part.count(a) == 1 for a, _ in UNDO)
 for a, b in UNDO:
     part = part.replace(a, b)
@@ -872,7 +882,8 @@ check("gmm: from _gmm_S to the end of estimation.py the source is the v2.11.2 te
       "undone (v2.11.3: the function's new name and first docstring lines, the alias; v2.12.0: the Parzen weight "
       "line, three docstring lines, the block appended after lr_test; v2.12.8: gmm's last paragraph and lr_test's "
       "boundary texts; v2.12.15: the finding and the se type after gmm's table, and the bound test through "
-      "_near_bound) (SHA-256 of that text)",
+      "_near_bound; v2.12.18: the check of hac_lags, the notice for an interval past a bound and two docstring "
+      "sentences) (SHA-256 of that text)",
       once and hashlib.sha256(part.encode()).hexdigest()
       == "a8d15105c1cbbe6d1d624fc1d44b018e8e15328eb74d12f1d6f3bbe1a02d527c", once)
 check("gmm: _gmm_steps is _stable_steps (one function), and the fixed step is the same number as before",
