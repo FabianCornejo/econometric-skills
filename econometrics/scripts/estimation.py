@@ -272,10 +272,9 @@ def _cluster_own(G, meat):
     (a cluster fixed effect, a dummy for one cluster) has its first-order condition inside its own cluster, so its
     clustered scores are zero up to convergence, and the clustered variance has nothing to measure its uncertainty
     with. A score column that is zero everywhere is not listed (the parameter enters nothing: other warnings)."""
-    plain = np.sum(np.asarray(G, float) ** 2, axis=0)
-    with np.errstate(divide="ignore", invalid="ignore"):
-        ratio = np.diag(meat) / plain
-    return [int(j) for j in np.nonzero((plain > 0) & np.isfinite(ratio) & (ratio <= CLUSTER_OWN_RATIO))[0]]
+    with np.errstate(divide="ignore", invalid="ignore"):          # 0 / 0 is NaN, and NaN <= cut is False
+        ratio = np.diag(meat) / np.sum(np.asarray(G, float) ** 2, axis=0)
+        return [int(j) for j in np.nonzero(ratio <= CLUSTER_OWN_RATIO)[0]]
 
 
 # =============================================================================
@@ -1739,12 +1738,10 @@ def gmm(moments, theta0, args=(), names=None, steps: str = "two-step", weight=No
         raise ValueError(f"kernel must be one of {_GMM_KERNELS}")
     if hac_lags is not None:
         # v2.12.18: a rule by name ("andrews", "auto") ended in Python's "invalid literal for int()"
-        bad = isinstance(hac_lags, str) or not np.isscalar(hac_lags)
-        if not bad:
-            try:
-                bad = not np.isfinite(hac_lags) or int(hac_lags) != hac_lags or hac_lags < 0
-            except (TypeError, ValueError, OverflowError):
-                bad = True
+        try:
+            bad = isinstance(hac_lags, str) or int(hac_lags) != hac_lags or hac_lags < 0
+        except Exception:  # noqa: BLE001  (NaN, inf, a list: whatever is not a whole number of lags)
+            bad = True
         if bad:
             raise ValueError(
                 f"hac_lags must be None or a non-negative integer (a number of lags), not {hac_lags!r}"

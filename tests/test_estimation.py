@@ -2009,6 +2009,20 @@ check("v2.12.18 mle by cluster stopped after one Newton step from a start 0.4 aw
       not isinstance(_rn18, str) and _rn18["converged"] is False
       and any("did not report convergence" in w or "could not be verified" in w for w in _wn18), _wn18)
 
+# without a negative definite Hessian nothing has a standard error, and the rule of this version says nothing: the
+# likelihood has a term +0.5 c^2 (convex in c, flat scores), so the point where the search stops is not a maximum
+_ys18 = np.random.default_rng(1808).normal(0.0, 1.0, 32) + 2 * _gc15
+_rsd18, _wsd18 = _mle18(lambda t: -0.5 * (_ys18 - t[:8][_gc15]) ** 2 + 0.5 * t[8] ** 2,
+                        np.r_[[float(_ys18[_gc15 == j].mean()) for j in range(8)], 0.0],
+                        [f"m{j}" for j in range(8)] + ["c"], cov_type="cluster", cluster=_gc15,
+                        score=lambda t: np.column_stack([((_ys18 - t[:8][_gc15])[:, None] * (_gc15[:, None] == np.arange(8))),
+                                                         np.full(32, t[8])]))
+check("v2.12.18 mle by cluster where the Hessian is not negative definite at the solution: every standard error is "
+      "NaN, the fit is not converged and says the Hessian is not negative definite; the warning for parameters of "
+      "single clusters does not come (their scores add to zero, but there is no maximum to speak of)",
+      not isinstance(_rsd18, str) and _rsd18["converged"] is False and bool(_rsd18["table"]["se"].isna().all())
+      and any("not negative definite" in w for w in _wsd18) and not any(OWN18 in w for w in _wsd18), _wsd18)
+
 # ---- gmm: hac_lags by name, and other values that are not a number of lags
 _hl18 = {}
 for _v in ("andrews", "auto", "4", [2], float("nan"), float("inf"), 2.5, -1, None, 2, 2.0, np.int64(2)):
