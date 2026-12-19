@@ -324,10 +324,11 @@ def main():
         return gg.standard_normal(N_LS)
     gcs = np.random.default_rng(12)
     a_cs = {**ls_args(y, sh), "cov_shocks": [gcs.standard_normal(N_LS) for _ in range(30)]}
-    rc = est.sim_bootstrap(est.indirect_inference, a_cs, ls_data_counted, ls_shocks, B=50, seed=13, show=False)
+    rc = safe(lambda: est.sim_bootstrap(est.indirect_inference, a_cs, ls_data_counted, ls_shocks, B=50, seed=13,
+                                        show=False))
     check("sim_bootstrap with cov_shocks: draw_data is called 1 + 30 times per refit and 'used' says the covariance is "
           "drawn again; the studentized interval is finite",
-          cnt["n"] == 50 * 31 and rc["used"]["cov_in_refits"] == "cov_shocks drawn again"
+          rc is not None and cnt["n"] == 50 * 31 and rc["used"]["cov_in_refits"] == "cov_shocks drawn again"
           and bool(np.all(np.isfinite(rc["table"]["ci_low"]))), (cnt["n"], rc["used"]["cov_in_refits"]))
 
     # --- 6. findings: bound, the original fit, no standard errors, show --------------------------------------------------
@@ -351,6 +352,12 @@ def main():
     shq = np.mean(rq["draws"][:, 1] >= q80 - 1e-7) if rq else np.nan
     check("sim_bootstrap: about 20% of the refits on the bound (between 5% and 50%) gives the warning",
           rq is not None and 0.1 < shq < 0.4 and any("end on a bound" in w["message"] for w in rq["warnings"]), shq)
+    q20 = float(np.quantile(r["draws"][:, 1], 0.2))          # and the lower bound
+    rq2 = safe(lambda: est.sim_bootstrap(est.indirect_inference, ls_args(y, sh, cov, bounds=((None, None), (q20, None))),
+                                         ls_data, ls_shocks, B=B, seed=11, show=False))
+    shq2 = np.mean(rq2["draws"][:, 1] <= q20 + 1e-7) if rq2 else np.nan
+    check("sim_bootstrap: about 20% of the refits on a lower bound gives the warning too",
+          rq2 is not None and 0.1 < shq2 < 0.4 and any("end on a bound" in w["message"] for w in rq2["warnings"]), shq2)
     check("sim_bootstrap: no bound warning when the refits stay inside (the same data, bound far away)",
           not any("end on a bound" in w["message"] for w in r["warnings"]), r["warnings"])
     rn = est.sim_bootstrap(est.indirect_inference, ls_args(y, sh), ls_data, ls_shocks, B=50, seed=8, show=False)
