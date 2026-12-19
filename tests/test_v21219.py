@@ -69,10 +69,20 @@ _cw = ("In 69 cells without autocorrelation", "rejected 4.0% to 10.0% at 5% with
        "in 33.8% of series with n 300, against 36.5% by the robust statistic alone",
        "in 1.8% against 15.8% (the NOTICE in 14.0%)", "50.0% to 61.0% of series against 36.5% to 51.2%",
        "rejected 17.2% and 29.2% of series without autocorrelation and the robust one 3.2% and 4.5%",
-       "with 0.01 the rule gave a candidate in 1.5% to 4.2% of series and with 0.10 in 22.2% to 30.9%",
+       "with 0.01 the rule gave a candidate in 1.5% to 4.2% of series and with 0.10 in 21.4% to 30.9%",
+       "a second run of a cell that gave 26.1% and 26.7% in two others",
+       "of 123 simulated designs of that kind (400 series each, n 120 to 1,000), the caution described next held in "
+       "most series of 71", "(in the other 52: 2.8% to 12.5% and 3.8% to 13.0%)",
+       "in 1.2% to 3.0% of series that were 80% zeros with a variance that changes in the rest and no "
+       "autocorrelation, where the classical statistic rejected 24.2% to 53.0%",
+       "the warning came in 54.0% to 59.0% of series with n 300, where the classical statistic rejected 62.0% to "
+       "79.8% and the robust one 58.8% to 92.2%, and in 91.0% to 100% with n 1,000",
+       "only the classical statistic rejected in 5.5% to 17.5% of series with that error left out and in 0.5% to "
+       "3.5% without it", "The skill has no model for counts, and the two NOTICEs say so",
        "In 4.0% to 9.3% of those series `select_d` differenced first",
        "0.0% to 0.6% of the series of the first measurement", "Two calls ran before and are now refused",
-       "the warning came in 8.2% to 10.5% of series in 13 such designs, the classical statistic alone in 8.2% to 13.0%",
+       "the warning came in 8.2% to 10.5% of series in 13 of those designs, the classical statistic alone in 8.2% to "
+       "13.0%",
        "the classical order was the right one in 49% to 83% and the two-band one in 1% to 14%",
        "in 8% to 24% of them with n 100, the classical bands alone in 23% to 28%",
        "the classical one was right in 44% to 92% with n up to 500",
@@ -102,31 +112,45 @@ check("unobserved_components' docstring: the three keys, the reference without d
                     "53% with an AR(1) measurement error of 0.5 (34% when that error is also GARCH) and 84% with a fixed "
                     "seasonal of period 12 left out", "Not rejecting is not evidence of no autocorrelation",
                     "(v2.12.19; 69 cells of 400 or 1000 series:", "with n = 1000, 93% to 100%.",
-                    "5.8% to 95.5% of series in 71 designs of counts, indicators and intermittent series",
-                    "where the classical one rejected 3.5% to 13.5%", "lognormal, it rejected 1.0% to 2.8%",
-                    "the warning then came in 2.0% to 13.2% of the series of those designs",
-                    "rejected in 36.5% of series, the warning came in 33.8% and the NOTICE in 2.8%",
-                    "one value 30 standard deviations away: 15.8%, 1.8% and 14.0%",
+                    "Of 123 simulated designs of counts, indicators and intermittent series (n = 120 to 1000), the "
+                    "caution described next held in most series of 71",
+                    "the robust statistic rejected 5.8% to 95.5% of series at 5% and the classical one 3.5% to 13.5% (in "
+                    "the other 52: 2.8% to 12.5% and 3.8% to 13.0%)", "lognormal, it rejected 1.0% to 2.8%",
+                    "The warning then came in 2.0% to 13.2% of the series of those 71 designs, and in 1.2% to 3.0% of "
+                    "series that were 80% zeros with a variance that changes in the rest, where the classical statistic "
+                    "rejected 24.2% to 53.0%",
+                    "the warning came in 54.0% to 59.0% of series with n = 300 (the classical statistic rejected 62.0% "
+                    "to 79.8%, the robust one 58.8% to 92.2%) and in 91.0% to 100% with n = 1000",
+                    "n = 300, in 33.8% (the robust statistic: 36.5%)", "standard deviations away, in 1.8% (15.8%)",
                     "in 36.5% to 51.2% of series, the classical one in 50.0% to 61.0%; n = 1000: 93.0% to 99.8% and "
-                    "99.8% to 100%", "17.2% (n = 120) and 29.2% (n = 300) of series without autocorrelation, the "
-                    "robust one 3.2% and 4.5%", "Not measured: a count or an intermittent series whose variance also "
-                    "changes over time", "18.6% of samples of 12 independent normal values, 8.2% of 20 and 3.0% of "
+                    "99.8% to 100%", "only the classical one rejected in 5.5% to 17.5% of series with that AR(1) error "
+                    "and in 0.5% to 3.5% without it; with n = 1000, in 0.0% to 6.8% and in 1.8% to 5.0%",
+                    "17.2% (n = 120) and 29.2% (n = 300) of series without autocorrelation, the "
+                    "robust one 3.2% and 4.5%", "the warning cannot come under caution, and the NOTICE says that the "
+                    "classical statistic was not computed", "18.6% of samples of 12 independent normal values, 8.2% of 20 and 3.0% of "
                     "30")[1:]) == []
       and _du.count('"ljung_box_robust_p"') == 2 and _du.count('"ljung_box_robust_caution"') == 2
       and '("ljung_box_p" is the classical one, as before v2.12.19; the caution is a bool)' in _du,
       _du[-900:])
 _src_ss = inspect.getsource(ss.unobserved_components)
 _flat_ss = flat(_src_ss.replace('"\n', "").replace('"', ""))
-check("unobserved_components: the sentences of the two NOTICEs, read in the function's source, carry the measured "
+_nt = ("(at level 5%: 8% to 55% of simulated series, where the robust one rejected 1.5% to 6.8%)",
+       "the robust statistic rejected in 6% to 96% of series (the classical one in 4% to 14%)",
+       "it kept its level (1% to 3%)", "it rejected 17% to 29% of series without autocorrelation",
+       "the two rejected together in 54% to 59% of simulated series with n = 300 and in 91% to 100% with n = 1000",
+       "alone rejected in 0.5% of simulated independent counts with a rare event, in 23% to 50% of series that were "
+       "80% zeros", "3% to 26% of counts, intermittent series and indicators with real dynamics left out (n = 300)",
+       "in 3.5% of series without autocorrelation and in 16.8% with an AR(1) error of 0.5 left out (n = 300)",
+       "only the classical statistic rejected in 5.5% to 17.5% of simulated series with an AR(1) measurement error "
+       "of 0.5 left out and in 0.5% to 3.5% without it (with n = 1000, in 0.0% to 6.8% and in 1.8% to 5.0%: no "
+       "evidence either way)")
+check("unobserved_components: the sentences of the three NOTICEs, read in the function's source, carry the measured "
       "shares (8% to 55%, 1.5% to 6.8%, and 1% to 6% with a constant variance; review r1: 'at level 5%', 6% to 96% "
-      "against 4% to 14% under caution, 1% to 3% with skewed errors, 17% to 29% against 3% to 5% with a block "
-      "missing, 37% to 51% against 50% to 61% with heavy tails)",
-      missing(_flat_ss, ("(at level 5%: 8% to 55% of simulated series, where the robust one rejected 1.5% to 6.8%)",
-                         "the robust statistic rejected in 6% to 96% of series (the classical one in 4% to 14%)",
-                         "it kept its level (1% to 3%)", "17% to 29% of series without autocorrelation",
-                         "the robust test rejected in 37% to 51% of series and the classical one in 50% to 61%")) == []
-      and "the two disagree in this way in 1% to 6% of series" in flat(_src_ss.replace('"', "")),
-      missing(_flat_ss, ("it kept its level (1% to 3%)", "17% to 29% of series without autocorrelation")))
+      "against 4% to 14% under caution, 1% to 3% with skewed errors, 17% to 29% with a block missing; review r2: the "
+      "classical statistic alone under caution, the power of the two together, and how often only the classical "
+      "one rejects with and without the left-out term)",
+      missing(_flat_ss, _nt) == [] and "the two disagree in this way in 1% to 6% of series" in flat(_src_ss.replace('"', "")),
+      missing(_flat_ss, _nt))
 _dq = flat(vol._robust_q.__doc__)
 check("_robust_q's docstring says what pairwise does, and that without it a missing value gives NaN as before",
       missing(_dq, ("each lag uses only the products of two observed values k positions apart",
@@ -137,14 +161,14 @@ check("ts_identify's docstring: the rate printed after a candidate and which ord
       missing(_dt, ("11% to 17% with n = 200 to 2000 and 5% to 13% with n = 20 to 100",
                     "the two-band order is never the larger one, and the kind of variance alone does not decide",
                     "65% to 91% of the disagreements and the classical one in 0% to 18%",
-                    "1.5% to 4.2% at 0.01 and 22.2% to 30.9%", "60% of the notices came from the other side alone",
+                    "1.5% to 4.2% at 0.01 and 21.4% to 30.9%", "60% of the notices came from the other side alone",
                     "in 49% to 83% of them and the two-band one in 1% to 14%", "the two-band one in 64% to 71%",
                     "the classical one in 36% to 56% and the two-band one in 24% to 47%",
                     "(58% to 100% against 0% to 29%)", "in 44% to 92% with n up to 500")) == []
       and "11% to 17%" in tu._ORDER_RATE and "5% to 13%" in tu._ORDER_RATE
       and missing(tu._BANDS_MEASURED, ("65% to 91%", "0% to 18%", "49% to 83%", "44% to 92%", "60% of these")) == []
-      and tu._ORDER_RATE_MEASURED == {0.01: "2% to 4%", 0.10: "22% to 31%"}
-      and "(2% to 4% at 0.01, 11% to 17% at 0.05, 22% to 31% at 0.10)" in tu._ORDER_RATE_OTHER
+      and tu._ORDER_RATE_MEASURED == {0.01: "2% to 4%", 0.10: "21% to 31%"}
+      and "(2% to 4% at 0.01, 11% to 17% at 0.05, 21% to 31% at 0.10)" in tu._ORDER_RATE_OTHER
       and "The classical order is the valid one when the variance is constant" not in inspect.getsource(tu), _dt[-600:])
 _da = flat(fc.auto_arima.__doc__)
 check("auto_arima's docstring: the lags by the period, the measured size and power, and the share of series without "
@@ -174,11 +198,17 @@ check("interpretation-rules.md has the section of v2.12.19, before v2.12.18's, w
                         "The two-band order is never the larger one",
                         "the two-band order right in 65% to 91% of them, the classical one in 0% to 18%",
                         "60% of the notices came from that side alone",
-                        "5.8% to 95.5% of simulated series in 71 such designs, where the classical one rejected "
-                        "3.5% to 13.5%", "in 33.8% of series with n = 300, against 36.5% by the robust statistic alone",
+                        "of 123 simulated designs of counts, indicators and intermittent series, the caution held in "
+                        "most series of 71, and in those it rejected 5.8% to 95.5% of series, where the classical one "
+                        "rejected 3.5% to 13.5%", "in 33.8% of series with n = 300, against 36.5% by the robust statistic alone",
                         "rejected 17.2% to 29.2% of series without autocorrelation",
-                        "in 50.0% to 61.0% of series with n = 300, the robust one in 36.5% to 51.2%",
-                        "(2% to 4% at 0.01, 22% to 31% at 0.10)", "or end it before them",
+                        "only the classical statistic rejected in 5.5% to 17.5% of simulated series with an AR(1) error "
+                        "of 0.5 left out and in 0.5% to 3.5% without it",
+                        "it rejected in 24.2% to 53.0% of series (the WARNING came in 1.2% to 3.0%)",
+                        "the WARNING came in 54.0% to 59.0% of series with n = 300 (the classical statistic rejected in "
+                        "62.0% to 79.8%, the robust one in 58.8% to 92.2%) and in 91.0% to 100% with n = 1000",
+                        "no WARNING is not evidence of a complete model", "the skill has no model for counts",
+                        "(2% to 4% at 0.01, 21% to 31% at 0.10)", "or end it before them",
                         "(41% to 47% with p and q up to 2)",
                         "in 49% to 83% of them, with every kind of error", "in 44% to 92% with n up to 500",
                         "in 65.3% to 83.3% of simulations, three or more terms in 47.3% to 65.3%",
@@ -193,13 +223,14 @@ check("the three references carry the change: state-space-regimes.md (the robust
       missing(read("econometrics/references/state-space-regimes.md"),
               ('since v2.12.19 the warning comes from `diagnostics["ljung_box_robust_p"]`',
                "it rejected 8% to 55% of simulated series with a changing variance, the robust one 1.5% to 6.8%",
-               "it rejected up to 96% of such simulated series without autocorrelation")) == []
+               "it rejected up to 96% of such simulated series without autocorrelation",
+               "the WARNING came in 54% to 59% of simulations with n = 300 and in 91% to 100% with n = 1000")) == []
       and missing(read("econometrics/references/forecasting-backtesting.md"),
                   ("in 32% to 98% of samples, against 11% to 17% with 10 lags",
                    "65% to 83% with the default grid, BIC 7% to 13%", "When AICc or AIC selects")) == []
       and missing(read("econometrics/references/time-series.md"),
                   ("neither order is right by the kind of variance alone", "on series without autocorrelation, 11% to 17%",
-                   "22% to 31% at 0.10",
+                   "21% to 31% at 0.10",
                    "with `seasonal_period` it uses twice the period, at most n/5 lags, since v2.12.19")) == [], "")
 va = read("VALIDATION.md")
 _rows = {k: next((ln for ln in va.splitlines() if ln.startswith(f"| `{k}` |")), "") for k in

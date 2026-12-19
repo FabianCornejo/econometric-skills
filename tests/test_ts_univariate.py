@@ -279,36 +279,48 @@ check("v2.12.19 TS-01, 1000 white-noise series (n = 200): the rule gives a candi
 print(f"     (white-noise series {_n19}, with a candidate {_with19}, with the rate line {_rate_line19})")
 # review r1 (F2): alpha sets the two bands, so the share of false candidates moves with it, and the line printed
 # "11% to 17%" at any level. It now has the share measured at the level in use (0.01, 0.05, 0.10) and says so at
-# another level. Known truth again: white noise. Band fixed before running, from claude/scripts/v21219/tri1/
-# t2_alpha.log in the development repository (1000 other series of this cell, iid normal, n = 200, alpha = 0.10:
-# 26.1%): 20% to 33% of 500 series (3 standard errors of 500 series each side)
+# another level. Known truth again: white noise. The first band (20% to 33% of 500 series) came from one run of
+# 1000 series of this cell (26.1%); review r2 repeated the cell with other seeds and got 21.4%, and the 500 series
+# of this check gave 113. The cell was then measured again (claude/scripts/v21219/tri2/t10_alpha_celula.log in the
+# development repository): 26.7% of 4000 other series with alpha = 0.10 and 12.6% of 4000 with 0.05. Pooled over
+# every run with 0.10 (261, 214 and 1069 candidates in 1000, 1000 and 4000 series, and the 113 of 500): 25.5%. The
+# check now runs 1500 series and its band is 3 standard errors of 1500 series each side of 25.5%: 22.1% to 28.9%
+# (332 to 433), which the rate at 0.05 does not reach (12.6% plus 3 standard errors: 15.2%, 228)
 _o10, _txt10 = shown(tu.ts_identify, ar1(np.random.default_rng(2121919), 400, 0.6), max_pq=0, alpha=0.10)
 _o20, _ = shown(tu.ts_identify, ar1(np.random.default_rng(2121919), 400, 0.6), max_pq=0, alpha=0.20)
 _o01, _ = shown(tu.ts_identify, ar1(np.random.default_rng(2121919), 400, 0.6), max_pq=0, alpha=0.01)
 _line = lambda o: [t for t in o["suggestion"] if t.startswith("a candidate, not a finding")]  # noqa: E731
 check("v2.12.19 TS-01 (review r1, F2): with alpha = 0.10 the line after the candidates has the share measured at "
-      "that level (22% to 31%, n of 50 to 1000) and not the one of 0.05; with alpha = 0.01, 2% to 4%; with alpha = "
+      "that level (21% to 31%, n of 50 to 1000) and not the one of 0.05; with alpha = 0.01, 2% to 4%; with alpha = "
       "0.20 it gives the three measured levels and says that 0.2 was not measured; with 0.05 it is the line of before",
-      _line(_o10) == [tu._order_rate(0.10)] and "at level 0.1, still gave an AR or MA candidate in 22% to 31% of "
+      _line(_o10) == [tu._order_rate(0.10)] and "at level 0.1, still gave an AR or MA candidate in 21% to 31% of "
       "simulated series with n of 50 to 1000" in _line(_o10)[0] and "11% to 17%" not in _line(_o10)[0]
       and _txt10.count("• " + _line(_o10)[0]) == 1
       and len(_line(_o01)) == 1 and "at level 0.01, still gave an AR or MA candidate in 2% to 4% of" in _line(_o01)[0]
-      and len(_line(_o20)) == 1 and "(2% to 4% at 0.01, 11% to 17% at 0.05, 22% to 31% at 0.10); at level 0.2 it was "
-      "not measured" in _line(_o20)[0]
+      and len(_line(_o20)) == 1 and "in a share of simulated series that grows with the level (2% to 4% at 0.01, 11% "
+      "to 17% at 0.05, 21% to 31% at 0.10); at level 0.2 it was not measured" in _line(_o20)[0]
       and tu._order_rate(0.05) == tu._ORDER_RATE and _line(_o_ar19) == [tu._ORDER_RATE]
       and all(_l[0].endswith("the residuals of the fitted model decide") for _l in (_line(_o10), _line(_o01), _line(_o20))),
       (_line(_o10), _line(_o01), _line(_o20)))
+# review r2 (F4): a level that is not a measured one, however close, gets the three levels and its own digits
+check("v2.12.19 TS-01 (review r2, F4): at alpha = 0.0995, 0.05000001 and 0.049999999999 the line says that the level, "
+      "written with all its digits, was not measured; 0.1 computed as 1 - 0.9 and as numpy float32 is the level 0.10",
+      all(f"at level {_a!r} it was not measured" in tu._order_rate(_a) and "still gave" not in tu._order_rate(_a)
+          for _a in (0.0995, 0.05000001, 0.049999999999))
+      and "at level 0.05 it was not measured" not in tu._order_rate(0.05000001)
+      and tu._order_rate(1 - 0.9) == tu._order_rate(0.10) == tu._order_rate(np.float32(0.1))
+      and "at level 0.1, still gave" in tu._order_rate(0.10), [tu._order_rate(_a)[-90:] for _a in (0.0995, 0.05000001)])
 _with10 = _line10 = 0
-for _i in range(500):
+for _i in range(1500):
     _o = tu.ts_identify(np.random.default_rng(zlib.crc32(f"v21219-wn10-{_i}".encode())).standard_normal(200),
                         max_pq=0, alpha=0.10, show=False)
     _c = any("candidate" in t and "→" in t for t in _o["suggestion"])
     _with10 += _c
     _line10 += _c and _line(_o) == [tu._order_rate(0.10)] or (not _c and _line(_o) == [])
-check("v2.12.19 TS-01 (review r1, F2), 500 white-noise series (n = 200) with alpha = 0.10: the rule gives a candidate "
-      "in 20% to 33% of them (100 to 165), more than the 17% that the line of 0.05 states, and each candidate has "
-      "the line of 0.10", 100 <= _with10 <= 165 and _line10 == 500, (_with10, _line10))
-print(f"     (white-noise series 500, with a candidate at alpha = 0.10: {_with10})")
+check("v2.12.19 TS-01 (review r1, F2), 1500 white-noise series (n = 200) with alpha = 0.10: the rule gives a "
+      "candidate in 22.1% to 28.9% of them (332 to 433), more than the 17% that the line of 0.05 states, and each "
+      "candidate has the line of 0.10", 332 <= _with10 <= 433 and _line10 == 1500, (_with10, _line10))
+print(f"     (white-noise series 1500, with a candidate at alpha = 0.10: {_with10})")
 
 # ------------------------------------------------------------------ v2.12.19 (TS-03): the notice of the two orders
 # Until v2.12.18 the notice "the classical bands alone give another order" said that the classical order is the valid

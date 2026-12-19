@@ -144,11 +144,13 @@ _ORDER_RATE = ("a candidate, not a finding: on series with no autocorrelation th
                "of 20 to 100; constant and changing variance); the residuals of the fitted model decide")
 # review r1 of v2.12.19 (F2): alpha sets both bands, so the share moves with it. Measured at 0.01 and 0.10
 # (claude/scripts/v21219/tri1/t2_alpha.log, 1000 series per cell, 12 cells per level: iid normal, t(5), GARCH and a
-# stochastic volatility, n = 50 to 1000): 1.5% to 4.2% at 0.01 and 22.2% to 30.9% at 0.10
-_ORDER_RATE_MEASURED = {0.01: "2% to 4%", 0.10: "22% to 31%"}
+# stochastic volatility, n = 50 to 1000): 1.5% to 4.2% at 0.01 and 22.2% to 30.9% at 0.10. Review r2 (F5): the cell
+# iid, n = 200, 0.10 (26.1% there) gave 21.4% in another 1000 series and 26.7% in another 4000 (tri2/
+# t10_alpha_celula.log), so the lower end printed is that of the lowest run
+_ORDER_RATE_MEASURED = {0.01: "2% to 4%", 0.10: "21% to 31%"}
 _ORDER_RATE_OTHER = ("a candidate, not a finding: on series with no autocorrelation this cutoff rule still gives an AR "
                      "or MA candidate, in a share of simulated series that grows with the level (2% to 4% at 0.01, "
-                     "11% to 17% at 0.05, 22% to 31% at 0.10); at level {alpha:g} it was not measured; the "
+                     "11% to 17% at 0.05, 21% to 31% at 0.10); at level {alpha} it was not measured; the "
                      "residuals of the fitted model decide")
 
 
@@ -163,7 +165,8 @@ def _order_rate(alpha: float) -> str:
             return ("a candidate, not a finding: on series with no autocorrelation this cutoff rule, at level "
                     f"{a:g}, still gave an AR or MA candidate in {rng_txt} of simulated series with n of 50 to 1000 "
                     "(constant and changing variance); the residuals of the fitted model decide")
-    return _ORDER_RATE_OTHER.format(alpha=alpha)
+    # review r2 (F4): the level is printed with all its digits (0.05000001 is not 0.05, and "{:g}" printed it so)
+    return _ORDER_RATE_OTHER.format(alpha=repr(float(alpha)))
 
 # v2.12.19 (TS-03), measured on series with a known order (500 per cell: AR(1) 0.5, AR(2) 0.5 and 0.3, MA(1) 0.6,
 # MA(2) 0.6 and 0.3; errors iid normal, GARCH(1,1)-t(6), a stochastic volatility, t(3), lognormal; n = 100 to 1000),
@@ -243,8 +246,9 @@ def ts_identify(y, nlags: int = 24, alpha: float = ALPHA, max_pq: int = 3, show:
     is a starting point; residual checks decide. Since v2.12.19 the suggestion prints that rate after the
     candidates (measured again, 1000 series per cell: 11% to 17% with n = 200 to 2000 and 5% to 13% with n = 20 to
     100, with a constant variance, GARCH, a stochastic volatility and a break in the variance). That is at
-    alpha = 0.05; the share moves with alpha (measured with n = 50 to 1000: 1.5% to 4.2% at 0.01 and 22.2% to 30.9%
-    at 0.10, and the line printed at those levels has them), and at a level that was not measured the line says so. When both cutoffs are 0 the suggestion says which later lags are
+    alpha = 0.05; the share moves with alpha (measured with n = 50 to 1000: 1.5% to 4.2% at 0.01 and 21.4% to 30.9%
+    at 0.10, the lower end being a second run of a cell that gave 26.1% and 26.7% in two others; the line printed
+    at those levels has them), and at a level that was not measured the line says so. When both cutoffs are 0 the suggestion says which later lags are
     flagged, not that the series is white noise: it asks about a seasonal or higher-order term only when the
     robust Ljung-Box rejects; when it does not, it gives the count against the 2·nlags·alpha flagged by chance
     (in white noise some later lag is flagged in about half of the samples). Difference the series first if it

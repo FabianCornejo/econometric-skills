@@ -694,6 +694,7 @@ check("v2.12.19 TS-02 (review r1, F8): the note names the grids that were measur
       "to 2: 41% to 47%), says that 4% to 9% of the series were differenced first, and is printed once with "
       "ic='aic' when AIC selects a term",
       "over p and q up to 2, AICc picked one in 41% to 47%" in fc._AICC_RATE
+      and "(n = 200 and 500, iid and GARCH errors; three or more terms in 47% to 65%;" in fc._AICC_RATE
       and "4% to 9% of the series were differenced first, and all of those got a term" in fc._AICC_RATE
       and "A smaller grid does not pick a term more often, and AIC penalizes each parameter less than AICc"
       in fc._AICC_RATE and _rkD.iloc[0]["order"] == (1, 0, 1) and _tD.count(fc._AICC_RATE) == 1, _rkD.iloc[0]["order"])

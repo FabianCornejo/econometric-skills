@@ -925,7 +925,10 @@ def _ln_ar19(seed, n=300):
 # the first finding of a list, or an empty one: a check that reads a missing notice fails, it does not stop the file
 _f1 = lambda ws: ws[0] if ws else {"level": "", "message": "", "action": ""}  # noqa: E731
 _cau = lambda u: [w for w in u["warnings"] if "the robust one is under caution" in w["message"]  # noqa: E731
-                  and w["level"] == "notice"]
+                  and w["level"] == "notice" and w["message"].startswith("the robust Ljung-Box on the innovations")]
+# review r2 (F1): the NOTICE of the classical statistic alone has its own text under caution
+_clc = lambda u: [w for w in u["warnings"] if "the robust one is under caution" in w["message"]  # noqa: E731
+                  and w["level"] == "notice" and w["message"].startswith("the classical Ljung-Box on the innovations")]
 _yP = np.random.default_rng(2121960).poisson(0.05, 300).astype(float)   # classical p 0.60, robust p 2e-11
 _bufP = io.StringIO()
 with contextlib.redirect_stdout(_bufP):
@@ -954,7 +957,13 @@ check("v2.12.19 F1, series P: the NOTICE carries the measured shares (6% to 96% 
       "the printed line says 'under caution'",
       "the robust statistic rejected in 6% to 96% of series (the classical one in 4% to 14%)" in _f1(_cau(_uP))["message"]
       and "it kept its level (1% to 3%)" in _f1(_cau(_uP))["message"]
+      and "series without autocorrelation of which most were under this caution" in _f1(_cau(_uP))["message"]
+      and "and the function cannot tell the two apart" in _f1(_cau(_uP))["message"]
       and _f1(_cau(_uP))["action"].startswith("look at the series before adding a component.")
+      and "on it this test rejects with or without dynamics: the rejection alone is no reason to add a component, "
+          "and this skill has no model for counts" in _f1(_cau(_uP))["action"]
+      and "the two rejected together in 54% to 59% of simulated series with n = 300 and in 91% to 100% with n = 1000"
+      in _f1(_cau(_uP))["action"]
       and "refit with that date as an intervention (a dummy in exog) and read the test again" in _f1(_cau(_uP))["action"]
       and "fit the transformed series and read the test again" in _f1(_cau(_uP))["action"]
       and "add a component (AR" not in _f1(_cau(_uP))["action"]
@@ -1012,6 +1021,164 @@ check("v2.12.19 F1, series W with the robust statistic not computed: the WARNING
       and len(_auto(_uWn)) == 1 and "the robust one could not be computed" in _auto(_uWn)[0]["message"]
       and "under caution" not in _auto(_uWn)[0]["message"] and "under caution" not in _bufWn.getvalue()
       and "robust Ljung-Box not computed (" in _bufWn.getvalue() and not _cau(_uWn), _uWn["warnings"])
+# review r2: seven mutants of the reviewer survived because no check read the two limits on each side, the
+# quantities they are computed on, or the case "under caution, only the classical statistic rejects". One series for
+# each (seeds: claude/scripts/v21219/tri2/busca_tri2.log and tri1/busca_tri1.log in the development repository)
+
+
+def _tern19(seed, p0, n=300, miss=0):
+    """Independent values -1, 0, 1 (zero with probability p0, the others equally likely): symmetric, mostly one value."""
+    rng = np.random.default_rng(seed)
+    y = np.where(rng.random(n) < p0, 0.0, rng.choice([-1.0, 1.0], n))
+    if miss:
+        y[rng.choice(n, miss, replace=False)] = np.nan
+    return y
+
+
+def _caut19(y):
+    """(key, skewness² / sqrt(n) of the observed innovations by hand, share of the most frequent observed y by hand)."""
+    u = quiet(ss.unobserved_components, y)
+    v = u["innovations"].dropna().to_numpy()
+    m2 = math.fsum((v - v.mean()) ** 2) / len(v)
+    m3 = math.fsum((v - v.mean()) ** 3) / len(v)
+    seen = [float(x) for x in y if np.isfinite(x)]
+    return (u["diagnostics"]["ljung_box_robust_caution"], (m3 / m2 ** 1.5) ** 2 / math.sqrt(len(v)),
+            max(seen.count(c) for c in set(seen)) / len(seen), u)
+
+
+_kA, _sA, _hA, _uSA = _caut19(_tern19(2122202, 0.85, miss=60))        # 240 observed dates of 300, 86% of them zero
+_kB, _sB, _hB, _ = _caut19(_tern19(2122211, 0.62))                     # 64% zeros
+_rngC = np.random.default_rng(2122220)
+_kC, _sC, _hC, _ = _caut19(np.cumsum(np.sqrt(0.1) * _rngC.standard_normal(1000)) + _rngC.exponential(1.0, 1000) - 1.0)
+_rngD = np.random.default_rng(2122232)
+_kD, _sD, _hD, _ = _caut19(np.cumsum(np.sqrt(0.1) * _rngD.standard_normal(120))
+                           + (np.exp(_rngD.standard_normal(120)) - np.exp(0.5)) / np.sqrt((np.e - 1) * np.e))
+_kE, _sE, _hE, _ = _caut19(0.1 * np.random.default_rng(2122241).standard_normal(300))
+check("v2.12.19 F1 (review r2), the share limit: a symmetric series of -1, 0, 1 with 86% zeros among its 240 observed "
+      "dates (60 of 300 missing: 69% of all the dates) is under caution by the share alone, counted among the "
+      "observed values; with 64% zeros it is not",
+      _kA is True and _hA > 0.75 and _hA * 240 / 300 < 0.75 and _sA < 0.015
+      and _kB is False and 0.50 < _hB < 0.75 and _sB < 0.015, (_kA, _sA, _hA, _kB, _sB, _hB))
+check("v2.12.19 F1 (review r2), the skewness limit: with exponential errors and n = 1000 the ratio is between 0.015 "
+      "and 0.15 and there is no caution; with lognormal errors and n = 120 (119 innovations) it is above 0.15 and "
+      "there is, by the skewness alone; a continuous series of small values (all zero if rounded) has no caution",
+      _kC is False and 0.015 < _sC < 0.15 and _hC < 0.05
+      and _kD is True and _sD > 0.15 and _hD < 0.05 and _kE is False and _sE < 0.015 and _hE < 0.05,
+      (_kC, _sC, _kD, _sD, _kE, _sE, _hE))
+# series V (seed 2121970: a real AR(1) error with lognormal shocks, under caution; classical p 0.011, robust p 0.12):
+# only the classical statistic rejects. The WARNING needs both, so it does not come; the NOTICE of the classical
+# statistic alone does, as without caution
+_uV = quiet(ss.unobserved_components, _ln_ar19(2121970))
+_dV = _uV["diagnostics"]
+check("v2.12.19 F1 (review r2), series V (under caution; classical p below 0.02, robust p above 0.10): no WARNING of "
+      "autocorrelated innovations (the classical statistic does not decide under caution), no NOTICE of the robust "
+      "statistic, and one NOTICE that only the classical statistic rejects, in its form under caution",
+      _dV["ljung_box_robust_caution"] is True and _dV["ljung_box_p"] < 0.02 and _dV["ljung_box_robust_p"] > 0.10
+      and not _auto(_uV) and not _cau(_uV) and len(_cls(_uV)) == 1 and len(_clc(_uV)) == 1, (_dV, _uV["warnings"]))
+
+
+def _inar19(seed, n=300, a=0.5, lam=0.05, burn=200):
+    """INAR(1): X_t = binomial thinning of X_(t-1) with probability a, plus Poisson(lam) arrivals. A count with a
+    real autocorrelation of a; with lam = 0.05 about 90% of the values are zero."""
+    rng = np.random.default_rng(seed)
+    x, y = 0, np.empty(n + burn)
+    for t in range(n + burn):
+        x = rng.binomial(x, a) + rng.poisson(lam)
+        y[t] = x
+    return y[burn:]
+
+
+# series I (seed 2122421: a count with a real autocorrelation of 0.5; classical p 0.002, robust p 0.58)
+_uI = quiet(ss.unobserved_components, _inar19(2122421))
+_dI = _uI["diagnostics"]
+_mI, _aI = _f1(_clc(_uI))["message"], _f1(_clc(_uI))["action"]
+check("v2.12.19 F1 (review r2), series I (a count with real autocorrelation, under caution, only the classical "
+      "statistic rejects): the NOTICE gives the two p-values and the reasons of the caution, says that neither "
+      "statistic settles it, with the measured shares, and that the rejection needs confirmation; it does not say "
+      "'read the robust one'",
+      _dI["ljung_box_robust_caution"] is True and _dI["ljung_box_p"] < 0.02 and _dI["ljung_box_robust_p"] > 0.3
+      and not _auto(_uI) and not _cau(_uI) and len(_clc(_uI)) == 1
+      and _mI.startswith(f"the classical Ljung-Box on the innovations rejects (p = {_dI['ljung_box_p']:.3g}) and the "
+                         f"robust one does not (p = {_dI['ljung_box_robust_p']:.3g}, 24 lags), and the robust one is "
+                         "under caution: ")
+      and "of the observed values of y are the same number. Neither statistic settles it on such a series." in _mI
+      and "the classical one alone rejected in 0.5% of simulated independent counts with a rare event, in 23% to 50% "
+          "of series that were 80% zeros with a changing variance in the rest and no autocorrelation, and in 3% to "
+          "26% of counts, intermittent series and indicators with real dynamics left out (n = 300); with errors that "
+          "were only skewed, in 3.5% of series without autocorrelation and in 16.8% with an AR(1) error of 0.5 left "
+          "out (n = 300). This rejection needs confirmation" in _mI
+      and "read the robust one" not in _mI + _aI and "With missing dates" not in _mI, (_dI, _mI))
+check("v2.12.19 F1 (review r2), series I, the action, whole: not the robust p, no component yet; why the variance "
+      "checks do not settle it on a count; the two cases; more data, with the measured share; no model for counts "
+      "in the skill; the transformation for errors that are only skewed",
+      _aI == "do not read the robust p as the answer here, and do not add a component yet. On a count or an "
+      "intermittent series the variance of the innovations moves with the level, so the heteroskedasticity p and "
+      "volatility.stylized_facts on the innovations usually find a changing variance and do not tell the cases "
+      "apart. If the part of the series that is not the repeated value has a variance that changes (returns of an "
+      "illiquid asset), the rejection is likely the variance; if the series is a count with a rare event and a "
+      "constant rate, it is more likely real dynamics. More data settle it (with real dynamics the two statistics "
+      "rejected together in 91% to 100% of simulated series with n = 1000); this skill has no model for counts. "
+      "Errors that are only skewed (a series that a log makes symmetric): fit the transformed series and read the "
+      "test again" and _f1(_clc(_uV))["action"] == _aI, _aI)
+# series S (seed 2125397, 10 values, exponential squared): the classical p is NaN (one lag for two parameters), the
+# caution holds and the robust p is 0.022. Under caution the WARNING needs the classical statistic, so there is a
+# NOTICE, and it does not say that the classical statistic "does not" reject (review r2, F3)
+_rngS = np.random.default_rng(2125397)
+_yS = _rngS.exponential(1.0, int(_rngS.integers(9, 12))) ** 2
+_uS = quiet(ss.unobserved_components, _yS)
+_dS = _uS["diagnostics"]
+check("v2.12.19 F3 (review r2), series S (10 observations: classical p NaN, robust p below 0.05, under caution): no "
+      "WARNING; the NOTICE of caution says that the classical statistic was not computed and cannot confirm the "
+      "rejection, and has no 'p = nan'",
+      len(_yS) == 10 and np.isnan(_dS["ljung_box_p"]) and _dS["ljung_box_robust_p"] < 0.05
+      and _dS["ljung_box_robust_caution"] is True and not _auto(_uS) and len(_cau(_uS)) == 1
+      and "and the classical one was not computed (too few lags for the parameters of the model), so it cannot "
+          "confirm the rejection, and the robust one is under caution: " in _f1(_cau(_uS))["message"]
+      and "nan" not in _f1(_cau(_uS))["message"], (_dS, _uS["warnings"]))
+# the two halves of "the WARNING needs both": the Poisson series above are the half "the robust statistic alone is
+# not enough"; these are the other half. Known truth: 80% exact zeros and, in the rest, a GARCH(1,1) without
+# autocorrelation (n = 1000). Bands from claude/scripts/v21219/tri2/t9_agregado.txt in the development repository
+# (400 other series of this generator: the classical statistic rejected in 41.8%, the WARNING came in 3.0%, the
+# caution held in 100%): the classical statistic rejects in at least 27% of 150 series (3.7 standard errors below
+# 41.8%), the WARNING comes in at most 10%
+
+
+def _illiq19(seed, n=1000, a=0.20, b=0.75, burn=200):
+    rng = np.random.default_rng(seed)
+    h, e = 1.0, np.empty(n + burn)
+    for t in range(n + burn):
+        if t:
+            h = (1 - a - b) + a * e[t - 1] ** 2 + b * h
+        e[t] = np.sqrt(h) * rng.standard_normal()
+    return np.where(rng.random(n) < 0.8, 0.0, e[burn:])
+
+
+_nZ = _clZ = _cauZ = _warnZ = _clcZ = 0
+for _i in range(150):
+    _u = ss.unobserved_components(_illiq19(_zl.crc32(f"v21219-illiq-{_i}".encode())), show=False)
+    if np.isfinite(_u["diagnostics"]["ljung_box_robust_p"]) and np.isfinite(_u["diagnostics"]["ljung_box_p"]):
+        _nZ += 1
+        _clZ += _u["diagnostics"]["ljung_box_p"] < 0.05
+        _cauZ += _u["diagnostics"]["ljung_box_robust_caution"]
+        _warnZ += len(_auto(_u))
+        _clcZ += len(_clc(_u))
+check("v2.12.19 F7 (review r2), 150 series that are 80% zeros with a GARCH in the rest and no autocorrelation "
+      "(n = 1000): the caution holds in at least 95% of them, the classical statistic rejects in at least 27% and "
+      "the WARNING comes in at most 10% (under caution the classical statistic alone does not warn); its NOTICE "
+      "under caution comes in at least 20%",
+      _nZ >= 148 and _cauZ >= 0.95 * _nZ and _clZ >= 0.27 * _nZ and _warnZ <= 0.10 * _nZ and _clcZ >= 0.20 * _nZ,
+      (_nZ, _cauZ, _clZ, _warnZ, _clcZ))
+print(f"     (series tested {_nZ}, under caution {_cauZ}, classical p < 0.05 in {_clZ}, WARNING {_warnZ}, NOTICE of "
+      f"the classical statistic alone {_clcZ})")
+# series F (Poisson(0.05) counts with 15 of 300 dates missing, seed 2122252: robust p below 0.001, classical p 0.34)
+_rngF = np.random.default_rng(2122252)
+_yF = _rngF.poisson(0.05, 300).astype(float)
+_yF[_rngF.choice(300, 15, replace=False)] = np.nan
+_uF19 = quiet(ss.unobserved_components, _yF)
+check("v2.12.19 F1 (review r2), series F (counts with missing dates): the NOTICE of caution comes with missing dates "
+      "too, and no WARNING",
+      _uF19["diagnostics"]["ljung_box_robust_p"] < 0.001 and _uF19["diagnostics"]["ljung_box_p"] > 0.2
+      and int(np.isnan(_yF).sum()) == 15 and len(_cau(_uF19)) == 1 and not _auto(_uF19), _uF19["warnings"])
 _nP = _rejP = _cauP = _warnP = _notP = 0
 for _i in range(300):
     _u = ss.unobserved_components(np.random.default_rng(_zl.crc32(f"v21219-pois-{_i}".encode())).poisson(0.05, 300)
@@ -1054,7 +1221,8 @@ check("v2.12.19 F4, y observed every second date: the robust p is NaN, and the p
       and f"classical p = {_uQ['diagnostics']['ljung_box_p']:.3g}, valid only" in _txtQ
       and isinstance(_uQ["diagnostics"]["ljung_box_robust_caution"], bool), _txtQ[:600])
 # F5: the NOTICE of the classical statistic alone. Series G (seed 2122003): a third of the sample missing in one
-# block, constant variance: classical p 0.026, robust p 0.27
+# block, constant variance: classical p 0.022, robust p 0.18 (review r2, F8: the comment had the p-values of the
+# series of the seed search, tri1/busca_tri1.log, whose generator draws the level before the error)
 _yG = _ll19(2122003, 300, "iid")
 _yG[100:200] = np.nan
 _uG5 = quiet(ss.unobserved_components, _yG)
@@ -1072,7 +1240,7 @@ check("v2.12.19 F5, series G (100 of 300 dates missing in one block; only the cl
 # F9: the advice must match the tools: every function that an action of these messages names exists, and the one of
 # the NOTICE runs on what the sentence says to give it
 import re as _re19  # noqa: E402
-_acts19 = " ".join(w["action"] for _u in (_uA, _uP, _uW, _uG5) for w in _u["warnings"])
+_acts19 = " ".join(w["action"] for _u in (_uA, _uP, _uW, _uG5, _uI, _uV, _uS) for w in _u["warnings"])
 _named19 = sorted(set(_re19.findall(r"\b(volatility|state_space|forecasting|ts_univariate)\.(\w+)", _acts19)))
 _sf19 = quiet(_vol.stylized_facts, _uA["innovations"].dropna())
 check("v2.12.19 F9: the functions named in the actions of the warnings of series A, P, W and G exist "
@@ -1084,17 +1252,19 @@ check("v2.12.19 F9: the functions named in the actions of the warnings of series
       and any("r²" in str(_f) for _f in _sf19["facts"]["fact"]) and any("ARCH-LM" in str(_f) for _f in _sf19["facts"]["fact"]),
       _named19)
 _actA = _f1(_cls(_uA))["action"]
-check("v2.12.19 F5/F9, the action of the NOTICE of the classical statistic alone, whole: read the robust one; "
-      "stylized_facts first, with what it looks for; what the heteroskedasticity p compares; when the classical "
-      "rejection is evidence (no changing variance, no missing date), with the measured power; and that not "
-      "rejecting is not evidence",
+check("v2.12.19 F5/F9, the action of the NOTICE of the classical statistic alone (no caution), whole: read the "
+      "robust one; stylized_facts first, with what it looks for; what the heteroskedasticity p compares; when the "
+      "classical rejection is some evidence (a short or medium sample, no changing variance, no missing date), with "
+      "how often only the classical statistic rejected with and without the left-out term (review r2, F6); and that "
+      "not rejecting is not evidence",
       _actA == "read the robust one, and check the variance of the innovations before adding an AR, seasonal or "
       "slope term: volatility.stylized_facts on the innovations without their missing values looks for clustering "
       "(Ljung-Box on the squares, ARCH-LM), and the heteroskedasticity p compares the variance of the first and of "
       "the last third of the sample. If neither finds a changing variance and no date is missing, the classical "
-      "rejection is evidence of dynamics left out (with heavy-tailed or skewed errors of constant variance and an "
-      "AR(1) measurement error of 0.5, n = 300, the robust test rejected in 37% to 51% of series and the classical "
-      "one in 50% to 61%). Not rejecting is not evidence of no autocorrelation", _actA)
+      "rejection is some evidence of dynamics left out in a short or medium sample: with errors of constant "
+      "variance and n of 120 to 300, only the classical statistic rejected in 5.5% to 17.5% of simulated series "
+      "with an AR(1) measurement error of 0.5 left out and in 0.5% to 3.5% without it (with n = 1000, in 0.0% to "
+      "6.8% and in 1.8% to 5.0%: no evidence either way). Not rejecting is not evidence of no autocorrelation", _actA)
 
 print(f"\n{sum(ok)}/{len(ok)} checks passed")
 sys.exit(0 if all(ok) else 1)
