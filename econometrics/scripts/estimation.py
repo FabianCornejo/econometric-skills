@@ -2708,6 +2708,15 @@ def emm(simulate, shocks, y, aux_loglik, rho0, theta0=None, theta=None, aux_scor
     largest J p-value in 119 of 119 samples). Refitting with a feature added can pass J for a wrong feature too (an
     MA(1) did in 49 of 119, the missing lag in 116): compare the candidates, do not stop at the first that passes. emm and indirect_inference run on the same simulator and the same shocks are not independent
     routes: their agreement does not confirm a number (reporting.cross_check takes routes that can disagree)."""
+    return _emm(simulate, shocks, y, aux_loglik, rho0, theta0, theta, aux_score, sim_args, aux_args, names, aux_names,
+                hac_lags, kernel, starts, bounds, alpha, show)
+
+
+def _emm(simulate, shocks, y, aux_loglik, rho0, theta0, theta, aux_score, sim_args, aux_args, names, aux_names,
+         hac_lags, kernel, starts, bounds, alpha, show, rank_test=True):
+    """The body of emm. rank_test=False (v2.12.20, the refits of sim_bootstrap): the Cragg-Donald test of the
+    Jacobian is not run (85% to 90% of the time of a refit); rank_stat and rank_p are NaN and identification rests
+    on the other checks (an invertible M'WM, no zero column, a root when m = k)."""
     from reporting import SKILL_VERSION, _finding, _print_findings
     if kernel not in ("parzen", "bartlett"):
         raise ValueError("kernel must be 'parzen' or 'bartlett'")
@@ -2871,7 +2880,7 @@ def emm(simulate, shocks, y, aux_loglik, rho0, theta0=None, theta=None, aux_scor
 
     # 4. identification, then inference
     zero_cols = [names[j] for j in range(k) if not np.any(M[:, j])]
-    if zero_cols:
+    if zero_cols or not rank_test:
         rank_stat = rank_p = float("nan")
     else:
         def G_checked(r):
@@ -2889,7 +2898,7 @@ def emm(simulate, shocks, y, aux_loglik, rho0, theta0=None, theta=None, aux_scor
     no_root = df_j == 0 and J > 1e-6
     V, inv_ok = _md_cov(M, W, I_n)
     V = V * fac / n
-    identified = inv_ok and not zero_cols and not no_root and bool(rank_p < ALPHA)
+    identified = inv_ok and not zero_cols and not no_root and (bool(rank_p < ALPHA) or not rank_test)
     if not conv:
         warns.append(_finding("warning", "the search did not converge from any starting value",
                               "do not report these numbers: try other starting values (starts=), set bounds, or "
@@ -2909,7 +2918,7 @@ def emm(simulate, shocks, y, aux_loglik, rho0, theta0=None, theta=None, aux_scor
             "necessary, not sufficient) or the search stopped at a bound",
             "do not report the estimates or standard errors: use an auxiliary model that records the features "
             "the structural parameters govern (e.g. GARCH terms for volatility dynamics)"))
-    elif not (rank_p < ALPHA) or not inv_ok:
+    elif (rank_test and not (rank_p < ALPHA)) or not inv_ok:
         warns.append(_finding(
             "warning", f"the structural parameters may not be identified by this auxiliary model: the rank test "
             f"of the Jacobian does not reject rank < {k} (statistic {rank_stat:.3g}, p = {rank_p:.3g})",
