@@ -1,0 +1,44 @@
+name: mc-simboot
+
+# THROWAWAY BRANCH (v2.12.20, passo 0): Monte Carlo of a bootstrap from the simulator for emm and
+# indirect_inference. 4 cells x 20 shards of 20 samples (400 per cell), B = 399 refits per sample.
+# Runs by pushing to the branch mc-simboot-run; the branch never goes to main.
+on:
+  push:
+    branches: [mc-simboot-run]
+
+jobs:
+  mc:
+    name: ${{ matrix.cell }} shard ${{ matrix.shard }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      matrix:
+        cell: [sv1000, sv2000, aremm500, ii500]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+    env:
+      OMP_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+      PYTHONWARNINGS: ignore
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+          cache: pip
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      - name: Samples
+        run: |
+          nproc --all
+          python tools/mc_simboot.py --cell ${{ matrix.cell }} --first $(( ${{ matrix.shard }} * 20 )) --reps 20 \
+            --B 399 --procs 4 --out mcsb_${{ matrix.cell }}_${{ matrix.shard }}.jsonl
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: mcsb_${{ matrix.cell }}_${{ matrix.shard }}
+          path: mcsb_*.jsonl
