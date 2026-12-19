@@ -2228,6 +2228,16 @@ SIM_NOTICE = 0.1         # n/N above which emm and indirect_inference say that s
 HAC_BAND_Z = 3.0         # the wide-band variance must exceed the one used by this many of its standard deviations
                          # (one column; with m columns, the normal quantile of the same tail probability divided by m)
 SIM_SHORT_N = 1000       # emm warns below this many simulated rows (the factor 1 + n/N is first order only)
+# v2.12.20 (EMM-01): the notice of emm on its asymptotic intervals, with the coverage measured
+_EMM_ASYM_TEXT = ("the standard errors and intervals are asymptotic, and in a model with a persistent latent variable "
+                  "they can be short with no other sign: in stochastic volatility (persistence 0.9) through a "
+                  "GARCH(1,1)-t score, the 95% interval of the scale covered @@ASY1@@ of 400 samples at n = 1000 and "
+                  "@@ASY2@@ at n = 2000 (v2.12.20), and no finding of this function separated the samples where it "
+                  "missed")
+_EMM_ASYM_ACTION = ("check the intervals with estimation.sim_bootstrap(estimation.emm, args, draw_data, draw_sim), a "
+                    "bootstrap from the simulator: its studentized interval covered the scale @@ST1@@ and @@ST2@@ "
+                    "there, which is better and still short, and @@CTL@@ in an AR(1) where the asymptotic one is "
+                    "right; report which interval you give and that it is checked by simulation")
 COV_SHOCKS_FEW = 60      # indirect_inference warns when cov_shocks has fewer data sets than this,
 COV_SHOCKS_PER_STAT = 20 # or than this many per statistic
 
@@ -2940,6 +2950,10 @@ def _emm(simulate, shocks, y, aux_loglik, rho0, theta0, theta, aux_score, sim_ar
         warns.append(_finding("warning", *_no_se_text(tab.attrs["no_se"])))
     warns += _bound_findings(names, rho, tab["se"].to_numpy(), lo, hi, _finding)
     warns += _ci_bound_findings(names, tab, lo, hi, _finding)
+    if rank_test and np.any(np.isfinite(tab["se"].to_numpy())):
+        # v2.12.20 (EMM-01): no finding of the sample separates the intervals that miss (v2.12.18, M1), so it is said
+        # for every fit with standard errors; the numbers are those of claude/medicoes-v2.12.20.md (dev repository)
+        warns.append(_finding("notice", _EMM_ASYM_TEXT, _EMM_ASYM_ACTION))
     if df_j > 0 and identified:
         A = np.linalg.inv(M.T @ W @ M)
         dv = np.diag(fac * (I_n - M @ A @ M.T))
@@ -3432,7 +3446,7 @@ def indirect_inference(simulate, shocks, y, statistic, rho0, cov=None, influence
 
 
 # --- v2.12.20: bootstrap from the simulator for emm and indirect_inference ---------------------------------------
-SIMBOOT_INTERVAL = "basic"   # placeholder: fixed by the measurement of v2.12.20 (M1 to M3) before the release
+SIMBOOT_INTERVAL = "studentized"   # v2.12.20, M1 to M3 (claude/medicoes-v2.12.20.md of the development repository)
 SIMBOOT_KINDS = ("percentile", "basic", "bias-corrected normal", "studentized")
 SIMBOOT_FAIL_SHARE = 0.05    # sim_bootstrap warns when more than this share of the refits is lost
 

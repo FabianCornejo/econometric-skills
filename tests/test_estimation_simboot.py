@@ -1,0 +1,325 @@
+"""
+estimation.py: sim_bootstrap (v2.12.20), the bootstrap from the simulator for emm and indirect_inference, and the
+notice of emm on its asymptotic intervals (EMM-01).
+
+References, none of them the implementation:
+  - closed form: in the location-scale model y = mu + sigma e matched by the mean and the standard deviation
+    (indirect_inference, exactly identified, H simulated sets), the estimate is
+    sigma = sd(y) / mean_h sd(e_h), mu = mean(y) - sigma mean_h mean(e_h); every refit is recomputed here from the
+    shocks the draw functions return, through the documented seeding (np.random.SeedSequence(seed).spawn(B), one
+    Generator per refit, draw_data before draw_sim);
+  - the four intervals written here from order statistics (linear interpolation between the sorted refits), not
+    with np.quantile;
+  - known truth: coverage of the studentized interval in that model, with the band fixed before from 600 other
+    samples (claude/scripts/v21220/t_faixa_cobertura.py of the development repository: 0.922 and 0.920).
+
+Run from the repository root:  python3 tests/test_estimation_simboot.py
+Needs: numpy, pandas, scipy. Everything runs under main(), so that the check with procs=2 also works where processes
+start by importing this file (Windows).
+"""
+import contextlib
+import io
+import sys
+import warnings
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "econometrics" / "scripts"))
+import numpy as np
+from scipy import signal
+
+import _console  # noqa: E402,F401  (Windows-safe console output)
+import estimation as est
+
+ok = []
+H, N_LS = 5, 120
+
+
+def check(name, cond, info=""):
+    ok.append(bool(cond))
+    print(("PASS " if cond else "FAIL ") + name + ("" if cond else f"  {info}"))
+
+
+def ls_sim(r, e):                         # location-scale: y = mu + sigma e
+    return r[0] + r[1] * e
+
+
+def ls_stat(y):
+    return np.array([y.mean(), y.std()])
+
+
+def ls_data(g):
+    return g.standard_normal(N_LS)
+
+
+def ls_shocks(g):
+    return [g.standard_normal(N_LS) for _ in range(H)]
+
+
+def ls_closed(y, sh):
+    s1 = y.std() / np.mean([e.std() for e in sh])
+    return np.array([y.mean() - s1 * np.mean([e.mean() for e in sh]), s1])
+
+
+def ls_data_short(g):                     # one row short: the size check
+    return g.standard_normal(N_LS - 1)
+
+
+class Flaky:
+    """A simulator that raises for data sets whose first shock is above a cut (refits lost on purpose)."""
+    def __init__(self, cut):
+        self.cut = cut
+
+    def __call__(self, r, e):
+        if len(e) == N_LS and e[0] > self.cut:
+            raise ValueError("flaky simulator")
+        return r[0] + r[1] * e
+
+
+def ar_sim(r, e):                          # AR(1) (phi, sigma), 50 rows of burn-in
+    x0 = e[0] / np.sqrt(1 - min(r[0] ** 2, 0.99))
+    x, _ = signal.lfilter([1.0], [1.0, -r[0]], e[1:], zi=[r[0] * x0])
+    return r[1] * np.concatenate([[x0], x])[50:]
+
+
+def ar_sim_ignores_sigma(r, e):            # sigma does not enter: a zero column of the Jacobian
+    return ar_sim([r[0], 1.0], e)
+
+
+def ar2_ll(th, y):
+    c, p1, p2, ls = th
+    u = y[2:] - c - p1 * y[1:-1] - p2 * y[:-2]
+    return -0.5 * np.log(2 * np.pi) - ls - 0.5 * u * u * np.exp(-2 * ls)
+
+
+def order_q(x, p):                         # linear interpolation between order statistics, written here
+    s = np.sort(x)
+    h = (len(s) - 1) * p
+    lo = int(np.floor(h))
+    return s[lo] + (h - lo) * (s[min(lo + 1, len(s) - 1)] - s[lo])
+
+
+def ls_args(y, sh, cov=None, bounds=((None, None), (1e-6, None))):
+    a = dict(simulate=ls_sim, shocks=sh, y=y, statistic=ls_stat, rho0=[1.0, 1.0], names=["mu", "sigma"],
+             bounds=list(bounds))
+    if cov is not None:
+        a["cov"] = cov
+    return a
+
+
+def main():
+    warnings.simplefilter("ignore")
+    g = np.random.default_rng(7)
+    y = 2 + 3 * g.standard_normal(N_LS)
+    sh = ls_shocks(g)
+    s2 = y.var()
+    cov = np.diag([s2 / N_LS, s2 / (2 * N_LS)])
+    B = 60
+
+    # --- 1. replication by the closed form ---------------------------------------------------------------------------
+    r = est.sim_bootstrap(est.indirect_inference, ls_args(y, sh, cov), ls_data, ls_shocks, B=B, seed=11, show=False)
+    rho = ls_closed(y, sh)
+    ref = []
+    for ss in np.random.SeedSequence(11).spawn(B):
+        gb = np.random.default_rng(ss)
+        yb = ls_sim(rho, ls_data(gb))
+        ref.append(ls_closed(yb, ls_shocks(gb)))
+    ref = np.array(ref)
+    check("sim_bootstrap: the original estimate equals the closed form (1e-10 relative)",
+          np.max(np.abs(r["table"]["estimate"].to_numpy() - rho) / np.abs(rho)) < 1e-10, (r["table"], rho))
+    check("sim_bootstrap: every refit equals the closed form on the same draws (1e-10 relative), in order",
+          r["draws"].shape == (B, 2) and np.max(np.abs(r["draws"] - ref) / np.abs(ref)) < 1e-10,
+          np.max(np.abs(r["draws"] - ref)) if r["draws"].shape == ref.shape else r["draws"].shape)
+    check("sim_bootstrap: se is the SD of the refits and bias their mean minus the estimate",
+          np.allclose(r["table"]["se"], ref.std(0, ddof=1), rtol=1e-9)
+          and np.allclose(r["table"]["bias"], ref.mean(0) - rho, rtol=1e-8, atol=1e-12), r["table"])
+
+    # --- 2. the four intervals, from order statistics written here -----------------------------------------------------
+    E = r["draws"]
+    se0 = r["fit"]["table"]["se"].to_numpy()
+    iv = r["intervals"]
+    pct = [(order_q(E[:, j], 0.025), order_q(E[:, j], 0.975)) for j in range(2)]
+    check("sim_bootstrap: percentile interval = order statistics 2.5% and 97.5% of the refits",
+          np.allclose(iv[("percentile", "low")], [p[0] for p in pct], rtol=1e-12)
+          and np.allclose(iv[("percentile", "high")], [p[1] for p in pct], rtol=1e-12), iv)
+    check("sim_bootstrap: basic interval = 2 estimate - the percentile limits, crossed",
+          np.allclose(iv[("basic", "low")], 2 * rho - np.array([p[1] for p in pct]), rtol=1e-12)
+          and np.allclose(iv[("basic", "high")], 2 * rho - np.array([p[0] for p in pct]), rtol=1e-12), iv)
+    sd, bias = E.std(0, ddof=1), E.mean(0) - rho
+    check("sim_bootstrap: bias-corrected normal = estimate - bias -/+ 1.959964 SD of the refits",
+          np.allclose(iv[("bias-corrected normal", "low")], rho - bias - 1.959963984540054 * sd, rtol=1e-10)
+          and np.allclose(iv[("bias-corrected normal", "high")], rho - bias + 1.959963984540054 * sd, rtol=1e-10), iv)
+    # studentized, by the closed form of the standard errors: exactly identified, so the sandwich is
+    # (1 + 1/H) Bm^-1 V Bm^-T with Bm = [[1, mean of the e], [0, mean SD of the e]] (the Jacobian of the simulated
+    # statistics), V the cov passed (kept in every refit)
+    def se_closed(shs):
+        Bm = np.array([[1.0, np.mean([e_.mean() for e_ in shs])], [0.0, np.mean([e_.std() for e_ in shs])]])
+        Bi = np.linalg.inv(Bm)
+        return np.sqrt(np.diag((1 + 1 / H) * Bi @ cov @ Bi.T))
+
+    se_ref0 = se_closed(sh)
+    S = []
+    for ss in np.random.SeedSequence(11).spawn(B):
+        gb = np.random.default_rng(ss)
+        ls_data(gb)                                              # the data draw comes first
+        S.append(se_closed(ls_shocks(gb)))
+    S = np.array(S)
+    st_lo = [rho[j] - order_q((E[:, j] - rho[j]) / S[:, j], 0.975) * se_ref0[j] for j in range(2)]
+    st_hi = [rho[j] - order_q((E[:, j] - rho[j]) / S[:, j], 0.025) * se_ref0[j] for j in range(2)]
+    check("sim_bootstrap: the original standard errors equal the closed-form sandwich (1e-8 relative)",
+          np.allclose(se0, se_ref0, rtol=1e-8), (se0, se_ref0))
+    check("sim_bootstrap: studentized interval = estimate - quantiles of (refit - estimate) / refit SE times the SE, "
+          "with the refit SE from the closed form",
+          np.allclose(iv[("studentized", "low")], st_lo, rtol=1e-7)
+          and np.allclose(iv[("studentized", "high")], st_hi, rtol=1e-7), (iv, st_lo, st_hi))
+    check("sim_bootstrap: the table's interval is the studentized one by default, and the asymptotic one is kept",
+          r["used"]["interval"] == "studentized"
+          and np.allclose(r["table"]["ci_low"], iv[("studentized", "low")], equal_nan=True)
+          and np.allclose(r["table"]["asym_ci_low"], r["fit"]["table"]["ci_low"], equal_nan=True), r["table"])
+    check("sim_bootstrap: the studentized interval is finite here (standard errors in the fit and the refits)",
+          bool(np.all(np.isfinite(iv[("studentized", "low")]))) and bool(np.all(np.isfinite(se0))), iv)
+
+    # --- 3. known truth: coverage (band fixed before, 3 standard errors around 0.92) ---------------------------------
+    R = 150
+    hit = []
+    for i in range(R):
+        gi = np.random.default_rng(i)
+        yi = 2 + 3 * gi.standard_normal(100)
+        v = yi.var()
+        a = dict(simulate=ls_sim, shocks=[gi.standard_normal(100) for _ in range(H)], y=yi, statistic=ls_stat,
+                 rho0=[1.0, 1.0], cov=np.diag([v / 100, v / 200]), bounds=[(None, None), (1e-6, None)])
+        ri = est.sim_bootstrap(est.indirect_inference, a, lambda gg: gg.standard_normal(100),
+                               lambda gg: [gg.standard_normal(100) for _ in range(H)], B=50, seed=i, show=False)
+        t = ri["table"]
+        hit.append((t["ci_low"].to_numpy() <= [2, 3]) & ([2, 3] <= t["ci_high"].to_numpy()))
+    c = np.mean(hit, 0)
+    check(f"sim_bootstrap: studentized coverage of mu and sigma within 0.92 -/+ 0.066 over {R} samples (n 100, B 50)",
+          bool(np.all((c > 0.854) & (c < 0.986))), c)
+
+    # --- 4. seeds, processes, refusals ---------------------------------------------------------------------------------
+    r1 = est.sim_bootstrap(est.indirect_inference, ls_args(y, sh, cov), ls_data, ls_shocks, B=50, seed=3, show=False)
+    r2 = est.sim_bootstrap(est.indirect_inference, ls_args(y, sh, cov), ls_data, ls_shocks, B=50, seed=3, procs=2,
+                           show=False)
+    r3 = est.sim_bootstrap(est.indirect_inference, ls_args(y, sh, cov), ls_data, ls_shocks, B=50, seed=4, show=False)
+    check("sim_bootstrap: the same seed gives the same refits with procs=1 and procs=2; another seed, other refits",
+          np.array_equal(r1["draws"], r2["draws"]) and not np.array_equal(r1["draws"], r3["draws"]))
+
+    def raises(f, *frag):
+        try:
+            f()
+        except ValueError as e:
+            return all(x in str(e) for x in frag)
+        return False
+
+    check("sim_bootstrap: refuses an estimator other than emm and indirect_inference",
+          raises(lambda: est.sim_bootstrap(est.gmm, {}, ls_data, ls_shocks), "estimation.emm or"))
+    check("sim_bootstrap: refuses args that are not a dict, or with an argument the estimator does not take",
+          raises(lambda: est.sim_bootstrap(est.indirect_inference, [1], ls_data, ls_shocks), "must be a dict")
+          and raises(lambda: est.sim_bootstrap(est.indirect_inference, {**ls_args(y, sh), "aux_loglik": 1}, ls_data,
+                                               ls_shocks), "does not match"))
+    check("sim_bootstrap: refuses B under 50, an unknown interval, procs 0",
+          raises(lambda: est.sim_bootstrap(est.indirect_inference, ls_args(y, sh), ls_data, ls_shocks, B=49), "at least 50")
+          and raises(lambda: est.sim_bootstrap(est.indirect_inference, ls_args(y, sh), ls_data, ls_shocks,
+                                               interval="bca"), "interval must be")
+          and raises(lambda: est.sim_bootstrap(est.indirect_inference, ls_args(y, sh), ls_data, ls_shocks, procs=0),
+                     "procs"))
+    check("sim_bootstrap: refuses draw_data that gives a data set of another size, and says the sizes",
+          raises(lambda: est.sim_bootstrap(est.indirect_inference, ls_args(y, sh), ls_data_short, ls_shocks, B=50),
+                 f"{N_LS - 1} rows for {N_LS}"))
+    check("sim_bootstrap: with procs=2, a lambda in args is refused with a message of the skill",
+          raises(lambda: est.sim_bootstrap(est.indirect_inference, {**ls_args(y, sh), "statistic": lambda z: ls_stat(z)},
+                                           ls_data, ls_shocks, B=50, procs=2), "procs > 1 needs functions"))
+
+    # --- 5. lost refits ---------------------------------------------------------------------------------------------
+    # the original simulation shocks start at -2, under every cut below, so that only refits can fail
+    shf = [np.r_[-2.0, e_[1:]] for e_ in sh]
+    rl = est.sim_bootstrap(est.indirect_inference, {**ls_args(y, shf, cov), "simulate": Flaky(1.0)}, ls_data,
+                           ls_shocks, B=100, seed=5, show=False)
+    lost = rl["B"] - rl["B_kept"]
+    wl = [w for w in rl["warnings"] if w["level"] == "warning" and "refits were lost" in w["message"]]
+    check("sim_bootstrap: refits that raise are counted as errors and left out, with a warning above 5%",
+          lost == rl["failures"]["error"] and lost > 5 and len(rl["draws"]) == rl["B_kept"] and len(wl) == 1
+          and f"{lost} of 100 refits" in wl[0]["message"] and "flaky simulator" in wl[0]["message"],
+          (lost, rl["failures"], rl["warnings"]))
+    rk = est.sim_bootstrap(est.indirect_inference, {**ls_args(y, shf, cov), "simulate": Flaky(3.0)}, ls_data,
+                           ls_shocks, B=100, seed=5, show=False)
+    lk = rk["B"] - rk["B_kept"]
+    check("sim_bootstrap: up to 5% lost is a notice, not a warning (one case of each side of the cut)",
+          1 <= lk <= 5 and any(w["level"] == "notice" and "refits were lost" in w["message"] for w in rk["warnings"])
+          and not any(w["level"] == "warning" and "refits were lost" in w["message"] for w in rk["warnings"]),
+          (lk, rk["warnings"]))
+    check("sim_bootstrap: fewer than 20 refits kept is an error of the skill",
+          raises(lambda: est.sim_bootstrap(est.indirect_inference, {**ls_args(y, shf, cov), "simulate": Flaky(-1.5)},
+                                           ls_data, ls_shocks, B=60, seed=5, show=False), "refits gave an estimate"))
+
+    # --- 6. findings: bound, the original fit, no standard errors, show --------------------------------------------------
+    rb = est.sim_bootstrap(est.indirect_inference, ls_args(y, sh, cov, bounds=((None, None), (2.9, None))), ls_data,
+                           ls_shocks, B=60, seed=6, show=False)
+    share = np.mean(rb["draws"][:, 1] <= 2.9 + 1e-7)
+    wb = [w for w in rb["warnings"] if "end on a bound" in w["message"]]
+    check("sim_bootstrap: a warning names the parameter whose refits pile on a bound (more than 5%), not the other",
+          share > 0.05 and len(wb) == 1 and "['sigma']" in wb[0]["message"] and "mu" not in wb[0]["message"],
+          (share, rb["warnings"]))
+    check("sim_bootstrap: no bound warning when the refits stay inside (the same data, bound far away)",
+          not any("end on a bound" in w["message"] for w in r["warnings"]), r["warnings"])
+    rn = est.sim_bootstrap(est.indirect_inference, ls_args(y, sh), ls_data, ls_shocks, B=50, seed=8, show=False)
+    check("sim_bootstrap: without a covariance the studentized interval is NaN with a warning, the others are there",
+          bool(np.all(np.isnan(rn["table"]["ci_low"]))) and bool(np.all(np.isfinite(rn["intervals"][("basic", "low")])))
+          and any(w["level"] == "warning" and "studentized interval needs" in w["message"] for w in rn["warnings"])
+          and any(w["level"] == "notice" and "the original fit has a warning" in w["message"] for w in rn["warnings"]),
+          rn["warnings"])
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        est.sim_bootstrap(est.indirect_inference, ls_args(y, sh), ls_data, ls_shocks, B=50, seed=8)
+    out = buf.getvalue()
+    check("sim_bootstrap: show prints the method, the kept refits, the table and each finding with its action",
+          "Bootstrap from the simulator (indirect_inference, 50 refits, studentized interval)" in out
+          and "50 of 50 refits kept; seed 8" in out and "asym_ci_low" in out and "WARNING" in out
+          and "action: use another interval" in out, out)
+    check("sim_bootstrap: 'used' and the keys of the result are exactly the documented ones",
+          set(r["used"]) == {"estimator", "B", "B_kept", "seed", "alpha", "interval", "procs", "refit_starts",
+                             "rank_test_in_refits", "cov_in_refits", "skill_version"}
+          and set(r) == {"estimand", "method", "table", "intervals", "draws", "fit", "B", "B_kept", "failures", "used",
+                         "warnings"}
+          and r["used"]["cov_in_refits"] == "original" and rn["used"]["cov_in_refits"] is None
+          and all(set(w) == {"level", "message", "action"} for w in r["warnings"] + rn["warnings"] + rl["warnings"]),
+          (r["used"], list(r)))
+
+    # --- 7. emm: the refits and the notice --------------------------------------------------------------------------
+    ga = np.random.default_rng(21)
+    ya = ar_sim([0.5, 1.0], ga.standard_normal(350))
+    ea = dict(simulate=ar_sim, shocks=ga.standard_normal(20 * 300 + 50), y=ya, aux_loglik=ar2_ll, rho0=[0.3, 1.0],
+              theta0=[0.0, 0.3, 0.0, 0.0], names=["phi", "sigma"], bounds=[(-0.95, 0.95), (1e-3, None)])
+    re = est.sim_bootstrap(est.emm, ea, lambda gg: gg.standard_normal(350),
+                           lambda gg: gg.standard_normal(20 * 300 + 50), B=50, seed=2, show=False)
+    check("sim_bootstrap with emm: refits kept, no rank test in them, studentized interval finite and around the "
+          "estimate",
+          re["B_kept"] >= 48 and re["used"]["rank_test_in_refits"] is False and re["used"]["estimator"] == "emm"
+          and bool(np.all(re["table"]["ci_low"] < re["table"]["estimate"]))
+          and bool(np.all(re["table"]["estimate"] < re["table"]["ci_high"])), (re["table"], re["failures"]))
+    fa = re["fit"]
+    asym = [w for w in fa["warnings"] if w["message"] == est._EMM_ASYM_TEXT]
+    check("emm: a fit with standard errors has the notice on asymptotic intervals once, naming sim_bootstrap",
+          len(asym) == 1 and asym[0]["level"] == "notice" and "estimation.sim_bootstrap(estimation.emm" in asym[0]["action"]
+          and "@@" not in asym[0]["message"] + asym[0]["action"], fa["warnings"])
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        fz = est.emm(**{**ea, "simulate": ar_sim_ignores_sigma}, show=False)
+    check("emm: no such notice when no parameter has a standard error (sigma does not enter the simulator)",
+          bool(np.all(np.isnan(fz["table"]["se"]))) and not any(w["message"] == est._EMM_ASYM_TEXT
+                                                                 for w in fz["warnings"]), fz["warnings"])
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        fr = est._emm(**{k: v for k, v in {**dict(theta=None, aux_score=None, sim_args=(), aux_args=(),
+                                                     aux_names=None, hac_lags=None, kernel="parzen", starts=None,
+                                                     alpha=0.05, show=False), **ea}.items()}, rank_test=False)
+    check("emm: a refit (rank_test=False) has no rank test, standard errors and no notice",
+          np.isnan(fr["rank_stat"]) and bool(np.all(np.isfinite(fr["table"]["se"])))
+          and not any(w["message"] == est._EMM_ASYM_TEXT for w in fr["warnings"]), fr["warnings"])
+
+    print(f"\n{sum(ok)}/{len(ok)} checks passed")
+    sys.exit(0 if all(ok) else 1)
+
+
+if __name__ == "__main__":
+    main()
