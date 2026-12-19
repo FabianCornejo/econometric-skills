@@ -2228,6 +2228,16 @@ SIM_NOTICE = 0.1         # n/N above which emm and indirect_inference say that s
 HAC_BAND_Z = 3.0         # the wide-band variance must exceed the one used by this many of its standard deviations
                          # (one column; with m columns, the normal quantile of the same tail probability divided by m)
 SIM_SHORT_N = 1000       # emm warns below this many simulated rows (the factor 1 + n/N is first order only)
+# v2.12.20 (EMM-01): the notice of emm on its asymptotic intervals, with the coverage measured
+_EMM_ASYM_TEXT = ("the standard errors and intervals are asymptotic, and in a model with a persistent latent variable "
+                  "they can be short with no other sign: in stochastic volatility (persistence 0.9) through a "
+                  "GARCH(1,1)-t score, the 95% interval of the scale covered 84.1% of the samples at n = 1000 and "
+                  "86.8% at n = 2000 (v2.12.20; 396 and 400 samples), and no finding of this function separated the samples where it "
+                  "missed")
+_EMM_ASYM_ACTION = ("check the intervals with estimation.sim_bootstrap(estimation.emm, args, draw_data, draw_sim), a "
+                    "bootstrap from the simulator: its studentized interval covered the scale 89.4% and 91.0% "
+                    "there, which is better and still short, and 93.8% to 96.5% in an AR(1) where the asymptotic one is "
+                    "right; report which interval you give and that it is checked by simulation")
 COV_SHOCKS_FEW = 60      # indirect_inference warns when cov_shocks has fewer data sets than this,
 COV_SHOCKS_PER_STAT = 20 # or than this many per statistic
 
@@ -2509,11 +2519,16 @@ def _bound_findings(names, est, se, lo, hi, _finding):
                 out.append(_finding(
                     "warning", f"{names[j]} = {est[j]:.6g} is {where} its {side} bound {b:g}",
                     "near a bound the t-ratio, the CI and the chi2 reference of J are not valid (Andrews 1999); "
-                    "report the bound as binding and use a bootstrap from the simulator"))
+                    "report the bound as binding: a bootstrap from the simulator (estimation.sim_bootstrap) is not "
+                    "valid at a bound either (Andrews 2000)"))
     return out
 
 
-def _ci_bound_findings(names, tab, lo, hi, _finding, how="a bootstrap from the simulator"):
+def _ci_bound_findings(names, tab, lo, hi, _finding,
+                       how="the studentized interval of estimation.sim_bootstrap cut at the bound (cutting does not "
+                           "change its coverage; its percentile interval stays inside the bounds but covered much "
+                           "less where it was measured: v2.12.20, stochastic volatility, a 52% to 70% and s_y 44% to "
+                           "57% against 89% to 98%; review r2 of v2.12.20)"):
     """v2.12.1: a notice for each parameter whose normal interval crosses a bound it is not already near (those
     have the warning of _bound_findings): the interval covers values the model excludes. how: the bootstrap the
     caller has (gmm has no simulator: review r1 of v2.12.18)."""
@@ -2681,8 +2696,13 @@ def emm(simulate, shocks, y, aux_loglik, rho0, theta0=None, theta=None, aux_scor
     -0.103 and -0.101 at n = 1000) nor from the starting values (from the true ones: -0.100). The errors of s_y
     and of a move together (correlation 0.23, 0.40 and 0.77 at n = 1000, 2000 and 20000): the scale and the
     persistence of a latent variable are poorly separated through this auxiliary model, which no finding of this
-    function reports. In a model of that kind, check an interval by simulating data sets at the estimate and
-    estimating again (a bootstrap from the simulator); there is no function for it yet, so write the loop and say so.
+    function reports. Since v2.12.20 every fit with standard errors carries a notice that says so, and the check is
+    sim_bootstrap(emm, args, draw_data, draw_sim): data sets simulated at the estimate and estimated again. Measured
+    there (v2.12.20, 396 and 400 samples, 399 refits each): its studentized interval covered s_y 89.4% (n = 1000) and
+    91.0% (n = 2000) where this one covered 84.1% and 86.8%; the percentile, basic and normal intervals of the
+    same refits covered s_y less than this one (43.5% to 71.2%), because the spread of the refits is narrower than that
+    of the estimates. Report the studentized interval, say that it was checked by simulation, and that it is still
+    short for the scale of a persistent latent variable.
     m >= k is necessary, not sufficient:
     the search runs from rho0 and from `starts` (default 0.75 rho0 and 1.25 rho0; a zero component moves to -0.25
     and 0.25), and the standard errors are NaN, with a warning, when the rank test does not reject rank < k at 5%
@@ -2708,6 +2728,15 @@ def emm(simulate, shocks, y, aux_loglik, rho0, theta0=None, theta=None, aux_scor
     largest J p-value in 119 of 119 samples). Refitting with a feature added can pass J for a wrong feature too (an
     MA(1) did in 49 of 119, the missing lag in 116): compare the candidates, do not stop at the first that passes. emm and indirect_inference run on the same simulator and the same shocks are not independent
     routes: their agreement does not confirm a number (reporting.cross_check takes routes that can disagree)."""
+    return _emm(simulate, shocks, y, aux_loglik, rho0, theta0, theta, aux_score, sim_args, aux_args, names, aux_names,
+                hac_lags, kernel, starts, bounds, alpha, show)
+
+
+def _emm(simulate, shocks, y, aux_loglik, rho0, theta0, theta, aux_score, sim_args, aux_args, names, aux_names,
+         hac_lags, kernel, starts, bounds, alpha, show, rank_test=True):
+    """The body of emm. rank_test=False (v2.12.20, the refits of sim_bootstrap): the Cragg-Donald test of the
+    Jacobian is not run (85% to 90% of the time of a refit); rank_stat and rank_p are NaN and identification rests
+    on the other checks (an invertible M'WM, no zero column, a root when m = k)."""
     from reporting import SKILL_VERSION, _finding, _print_findings
     if kernel not in ("parzen", "bartlett"):
         raise ValueError("kernel must be 'parzen' or 'bartlett'")
@@ -2871,7 +2900,7 @@ def emm(simulate, shocks, y, aux_loglik, rho0, theta0=None, theta=None, aux_scor
 
     # 4. identification, then inference
     zero_cols = [names[j] for j in range(k) if not np.any(M[:, j])]
-    if zero_cols:
+    if zero_cols or not rank_test:
         rank_stat = rank_p = float("nan")
     else:
         def G_checked(r):
@@ -2889,7 +2918,7 @@ def emm(simulate, shocks, y, aux_loglik, rho0, theta0=None, theta=None, aux_scor
     no_root = df_j == 0 and J > 1e-6
     V, inv_ok = _md_cov(M, W, I_n)
     V = V * fac / n
-    identified = inv_ok and not zero_cols and not no_root and bool(rank_p < ALPHA)
+    identified = inv_ok and not zero_cols and not no_root and (bool(rank_p < ALPHA) or not rank_test)
     if not conv:
         warns.append(_finding("warning", "the search did not converge from any starting value",
                               "do not report these numbers: try other starting values (starts=), set bounds, or "
@@ -2909,7 +2938,7 @@ def emm(simulate, shocks, y, aux_loglik, rho0, theta0=None, theta=None, aux_scor
             "necessary, not sufficient) or the search stopped at a bound",
             "do not report the estimates or standard errors: use an auxiliary model that records the features "
             "the structural parameters govern (e.g. GARCH terms for volatility dynamics)"))
-    elif not (rank_p < ALPHA) or not inv_ok:
+    elif (rank_test and not (rank_p < ALPHA)) or not inv_ok:
         warns.append(_finding(
             "warning", f"the structural parameters may not be identified by this auxiliary model: the rank test "
             f"of the Jacobian does not reject rank < {k} (statistic {rank_stat:.3g}, p = {rank_p:.3g})",
@@ -2931,6 +2960,10 @@ def emm(simulate, shocks, y, aux_loglik, rho0, theta0=None, theta=None, aux_scor
         warns.append(_finding("warning", *_no_se_text(tab.attrs["no_se"])))
     warns += _bound_findings(names, rho, tab["se"].to_numpy(), lo, hi, _finding)
     warns += _ci_bound_findings(names, tab, lo, hi, _finding)
+    if rank_test and np.any(np.isfinite(tab["se"].to_numpy())):
+        # v2.12.20 (EMM-01): no finding of the sample separates the intervals that miss (v2.12.18, M1), so it is said
+        # for every fit with standard errors; the numbers are those of claude/medicoes-v2.12.20.md (dev repository)
+        warns.append(_finding("notice", _EMM_ASYM_TEXT, _EMM_ASYM_ACTION))
     if df_j > 0 and identified:
         A = np.linalg.inv(M.T @ W @ M)
         dv = np.diag(fac * (I_n - M @ A @ M.T))
@@ -3418,5 +3451,320 @@ def indirect_inference(simulate, shocks, y, statistic, rho0, cov=None, influence
             if line:
                 print(line)
         print(f"Searches: {len(rows)} starting values, {sum(r[3] for r in rows)} converged")
+        _print_findings(warns)
+    return out
+
+
+# --- v2.12.20: bootstrap from the simulator for emm and indirect_inference ---------------------------------------
+SIMBOOT_INTERVAL = "studentized"   # v2.12.20, M1 to M3 (claude/medicoes-v2.12.20.md of the development repository)
+SIMBOOT_KINDS = ("percentile", "basic", "bias-corrected normal", "studentized")
+SIMBOOT_FAIL_SHARE = 0.05    # sim_bootstrap warns when more than this share of the refits is lost
+# review r1 of v2.12.20, S2-3: what sim_bootstrap(emm, ...) says every time
+_SIMBOOT_EMM_TEXT = ("a bootstrap from the simulator is a partial remedy for emm: in stochastic volatility (persistence "
+                     "0.9) through a GARCH(1,1)-t score its studentized interval covered the scale 89.4% (n = 1000, "
+                     "396 samples) and 91.0% (n = 2000, 400 samples), against 84.1% and 86.8% for the asymptotic one; "
+                     "the other parameters 96.2% to 98.3% (v2.12.20)")
+_SIMBOOT_EMM_ACTION = ("report the studentized interval as checked by simulation and, for the scale of a persistent "
+                       "latent variable, as still short of its nominal level")
+
+
+def _sb_shape(x):
+    """The structure of a shocks argument: nested sequences (length) down to the shape of each array."""
+    if isinstance(x, (list, tuple)):
+        return ("seq", len(x), tuple(_sb_shape(e) for e in x))
+    return np.shape(x)
+
+
+def _sb_refit(job):
+    """One refit of sim_bootstrap (a module-level function, so that processes can run it)."""
+    st, b, ss = job
+    rng = np.random.default_rng(ss)
+    a = dict(st["args"])
+    sim_args = a.get("sim_args") or ()
+    try:
+        d = st["draw_data"](rng)
+        y_b = np.asarray(a["simulate"](np.asarray(st["rho"], float), d, *sim_args), float)
+        if y_b.shape[0] != st["n_rows"]:
+            return ("size", f"draw_data gave a data set of {y_b.shape[0]} rows for {st['n_rows']} in y")
+        sims = st["draw_sim"](rng)
+        if _sb_shape(sims) != st["shocks_shape"]:
+            return ("shape", "draw_sim gave shocks of another structure or size than args['shocks'] (" +
+                    str(_sb_shape(sims))[:120] + " against " + str(st["shocks_shape"])[:120] + ")")
+        a["y"], a["shocks"], a["rho0"], a["starts"], a["show"] = y_b, sims, st["rho"], [], False
+        if st["kind"] == "emm":
+            a["theta0"], a["theta"] = st["theta"], None
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                f = _emm(**a, rank_test=False)
+        else:
+            if st["cov_shocks_n"]:
+                a["cov_shocks"] = [st["draw_data"](rng) for _ in range(st["cov_shocks_n"])]
+            elif st["stat_cov"] is not None:
+                a["cov"], a["influence"], a["hac_lags"] = st["stat_cov"], None, None
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                f = indirect_inference(**a)
+    except Exception as e:                                   # a failed refit is counted, not hidden
+        return ("error", f"{type(e).__name__}: {e}"[:200])
+    est_b, se_b = f["params"].to_numpy(float), f["table"]["se"].to_numpy(float)
+    if not f["converged"]:
+        return ("not converged", None)
+    if not np.all(np.isfinite(est_b)):
+        return ("not finite", None)
+    return ("ok", (est_b, se_b))
+
+
+def _sb_intervals(rho, se, E, S, alpha):
+    """The four intervals of sim_bootstrap from the kept refits E (B x k) and their standard errors S."""
+    ql, qh = np.quantile(E, alpha / 2, axis=0), np.quantile(E, 1 - alpha / 2, axis=0)
+    sd, bias = E.std(0, ddof=1), E.mean(0) - rho
+    z = stats.norm.isf(alpha / 2)
+    lo_t, hi_t = np.full(len(rho), np.nan), np.full(len(rho), np.nan)
+    n_t = np.zeros(len(rho), int)
+    for j in range(len(rho)):
+        good = np.isfinite(S[:, j]) & (S[:, j] > 0)
+        n_t[j] = int(good.sum())
+        if good.sum() >= 20 and np.isfinite(se[j]) and se[j] > 0:
+            t = (E[good, j] - rho[j]) / S[good, j]
+            lo_t[j], hi_t[j] = rho[j] - np.quantile(t, 1 - alpha / 2) * se[j], rho[j] - np.quantile(t, alpha / 2) * se[j]
+    return {"percentile": (ql, qh), "basic": (2 * rho - qh, 2 * rho - ql),
+            "bias-corrected normal": (rho - bias - z * sd, rho - bias + z * sd), "studentized": (lo_t, hi_t)}, sd, bias, n_t
+
+
+def sim_bootstrap(estimator, args: dict, draw_data, draw_sim, B: int = 399, seed: int = 0, alpha: float | None = None,
+                  interval: str | None = None, procs: int = 1, show: bool = True) -> dict:
+    """Bootstrap from the simulator (parametric bootstrap) for `emm` and `indirect_inference` (v2.12.20): simulate
+    data sets at the estimate, estimate again on each, and read the interval from the spread of those estimates.
+
+    Returns a dict (v2.12.20: keys exact):
+      "estimand"   "rho"
+      "method"     str, e.g. "Bootstrap from the simulator (emm, 199 refits, basic interval)"
+      "table"      DataFrame indexed by the parameter names, columns ["estimate", "se", "bias", "ci_low", "ci_high",
+                   "asym_ci_low", "asym_ci_high"]: the original estimate, the SD of the refits, their mean minus
+                   the estimate, the interval chosen and the asymptotic one of the original fit
+      "intervals"  DataFrame, the four intervals (MultiIndex columns: kind, "low"/"high"), for comparison only
+      "draws"      ndarray (B_kept x k), the refits kept
+      "fit"        the result of the original call (estimator(**args))
+      "B", "B_kept"  refits asked for and kept
+      "failures"   dict, refits lost by cause: "error", "not converged", "not finite"
+      "used"       dict, keys ["estimator", "B", "B_kept", "seed", "alpha", "interval", "procs", "refit_starts",
+                   "rank_test_in_refits", "cov_in_refits", "skill_version"]
+      "warnings"   list of dicts with keys ["level", "message", "action"]
+
+    estimator is estimation.emm or estimation.indirect_inference, and args the dict of the arguments of the call
+    (by name: simulate, shocks, y, aux_loglik or statistic, rho0 and the others). The function makes that call itself
+    (show=False), so the estimate and the refits come from the same settings.
+    draw_data(rng) returns the shocks of ONE data set of the size of y, so that simulate(rho, draw_data(rng),
+    *sim_args) has as many rows as y (checked); draw_sim(rng) returns a new `shocks` argument for the estimator (a
+    long draw for emm, a list of H entries for indirect_inference), with the structure and sizes of args["shocks"]
+    (checked: a shorter simulation would be another estimator). rng is a numpy Generator. alpha=None takes the alpha
+    of args (or 0.05), so that the bootstrap and the asymptotic intervals have the same level; two different alphas
+    are refused. An original fit that did not converge is refused; a parameter without a standard error in the
+    original fit (not identified there) gets no interval, with a warning; the warnings of the original fit are
+    relayed as warnings. With emm, every call carries a notice that the remedy is partial (the coverage below).
+    Each refit: data simulated at the estimate from fresh shocks, fresh simulation shocks, the search from the
+    estimate only (starts=[]); in emm the auxiliary model refitted from the original auxiliary estimate and no rank
+    test (it is most of the time of a fit, and the original fit has it); in indirect_inference with cov_shocks= the
+    covariance is drawn again from fresh data-size shocks (draw_data), with cov= or influence= the original
+    covariance of the statistics is kept (it cannot be recomputed from simulated data; the refits' standard errors
+    then vary only with the Jacobian, and the studentized interval comes close to the basic one). With theta= in
+    emm the refits fit the auxiliary model by mle from that theta, not by the route the user took to it. Refits that
+    raise, do not converge or give NaN are left out and counted (a warning above 5%); refits without a standard error
+    are left out of the studentized interval only, counted in used["studentized_refits"] (a notice above 5%).
+    No interval here knows the bounds: a notice names a parameter whose interval passes one (the percentile one
+    stays inside them), and a warning one whose refits pile on a bound.
+    Interval (v2.12.20, measured before it was chosen; claude/medicoes-v2.12.20.md of the development repository):
+    "studentized" (the default) is estimate - q(t) * se, t = (refit - estimate) / refit SE, with the quantiles of t
+    at 1 - alpha/2 and alpha/2; "percentile", "basic" (2 estimate - the percentile limits) and "bias-corrected
+    normal" are in "intervals" for comparison. In stochastic volatility through a GARCH(1,1)-t score (a = 0.9,
+    s_w = 0.3, s_y = 1; 396 samples at n = 1000 and 400 at n = 2000, B = 399) the studentized interval covered a and s_w 96.2% to 98.3%, s_y 89.4% (n = 1000) and 91.0% (n = 2000), the asymptotic one of emm
+    covered s_y 84.1% and 86.8%, and the percentile, basic and normal ones covered s_y only 43.5% to 71.2% (the
+    refits spread less than the estimates do); in an AR(1) through emm and through indirect_inference, where the
+    asymptotic interval is right, the studentized one covered 93.8% to 96.5%. So it is better than the asymptotic one and
+    still short for the scale of a persistent latent variable: say so. B = 399 by default: with B = 199 the
+    studentized interval covered 92.5% to 95.3% in those AR(1) designs and s_y 88.6% and 89.7%; with B = 99, 92.5%
+    to 94.5% and 87.9% and 90.2%; a notice comes when B alpha / 2 is under 2.5. Time: a refit of emm in that model
+    took a median of 1.0 s (n = 1000) and 1.8 s (n = 2000) on a GitHub Actions runner, so B = 399 is about 7 and 12
+    minutes; procs= divides that.
+    Seeds: np.random.SeedSequence(seed).spawn(B), one per refit (seed must be an integer), so the result is the same with any `procs`; in each
+    refit draw_data is called first, then draw_sim, then draw_data again for the sets of cov_shocks. procs
+    > 1 runs the refits in processes; the simulator, the statistic and the draw functions must then be importable
+    (defined at the top of a module, not lambdas), and on Windows the script needs `if __name__ == "__main__":`.
+    """
+    from reporting import SKILL_VERSION, _finding, _print_findings
+    import inspect
+    if estimator is emm:
+        kind = "emm"
+    elif estimator is indirect_inference:
+        kind = "indirect_inference"
+    else:
+        raise ValueError("estimator must be estimation.emm or estimation.indirect_inference (the function object)")
+    if not isinstance(args, dict):
+        raise ValueError("args must be a dict with the arguments of the call, by name")
+    if not callable(draw_data) or not callable(draw_sim):
+        raise ValueError("draw_data and draw_sim must be functions of a numpy Generator")
+    B = int(B)
+    if B < 50:
+        raise ValueError("B must be at least 50 (the tails of an interval need the refits)")
+    if isinstance(seed, bool) or not isinstance(seed, (int, np.integer)):
+        raise ValueError("seed must be an integer, so that the refits can be drawn again (review r1 of v2.12.20)")
+    # review r1 of v2.12.20, S2-1: one alpha per analysis (SKILL.md section 4): the bootstrap's and the fit's
+    a_alpha = args.get("alpha")
+    if alpha is None:
+        alpha = ALPHA if a_alpha is None else a_alpha
+    elif a_alpha is not None and float(a_alpha) != float(alpha):
+        raise ValueError(f"alpha = {alpha} here and alpha = {a_alpha} in args: one alpha per analysis, so that the "
+                         "bootstrap interval and the asymptotic one have the same level; pass it once")
+    alpha = float(alpha)
+    if not 0 < alpha < 1:
+        raise ValueError("alpha must be between 0 and 1")
+    interval = SIMBOOT_INTERVAL if interval is None else interval
+    if interval not in SIMBOOT_KINDS:
+        raise ValueError(f"interval must be one of {SIMBOOT_KINDS}")
+    if int(procs) < 1:
+        raise ValueError("procs must be 1 or more")
+    try:
+        bound = inspect.signature(estimator).bind(**{k: v for k, v in args.items() if k != "show"})
+    except TypeError as e:
+        raise ValueError(f"args does not match the arguments of {kind}: {e}") from None
+    bound.apply_defaults()
+    a = dict(bound.arguments)
+    a["show"], a["alpha"] = False, alpha
+    fit = estimator(**a)
+    if not fit["converged"]:                                     # review r1, S2-2
+        raise ValueError(f"the original {kind} fit did not converge: there is no estimate to simulate at; make it "
+                         "converge first (starts=, bounds, a smoother simulator)")
+    names = list(fit["params"].index)
+    rho = fit["params"].to_numpy(float)
+    se = fit["table"]["se"].to_numpy(float)
+    n_rows = int(np.asarray(a["y"]).shape[0])
+    st = {"args": a, "rho": rho, "draw_data": draw_data, "draw_sim": draw_sim, "n_rows": n_rows, "kind": kind,
+          "theta": fit["theta"].to_numpy(float) if kind == "emm" else None,
+          "cov_shocks_n": len(a["cov_shocks"]) if kind != "emm" and a.get("cov_shocks") is not None else 0,
+          "stat_cov": fit["stat_cov"] if kind != "emm" else None, "shocks_shape": _sb_shape(a["shocks"])}
+    jobs = [(st, b, ss) for b, ss in enumerate(np.random.SeedSequence(seed).spawn(B))]
+    if int(procs) == 1:
+        res = [_sb_refit(j) for j in jobs]
+    else:
+        import pickle
+        from concurrent.futures import ProcessPoolExecutor
+        try:
+            pickle.dumps(st)
+        except Exception as e:
+            raise ValueError(f"procs > 1 needs functions that can be sent to processes ({type(e).__name__}: {e}): "
+                             "define simulate, the statistic or auxiliary likelihood and the draw functions at the "
+                             "top of a module (not lambdas), or use procs=1") from None
+        from concurrent.futures.process import BrokenProcessPool
+        try:
+            with ProcessPoolExecutor(int(procs)) as ex:
+                res = list(ex.map(_sb_refit, jobs, chunksize=max(1, B // (4 * int(procs)))))
+        except BrokenProcessPool as e:
+            raise ValueError(f"the processes stopped ({e}): where processes start by importing the main script "
+                             "(Windows, macOS, notebooks), the functions must live in a module that can be imported "
+                             "and the call must be under `if __name__ == \"__main__\":`; or use procs=1") from None
+    sizes = [r[1] for r in res if r[0] == "size"]
+    if sizes:
+        raise ValueError(sizes[0] + ": draw_data must return the shocks of one data set of the size of y")
+    shapes = [r[1] for r in res if r[0] == "shape"]
+    if shapes:                                                    # review r1, S2-5
+        raise ValueError(shapes[0] + ": draw_sim must return shocks like the ones of the original call, or the "
+                         "refits are another estimator (a shorter simulation has a larger simulation error)")
+    kept = [r[1] for r in res if r[0] == "ok"]
+    fail = {c: sum(r[0] == c for r in res) for c in ("error", "not converged", "not finite")}
+    errs = [r[1] for r in res if r[0] == "error"]
+    if len(kept) < 20:
+        raise ValueError(f"only {len(kept)} of {B} refits gave an estimate ({fail}; first error: "
+                         f"{errs[0] if errs else 'none'}): check that the model can be simulated and estimated near "
+                         "the estimate, or set bounds")
+    E = np.array([k_[0] for k_ in kept])
+    S = np.array([k_[1] for k_ in kept])
+    ivs, sd, bias, n_t = _sb_intervals(rho, se, E, S, alpha)
+    # review r1, S2-2: not identified in the original fit (indirect_inference without a covariance of the statistics
+    # has no standard errors by design: that is not a failure of identification)
+    noid = ~np.isfinite(se) & (kind == "emm" or fit["stat_cov"] is not None)
+    if np.any(noid):
+        ivs = {k_: (np.where(noid, np.nan, l_), np.where(noid, np.nan, h_)) for k_, (l_, h_) in ivs.items()}
+    lo, hi = ivs[interval]
+    tab = pd.DataFrame({"estimate": rho, "se": sd, "bias": bias, "ci_low": lo, "ci_high": hi,
+                        "asym_ci_low": fit["table"]["ci_low"].to_numpy(float),
+                        "asym_ci_high": fit["table"]["ci_high"].to_numpy(float)}, index=names)
+    allv = pd.DataFrame({(k_, side): v for k_, (l_, h_) in ivs.items() for side, v in (("low", l_), ("high", h_))},
+                        index=names)
+    warns = []
+    lost = B - len(kept)
+    if lost > SIMBOOT_FAIL_SHARE * B:
+        warns.append(_finding(
+            "warning", f"{lost} of {B} refits were lost ({fail['error']} raised an error, {fail['not converged']} "
+            f"did not converge, {fail['not finite']} gave NaN" + (f"; first error: {errs[0]}" if errs else "") + "): "
+            "the refits that fail are not a random part of the draws, so the interval may be too short",
+            "look at why they fail (bounds, starting values, a simulator that breaks near the estimate) before "
+            "reporting the interval; say how many were lost"))
+    elif lost:
+        warns.append(_finding("notice", f"{lost} of {B} refits were lost and left out ({fail})",
+                              "say so when reporting the interval"))
+    if np.any(noid):
+        warns.append(_finding(
+            "warning", "the original fit has no standard error for " + ", ".join(nm for nm, b_ in zip(names, noid) if b_)
+            + " (its warnings give the cause), so no bootstrap interval is given for them",
+            "do not report those estimates; act on the warnings of the original fit first"))   # review r2, S3-4
+    nan_st = [nm for nm, v, b_ in zip(names, ivs["studentized"][0], noid) if not np.isfinite(v) and not b_]
+    if interval == "studentized" and nan_st:
+        warns.append(_finding(
+            "warning", "the studentized interval needs the standard errors of the original fit and of at least 20 "
+            "refits; it is NaN for "
+            + ", ".join(nan_st), "use another interval (interval=) for those parameters"))
+    short_t = [f"{nm} ({len(E) - c_} of {len(E)})" for nm, c_, b_ in zip(names, n_t, noid)
+               if not b_ and nm not in nan_st and len(E) - c_ > SIMBOOT_FAIL_SHARE * len(E)]
+    if interval == "studentized" and short_t:                    # review r1, S3-5
+        warns.append(_finding(
+            "notice", "refits without a standard error are left out of the studentized interval: " + ", ".join(short_t),
+            "say so; those refits are not a random part of them"))
+    if B * alpha / 2 < 2.5:                                      # review r1, S3-4
+        warns.append(_finding(
+            "notice", f"with B = {B} and alpha = {alpha:g} fewer than 2.5 refits lie beyond each limit on average: the "
+            "limits are noisy", f"raise B (at least {int(np.ceil(5 / alpha))})"))
+    for w in fit["warnings"]:                                     # review r1, S2-2: at their own level
+        if w.get("level") == "warning":
+            warns.append(_finding("warning", f"the original fit has a warning: {w['message'][:200]}",
+                                  "read the warnings of the original fit ('fit'); the bootstrap does not remove them"))
+    if kind == "emm":                                             # review r1, S2-3: a partial remedy, every time
+        warns.append(_finding("notice", _SIMBOOT_EMM_TEXT, _SIMBOOT_EMM_ACTION))
+    bnds = a.get("bounds") or [None] * len(rho)
+    lo_b = np.array([np.nan if b_ is None or b_[0] is None else b_[0] for b_ in bnds], float)
+    hi_b = np.array([np.nan if b_ is None or b_[1] is None else b_[1] for b_ in bnds], float)
+    piled = [nm for j, nm in enumerate(names)
+             if (np.isfinite(lo_b[j]) and np.mean(E[:, j] <= lo_b[j] + 1e-8 * (1 + abs(lo_b[j]))) > 0.05)
+             or (np.isfinite(hi_b[j]) and np.mean(E[:, j] >= hi_b[j] - 1e-8 * (1 + abs(hi_b[j]))) > 0.05)]
+    if piled:
+        warns.append(_finding(
+            "warning", f"more than 5% of the refits of {piled} end on a bound: near a bound the bootstrap "
+            "intervals are not valid either (Andrews 2000)",
+            "report the bound as binding; the interval of that parameter is not a 95% interval"))
+    for j, nm in enumerate(names):                                # review r1, S2-4
+        if nm in piled or noid[j]:
+            continue
+        sides = [f"{sd_} bound {b_:g}" for sd_, b_, crossed in
+                 (("lower", lo_b[j], np.isfinite(lo_b[j]) and np.isfinite(lo[j]) and lo[j] < lo_b[j]),
+                  ("upper", hi_b[j], np.isfinite(hi_b[j]) and np.isfinite(hi[j]) and hi[j] > hi_b[j])) if crossed]
+        if sides:
+            warns.append(_finding(
+                "notice", f"the {interval} interval of {nm} [{lo[j]:.6g}, {hi[j]:.6g}] passes its "
+                + " and ".join(sides) + f": the {interval} interval does not know the bound",
+                "report it cut at the bound, which does not change its coverage, and say so; do not swap in the "
+                "percentile interval: it stays inside the bounds but covered much less where it was measured "
+                "(v2.12.20, stochastic volatility: a 52% to 70%, s_y 44% to 57%, against 89% to 98% for the studentized one)"))                                       # review r2 of v2.12.20, S2-1
+    method = f"Bootstrap from the simulator ({kind}, {B} refits, {interval} interval)"
+    used = {"estimator": kind, "B": B, "B_kept": len(kept), "seed": seed, "alpha": alpha, "interval": interval,
+            "procs": int(procs), "refit_starts": "the estimate only",
+            "studentized_refits": dict(zip(names, (int(c_) for c_ in n_t))), "rank_test_in_refits": False if kind == "emm"
+            else None, "cov_in_refits": None if kind == "emm" else ("cov_shocks drawn again" if st["cov_shocks_n"]
+                                                                   else ("original" if st["stat_cov"] is not None
+                                                                         else None)),
+            "skill_version": SKILL_VERSION}
+    out = {"estimand": "rho", "method": method, "table": tab, "intervals": allv, "draws": E, "fit": fit, "B": B,
+           "B_kept": len(kept), "failures": fail, "used": used, "warnings": warns}
+    if show:
+        print(f"\n{method}: {len(kept)} of {B} refits kept; seed {seed}")
+        print(tab.to_string(float_format=lambda v: f"{v:.6g}"))
         _print_findings(warns)
     return out

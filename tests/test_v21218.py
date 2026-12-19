@@ -106,8 +106,9 @@ check("emm's docstring: the numbers of v2.12.1 that other tests read are still t
                     "82% of the samples with the warning about the scores and 84% of those without at n = 1000, 86% and "
                     "87% at n = 2000, 92% and 86% at n = 20000", "-0.099, -0.103 and -0.101 at n = 1000",
                     "from the true ones: -0.100", "correlation 0.23, 0.40 and 0.77",
-                    "165 of 198 and 173 of 200 samples", "54 of 60, which alone does not establish a shortfall",
-                    "there is no function for it yet, so write the loop and say so")) == []
+                    "165 of 198 and 173 of 200 samples", "54 of 60, which alone does not establish a shortfall")) == []
+      # v2.12.20 removed "there is no function for it yet, so write the loop and say so" (sim_bootstrap is that
+      # function; test_v21220.py checks that the sentence is gone)
       and "about half the spread" not in _de, missing(_de, ("a median against a standard deviation",)))
 _di = flat(est.indirect_inference.__doc__)
 check("indirect_inference's docstring carries the measurement from the size of the warning up",

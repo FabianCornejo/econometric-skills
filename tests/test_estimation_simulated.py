@@ -151,8 +151,14 @@ check("emm, lecture AR(1) in AR(2): J = 0.133 with 1 df (<= 5e-4, in the lecture
       and abs(f1["sim_factor"] - (1 + f1["n"] / f1["N"])) < 1e-15 and (f1["n"], f1["N"]) == (998, 19998)
       and abs(f1["j"] - f1["n"] * f1["objective"] / f1["sim_factor"]) < 1e-12,
       (f1["j"] * conv, f1["j_p"], f1["n"], f1["N"]))
-check("emm: no warning in the identified, well-specified case; every start ends at the same point",
-      not f1["warnings"] and f1["converged"] and len(f1["starts"]) == 3 and bool(f1["starts"]["converged"].all())
+# v2.12.20: every emm fit with standard errors now has the notice on asymptotic intervals (EMM-01); the check
+# asks for that notice alone, where it asked for no finding at all
+def only_asym(ws):
+    return len(ws) == 1 and ws[0]["level"] == "notice" and ws[0]["message"] == est._EMM_ASYM_TEXT
+
+
+check("emm: no warning in the identified, well-specified case (only the v2.12.20 notice); every start ends at the same point",
+      only_asym(f1["warnings"]) and f1["converged"] and len(f1["starts"]) == 3 and bool(f1["starts"]["converged"].all())
       and np.ptp(np.vstack(f1["starts"]["estimate"].to_numpy()), axis=0).max() < 1e-6, f1["warnings"])
 
 # the engine equals gmm's one-step search on the same moments, and the inference is NOT gmm's
@@ -315,8 +321,9 @@ check("emm, lecture SV: estimates 0.8447, 0.1794, 0.6700 (<= 5e-5)",
       near(f2["params"].to_numpy(), [0.8447, 0.1794, 0.6700], 5e-5), f2["params"].to_numpy())
 check("emm, lecture SV: standard errors 0.0404, 0.0372, 0.0244 (<= 5e-5)",
       near(f2["table"]["se"].to_numpy(), [0.0404, 0.0372, 0.0244], 5e-5), f2["table"]["se"].to_numpy())
-check("emm, lecture SV: J = 0.606 with 1 df (<= 5e-4); the scores are not flagged as autocorrelated; no warning",
-      near(f2["j"], 0.606, 5e-4) and f2["j_df"] == 1 and not f2["warnings"] and f2["used"]["score_var_ratio"] < 1.25,
+check("emm, lecture SV: J = 0.606 with 1 df (<= 5e-4); the scores are not flagged as autocorrelated; no warning "
+      "(only the v2.12.20 notice)",
+      near(f2["j"], 0.606, 5e-4) and f2["j_df"] == 1 and only_asym(f2["warnings"]) and f2["used"]["score_var_ratio"] < 1.25,
       (f2["j"], f2["warnings"], f2["used"]["score_var_ratio"]))
 check("emm, lecture SV: identified: the rank test rejects (p < 1e-10) and the three starts agree",
       f2["rank_p"] < 1e-10 and np.ptp(np.vstack(f2["starts"]["estimate"].to_numpy()), axis=0).max() < 1e-5,
