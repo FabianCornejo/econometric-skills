@@ -18,6 +18,7 @@ Needs: numpy, pandas, scipy. Everything runs under main(), so that the check wit
 start by importing this file (Windows).
 """
 import contextlib
+import functools
 import io
 import sys
 import warnings
@@ -252,6 +253,45 @@ def main():
           raises(lambda: est.sim_bootstrap(est.indirect_inference, {**ls_args(y, shf, cov), "simulate": Flaky(-1.5)},
                                            ls_data, ls_shocks, B=60, seed=5, show=False), "refits gave an estimate"))
 
+    # refits that do not converge or give NaN: the estimator is wrapped (procs=1 only) so that some refits come back
+    # with converged False and others with a NaN estimate; each is counted under its own cause
+    real_ii = est.indirect_inference
+    calls = {"n": 0}
+
+    @functools.wraps(real_ii)                     # the same signature, which sim_bootstrap reads
+    def wrapped(*a_, **k_):
+        f_ = real_ii(*a_, **k_)
+        calls["n"] += 1
+        if calls["n"] > 1 and calls["n"] % 7 == 0:
+            f_ = {**f_, "converged": False}
+        elif calls["n"] > 1 and calls["n"] % 11 == 0:
+            f_ = {**f_, "params": f_["params"] * np.nan}
+        return f_
+    est.indirect_inference = wrapped
+    try:
+        rw = est.sim_bootstrap(wrapped, ls_args(y, sh, cov), ls_data, ls_shocks, B=77, seed=9, show=False)
+    finally:
+        est.indirect_inference = real_ii
+    exp_nc = sum(1 for c_ in range(2, 79) if c_ % 7 == 0)
+    exp_nf = sum(1 for c_ in range(2, 79) if c_ % 7 != 0 and c_ % 11 == 0)
+    check("sim_bootstrap: refits that do not converge and refits with NaN are left out, each counted under its cause",
+          rw["failures"] == {"error": 0, "not converged": exp_nc, "not finite": exp_nf}
+          and rw["B_kept"] == 77 - exp_nc - exp_nf and bool(np.all(np.isfinite(rw["draws"]))),
+          (rw["failures"], exp_nc, exp_nf))
+    # cov_shocks: drawn again in every refit, by draw_data (one data set, then one per set of cov_shocks)
+    cnt = {"n": 0}
+
+    def ls_data_counted(gg):
+        cnt["n"] += 1
+        return gg.standard_normal(N_LS)
+    gcs = np.random.default_rng(12)
+    a_cs = {**ls_args(y, sh), "cov_shocks": [gcs.standard_normal(N_LS) for _ in range(30)]}
+    rc = est.sim_bootstrap(est.indirect_inference, a_cs, ls_data_counted, ls_shocks, B=50, seed=13, show=False)
+    check("sim_bootstrap with cov_shocks: draw_data is called 1 + 30 times per refit and 'used' says the covariance is "
+          "drawn again; the studentized interval is finite",
+          cnt["n"] == 50 * 31 and rc["used"]["cov_in_refits"] == "cov_shocks drawn again"
+          and bool(np.all(np.isfinite(rc["table"]["ci_low"]))), (cnt["n"], rc["used"]["cov_in_refits"]))
+
     # --- 6. findings: bound, the original fit, no standard errors, show --------------------------------------------------
     rb = est.sim_bootstrap(est.indirect_inference, ls_args(y, sh, cov, bounds=((None, None), (2.9, None))), ls_data,
                            ls_shocks, B=60, seed=6, show=False)
@@ -260,6 +300,13 @@ def main():
     check("sim_bootstrap: a warning names the parameter whose refits pile on a bound (more than 5%), not the other",
           share > 0.05 and len(wb) == 1 and "['sigma']" in wb[0]["message"] and "mu" not in wb[0]["message"],
           (share, rb["warnings"]))
+    sig = float(r["table"]["estimate"]["sigma"])
+    ru = est.sim_bootstrap(est.indirect_inference, ls_args(y, sh, cov, bounds=((None, None), (1e-6, sig * 1.01))),
+                           ls_data, ls_shocks, B=60, seed=6, show=False)
+    wu = [w for w in ru["warnings"] if "end on a bound" in w["message"]]
+    check("sim_bootstrap: the same warning for refits piled on an upper bound",
+          np.mean(ru["draws"][:, 1] >= sig * 1.01 - 1e-7) > 0.05 and len(wu) == 1 and "['sigma']" in wu[0]["message"],
+          ru["warnings"])
     check("sim_bootstrap: no bound warning when the refits stay inside (the same data, bound far away)",
           not any("end on a bound" in w["message"] for w in r["warnings"]), r["warnings"])
     rn = est.sim_bootstrap(est.indirect_inference, ls_args(y, sh), ls_data, ls_shocks, B=50, seed=8, show=False)
