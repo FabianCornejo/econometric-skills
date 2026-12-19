@@ -100,6 +100,26 @@ def order_q(x, p):                         # linear interpolation between order 
     return s[lo] + (h - lo) * (s[min(lo + 1, len(s) - 1)] - s[lo])
 
 
+def safe(f):
+    """The result of f(), or None when it raises: a check that reads it then fails instead of stopping the file."""
+    try:
+        return f()
+    except Exception as e:                                   # noqa: BLE001
+        print(f"  (raised {type(e).__name__}: {str(e)[:120]})")
+        return None
+
+
+def first_max(seed, B, n_cs=0):
+    """For each refit of the documented seeding, the largest first shock among the data set and the H simulated sets
+    (a Flaky simulator with cut c fails a refit exactly when that maximum is above c)."""
+    out = []
+    for ss in np.random.SeedSequence(seed).spawn(B):
+        gb = np.random.default_rng(ss)
+        d0 = ls_data(gb)[0]
+        out.append(max([d0] + [e_[0] for e_ in ls_shocks(gb)]))
+    return np.array(out)
+
+
 def ls_args(y, sh, cov=None, bounds=((None, None), (1e-6, None))):
     a = dict(simulate=ls_sim, shocks=sh, y=y, statistic=ls_stat, rho0=[1.0, 1.0], names=["mu", "sigma"],
              bounds=list(bounds))
@@ -249,6 +269,24 @@ def main():
           1 <= lk <= 5 and any(w["level"] == "notice" and "refits were lost" in w["message"] for w in rk["warnings"])
           and not any(w["level"] == "warning" and "refits were lost" in w["message"] for w in rk["warnings"]),
           (lk, rk["warnings"]))
+    fm = np.sort(first_max(5, 100))
+    for k_lost, level in ((5, "notice"), (6, "warning"), (9, "warning")):
+        cut = (fm[-k_lost - 1] + fm[-k_lost]) / 2            # exactly k_lost refits above the cut
+        rx = safe(lambda: est.sim_bootstrap(est.indirect_inference, {**ls_args(y, shf, cov), "simulate": Flaky(cut)},
+                                            ls_data, ls_shocks, B=100, seed=5, show=False))
+        got = [w["level"] for w in (rx or {}).get("warnings", []) if "refits were lost" in w["message"]]
+        check(f"sim_bootstrap: {k_lost} of 100 refits lost gives a {level} (the cut is more than 5%)",
+              rx is not None and rx["B"] - rx["B_kept"] == k_lost and got == [level], (rx and rx["failures"], got))
+    fm60 = np.sort(first_max(5, 60))
+    for kept, ok_ in ((19, False), (20, True)):
+        cut = (fm60[kept - 1] + fm60[kept]) / 2               # exactly `kept` refits under the cut
+        rx = safe(lambda: est.sim_bootstrap(est.indirect_inference, {**ls_args(y, shf, cov), "simulate": Flaky(cut)},
+                                            ls_data, ls_shocks, B=60, seed=5, show=False))
+        check(f"sim_bootstrap: {kept} refits kept " + ("is enough" if ok_ else "is an error of the skill"),
+              (rx is not None and rx["B_kept"] == kept) if ok_ else raises(
+                  lambda: est.sim_bootstrap(est.indirect_inference, {**ls_args(y, shf, cov), "simulate": Flaky(cut)},
+                                            ls_data, ls_shocks, B=60, seed=5, show=False), "only 19 of 60 refits"),
+              rx and rx["B_kept"])
     check("sim_bootstrap: fewer than 20 refits kept is an error of the skill",
           raises(lambda: est.sim_bootstrap(est.indirect_inference, {**ls_args(y, shf, cov), "simulate": Flaky(-1.5)},
                                            ls_data, ls_shocks, B=60, seed=5, show=False), "refits gave an estimate"))
@@ -307,13 +345,21 @@ def main():
     check("sim_bootstrap: the same warning for refits piled on an upper bound",
           np.mean(ru["draws"][:, 1] >= sig * 1.01 - 1e-7) > 0.05 and len(wu) == 1 and "['sigma']" in wu[0]["message"],
           ru["warnings"])
+    q80 = float(np.quantile(r["draws"][:, 1], 0.8))          # the same seed as r: about 20% of the refits reach it
+    rq = safe(lambda: est.sim_bootstrap(est.indirect_inference, ls_args(y, sh, cov, bounds=((None, None), (1e-6, q80))),
+                                        ls_data, ls_shocks, B=B, seed=11, show=False))
+    shq = np.mean(rq["draws"][:, 1] >= q80 - 1e-7) if rq else np.nan
+    check("sim_bootstrap: about 20% of the refits on the bound (between 5% and 50%) gives the warning",
+          rq is not None and 0.1 < shq < 0.4 and any("end on a bound" in w["message"] for w in rq["warnings"]), shq)
     check("sim_bootstrap: no bound warning when the refits stay inside (the same data, bound far away)",
           not any("end on a bound" in w["message"] for w in r["warnings"]), r["warnings"])
     rn = est.sim_bootstrap(est.indirect_inference, ls_args(y, sh), ls_data, ls_shocks, B=50, seed=8, show=False)
     check("sim_bootstrap: without a covariance the studentized interval is NaN with a warning, the others are there",
           bool(np.all(np.isnan(rn["table"]["ci_low"]))) and bool(np.all(np.isfinite(rn["intervals"][("basic", "low")])))
           and any(w["level"] == "warning" and "studentized interval needs" in w["message"] for w in rn["warnings"])
-          and any(w["level"] == "notice" and "the original fit has a warning" in w["message"] for w in rn["warnings"]),
+          and [w["message"][:60] for w in rn["warnings"] if "the original fit has" in w["message"]]
+          == ["the original fit has a warning: no covariance of the data st"]
+          and not any("exactly identified" in w["message"] for w in rn["warnings"]),
           rn["warnings"])
     buf = io.StringIO()
     with contextlib.redirect_stdout(buf):
@@ -337,11 +383,21 @@ def main():
     ya = ar_sim([0.5, 1.0], ga.standard_normal(350))
     ea = dict(simulate=ar_sim, shocks=ga.standard_normal(20 * 300 + 50), y=ya, aux_loglik=ar2_ll, rho0=[0.3, 1.0],
               theta0=[0.0, 0.3, 0.0, 0.0], names=["phi", "sigma"], bounds=[(-0.95, 0.95), (1e-3, None)])
-    re = est.sim_bootstrap(est.emm, ea, lambda gg: gg.standard_normal(350),
-                           lambda gg: gg.standard_normal(20 * 300 + 50), B=50, seed=2, show=False)
-    check("sim_bootstrap with emm: refits kept, no rank test in them, studentized interval finite and around the "
-          "estimate",
-          re["B_kept"] >= 48 and re["used"]["rank_test_in_refits"] is False and re["used"]["estimator"] == "emm"
+    real_rank, ranks = est._gmm_rank_test, {"n": 0}
+
+    def counted_rank(*a_, **k_):
+        ranks["n"] += 1
+        return real_rank(*a_, **k_)
+    est._gmm_rank_test = counted_rank
+    try:
+        re = safe(lambda: est.sim_bootstrap(est.emm, ea, lambda gg: gg.standard_normal(350),
+                                            lambda gg: gg.standard_normal(20 * 300 + 50), B=50, seed=2, show=False))
+    finally:
+        est._gmm_rank_test = real_rank
+    re = re or {"B_kept": 0, "used": {}, "table": None, "fit": {"warnings": []}, "failures": None}
+    check("sim_bootstrap with emm: refits kept, the rank test run once (the original fit) and not in the refits, "
+          "studentized interval finite and around the estimate",
+          ranks["n"] == 1 and re["table"] is not None and re["B_kept"] >= 48 and re["used"]["rank_test_in_refits"] is False and re["used"]["estimator"] == "emm"
           and bool(np.all(re["table"]["ci_low"] < re["table"]["estimate"]))
           and bool(np.all(re["table"]["estimate"] < re["table"]["ci_high"])), (re["table"], re["failures"]))
     fa = re["fit"]
