@@ -329,7 +329,7 @@ def main():
     check("sim_bootstrap with cov_shocks: draw_data is called 1 + 30 times per refit and 'used' says the covariance is "
           "drawn again; the studentized interval is finite",
           rc is not None and cnt["n"] == 50 * 31 and rc["used"]["cov_in_refits"] == "cov_shocks drawn again"
-          and bool(np.all(np.isfinite(rc["table"]["ci_low"]))), (cnt["n"], rc["used"]["cov_in_refits"]))
+          and bool(np.all(np.isfinite(rc["table"]["ci_low"]))), (cnt["n"], rc and rc["used"]["cov_in_refits"]))
 
     # --- 6. findings: bound, the original fit, no standard errors, show --------------------------------------------------
     rb = est.sim_bootstrap(est.indirect_inference, ls_args(y, sh, cov, bounds=((None, None), (2.9, None))), ls_data,
