@@ -2231,12 +2231,12 @@ SIM_SHORT_N = 1000       # emm warns below this many simulated rows (the factor 
 # v2.12.20 (EMM-01): the notice of emm on its asymptotic intervals, with the coverage measured
 _EMM_ASYM_TEXT = ("the standard errors and intervals are asymptotic, and in a model with a persistent latent variable "
                   "they can be short with no other sign: in stochastic volatility (persistence 0.9) through a "
-                  "GARCH(1,1)-t score, the 95% interval of the scale covered @@ASY1@@ of 400 samples at n = 1000 and "
-                  "@@ASY2@@ at n = 2000 (v2.12.20), and no finding of this function separated the samples where it "
+                  "GARCH(1,1)-t score, the 95% interval of the scale covered 84.1% of the samples at n = 1000 and "
+                  "86.8% at n = 2000 (v2.12.20, 400 samples each), and no finding of this function separated the samples where it "
                   "missed")
 _EMM_ASYM_ACTION = ("check the intervals with estimation.sim_bootstrap(estimation.emm, args, draw_data, draw_sim), a "
-                    "bootstrap from the simulator: its studentized interval covered the scale @@ST1@@ and @@ST2@@ "
-                    "there, which is better and still short, and @@CTL@@ in an AR(1) where the asymptotic one is "
+                    "bootstrap from the simulator: its studentized interval covered the scale 89.4% and 91.0% "
+                    "there, which is better and still short, and 93.8% to 96.5% in an AR(1) where the asymptotic one is "
                     "right; report which interval you give and that it is checked by simulation")
 COV_SHOCKS_FEW = 60      # indirect_inference warns when cov_shocks has fewer data sets than this,
 COV_SHOCKS_PER_STAT = 20 # or than this many per statistic
@@ -2691,8 +2691,13 @@ def emm(simulate, shocks, y, aux_loglik, rho0, theta0=None, theta=None, aux_scor
     -0.103 and -0.101 at n = 1000) nor from the starting values (from the true ones: -0.100). The errors of s_y
     and of a move together (correlation 0.23, 0.40 and 0.77 at n = 1000, 2000 and 20000): the scale and the
     persistence of a latent variable are poorly separated through this auxiliary model, which no finding of this
-    function reports. In a model of that kind, check an interval by simulating data sets at the estimate and
-    estimating again (a bootstrap from the simulator); there is no function for it yet, so write the loop and say so.
+    function reports. Since v2.12.20 every fit with standard errors carries a notice that says so, and the check is
+    sim_bootstrap(emm, args, draw_data, draw_sim): data sets simulated at the estimate and estimated again. Measured
+    there (v2.12.20, 400 samples per n, 399 refits each): its studentized interval covered s_y 89.4% (n = 1000) and
+    91.0% (n = 2000) where this one covered 84.1% and 86.8%; the percentile, basic and normal intervals of the
+    same refits covered s_y less than this one (43.5% to 71.2%), because the spread of the refits is narrower than that
+    of the estimates. Report the studentized interval, say that it was checked by simulation, and that it is still
+    short for the scale of a persistent latent variable.
     m >= k is necessary, not sufficient:
     the search runs from rho0 and from `starts` (default 0.75 rho0 and 1.25 rho0; a zero component moves to -0.25
     and 0.25), and the standard errors are NaN, with a warning, when the rank test does not reject rank < k at 5%
@@ -3501,7 +3506,7 @@ def _sb_intervals(rho, se, E, S, alpha):
             "bias-corrected normal": (rho - bias - z * sd, rho - bias + z * sd), "studentized": (lo_t, hi_t)}, sd, bias
 
 
-def sim_bootstrap(estimator, args: dict, draw_data, draw_sim, B: int = 199, seed: int = 0, alpha: float = ALPHA,
+def sim_bootstrap(estimator, args: dict, draw_data, draw_sim, B: int = 399, seed: int = 0, alpha: float = ALPHA,
                   interval: str | None = None, procs: int = 1, show: bool = True) -> dict:
     """Bootstrap from the simulator (parametric bootstrap) for `emm` and `indirect_inference` (v2.12.20): simulate
     data sets at the estimate, estimate again on each, and read the interval from the spread of those estimates.
@@ -3533,7 +3538,20 @@ def sim_bootstrap(estimator, args: dict, draw_data, draw_sim, B: int = 199, seed
     covariance is drawn again from fresh data-size shocks (draw_data), with cov= or influence= the original
     covariance of the statistics is kept (it cannot be recomputed from simulated data). Refits that raise, do not
     converge or give NaN are left out and counted (a warning above 5%).
-    Seeds: np.random.SeedSequence(seed).spawn(B), one per refit, so the result is the same with any `procs`. procs
+    Interval (v2.12.20, measured before it was chosen; claude/medicoes-v2.12.20.md of the development repository):
+    "studentized" (the default) is estimate - q(t) * se, t = (refit - estimate) / refit SE, with the quantiles of t
+    at 1 - alpha/2 and alpha/2; "percentile", "basic" (2 estimate - the percentile limits) and "bias-corrected
+    normal" are in "intervals" for comparison. In stochastic volatility through a GARCH(1,1)-t score (a = 0.9,
+    s_w = 0.3, s_y = 1; 400 samples, B = 399) the studentized interval covered a and s_w 96.2% to 98.3%, s_y 89.4% (n = 1000) and 91.0% (n = 2000), the asymptotic one of emm
+    covered s_y 84.1% and 86.8%, and the percentile, basic and normal ones covered s_y only 43.5% to 71.2% (the
+    refits spread less than the estimates do); in an AR(1) through emm and through indirect_inference, where the
+    asymptotic interval is right, the studentized one covered 93.8% to 96.5%. So it is better than the asymptotic one and
+    still short for the scale of a persistent latent variable: say so. B = 399 by default: with B = 199 the
+    studentized interval covered 92.5% to 95.3% in those AR(1) designs and s_y 88.6% and 89.7%; with B = 99, 92.5%
+    to 94.5% and 87.9% and 90.2%. Time: a refit of emm in that model took about 0.7 s (n = 1000) and 1.5 s
+    (n = 2000) on one core, so B = 399 is about 5 and 10 minutes; procs= divides that.
+    Seeds: np.random.SeedSequence(seed).spawn(B), one per refit, so the result is the same with any `procs`; in each
+    refit draw_data is called first, then draw_sim, then draw_data again for the sets of cov_shocks. procs
     > 1 runs the refits in processes; the simulator, the statistic and the draw functions must then be importable
     (defined at the top of a module, not lambdas), and on Windows the script needs `if __name__ == "__main__":`.
     """

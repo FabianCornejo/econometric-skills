@@ -116,7 +116,8 @@ check("the entry gives its count of checks and files; README and marketplace giv
 flat = lambda t: " ".join(t.split())  # noqa: E731
 doc_sf, doc_sb, doc_gf = flat(vol.stylized_facts.__doc__), flat(vol.sign_bias_test.__doc__), flat(vol.garch_fit.__doc__)
 rules = read("econometrics/references/interpretation-rules.md")
-j = rules.index("## Rules added in v2.12.2") if "## Rules added in v2.12.2" in rules else 0
+# v2.12.20: the heading of v2.12.20 starts with "## Rules added in v2.12.2"; find the whole line
+j = rules.index("## Rules added in v2.12.2\n") if "## Rules added in v2.12.2\n" in rules else 0
 k = rules.find("\n## ", j + 4)
 r22 = rules[j:k if k > 0 else len(rules)] if j else ""
 ref = read("econometrics/references/volatility.md")
