@@ -217,13 +217,18 @@ for _ in range(300):                                # a sample where the classic
     if w_b and None not in (o_b["pacf_cutoff_classical"], o_b["pacf_cutoff"]) \
             and o_b["pacf_cutoff_classical"] != o_b["pacf_cutoff"] and o_b["acf_cutoff_classical"] == o_b["acf_cutoff"]:
         break
+# v2.12.19 (TS-03) changed the sentence of this notice on purpose: "the classical order is the valid one when the
+# variance is constant ... the two-band order when the variance changes over time" was false in measured cells;
+# the new sentence and its numbers are checked in tests/test_ts_univariate.py
 check("printed, classical bands alone giving another PACF order: a NOTICE with both PACF cutoffs, without the ACF "
-      "(its two cutoffs agree); it says which order is valid when, and the action treats both as candidates",
+      "(its two cutoffs agree); since v2.12.19 it says that the kind of variance alone does not decide, and the "
+      "action treats both as candidates",
       len(w_b) == 1 and w_b[0]["level"] == "notice"
       and f"(PACF: cutoff {o_b['pacf_cutoff_classical']} with the classical band alone, cutoff {o_b['pacf_cutoff']} "
           "with both)" in w_b[0]["message"] and "ACF:" not in w_b[0]["message"].replace("PACF:", "")
       and "NOTICE: the classical bands alone give another order" in txt_b
-      and "the two-band rule misses MA lags" in w_b[0]["message"]
+      and "The kind of variance alone does not say which is right" in w_b[0]["message"]
+      and "The classical order is the valid one" not in w_b[0]["message"]
       and "action: treat both orders as candidates: compare them with the BIC grid below" in txt_b
       and "use the orders from both bands" not in txt_b, (w_b, o_b["pacf_cutoff_classical"], o_b["pacf_cutoff"]))
 check("the printed correlogram has the robust bands and flags and names what each band assumes",
@@ -592,10 +597,14 @@ for t in range(4, 460):
 (b7, rk7), _ = shown(fc.auto_arima, pd.Series(y_s4[60:]), d=0, D=0, seasonal_period=4, max_p=1, max_q=0, max_P=1, max_Q=0)
 (b8, rk8), _ = shown(fc.auto_arima, pd.Series(y_s4[60:]), d=0, D=0, seasonal_period=12, max_p=1, max_q=0, max_P=1, max_Q=0)
 so7, so8 = rk7.iloc[0]["seasonal"], rk8.iloc[0]["seasonal"]
-check("seasonal parameters in model_df: counted when the 10 lags reach the period (period 4: p + q + P + Q) and not "
-      "when they do not (period 12: p + q only), and robust_p uses that count",
+# v2.12.19 (TS-02) changed this check on purpose: with seasonal_period the lags are twice the period (at most n/5),
+# so with period 12 and 400 observations there are 24 lags and P + Q are counted. "Fewer lags than the period" is
+# now a series shorter than five periods (55 observations, period 12: 11 lags), in tests/test_forecasting.py
+check("seasonal parameters in model_df: counted when the lags reach the period (period 4: 10 lags; period 12 since "
+      "v2.12.19: 24 lags; p + q + P + Q in both), and robust_p uses that count",
       so7[0] == 1 and b7.residual_check["model_df"] == sum(rk7.iloc[0]["order"][::2]) + so7[0] + so7[2]
-      and b8.residual_check["model_df"] == sum(rk8.iloc[0]["order"][::2])
+      and b7.residual_check["lags"] == 10 and b8.residual_check["lags"] == 24
+      and b8.residual_check["model_df"] == sum(rk8.iloc[0]["order"][::2]) + so8[0] + so8[2]
       and abs(b7.residual_check["robust_p"] / stats.gamma.sf(vol._robust_q(np.asarray(b7.resid, float), 10)[0],
                                                               a=(10 - b7.residual_check["model_df"]) / 2, scale=2.0) - 1) < 1e-10,
       (rk7.iloc[0]["order"], so7, b7.residual_check, rk8.iloc[0]["order"], so8, b8.residual_check))

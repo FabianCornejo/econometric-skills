@@ -285,7 +285,9 @@ def unobserved_components(y, trend: str = "local level", ar: int = 0, seasonal: 
       "states"            DataFrame, index of y, columns "<state>_filtered", "<state>_filtered_se", "<state>_smoothed",
                           "<state>_smoothed_se" for state in level, trend, seasonal, ar (those in the model)
       "innovations"       Series, standardized one-step-ahead prediction errors (NaN where y is missing or diffuse)
-      "diagnostics"       dict, keys ["ljung_box_p", "ljung_box_lags", "normality_p", "heteroskedasticity_p"]
+      "diagnostics"       dict, keys ["ljung_box_p", "ljung_box_robust_p", "ljung_box_robust_caution",
+                          "ljung_box_lags", "normality_p", "heteroskedasticity_p"] ("ljung_box_p" is the classical
+                          one, as before v2.12.19; the caution is a bool)
       "loglik"            float, log-likelihood (exact diffuse) in the units of y
       "n"                 int, observed values minus the diffuse states (what a likelihood-ratio test compares)
       "k"                 int, estimated parameters
@@ -318,11 +320,59 @@ def unobserved_components(y, trend: str = "local level", ar: int = 0, seasonal: 
     slope of a local linear trend against "local level with drift", its level against "smooth trend", a seasonal
     against stochastic_seasonal=False; the LR of such a pair does not follow the 50:50 mixture of chi2(0) and chi2(1)
     (at 5% it rejected 1.5% to 6.5% of the time under the null, review r2 of v2.9.0): use a parametric bootstrap of
-    the LR from the nested fit. Extra starts (each component variance near zero) guard against local optima."""
+    the LR from the nested fit. Extra starts (each component variance near zero) guard against local optima.
+    Autocorrelation of the innovations (v2.12.19): the warning comes from "ljung_box_robust_p", the robust
+    Ljung-Box of volatility._robust_q on the standardized innovations (each lag with only the pairs of dates that
+    are both observed), read against chi2(lags) with nothing discounted for the estimated parameters.
+    "ljung_box_p" is the classical statistic (statsmodels, chi2(lags - k + 1)), printed next to it: it assumes
+    innovations with a constant variance. Measured without autocorrelation (v2.12.19; 69 cells of 400 or 1000
+    series: local level, local linear trend, latent AR and seasonal of 12; n = 60 to 2000; measurement error iid
+    normal, t(5) or GARCH(1,1)-t(6), a stochastic volatility or a threefold break in the scale of every shock;
+    with 10% of the dates missing): the robust test rejected 1.5% to 6.8% at 5% (1.5% to 3.8% with a latent AR:
+    conservative); the classical one 4.0% to 10.0% with a constant variance and 8.1% to 55.0% with a variance
+    that changes, more as n grew. Discounting the parameters took the robust test up to 10.0% (chi2(lags - k + 1))
+    and 13.0% (chi2(lags - k)). Power of the robust test for a local level, n = 300: 53% with an AR(1) measurement
+    error of 0.5 (34% when that error is also GARCH) and 84% with a fixed seasonal of period 12 left out; with
+    n = 1000, 93% to 100%. Not rejecting is not evidence of no autocorrelation.
+    Limits of that test (reviews r1 and r2 of v2.12.19; 400 series per cell):
+    - a series that is mostly one value (a count with a rare event, an indicator, intermittent demand), or
+      innovations that are very skewed: the robust statistic rejects without any autocorrelation. Of 123
+      simulated designs of counts, indicators and intermittent series (n = 120 to 1000), the caution described
+      next held in most series of 71, and in those the robust statistic rejected 5.8% to 95.5% of series at 5%
+      and the classical one 3.5% to 13.5% (in the other 52: 2.8% to 12.5% and 3.8% to 13.0%); with errors that
+      are only skewed, lognormal, it rejected 1.0% to 2.8%, and 70% to 74% of those series pass the skewness limit.
+      "ljung_box_robust_caution" is True when skewness² / sqrt(n) of the innovations is above 0.15 or more than
+      75% of the observed values of y are the same number (the two limits of volatility.stylized_facts). Under
+      caution the warning needs the two statistics to reject, and a rejection by one of them alone is a NOTICE
+      that needs confirmation. The warning then came in 2.0% to 13.2% of the series of those 71 designs, and in
+      1.2% to 3.0% of series that were 80% zeros with a variance that changes in the rest, where the classical
+      statistic rejected 24.2% to 53.0%. The cost, with real dynamics left out: on counts with 90% zeros (INAR(1)
+      of 0.3 and of 0.5), intermittent demand with clustered events and a seasonal indicator the warning came in
+      54.0% to 59.0% of series with n = 300 (the classical statistic rejected 62.0% to 79.8%, the robust one
+      58.8% to 92.2%) and in 91.0% to 100% with n = 1000; with an AR(1) error of 0.5 and lognormal shocks,
+      n = 300, in 33.8% (the robust statistic: 36.5%); with a seasonal of period 12 left out next to one value 30
+      standard deviations away, in 1.8% (15.8%).
+      With few observations the skewness limit is passed by chance (18.6% of samples of 12 independent normal
+      values, 8.2% of 20 and 3.0% of 30); and where the classical p is not computed (too few lags for the
+      parameters: a local level with about 10 observations) the warning cannot come under caution, and the
+      NOTICE says that the classical statistic was not computed.
+    - heavy-tailed or skewed errors with a constant variance: the classical statistic sees more there (an AR(1)
+      measurement error of 0.5 with t(3), t(5), exponential or lognormal shocks, n = 300: the robust test rejected
+      in 36.5% to 51.2% of series, the classical one in 50.0% to 61.0%; n = 1000: 93.0% to 99.8% and 99.8% to
+      100%). When only the classical one rejects, no date is missing and nothing points to a changing variance,
+      that is some evidence of dynamics left out in a short or medium sample: with errors of constant variance
+      and n = 120 and 300 only the classical one rejected in 5.5% to 17.5% of series with that AR(1) error and in
+      0.5% to 3.5% without it; with n = 1000, in 0.0% to 6.8% and in 1.8% to 5.0%.
+    - missing dates: where y is observed only every second or third date, the lags in between have no pair of
+      observed dates, the robust statistic is not computed (the printed line says so) and the classical one
+      decides, as before v2.12.19; with most dates missing the robust one has few pairs per lag and can hardly
+      reject; with a third of the sample missing in one block and a constant variance the classical one rejected
+      17.2% (n = 120) and 29.2% (n = 300) of series without autocorrelation, the robust one 3.2% and 4.5%."""
     import warnings as _w
     import statsmodels.api as sm
     from scipy import stats
     from reporting import _finding, _print_findings
+    from volatility import _robust_q, _SKEW_RATIO_MAX, _ZERO_SHARE_MAX
     if trend not in _TRENDS:
         raise ValueError(f"trend must be one of {list(_TRENDS)}")
     if int(ar) != ar or ar < 0:
@@ -483,6 +533,14 @@ def unobserved_components(y, trend: str = "local level", ar: int = 0, seasonal: 
             lb = float(np.asarray(res.test_serial_correlation("ljungbox", df_adjust=True, lags=[lags]))[0, 1, -1])
         except Exception:
             lb = np.nan
+        # v2.12.19 (SS-01): the classical statistic gives each autocorrelation the variance 1/n of innovations with a
+        # constant variance; the robust one decides the warning. The products of a lag are those of two observed
+        # dates (the diffuse periods and the missing dates are NaN in innov)
+        try:
+            q_rob = _robust_q(innov, lags, pairwise=True)[0]
+            lb_rob = float(stats.chi2.sf(q_rob, lags)) if np.isfinite(q_rob) else np.nan
+        except ValueError:
+            lb_rob = np.nan
         try:
             nrm = float(np.asarray(res.test_normality("jarquebera"))[0, 1])
         except Exception:
@@ -491,7 +549,18 @@ def unobserved_components(y, trend: str = "local level", ar: int = 0, seasonal: 
             het = float(np.asarray(res.test_heteroskedasticity("breakvar"))[0, 1])
         except Exception:
             het = np.nan
-    diagnostics = {"ljung_box_p": lb, "ljung_box_lags": lags, "normality_p": nrm, "heteroskedasticity_p": het}
+    # review r1 of v2.12.19 (F1): the two limits of volatility.stylized_facts for the robust statistic, here on the
+    # observed innovations (skewness) and on y (the share of its most frequent value: a count, an indicator or an
+    # intermittent series). Past either, a rejection of the robust test is a NOTICE that needs confirmation
+    v_seen, y_seen = innov[np.isfinite(innov)], v[~miss]
+    skew_ratio = float(stats.skew(v_seen) ** 2 / np.sqrt(len(v_seen))) if len(v_seen) > 2 else np.nan
+    rep_share = float(np.unique(y_seen, return_counts=True)[1].max() / len(y_seen))
+    why_caution = (([f"very skewed innovations for this n (skewness² / √n = {skew_ratio:.2f} > {_SKEW_RATIO_MAX:g})"]
+                    if skew_ratio > _SKEW_RATIO_MAX else [])
+                   + ([f"{100 * rep_share:.0f}% of the observed values of y are the same number"]
+                      if rep_share > _ZERO_SHARE_MAX else []))
+    diagnostics = {"ljung_box_p": lb, "ljung_box_robust_p": lb_rob, "ljung_box_robust_caution": bool(why_caution),
+                   "ljung_box_lags": lags, "normality_p": nrm, "heteroskedasticity_p": het}
     loglik = float(res.llf) - n_eff * np.log(s)
     warns = []
     if not converged:
@@ -547,11 +616,87 @@ def unobserved_components(y, trend: str = "local level", ar: int = 0, seasonal: 
                 "do not interpret the AR coefficients or the split of the variance between AR and noise; report the "
                 "profile of the log-likelihood over the AR coefficient, or drop the AR component and compare by "
                 "one-step-ahead forecast errors"))
-    if np.isfinite(lb) and lb < alpha:
-        warns.append(_finding("warning", f"the standardized innovations are autocorrelated (Ljung-Box p = {lb:.3g}, "
-                                         f"{lags} lags): the model leaves dynamics out",
+    # the robust statistic decides; the classical one only when the robust one could not be computed
+    lb_dec, lb_name = (lb_rob, "robust Ljung-Box") if np.isfinite(lb_rob) else \
+        (lb, "classical Ljung-Box, the robust one could not be computed")
+    # review r1 of v2.12.19 (F1): on a count, an indicator or an intermittent series the robust statistic rejected
+    # in up to 96% of simulated series without autocorrelation (the classical one in 4% to 14%). Under
+    # caution the WARNING therefore needs the two statistics to reject; the robust one alone gives a NOTICE
+    under_caution = bool(why_caution) and np.isfinite(lb_rob)
+    both = np.isfinite(lb) and lb < alpha
+    if np.isfinite(lb_dec) and lb_dec < alpha and (not under_caution or both):
+        also = (f" (the robust statistic is under caution, {' and '.join(why_caution)}; the classical one rejects "
+                f"too, p = {lb:.3g})" if under_caution else "")
+        warns.append(_finding("warning", f"the standardized innovations are autocorrelated ({lb_name} p = "
+                                         f"{lb_dec:.3g}, {lags} lags): the model leaves dynamics out{also}",
                               "add a component (AR, seasonal, slope) or a regressor and refit; until then the bands "
                               "and the variances are not reliable"))
+    elif under_caution and lb_rob < alpha:
+        # review r2 (F3): with too few lags for the parameters the classical p is NaN, and the message says so
+        cl_txt = (f"the classical one does not (p = {lb:.3g})" if np.isfinite(lb) else
+                  "the classical one was not computed (too few lags for the parameters of the model), so it cannot "
+                  "confirm the rejection")
+        warns.append(_finding(
+            "notice", f"the robust Ljung-Box on the innovations rejects (p = {lb_rob:.3g}, {lags} lags) and "
+            f"{cl_txt}, and the robust one is under caution: " + " and ".join(why_caution) + ". At level 5%, in "
+            "simulated counts, indicators and intermittent series without autocorrelation of which most were under "
+            "this caution, the robust statistic rejected in 6% to 96% of series (the classical one in 4% to 14%); "
+            "with errors that were only skewed it kept its level (1% to 3%), and the function cannot tell the two "
+            "apart. This rejection needs confirmation",
+            "look at the series before adding a component. A count with a rare event, an indicator or an "
+            "intermittent series is not what this model with normal errors describes, and on it this test rejects "
+            "with or without dynamics: the rejection alone is no reason to add a component, and this skill has no "
+            "model for counts. What confirms it there is the classical statistic rejecting too, usually with more "
+            "data (with real dynamics left out of such series the two rejected together in 54% to 59% of "
+            "simulated series with n = 300 and in 91% to 100% with n = 1000). A single extreme value also passes "
+            "the skewness limit: refit with that date as an intervention (a dummy in exog) and read the test "
+            "again. Errors that are only skewed (a series that a log makes symmetric): fit the transformed series "
+            "and read the test again"))
+    elif under_caution and np.isfinite(lb) and lb < alpha:
+        # review r2 (F1): only the classical statistic rejects and the robust one is under caution. The NOTICE of
+        # the branch below says "read the robust one", which is the statistic the function declares unreliable
+        # on this series; measured (claude/scripts/v21219/tri2/t9_agregado.txt in the development repository):
+        # this case came in 0.5% of independent rare-event counts, in 23% to 50% of series that were 80% zeros
+        # with a changing variance in the rest and no autocorrelation, and in 3% to 26% of counts and indicators
+        # with real dynamics left out (n = 300); with lognormal errors and n = 300, in 3.5% and 16.8%
+        # (tri2/t8_so_classico.log there)
+        warns.append(_finding(
+            "notice", f"the classical Ljung-Box on the innovations rejects (p = {lb:.3g}) and the robust one does "
+            f"not (p = {lb_rob:.3g}, {lags} lags), and the robust one is under caution: "
+            + " and ".join(why_caution) + ". Neither statistic settles it on such a series. At level 5%, the "
+            "classical one alone rejected in 0.5% of simulated independent counts with a rare event, in 23% to "
+            "50% of series that were 80% zeros with a changing variance in the rest and no autocorrelation, and in "
+            "3% to 26% of counts, intermittent series and indicators with real dynamics left out (n = 300); with "
+            "errors that were only skewed, in 3.5% of series without autocorrelation and in 16.8% with an AR(1) "
+            "error of 0.5 left out (n = 300). This rejection needs confirmation",
+            "do not read the robust p as the answer here, and do not add a component yet. On a count or an "
+            "intermittent series the variance of the innovations moves with the level, so the heteroskedasticity p "
+            "and volatility.stylized_facts on the innovations usually find a changing variance and do not tell "
+            "the cases apart. If the part of the series that is not the repeated value has a variance that changes "
+            "(returns of an illiquid asset), the rejection is likely the variance; if the series is a count with a "
+            "rare event and a constant rate, it is more likely real dynamics. More data settle it (with real "
+            "dynamics the two statistics rejected together in 91% to 100% of simulated series with n = 1000); "
+            "this skill has no model for counts. Errors that are only skewed (a series that a log makes "
+            "symmetric): fit the transformed series and read the test again"))
+    elif np.isfinite(lb) and lb < alpha:           # here the robust p is finite, not below alpha, and not cautioned
+        gap = (" With missing dates the classical statistic is unreliable too (with a third of the sample missing "
+               "in one block and a constant variance it rejected 17% to 29% of series without autocorrelation, the "
+               "robust one 3% to 5%)." if miss.any() else "")
+        warns.append(_finding(
+            "notice", f"the classical Ljung-Box on the innovations rejects (p = {lb:.3g}) and the robust one does "
+            f"not (p = {lb_rob:.3g}, {lags} lags): the classical statistic assumes innovations with a constant "
+            "variance, and with a variance that changes over time it rejects without any autocorrelation (at "
+            "level 5%: 8% to 55% of simulated series, where the robust one rejected 1.5% to 6.8%); with a constant "
+            "variance the two disagree in this way in 1% to 6% of series." + gap,
+            "read the robust one, and check the variance of the innovations before adding an AR, seasonal or slope "
+            "term: volatility.stylized_facts on the innovations without their missing values looks for clustering "
+            "(Ljung-Box on the squares, ARCH-LM), and the heteroskedasticity p compares the variance of the first "
+            "and of the last third of the sample. If neither finds a changing variance and no date is missing, the "
+            "classical rejection is some evidence of dynamics left out in a short or medium sample: with errors of "
+            "constant variance and n of 120 to 300, only the classical statistic rejected in 5.5% to 17.5% of "
+            "simulated series with an AR(1) measurement error of 0.5 left out and in 0.5% to 3.5% without it (with "
+            "n = 1000, in 0.0% to 6.8% and in 1.8% to 5.0%: no evidence either way). Not rejecting is not evidence "
+            "of no autocorrelation"))
     if np.isfinite(nrm) and nrm < alpha:
         warns.append(_finding("notice", f"the standardized innovations are not normal (Jarque-Bera p = {nrm:.3g})",
                               "look for outliers or level breaks in the innovations (values beyond 3) and model them "
@@ -583,8 +728,12 @@ def unobserved_components(y, trend: str = "local level", ar: int = 0, seasonal: 
         if snr:
             print("Signal-to-noise (component variance / measurement-error variance): "
                   + ", ".join(f"{k_} {v_:.3g}" for k_, v_ in snr.items()))
-        print(f"Innovations: Ljung-Box p = {lb:.3g} ({lags} lags), normality p = {nrm:.3g}, "
-              f"heteroskedasticity p = {het:.3g}")
+        rob_txt = (f"robust Ljung-Box p = {lb_rob:.3g}" + (", under caution" if under_caution else "")
+                   if np.isfinite(lb_rob) else
+                   "robust Ljung-Box not computed (at some lag no two observed dates are that far apart, or the "
+                   "innovations do not vary)")
+        print(f"Innovations: {rob_txt} ({lags} lags; classical p = {lb:.3g}, valid only with a constant variance), "
+              f"normality p = {nrm:.3g}, heteroskedasticity p = {het:.3g}")
         for lab in ("level", "trend"):
             if f"{lab}_filtered" in states:
                 print(f"Last {lab}: filtered {states[f'{lab}_filtered'].iloc[-1]:.4g} (SE "

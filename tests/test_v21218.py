@@ -152,8 +152,10 @@ check("VALIDATION.md: the row of estimation.mle is level A and names the referen
 te = read("tests/test_estimation.py")
 check("the check named in that row exists in tests/test_estimation.py",
       te.count('check("v2.12.18 mle, cluster means and a common slope') == 1)
-_n = entry.split("**Checks:** ", 1)[1].split(" in ", 1)[0] if "**Checks:** " in entry else "?"
-check("the count of checks of the CHANGELOG entry is the one of the README and of the marketplace",
+# changed in v2.12.19: the count is read from the newest entry that declares one (the entry of v2.12.18 against the
+# current README held only while v2.12.18 was the last version)
+_n = cl.split("**Checks:** ", 1)[1].split(" in ", 1)[0] if "**Checks:** " in cl else "?"
+check("the count of checks of the newest CHANGELOG entry is the one of the README and of the marketplace",
       _n.isdigit() and f"**{_n} checks**" in read("README.md") and f"{_n} tested checks" in mk["description"], _n)
 # no routing round: SKILL.md is byte for byte (line ends apart) the file of v2.12.17
 _sk = hashlib.sha256(read("econometrics/SKILL.md").replace("\r\n", "\n").encode("utf-8")).hexdigest()

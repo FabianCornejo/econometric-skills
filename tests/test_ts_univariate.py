@@ -244,5 +244,171 @@ check("v2.12.17 the docstring names 'ar1_mde', the measured 73% to 81% (66% to 7
       '"ar1_mde"' in doc and "73% to 81%" in doc and "about 80% power" in doc and "66% to 77%" in doc
       and "no stationary AR(1) coefficient is detectable" in doc)
 
+# ------------------------------------------------------------------ v2.12.19 (TS-01): the rate of the cutoff rule
+# The suggestion of an AR or MA order carries, since v2.12.19, the share of series without autocorrelation in
+# which the rule still gives one. Known truth: white noise, where every candidate is a false alarm. Band fixed
+# before running, from claude/scripts/v21219/m2_agregado.txt in the development repository (1000 other series of
+# this cell, iid normal with n = 200: 14.2%): 9% to 20%. The first run had 400 series and gave 39, against the
+# lower limit of 36; 2000 series of the same seeds gave 11.9% (confere_banda_ts.log there), so the check runs 1000
+# series with the same band (102 of them).
+_o_ar19, _txt_ar19 = shown(tu.ts_identify, ar1(np.random.default_rng(2121919), 400, 0.6), max_pq=0)
+_cand19 = [t for t in _o_ar19["suggestion"] if "candidate" in t and "→" in t]
+check("v2.12.19 TS-01: an AR(1) of 0.6 gets its AR(1) candidate and, right after the candidate lines, one line "
+      "with the false-alarm rate of the rule (11% to 17% with n of 200 to 2000, 5% to 13% with n of 20 to 100), "
+      "printed as a bullet",
+      _o_ar19["pacf_cutoff"] == 1 and len(_cand19) >= 1
+      and _o_ar19["suggestion"][len(_cand19):len(_cand19) + 1] == [tu._ORDER_RATE]
+      and _o_ar19["suggestion"].count(tu._ORDER_RATE) == 1
+      and "this cutoff rule, at level 0.05, still gave an AR or MA candidate in 11% to 17% of simulated series with "
+          "n of 200 to 2000 (5% to 13% with n of 20 to 100" in tu._ORDER_RATE
+      and "on series with no autocorrelation" in tu._ORDER_RATE and "the residuals of the fitted model decide"
+      in tu._ORDER_RATE and _txt_ar19.count("• " + tu._ORDER_RATE) == 1, _o_ar19["suggestion"])
+_n19 = _with19 = _rate_line19 = _mism19 = 0
+for _i in range(1000):
+    _o = tu.ts_identify(np.random.default_rng(zlib.crc32(f"v21219-wn-{_i}".encode())).standard_normal(200),
+                        max_pq=0, show=False)
+    _has_c = any("candidate" in t and "→" in t for t in _o["suggestion"])
+    _has_r = tu._ORDER_RATE in _o["suggestion"]
+    _n19 += 1
+    _with19 += _has_c
+    _rate_line19 += _has_r
+    _mism19 += _has_c != _has_r
+check("v2.12.19 TS-01, 1000 white-noise series (n = 200): the rule gives a candidate in 9% to 20% of them (90 to "
+      "200), the rate line comes with every candidate and never without one",
+      _n19 == 1000 and 90 <= _with19 <= 200 and _mism19 == 0 and _rate_line19 == _with19, (_n19, _with19, _rate_line19, _mism19))
+print(f"     (white-noise series {_n19}, with a candidate {_with19}, with the rate line {_rate_line19})")
+# review r1 (F2): alpha sets the two bands, so the share of false candidates moves with it, and the line printed
+# "11% to 17%" at any level. It now has the share measured at the level in use (0.01, 0.05, 0.10) and says so at
+# another level. Known truth again: white noise. The first band (20% to 33% of 500 series) came from one run of
+# 1000 series of this cell (26.1%); review r2 repeated the cell with other seeds and got 21.4%, and the 500 series
+# of this check gave 113. The cell was then measured again (claude/scripts/v21219/tri2/t10_alpha_celula.log in the
+# development repository): 26.7% of 4000 other series with alpha = 0.10 and 12.6% of 4000 with 0.05. Pooled over
+# every run with 0.10 (261, 214 and 1069 candidates in 1000, 1000 and 4000 series, and the 113 of 500): 25.5%. The
+# check now runs 1500 series and its band is 3 standard errors of 1500 series each side of 25.5%: 22.1% to 28.9%
+# (332 to 433), which the rate at 0.05 does not reach (12.6% plus 3 standard errors: 15.2%, 228)
+_o10, _txt10 = shown(tu.ts_identify, ar1(np.random.default_rng(2121919), 400, 0.6), max_pq=0, alpha=0.10)
+_o20, _ = shown(tu.ts_identify, ar1(np.random.default_rng(2121919), 400, 0.6), max_pq=0, alpha=0.20)
+_o01, _ = shown(tu.ts_identify, ar1(np.random.default_rng(2121919), 400, 0.6), max_pq=0, alpha=0.01)
+_line = lambda o: [t for t in o["suggestion"] if t.startswith("a candidate, not a finding")]  # noqa: E731
+check("v2.12.19 TS-01 (review r1, F2): with alpha = 0.10 the line after the candidates has the share measured at "
+      "that level (21% to 31%, n of 50 to 1000) and not the one of 0.05; with alpha = 0.01, 2% to 4%; with alpha = "
+      "0.20 it gives the three measured levels and says that 0.2 was not measured; with 0.05 it is the line of before",
+      _line(_o10) == [tu._order_rate(0.10)] and "at level 0.1, still gave an AR or MA candidate in 21% to 31% of "
+      "simulated series with n of 50 to 1000" in _line(_o10)[0] and "11% to 17%" not in _line(_o10)[0]
+      and _txt10.count("• " + _line(_o10)[0]) == 1
+      and len(_line(_o01)) == 1 and "at level 0.01, still gave an AR or MA candidate in 2% to 4% of" in _line(_o01)[0]
+      and len(_line(_o20)) == 1 and "in a share of simulated series that grows with the level (2% to 4% at 0.01, 11% "
+      "to 17% at 0.05, 21% to 31% at 0.10); at level 0.2 it was not measured" in _line(_o20)[0]
+      and tu._order_rate(0.05) == tu._ORDER_RATE and _line(_o_ar19) == [tu._ORDER_RATE]
+      and all(_l[0].endswith("the residuals of the fitted model decide") for _l in (_line(_o10), _line(_o01), _line(_o20))),
+      (_line(_o10), _line(_o01), _line(_o20)))
+# review r2 (F4): a level that is not a measured one, however close, gets the three levels and its own digits
+check("v2.12.19 TS-01 (review r2, F4): at alpha = 0.0995, 0.05000001 and 0.049999999999 the line says that the level, "
+      "written with all its digits, was not measured; 0.1 computed as 1 - 0.9 and as numpy float32 is the level 0.10",
+      all(f"at level {_a!r} it was not measured" in tu._order_rate(_a) and "still gave" not in tu._order_rate(_a)
+          for _a in (0.0995, 0.05000001, 0.049999999999))
+      and "at level 0.05 it was not measured" not in tu._order_rate(0.05000001)
+      and tu._order_rate(1 - 0.9) == tu._order_rate(0.10) == tu._order_rate(np.float32(0.1))
+      and "at level 0.1, still gave" in tu._order_rate(0.10), [tu._order_rate(_a)[-90:] for _a in (0.0995, 0.05000001)])
+_with10 = _line10 = 0
+for _i in range(1500):
+    _o = tu.ts_identify(np.random.default_rng(zlib.crc32(f"v21219-wn10-{_i}".encode())).standard_normal(200),
+                        max_pq=0, alpha=0.10, show=False)
+    _c = any("candidate" in t and "→" in t for t in _o["suggestion"])
+    _with10 += _c
+    _line10 += _c and _line(_o) == [tu._order_rate(0.10)] or (not _c and _line(_o) == [])
+check("v2.12.19 TS-01 (review r1, F2), 1500 white-noise series (n = 200) with alpha = 0.10: the rule gives a "
+      "candidate in 22.1% to 28.9% of them (332 to 433), more than the 17% that the line of 0.05 states, and each "
+      "candidate has the line of 0.10", 332 <= _with10 <= 433 and _line10 == 1500, (_with10, _line10))
+print(f"     (white-noise series 1500, with a candidate at alpha = 0.10: {_with10})")
+
+# ------------------------------------------------------------------ v2.12.19 (TS-03): the notice of the two orders
+# Until v2.12.18 the notice "the classical bands alone give another order" said that the classical order is the valid
+# one with a constant variance and the two-band order with a changing one. Measured on series with a known order
+# (m2_agregado.txt, as above) that is false in both directions, and the sentence now gives what was measured.
+# Known truth here, with other seeds and the bands fixed before running from that measurement:
+# - MA(2) 0.6 and 0.3 with GARCH errors, n = 200 (measured: the two ACF cutoffs differ in 20.8% of 500 series; among
+#   those the classical order is 2 in 56.7% and the two-band order in 13.5%): of 500 series at least 60 differ; among
+#   them the classical order is right in at least 40% and the two-band one in at most 30%;
+# - AR(1) 0.5 with GARCH errors, n = 500 (17.2% differ on the PACF; the two-band order is 1 in 87.2% of them, the
+#   classical one in none): of 300 series at least 25 differ; two-band right in at least 65%, classical in at most 15%.
+def _garch19(rng, n, a=0.10, b=0.85):
+    z = rng.standard_t(6, n + 200) / np.sqrt(1.5)
+    h, e = 1.0, np.empty(n + 200)
+    for t in range(n + 200):
+        if t:
+            h = (1 - a - b) + a * e[t - 1] ** 2 + b * h
+        e[t] = np.sqrt(h) * z[t]
+    return e[200:]
+
+
+def _arma19(seed, n, ar=(), ma=()):
+    e = _garch19(np.random.default_rng(seed), n + 100)
+    u = e.copy()
+    for j, th in enumerate(ma, 1):
+        u[j:] += th * e[:-j]
+    y = u.copy()
+    for t in range(len(ar), len(y)):
+        for j, ph in enumerate(ar, 1):
+            y[t] += ph * y[t - j]
+    return y[100:]
+
+
+def _tally19(tag, reps, n, side, true_k, **dyn):
+    dif = right_cl = right_both = larger = no_notice = 0
+    first = None
+    for i in range(reps):
+        o = tu.ts_identify(_arma19(zlib.crc32(f"v21219-{tag}-{i}".encode()), n, **dyn), max_pq=0, show=False)
+        for sd in ("pacf", "acf"):
+            b, c = o[f"{sd}_cutoff"], o[f"{sd}_cutoff_classical"]
+            # "never the larger one": a two-band cutoff above the classical one, or one where the classical has none
+            larger += (b is None and c is not None) or (b is not None and c is not None and b > c)
+        b, c = o[f"{side}_cutoff"], o[f"{side}_cutoff_classical"]
+        if b != c:
+            dif += 1
+            right_cl += c == true_k
+            right_both += b == true_k
+            notes = [w for w in o["warnings"] if "classical bands alone give another order" in w["message"]]
+            no_notice += len(notes) != 1
+            first = first or (o, notes[0] if notes else None)
+    return dif, right_cl, right_both, larger, no_notice, first
+
+
+_ma2 = _tally19("ma2", 500, 200, "acf", 2, ma=(0.6, 0.3))
+_ar1 = _tally19("ar1", 300, 500, "pacf", 1, ar=(0.5,))
+check("v2.12.19 TS-03, MA(2) with GARCH errors, n = 200, 500 series: where the two ACF cutoffs differ (at least 60 "
+      "series) the classical order is the true one in at least 40% and the two-band order in at most 30%: with a "
+      "changing variance the classical order can be the right one",
+      _ma2[0] >= 60 and _ma2[1] >= 0.40 * _ma2[0] and _ma2[2] <= 0.30 * _ma2[0], _ma2[:5])
+check("v2.12.19 TS-03, AR(1) with GARCH errors, n = 500, 300 series: where the two PACF cutoffs differ (at least 25) "
+      "the two-band order is the true one in at least 65% and the classical one in at most 15%",
+      _ar1[0] >= 25 and _ar1[2] >= 0.65 * _ar1[0] and _ar1[1] <= 0.15 * _ar1[0], _ar1[:5])
+print(f"     (MA(2): differ {_ma2[0]}, classical right {_ma2[1]}, two-band right {_ma2[2]}; AR(1): differ {_ar1[0]}, "
+      f"classical right {_ar1[1]}, two-band right {_ar1[2]})")
+check("v2.12.19 TS-03: in those 800 series the two-band cutoff is never the larger one (PACF and ACF), and every "
+      "series whose cutoffs differ has the notice exactly once",
+      _ma2[3] == 0 and _ar1[3] == 0 and _ma2[4] == 0 and _ar1[4] == 0 and _ma2[0] + _ar1[0] > 0,
+      (_ma2[3:5], _ar1[3:5]))
+_o19, _w19 = _ma2[5]
+_msg19 = _w19["message"]
+check("v2.12.19 TS-03, the sentence: the notice says that the two-band order is never the larger one and that the "
+      "kind of variance alone does not say which is right, then the measured shares, which are those of the samples "
+      "whose cutoffs differ on the side of the true order (65% to 91% and 0% to 18% with a true order of 1; 49% to "
+      "83% for an MA(2) with n up to 200; 44% to 92% for an MA with very skewed or heavy-tailed errors with n up "
+      "to 500), and that 60% of the notices came from the other side alone (review r1, F7); the old rule by the kind "
+      "of variance is gone; the action is the same",
+      _w19["level"] == "notice" and "so the two-band order is never the larger one" in _msg19
+      and "The kind of variance alone does not say which is right (" + tu._BANDS_MEASURED + ")" in _msg19
+      and "(the two-band order was the right one in 65% to 91%, the classical one in 0% to 18%)" in tu._BANDS_MEASURED
+      and "among the samples whose two cutoffs differed on the side of the true order (the PACF for an AR, the ACF "
+          "for an MA)" in tu._BANDS_MEASURED
+      and "for an MA(2) with n up to 200 the classical order was the right one in 49% to 83%, whatever the errors"
+      in tu._BANDS_MEASURED and "in 44% to 92% with n up to 500" in tu._BANDS_MEASURED
+      and "On the other side (the ACF of an AR, the PACF of an MA) neither cutoff is an order, and 60% of these "
+          "notices came from that side alone" in tu._BANDS_MEASURED and "50% to 100%" not in tu._BANDS_MEASURED
+      and "true order of 1 and errors that were normal, GARCH or a stochastic volatility" in tu._BANDS_MEASURED
+      and "is the valid one" not in _msg19 and "when the variance changes over time" not in _msg19
+      and _w19["action"].startswith("treat both orders as candidates: compare them with the BIC grid below"), _msg19)
+
 print(f"\n{sum(ok)}/{len(ok)} checks passed")
 sys.exit(0 if all(ok) else 1)

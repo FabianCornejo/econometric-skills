@@ -135,6 +135,57 @@ def _ar1_mde(x, alpha: float, power: float = _AR1_POWER) -> dict:
             "test": "two-sided t test of the AR(1) coefficient (OLS of x_t on a constant and x_{t-1}, HC3 SE)"}
 
 
+# v2.12.19 (TS-01), measured on series without autocorrelation (1000 per cell; iid normal, t(5), GARCH(1,1)-t(6), a
+# stochastic volatility, a threefold break in the scale; nlags 24, or n/2 - 1 when that is smaller): the cutoff
+# rule gave an AR or MA candidate in 11.2% to 16.6% of the series with n = 200 to 2000 and in 5.0% to 13.4% with
+# n = 20 to 100 (claude/scripts/v21219/m2_agregado.txt in the development repository)
+_ORDER_RATE = ("a candidate, not a finding: on series with no autocorrelation this cutoff rule, at level 0.05, still "
+               "gave an AR or MA candidate in 11% to 17% of simulated series with n of 200 to 2000 (5% to 13% with n "
+               "of 20 to 100; constant and changing variance); the residuals of the fitted model decide")
+# review r1 of v2.12.19 (F2): alpha sets both bands, so the share moves with it. Measured at 0.01 and 0.10
+# (claude/scripts/v21219/tri1/t2_alpha.log, 1000 series per cell, 12 cells per level: iid normal, t(5), GARCH and a
+# stochastic volatility, n = 50 to 1000): 1.5% to 4.2% at 0.01 and 22.2% to 30.9% at 0.10. Review r2 (F5): the cell
+# iid, n = 200, 0.10 (26.1% there) gave 21.4% in another 1000 series and 26.7% in another 4000 (tri2/
+# t10_alpha_celula.log), so the lower end printed is that of the lowest run
+_ORDER_RATE_MEASURED = {0.01: "2% to 4%", 0.10: "21% to 31%"}
+_ORDER_RATE_OTHER = ("a candidate, not a finding: on series with no autocorrelation this cutoff rule still gives an AR "
+                     "or MA candidate, in a share of simulated series that grows with the level (2% to 4% at 0.01, "
+                     "11% to 17% at 0.05, 21% to 31% at 0.10); at level {alpha} it was not measured; the "
+                     "residuals of the fitted model decide")
+
+
+def _order_rate(alpha: float) -> str:
+    """The line printed after an AR or MA candidate: the share of series without autocorrelation in which the cutoff
+    rule gives one, at the level in use when it was measured there (0.01, 0.05, 0.10), and otherwise the measured
+    levels with the statement that this one was not measured."""
+    if abs(alpha - 0.05) < 1e-12:
+        return _ORDER_RATE
+    for a, rng_txt in _ORDER_RATE_MEASURED.items():
+        if abs(alpha - a) < 1e-12:
+            return ("a candidate, not a finding: on series with no autocorrelation this cutoff rule, at level "
+                    f"{a:g}, still gave an AR or MA candidate in {rng_txt} of simulated series with n of 50 to 1000 "
+                    "(constant and changing variance); the residuals of the fitted model decide")
+    # review r2 (F4): the level is printed with all its digits (0.05000001 is not 0.05, and "{:g}" printed it so)
+    return _ORDER_RATE_OTHER.format(alpha=repr(float(alpha)))
+
+# v2.12.19 (TS-03), measured on series with a known order (500 per cell: AR(1) 0.5, AR(2) 0.5 and 0.3, MA(1) 0.6,
+# MA(2) 0.6 and 0.3; errors iid normal, GARCH(1,1)-t(6), a stochastic volatility, t(3), lognormal; n = 100 to 1000),
+# among the samples where the two cutoffs differ on the side of the true order (m2_agregado.txt, as above). Until
+# v2.12.18 the notice said that the classical order is the valid one with a constant variance and the two-band order
+# with a changing one: with a constant variance and a true order of 1 the two-band order was the right one, and
+# with a changing variance and an MA(2) in a short series the classical one was
+# review r1 of v2.12.19 (F7): the shares are of the samples whose cutoffs differ on the side of the true order (PACF
+# for an AR, ACF for an MA), in the 16 cells of 24 with 20 or more of them (the ends of the "50% to 100%" printed
+# before came from the other 8); 60% of all the notices came from the other side alone (tri1/t3_recontas.log)
+_BANDS_MEASURED = ("simulated series with a known order, n = 100 to 1000, among the samples whose two cutoffs "
+                   "differed on the side of the true order (the PACF for an AR, the ACF for an MA): with a true "
+                   "order of 1 and errors that were normal, GARCH or a stochastic volatility, the extra lags of the "
+                   "classical band were false in most of them (the two-band order was the right one in 65% to 91%, "
+                   "the classical one in 0% to 18%); for an MA(2) with n up to 200 the classical order was the "
+                   "right one in 49% to 83%, whatever the errors; for an MA with very skewed or heavy-tailed "
+                   "errors, in 44% to 92% with n up to 500. On the other side (the ACF of an AR, the PACF of an "
+                   "MA) neither cutoff is an order, and 60% of these notices came from that side alone")
+
 _SKEW_RATIO_MAX = 0.15     # the two limits of volatility.stylized_facts (v2.12.2) for the robust Ljung-Box:
 _ZERO_SHARE_MAX = 0.75     # skewness² / sqrt(n) and the share of exact zeros above which it can reject too often
 
@@ -160,6 +211,17 @@ def ts_identify(y, nlags: int = 24, alpha: float = ALPHA, max_pq: int = 3, show:
       gave 85% to 93%; with exponential or chi-square(1) errors the loss was at most 11 points, and an AR order
       was not lost. The BIC grid picked the MA(2) in 94 of 100 of the worst samples: when the function gives
       the notice "the classical bands alone give another order", both orders are candidates.
+    - which order is right when the two differ (v2.12.19; AR and MA of order 1 and 2, n = 100 to 1000, 500 samples
+      per cell): the two-band order is never the larger one, and the kind of variance alone does not decide. With
+      a true order of 1 and normal, GARCH or stochastic-volatility errors the two-band order was the right one in
+      65% to 91% of the disagreements and the classical one in 0% to 18% (cells with 20 or more disagreements; a
+      disagreement is counted on the side of the true order, the PACF for an AR and the ACF for an MA; 60% of the
+      notices came from the other side alone, where neither cutoff is an order). For an MA(2) with n up to 200 the
+      classical order was the right one in 49% to 83% of them and the two-band one in 1% to 14%, with every kind
+      of error (the wider band misses the second lag); with n = 1000, the two-band one in 64% to 71% (normal,
+      GARCH, stochastic volatility). For an AR(2) with n = 100 the classical one in 36% to 56% and the two-band
+      one in 24% to 47%; from n = 200 the two-band one (58% to 100% against 0% to 29%). For an MA with lognormal or
+      t(3) errors the classical order was the right one in 44% to 92% with n up to 500.
     - with volatility clustering AND innovations of skewness 2 or more at the same time, both bands are too
       narrow: an order was suggested in 17% to 29% of series without autocorrelation (classical bands alone: 34%
       to 83%); with the skewness of returns (-0.5 to -1), 13% to 17%. On a series under "caution" the suggestion
@@ -181,7 +243,12 @@ def ts_identify(y, nlags: int = 24, alpha: float = ALPHA, max_pq: int = 3, show:
     lags in a row ("pacf_cutoff", "acf_cutoff"; those of the classical bands alone are in "pacf_cutoff_classical"
     and "acf_cutoff_classical"), and the (p, q) with the lowest BIC in a grid up to max_pq. With white noise the
     rule still suggests some order in about 15% of samples (it looks at every lag at level alpha): the correlogram
-    is a starting point; residual checks decide. When both cutoffs are 0 the suggestion says which later lags are
+    is a starting point; residual checks decide. Since v2.12.19 the suggestion prints that rate after the
+    candidates (measured again, 1000 series per cell: 11% to 17% with n = 200 to 2000 and 5% to 13% with n = 20 to
+    100, with a constant variance, GARCH, a stochastic volatility and a break in the variance). That is at
+    alpha = 0.05; the share moves with alpha (measured with n = 50 to 1000: 1.5% to 4.2% at 0.01 and 21.4% to 30.9%
+    at 0.10, the lower end being a second run of a cell that gave 26.1% and 26.7% in two others; the line printed
+    at those levels has them), and at a level that was not measured the line says so. When both cutoffs are 0 the suggestion says which later lags are
     flagged, not that the series is white noise: it asks about a seasonal or higher-order term only when the
     robust Ljung-Box rejects; when it does not, it gives the count against the 2·nlags·alpha flagged by chance
     (in white noise some later lag is flagged in about half of the samples). Difference the series first if it
@@ -308,10 +375,9 @@ def ts_identify(y, nlags: int = 24, alpha: float = ALPHA, max_pq: int = 3, show:
                           for nm, c, r_ in differ)
         warns.append(_finding(
             "notice", f"the classical bands alone give another order ({which}): a lag is flagged only when it is "
-            "outside the classical and the robust band. The classical order is the valid one when the variance is "
-            "constant (with very skewed or heavy-tailed errors the two-band rule misses MA lags); the two-band "
-            "order when the variance changes over time", "treat both orders as candidates: compare them with the "
-            "BIC grid below and confirm with the residuals of the fitted model"))
+            "outside the classical and the robust band, so the two-band order is never the larger one. The kind "
+            "of variance alone does not say which is right (" + _BANDS_MEASURED + ")", "treat both orders as "
+            "candidates: compare them with the BIC grid below and confirm with the residuals of the fitted model"))
     grid = []
     from statsmodels.tsa.arima.model import ARIMA
     with warnings.catch_warnings():
@@ -330,6 +396,9 @@ def ts_identify(y, nlags: int = 24, alpha: float = ALPHA, max_pq: int = 3, show:
         suggestion.append(f"PACF cuts off after lag {p_cut} → AR({p_cut}) candidate")
     if q_cut is not None and q_cut > 0:
         suggestion.append(f"ACF cuts off after lag {q_cut} → MA({q_cut}) candidate")
+    if suggestion:
+        # v2.12.19 (TS-01): the false-alarm rate of the cutoff rule, printed with the order it suggests
+        suggestion.append(_order_rate(alpha))
     if p_cut == 0 and q_cut == 0:
         # the cutoff rule only looks at the first three lags: it does not say that the series is white noise
         later = {nm: [int(k) for k in tab.index[tab[col].to_numpy()]]

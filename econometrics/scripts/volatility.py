@@ -293,20 +293,33 @@ def _power_note(x, alpha: float, caution: bool = False) -> tuple:
     return _POWER_NOTE + tail, m
 
 
-def _robust_q(x, lags: int):
+def _robust_q(x, lags: int, pairwise: bool = False):
     """Test of no autocorrelation in x at lags 1..lags that stays valid under volatility clustering (v2.12.2).
     For each lag k, t_k = sum_t e_tk / sqrt(sum_t e_tk²) with e_tk = (x_t - mean)(x_{t-k} - mean): the sample
     autocovariance divided by a standard error computed from the products themselves, not the 1/sqrt(n) of
     independent data (Dalla, Giraitis and Phillips 2022; the heteroskedasticity-robust standard error of Diebold
     1986 and Lobato, Nankervis and Savin 2001). Q = sum of t_k², chi2(lags): their statistic with the cross-lag
-    correlations set to zero (the R testcorr one when its threshold keeps none). Returns (Q, p, t)."""
+    correlations set to zero (the R testcorr one when its threshold keeps none). Returns (Q, p, t).
+    pairwise (v2.12.19, for a series with gaps: the innovations of a filter where y is missing): a value that is
+    not finite is a missing one; the mean is that of the observed values and each lag uses only the products of
+    two observed values k positions apart, so a gap never joins values that are not k periods apart. Without a
+    missing value the result is the same number. With pairwise=False a missing value gives (nan, nan, t), as
+    before."""
     if isinstance(lags, (bool, np.bool_)) or int(lags) != lags or not 1 <= lags < len(x) - 1:
         raise ValueError(f"lags must be an integer from 1 to n - 2 = {len(x) - 2}")
     lags = int(lags)
     xa = np.asarray(x, float)
-    xc = xa - np.mean(xa)
-    n = len(xc)
     t = np.full(lags, np.nan)
+    seen = np.isfinite(xa)
+    if seen.all():
+        xc = xa - np.mean(xa)
+    elif pairwise and seen.any():
+        # a product with a missing value is exactly zero: it adds nothing to either sum
+        xc = np.where(seen, xa - np.mean(xa[seen]), 0.0)
+        xa = xa[seen]
+    else:
+        return float("nan"), float("nan"), t
+    n = len(xc)
     if np.ptp(xa) <= 1e-12 * max(float(np.max(np.abs(xa))), np.finfo(float).tiny):
         return float("nan"), float("nan"), t          # a constant series (0.3 repeated is not exact in floating point)
     for k in range(1, lags + 1):
