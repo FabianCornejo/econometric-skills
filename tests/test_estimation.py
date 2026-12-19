@@ -2263,11 +2263,15 @@ _tab18 = pd.DataFrame({"estimate": [0.5], "se": [0.1], "ci_low": [0.304], "ci_hi
 _hd18 = est._ci_bound_findings(["p"], _tab18, np.array([0.35]), np.array([np.inf]), _f18)
 _hg18 = est._ci_bound_findings(["p"], _tab18, np.array([0.35]), np.array([np.inf]), _f18, how="a bootstrap")
 _src18 = inspect.getsource(est)
+# v2.12.20 (review r1, S2-4): the default action now names the percentile interval of sim_bootstrap, which stays
+# inside the bounds, with its coverage caveat; changed on purpose
 check("v2.12.18 (r2) the notice for an interval past a bound: by default (emm, indirect_inference) the action names "
-      "a bootstrap from the simulator; gmm passes how='a bootstrap' and is the only caller that does; "
+      "the percentile interval of sim_bootstrap (v2.12.20); gmm passes how='a bootstrap' and is the only caller that does; "
       "diagnostics.newey_west_lags, named by the message of hac_lags, is 4 (n / 100)^(2/9) rounded down (4 at 200, "
       "6 at 1000)",
-      len(_hd18) == 1 and _hd18[0]["action"].endswith("or a bootstrap from the simulator for an interval that respects it")
+      len(_hd18) == 1 and _hd18[0]["action"].endswith("or the percentile interval of estimation.sim_bootstrap (it stays "
+                                                       "inside the bounds; where it was measured, in v2.12.20, it covered "
+                                                       "less than the studentized one) for an interval that respects it")
       and len(_hg18) == 1 and _hg18[0]["action"].endswith("or a bootstrap for an interval that respects it")
       and _src18.count("_ci_bound_findings(names, tab, lo, hi, _finding)\n") == 2
       and _src18.count('_ci_bound_findings(names, tab, lo, hi, _finding, how="a bootstrap")') == 1

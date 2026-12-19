@@ -51,7 +51,7 @@ check("version 2.12.20 or later in reporting.py and the marketplace; the v2.12.2
 _cw = ("covered s_y 89.4% (n = 1000) and 91.0% (n = 2000), where the asymptotic one covered 84.1% and 86.8%, and a and "
        "s_w 96.2% to 98.3%", "where the asymptotic interval is right, 93.8% to 96.5%",
        "covered s_y only 43.5% to 71.2%", "with B = 199 the AR(1) designs got 92.5% to 95.3%",
-       "about 0.7 s (n = 1000) and 1.5 s (n = 2000) on one core", "The plan's rule asked for 92% on s_y at n = 1000",
+       "a median of 1.0 s (n = 1000) and 1.8 s (n = 2000) on a GitHub Actions runner, so B = 399 is about 7 and 12 minutes", "The plan's rule asked for 92% on s_y at n = 1000",
        "the decision to ship the studentized one as a partial remedy was the user's",
        "83% to 90% coverage in v2.12.18", "(85% to 90% of the time of a fit)",
        "(band fixed before from 600 others: 0.922 and 0.920)", "covered s_y 91.2% and 93.8% in the same records",
@@ -65,12 +65,12 @@ check("CHANGELOG v2.12.20 has 'What changes for a script written before', 'Level
 _ds = flat(est.sim_bootstrap.__doc__)
 check("sim_bootstrap's docstring: the interval, the measured coverages, B, the time and the seeding, once each",
       missing(_ds, ('"studentized" (the default) is estimate - q(t) * se',
-                    "the studentized interval covered a and s_w 96.2% to 98.3%, s_y 89.4% (n = 1000) and 91.0% (n = 2000)",
+                    "the studentized interval covered a and s_w 96.2% to 98.3%, s_y 89.4% (n = 1000) and 91.0% (n = 2000)", "396 samples at n = 1000 and 400 at n = 2000",
                     "the asymptotic one of emm covered s_y 84.1% and 86.8%",
                     "the percentile, basic and normal ones covered s_y only 43.5% to 71.2%",
                     "the studentized one covered 93.8% to 96.5%", "B = 399 by default",
                     "92.5% to 95.3% in those AR(1) designs and s_y 88.6% and 89.7%",
-                    "92.5% to 94.5% and 87.9% and 90.2%", "so B = 399 is about 5 and 10 minutes",
+                    "92.5% to 94.5% and 87.9% and 90.2%", "so B = 399 is about 7 and 12 minutes",
                     "np.random.SeedSequence(seed).spawn(B), one per refit",
                     "draw_data is called first, then draw_sim, then draw_data again for the sets of cov_shocks")) == [],
       missing(_ds, ('"studentized" (the default)',)))
@@ -81,8 +81,8 @@ check("emm's docstring: the notice and sim_bootstrap with the measured coverage;
                     "84.1% and 86.8%", "covered s_y less than this one (43.5% to 71.2%)")) == []
       and "there is no function for it yet" not in _de, "")
 check("the notice of emm: the measured coverage and the call, no placeholder",
-      missing(est._EMM_ASYM_TEXT, ("covered 84.1% of the samples at n = 1000 and 86.8% at n = 2000 (v2.12.20, 400 "
-                                   "samples each)",)) == []
+      missing(est._EMM_ASYM_TEXT, ("covered 84.1% of the samples at n = 1000 and 86.8% at n = 2000 (v2.12.20; 396 and 400 "
+                                   "samples)",)) == []
       and missing(est._EMM_ASYM_ACTION, ("estimation.sim_bootstrap(estimation.emm, args, draw_data, draw_sim)",
                                          "covered the scale 89.4% and 91.0% there, which is better and still short",
                                          "and 93.8% to 96.5% in an AR(1)")) == []
