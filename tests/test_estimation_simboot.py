@@ -20,6 +20,7 @@ start by importing this file (Windows).
 import contextlib
 import functools
 import io
+import os
 import sys
 import warnings
 from pathlib import Path
@@ -61,6 +62,10 @@ def ls_shocks(g):
 def ls_closed(y, sh):
     s1 = y.std() / np.mean([e.std() for e in sh])
     return np.array([y.mean() - s1 * np.mean([e.mean() for e in sh]), s1])
+
+
+def ls_data_dies(g):                       # a process that stops: the pool breaks (review r2 of v2.12.20, S3-3)
+    os._exit(3)
 
 
 def ls_data_short(g):                     # one row short: the size check
@@ -252,6 +257,10 @@ def main():
           raises(lambda: est.sim_bootstrap(est.indirect_inference, {**ls_args(y, sh), "statistic": lambda z: ls_stat(z)},
                                            ls_data, ls_shocks, B=50, procs=2), "procs > 1 needs functions"))
 
+    check("sim_bootstrap: with procs=2, a process that stops is turned into a message of the skill (BrokenProcessPool)",
+          raises(lambda: est.sim_bootstrap(est.indirect_inference, ls_args(y, sh), ls_data_dies, ls_shocks, B=50,
+                                           procs=2), "the processes stopped"))
+
     # --- 5. lost refits ---------------------------------------------------------------------------------------------
     # the original simulation shocks start at -2, under every cut below, so that only refits can fail
     shf = [np.r_[-2.0, e_[1:]] for e_ in sh]
@@ -409,7 +418,9 @@ def main():
                                                alpha=1.5), "between 0 and 1"))
     check("sim_bootstrap: a seed that is not an integer is refused",
           raises(lambda: est.sim_bootstrap(est.indirect_inference, ls_args(y, sh, cov), ls_data, ls_shocks, B=B,
-                                           seed=None), "seed must be an integer"))
+                                           seed=None), "seed must be an integer")
+          and raises(lambda: est.sim_bootstrap(est.indirect_inference, ls_args(y, sh, cov), ls_data, ls_shocks, B=B,
+                                               seed=True), "seed must be an integer"))
     # draw_sim of another size (S2-5)
     check("sim_bootstrap: draw_sim with another number of sets, or shorter sets, is refused",
           raises(lambda: est.sim_bootstrap(est.indirect_inference, ls_args(y, sh, cov), ls_data,
@@ -454,7 +465,7 @@ def main():
     check("sim_bootstrap: only the parameter without a standard error in the original fit loses its intervals",
           rs1 is not None and bool(np.all(np.isnan(rs1["intervals"].loc["sigma"])))
           and bool(np.all(np.isfinite(rs1["intervals"].loc["mu"])))
-          and any("no standard error for sigma:" in w["message"] for w in rs1["warnings"]), rs1 and rs1["warnings"])
+          and any("no standard error for sigma (its warnings give the cause)" in w["message"] for w in rs1["warnings"]), rs1 and rs1["warnings"])
     # tails (S3-4): one case on each side of B alpha / 2 = 2.5
     tails = []
     for b_ in (99, 100):
@@ -475,9 +486,10 @@ def main():
         nm_b = ["mu", "sigma"][jb[0]]
         wbx = [w for w in (rbx or {}).get("warnings", []) if "does not know the bound" in w["message"]]
     check("sim_bootstrap: a notice names the parameter whose studentized interval passes its bound (refits on it "
-          "under 5%), with the percentile interval as the one that stays inside",
+          "under 5%): report it cut at the bound, not the percentile interval, with the coverage of both (review r2, S2-1)",
           bool(jb) and rbx is not None and len(wbx) == 1 and f"interval of {nm_b} [" in wbx[0]["message"]
-          and "the percentile interval in 'intervals' stays inside" in wbx[0]["action"]
+          and "report it cut at the bound, which does not change its coverage" in wbx[0]["action"]
+          and "do not swap in the percentile interval" in wbx[0]["action"] and "s_y 44% to 57%" in wbx[0]["action"]
           and not any("end on a bound" in w["message"] for w in rbx["warnings"]), (jb, rbx and rbx["warnings"]))
     ju = [j for j in range(2) if hi_st[j] > np.quantile(r["draws"][:, j], 0.97)]
     if ju:
@@ -487,6 +499,13 @@ def main():
         rbu = safe(lambda: est.sim_bootstrap(est.indirect_inference, ls_args(y, sh, cov, bounds=bu), ls_data, ls_shocks,
                                              B=B, seed=11, show=False))
         wbu = [w for w in (rbu or {}).get("warnings", []) if "does not know the bound" in w["message"]]
+    if jb:
+        rbp = safe(lambda: est.sim_bootstrap(est.indirect_inference, ls_args(y, sh, cov, bounds=bb), ls_data, ls_shocks,
+                                             B=B, seed=11, interval="percentile", show=False))
+    check("sim_bootstrap: the notice of an interval past a bound is judged on the interval chosen: with "
+          "interval='percentile' (which stays inside) there is none where the studentized one passes the bound",
+          bool(jb) and rbp is not None and rbp["table"]["ci_low"][nm_b] >= bnd - 1e-12
+          and not any("does not know the bound" in w["message"] for w in rbp["warnings"]), (jb, rbp and rbp["warnings"]))
     check("sim_bootstrap: the same notice for an interval that passes an upper bound",
           bool(ju) and rbu is not None and len(wbu) == 1 and "upper bound" in wbu[0]["message"], (ju, rbu and rbu["warnings"]))
     lo_rq2 = rq2["table"]["ci_low"]["sigma"] if rq2 is not None else np.nan
@@ -577,7 +596,9 @@ def main():
           and bool(np.all(re["table"]["estimate"] < re["table"]["ci_high"])), (re["table"], re["failures"]))
     check("sim_bootstrap with emm: a notice that the remedy is partial, with the coverage measured",
           any(w["level"] == "notice" and w["message"] == est._SIMBOOT_EMM_TEXT for w in re.get("warnings", []))
-          and "89.4%" in est._SIMBOOT_EMM_TEXT and "still short" in est._SIMBOOT_EMM_ACTION, re.get("warnings"))
+          and all(t_ in est._SIMBOOT_EMM_TEXT for t_ in ("89.4%", "91.0%", "n = 1000, 396 samples", "n = 2000, 400 samples",
+                                                          "84.1% and 86.8%"))
+          and "still short" in est._SIMBOOT_EMM_ACTION, re.get("warnings"))
     th_fit = re["fit"]["theta"].to_numpy() if re.get("table") is not None else None
     rt_ = safe(lambda: est.sim_bootstrap(est.emm, {**{k: v for k, v in ea.items() if k != "theta0"}, "theta": th_fit},
                                          lambda gg: gg.standard_normal(350), lambda gg: gg.standard_normal(20 * 300 + 50),
@@ -592,7 +613,9 @@ def main():
           "simulator, so emm gives none to either) get no interval of any kind, with a warning that names them; the "
           "original fit's warnings come as warnings",
           rz is not None and bool(np.all(np.isnan(rz["intervals"].to_numpy())))
-          and any(w["level"] == "warning" and "no standard error for phi, sigma" in w["message"] for w in rz["warnings"])
+          and any(w["level"] == "warning" and "no standard error for phi, sigma (its warnings give the cause)" in w["message"]
+                  and w["action"] == "do not report those estimates; act on the warnings of the original fit first"
+                  for w in rz["warnings"])
           and any(w["level"] == "warning" and w["message"].startswith("the original fit has a warning")
                   for w in rz["warnings"]), rz and rz["warnings"])
     fa = re["fit"]

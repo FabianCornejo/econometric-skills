@@ -2525,8 +2525,10 @@ def _bound_findings(names, est, se, lo, hi, _finding):
 
 
 def _ci_bound_findings(names, tab, lo, hi, _finding,
-                       how="the percentile interval of estimation.sim_bootstrap (it stays inside the bounds; where "
-                           "it was measured, in v2.12.20, it covered less than the studentized one)"):
+                       how="the studentized interval of estimation.sim_bootstrap cut at the bound (cutting does not "
+                           "change its coverage; its percentile interval stays inside the bounds but covered much "
+                           "less where it was measured: v2.12.20, stochastic volatility, a 52% to 70% and s_y 44% to "
+                           "57% against 89% to 98%; review r2 of v2.12.20)"):
     """v2.12.1: a notice for each parameter whose normal interval crosses a bound it is not already near (those
     have the warning of _bound_findings): the interval covers values the model excludes. how: the bootstrap the
     caller has (gmm has no simulator: review r1 of v2.12.18)."""
@@ -3703,9 +3705,8 @@ def sim_bootstrap(estimator, args: dict, draw_data, draw_sim, B: int = 399, seed
     if np.any(noid):
         warns.append(_finding(
             "warning", "the original fit has no standard error for " + ", ".join(nm for nm, b_ in zip(names, noid) if b_)
-            + ": it does not identify them (see its warnings), so no bootstrap interval is given for them",
-            "do not report those estimates; fix the identification first (a richer auxiliary model or statistics, "
-            "or fix the parameter)"))
+            + " (its warnings give the cause), so no bootstrap interval is given for them",
+            "do not report those estimates; act on the warnings of the original fit first"))   # review r2, S3-4
     nan_st = [nm for nm, v, b_ in zip(names, ivs["studentized"][0], noid) if not np.isfinite(v) and not b_]
     if interval == "studentized" and nan_st:
         warns.append(_finding(
@@ -3749,8 +3750,9 @@ def sim_bootstrap(estimator, args: dict, draw_data, draw_sim, B: int = 399, seed
             warns.append(_finding(
                 "notice", f"the {interval} interval of {nm} [{lo[j]:.6g}, {hi[j]:.6g}] passes its "
                 + " and ".join(sides) + f": the {interval} interval does not know the bound",
-                "report it cut at the bound with this caveat; the percentile interval in 'intervals' stays inside the "
-                "bounds, and where it was measured (v2.12.20) it covered less than the studentized one"))
+                "report it cut at the bound, which does not change its coverage, and say so; do not swap in the "
+                "percentile interval: it stays inside the bounds but covered much less where it was measured "
+                "(v2.12.20, stochastic volatility: a 52% to 70%, s_y 44% to 57%, against 89% to 98% for the studentized one)"))                                       # review r2 of v2.12.20, S2-1
     method = f"Bootstrap from the simulator ({kind}, {B} refits, {interval} interval)"
     used = {"estimator": kind, "B": B, "B_kept": len(kept), "seed": seed, "alpha": alpha, "interval": interval,
             "procs": int(procs), "refit_starts": "the estimate only",
