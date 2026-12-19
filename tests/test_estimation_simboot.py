@@ -31,6 +31,7 @@ from scipy import signal
 
 import _console  # noqa: E402,F401  (Windows-safe console output)
 import estimation as est
+from reporting import _finding as _f_
 
 ok = []
 H, N_LS = 5, 120
@@ -396,6 +397,11 @@ def main():
           r10 is not None and r10["used"]["alpha"] == 0.10
           and np.allclose(r10["table"]["asym_ci_low"], rho - 1.6448536269514722 * se0, rtol=1e-9)
           and np.allclose(r10["table"]["ci_low"], t10, rtol=1e-7), r10 and r10["table"])
+    r10b = safe(lambda: est.sim_bootstrap(est.indirect_inference, ls_args(y, sh, cov), ls_data, ls_shocks, B=B, seed=11,
+                                          alpha=0.10, show=False))
+    check("sim_bootstrap: alpha passed to the function (none in args) also sets the asymptotic interval of the fit",
+          r10b is not None and np.allclose(r10b["table"]["asym_ci_low"], rho - 1.6448536269514722 * se0, rtol=1e-9)
+          and np.allclose(r10b["table"]["ci_low"], t10, rtol=1e-7), r10b and r10b["table"])
     check("sim_bootstrap: two different alphas are refused, and an alpha outside (0, 1)",
           raises(lambda: est.sim_bootstrap(est.indirect_inference, {**ls_args(y, sh, cov), "alpha": 0.10}, ls_data,
                                            ls_shocks, B=B, alpha=0.05), "one alpha per analysis")
@@ -473,6 +479,26 @@ def main():
           bool(jb) and rbx is not None and len(wbx) == 1 and f"interval of {nm_b} [" in wbx[0]["message"]
           and "the percentile interval in 'intervals' stays inside" in wbx[0]["action"]
           and not any("end on a bound" in w["message"] for w in rbx["warnings"]), (jb, rbx and rbx["warnings"]))
+    ju = [j for j in range(2) if hi_st[j] > np.quantile(r["draws"][:, j], 0.97)]
+    if ju:
+        bnu = float(np.quantile(r["draws"][:, ju[0]], 0.97))
+        bu = [(None, None), (1e-6, None)]
+        bu[ju[0]] = (bu[ju[0]][0], bnu)
+        rbu = safe(lambda: est.sim_bootstrap(est.indirect_inference, ls_args(y, sh, cov, bounds=bu), ls_data, ls_shocks,
+                                             B=B, seed=11, show=False))
+        wbu = [w for w in (rbu or {}).get("warnings", []) if "does not know the bound" in w["message"]]
+    check("sim_bootstrap: the same notice for an interval that passes an upper bound",
+          bool(ju) and rbu is not None and len(wbu) == 1 and "upper bound" in wbu[0]["message"], (ju, rbu and rbu["warnings"]))
+    lo_rq2 = rq2["table"]["ci_low"]["sigma"] if rq2 is not None else np.nan
+    check("sim_bootstrap: a parameter whose refits pile on a bound (about 20% on the lower bound) gets that warning and "
+          "not the notice of an interval that passes it (its interval does pass it here)",
+          rq2 is not None and lo_rq2 < q20 and any("end on a bound" in w["message"] for w in rq2["warnings"])
+          and not any("does not know the bound" in w["message"] for w in rq2["warnings"]), (lo_rq2, q20))
+    bf = est._bound_findings(["p"], np.array([0.0]), np.array([0.1]), np.array([0.0]), np.array([np.inf]), _f_)
+    check("emm and indirect_inference: the warning of an estimate at a bound says that a bootstrap from the simulator "
+          "is not valid there either (it used to advise one)",
+          len(bf) == 1 and "is not valid at a bound either (Andrews 2000)" in bf[0]["action"]
+          and "and use a bootstrap" not in bf[0]["action"], bf)
     # refits without a standard error (S3-5): one case on each side of 20, and a standard error of 0
     def se_wrapped(kind_, k_bad):
         cnt_ = {"n": 0}
@@ -488,7 +514,7 @@ def main():
             return f_
         return w_
     outs = {}
-    for kind_, k_bad in (("nan", 41), ("nan", 40), ("zero", 10)):
+    for kind_, k_bad in (("nan", 41), ("nan", 40), ("zero", 10), ("nan", 4), ("nan", 3)):
         w_ = se_wrapped(kind_, k_bad)
         est.indirect_inference = w_
         try:
@@ -504,6 +530,12 @@ def main():
           and bool(np.all(np.isfinite(o40["table"]["ci_low"]))) and o40["used"]["studentized_refits"]["mu"] == 20
           and any("left out of the studentized interval: mu (40 of 60)" in w["message"] for w in o40["warnings"]),
           (o41 and o41["warnings"], o40 and o40["warnings"]))
+    o4, o3 = outs[("nan", 4)], outs[("nan", 3)]
+    check("sim_bootstrap: 4 of 60 refits without a standard error (6.7%) give the notice, 3 of 60 (5%) do not",
+          o4 is not None and o3 is not None
+          and any("left out of the studentized interval" in w["message"] for w in o4["warnings"])
+          and not any("left out of the studentized interval" in w["message"] for w in o3["warnings"]),
+          (o4 and o4["warnings"], o3 and o3["warnings"]))
     check("sim_bootstrap: refits with a standard error of 0 are left out of the studentized interval and counted",
           oz is not None and oz["used"]["studentized_refits"] == {"mu": 50, "sigma": 50}, oz and oz["used"])
     # the order of the draws with cov_shocks
