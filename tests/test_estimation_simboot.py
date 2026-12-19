@@ -257,9 +257,13 @@ def main():
           raises(lambda: est.sim_bootstrap(est.indirect_inference, {**ls_args(y, sh), "statistic": lambda z: ls_stat(z)},
                                            ls_data, ls_shocks, B=50, procs=2), "procs > 1 needs functions"))
 
+    try:                                     # any other exception is a FAIL here, not a crash of the file
+        est.sim_bootstrap(est.indirect_inference, ls_args(y, sh), ls_data_dies, ls_shocks, B=50, procs=2)
+        broke = ("none", False)
+    except Exception as e:
+        broke = (type(e).__name__, "the processes stopped" in str(e))
     check("sim_bootstrap: with procs=2, a process that stops is turned into a message of the skill (BrokenProcessPool)",
-          raises(lambda: est.sim_bootstrap(est.indirect_inference, ls_args(y, sh), ls_data_dies, ls_shocks, B=50,
-                                           procs=2), "the processes stopped"))
+          broke == ("ValueError", True), broke)
 
     # --- 5. lost refits ---------------------------------------------------------------------------------------------
     # the original simulation shocks start at -2, under every cut below, so that only refits can fail
