@@ -944,10 +944,19 @@ check("v2.12.22: a covariance that is not positive semi-definite (correlations 0
               and "pair by pair" in _at(o_["warnings"], 0, "action") for o_, p_ in _npsd),
       [(o_["converged"], p_) for o_, p_ in _npsd])
 _two = lambda rho_: np.array([[1.0, rho_], [rho_, 1.0]])    # noqa: E731  eigenvalues 1 - rho and 1 + rho
+
+
+def _cs(S_):
+    try:
+        return fe._cov_state(np.asarray(S_, float))
+    except Exception as e_:  # noqa: BLE001
+        return f"raised {type(e_).__name__}"
+
+
 _eps = float(np.finfo(float).eps)
 _rs = np.random.default_rng(221203)
-_st_few = [fe._cov_state(np.cov(_rs.standard_normal((12, 12)), rowvar=False)) for _ in range(30)]    # rank 11
-_st_full = [fe._cov_state(np.cov(_rs.standard_normal((14, 12)), rowvar=False)) for _ in range(30)]
+_st_few = [_cs(np.cov(_rs.standard_normal((12, 12)), rowvar=False)) for _ in range(30)]    # rank 11
+_st_full = [_cs(np.cov(_rs.standard_normal((14, 12)), rowvar=False)) for _ in range(30)]
 _Szero = np.diag([0.04, 0.0, 0.09])
 _Szc = _Szero.copy()
 _Szc[0, 1] = _Szc[1, 0] = 1e-3
@@ -957,13 +966,13 @@ check("v2.12.22: the state of a covariance, from the eigenvalues of its correlat
       "of exactly 1, an asset of zero variance, a matrix of zeros and 30 of 30 covariances of 12 assets from 12 "
       "observations; full rank with a correlation of 1 - 64 eps, with 14 observations (30 of 30) and with variances "
       "of 1 and 1e-16 (each asset is judged in units of its own volatility)",
-      fe._cov_state(_two(1 + 2e-9)) == "not_psd" and fe._cov_state(_two(1 + 2e-11)) == "singular"
-      and fe._cov_state(np.diag([0.04, -1e-30])) == "not_psd" and fe._cov_state(_Szc) == "not_psd"
-      and fe._cov_state(_two(1.0)) == "singular" and fe._cov_state(_Szero) == "singular"
-      and fe._cov_state(np.zeros((2, 2))) == "singular" and _st_few == ["singular"] * 30
-      and fe._cov_state(_two(1 - 64 * _eps)) == "ok" and _st_full == ["ok"] * 30
-      and fe._cov_state(np.diag([1.0, 1e-16])) == "ok" and fe._cov_state(_S22) == "ok"
-      and fe._PSD_TOL == 1e-10, (_st_few.count("singular"), _st_full.count("ok"), fe._cov_state(_two(1 + 2e-11))))
+      _cs(_two(1 + 2e-9)) == "not_psd" and _cs(_two(1 + 2e-11)) == "singular"
+      and _cs(np.diag([0.04, -1e-30])) == "not_psd" and _cs(_Szc) == "not_psd"
+      and _cs(_two(1.0)) == "singular" and _cs(_Szero) == "singular"
+      and _cs(np.zeros((2, 2))) == "singular" and _st_few == ["singular"] * 30
+      and _cs(_two(1 - 64 * _eps)) == "ok" and _st_full == ["ok"] * 30
+      and _cs(np.diag([1.0, 1e-16])) == "ok" and _cs(_S22) == "ok"
+      and fe._PSD_TOL == 1e-10, (_st_few.count("singular"), _st_full.count("ok"), _cs(_two(1 + 2e-11))))
 _Xf = np.random.default_rng(221204).standard_normal((10, 30)) * 0.01
 _Sf = np.cov(_Xf, rowvar=False)
 _mf = np.linspace(2e-4, 6e-4, 30)
@@ -1022,11 +1031,13 @@ check("v2.12.22: the certificate of a frontier point is a true bound and refuses
       "for the target (enumeration) is at least (1 - gap)^2 times theirs, and the gap equals the minimum over gamma "
       "found by linear programming (scipy linprog, 1e-9); the half-half portfolio of two assets of variances 0.04 "
       "and 0.09 has a gap of 0.385 when the target is the largest mean, which the two share, and of 1 with equal "
-      "means and a third asset of variance 0.01; a point 1e-6 off its target return is refused and one 1e-12 off is "
-      "not",
+      "means and a third asset of variance 0.01, and of 1 too when that third asset has the target return and the "
+      "other two are either side of it; a point 1e-6 off its target return is refused and one 1e-12 off is not",
       _okp and _np_ == 160 and max(_dlp) < 1e-9
       and abs(fe._kkt_gap(_Stie, _wtie, d=np.array([0.0, 0.0, -0.02])) - (1 - 0.02 / 0.0325)) < 1e-12
       and fe._kkt_gap(_Stie, _wtie, d=np.zeros(3)) == 1.0
+      and fe._kkt_gap(_Stie, _wtie, d=np.array([-0.025, 0.025, 0.0])) == 1.0
+      and abs(_gap_lp(_Stie, _wtie, np.array([-0.025, 0.025, 0.0])) - 1.0) < 1e-9
       and fe._kkt_gap(_S22, _wopt, d=_d95 + 1e-6 * np.abs(_d95).max()) == np.inf
       and fe._kkt_gap(_S22, _wopt, d=_d95 + 1e-12 * np.abs(_d95).max()) < 1e-9,
       (_okp, _np_, max(_dlp), _gmin, fe._kkt_gap(_Stie, _wtie, d=np.array([0.0, 0.0, -0.02]))))

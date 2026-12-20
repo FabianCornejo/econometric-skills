@@ -50,15 +50,29 @@ check("version 2.12.22 or later in reporting.py and the marketplace; the v2.12.2
       and tuple(int(v) for v in mk["version"].split(".")) >= (2, 12, 22) and entry != "" and "@@" not in entry
       and cl.index("## v2.12.22 — ") < cl.index("## v2.12.21 — "), (reporting.SKILL_VERSION, mk["version"]))
 _cw = ("800 covariances of 2 to 50 assets", "each in nine units",
-       "off by a median of 0.143, and by more than 0.01 in 519 of 520 portfolios with a unique solution",
-       "With annualized inputs it was off by more than 0.01 in 215 of 520",
+       "had a median of 0.143 and was above 0.01 in 519 of 520 portfolios with a unique solution",
+       "With annualized inputs it was above 0.01 in 215 of 520",
        "Of the 65541 frontier points the function returned (72000 were requested",
        "34994 had a volatility more than 1e-6 above the least volatility for their return",
        "in daily units 5622 of 7970 were more than 1% above",
        "more than 1e-4 off in 761 of 1292 cases in daily units and in 429 with annualized inputs",
        "a relative gap of 1e-10 or less",
-       "the gap of right solutions was at most 1.099e-13 and that of the wrong ones (weights more than 1e-4 off) at "
-       "least 1.067e-07, 5.99 orders of magnitude apart",
+       "the gap of the reference solutions was at most 1.099e-13 and that of the wrong ones (weights more than 1e-4 "
+       "off) at least 1.067e-07, 5.99 orders of magnitude apart",
+       "gaps of right solutions up to 5.8e-11", "0.07 and 0.47 times (annualized and daily inputs)",
+       "48, 61 and 290 without one between 1e-8 and 1",
+       "of 279 that were not positive semi-definite, 268 got a certificate and 14 of those were not the minimum "
+       "(variance up to 1.375 times the least, by enumeration)",
+       "smallest eigenvalue below −1e-10 times the largest",
+       "in 5500 covariances that are positive semi-definite by construction",
+       "the ratio was at most 1.326e-15, and the wrongly certified matrices had 8.733e-07 or more",
+       "173 perturbed matrices of that kind were measured, and none of the 171 certified was wrong",
+       "off by 2.76 in relative terms with 30 assets and 10 observations",
+       "200 of 200 covariances flagged in each of three designs with fewer observations than assets (30 and 10, 100 "
+       "and 60, 50 and 50)", "the ratio reached 0.785 of the threshold",
+       "peaked at 617 MB of process memory and took 3.3 s (the review measured 4071 MB with 1000 assets)",
+       "142 MB and 0.3 s with 500 assets (135 MB before the call), 189 MB and 1.2 s with 1000 (165 MB before the call)",
+       "in the three calls the review tried, `main` returned that asset as the minimum-variance portfolio in two",
        "(981 of 4680 minimum-variance portfolios certified)", "took 3.02 to 19.06 times the time of `main`",
        "took 0.07 to 0.43 times", "7200 of 7200 minimum-variance portfolios and 72000 of 72000 frontier points certified",
        "weights within 9.44e-16 of the enumeration (3240 cases) and tangency weights within 4.11e-15 (8028 cases)",
@@ -70,16 +84,19 @@ _cw = ("800 covariances of 2 to 50 assets", "each in nine units",
        "in 10917 of 10917 calls", "in 5736 of them a portfolio found by brute force had a better one",
        "in 2340 of 2340 calls with `rf` 0.001 above", "in 2340 of 2340 with `rf` 0.05 above, 1035 of these with no "
        "warning at all", "a median largest absolute value of 4.12e+14",
-       "took 0.277 s summed over 5 covariances, against 3.434 s on `main`",
+       "took 0.267 s summed over 5 covariances, against 3.571 s on `main`",
        "(quadprog 1.5.8, R 4.6.2; `tools/r_reference/frontier_v21222_reference.R`)",
        "within 9.992e-16 of R's, and within 6.321e-09 of R's tangency portfolio found by a scan of the frontier "
        "(tolerance 1e-6)", "(scipy 1.14.1, numpy 2.1.3)")
 check("CHANGELOG v2.12.22: each measured number once, in its sentence (the numbers are those of the logs in "
       "claude/scripts/v21222 of the development repository)", missing(flat(entry), _cw) == [], missing(flat(entry), _cw))
 check("CHANGELOG v2.12.22: the entry names the rule of SKILL.md the function now keeps, says that SKILL.md is unchanged "
-      "(no routing round), what changes for a user, what was not measured, the checks and the levels",
+      "(no routing round), what the independent review found, what changes for a user, what was not measured or "
+      "done, the checks and the levels",
       missing(flat(entry), ("\"No number from an estimator that did not converge\"", "`SKILL.md` is unchanged",
-                            "**What changes for a user.**", "**Not measured.**", "**Checks:**",
+                            "**What changes for a user.**", "**Not measured, not done.**", "**Checks:**",
+                            "**Inputs that give no portfolio (from the independent review).**",
+                            "the closed form itself is not verified", "Both are in the backlog",
                             "**Levels in `VALIDATION.md` after this release**",
                             "The function no longer calls SLSQP")) == [], entry[:200])
 _m = re.search(r"\*\*Checks:\*\* (\d+) in (\d+) files", entry)
@@ -94,20 +111,29 @@ check("the number of checks is the same in the CHANGELOG entry, the README and t
 _doc = flat(fe.efficient_frontier.__doc__)
 check("docstring of efficient_frontier: the numbers measured on the old weights, each once, the tolerance of the "
       "certificate (the constant is 1e-10) and the two cases with no tangency portfolio",
-      missing(_doc, ("a relative gap of 1e-10 or less", "(largest weight off by a median of 0.14, above 0.01 in 519 of "
-                     "520 portfolios of 2 to 50 assets; annualized inputs, above 0.01 in 215 of 520)",
+      missing(_doc, ("a relative gap of 1e-10 or less", "(the largest error in a weight had a median of 0.14 and was "
+                     "above 0.01 in 519 of 520 portfolios of 2 to 50 assets; annualized inputs, above 0.01 in 215 of "
+                     "520)", "for the tangency portfolio, a bound on the Sharpe ratio",
+                     "smallest eigenvalue of its correlation matrix below -1e-10 times the largest",
+                     "the closed form itself is not verified",
                      "long-only, when no asset has mu above rf; with short sales, when rf is at or above the GMV's "
                      "expected return", "a NOTICE says so whenever tangency weights are returned",
                      "With an exactly singular covariance (a repeated asset) the minimum variance is unique and the "
-                     "weights are not", "Verified with volatilities up to 6 orders of magnitude apart across the "
-                     "assets; 8 orders apart, part of the portfolios cannot be verified")) == []
-      and fe._KKT_TOL == 1e-10 and not hasattr(fe, "optimize"),
+                     "weights are not", "Measured with volatilities up to 6 orders of magnitude apart across the "
+                     "assets (1 tangency portfolio of 300 not verified at 6 orders); 8 orders apart, part of the "
+                     "portfolios cannot be verified")) == []
+      and fe._KKT_TOL == 1e-10 and fe._PSD_TOL == 1e-10 and not hasattr(fe, "optimize"),
       (missing(_doc, ("a relative gap of 1e-10 or less",)), fe._KKT_TOL))
 _src = read("econometrics/scripts/finance_empirics.py")
-check("the comment next to the tolerance gives the two measured gaps it sits between, as in the CHANGELOG (1.1e-13 "
-      "and 1.07e-7), and the module no longer imports scipy.optimize",
-      _src.count("_KKT_TOL = 1e-10      # relative gap; measured for v2.12.22: right solutions at most 1.1e-13, wrong "
-                 "ones at least 1.07e-7") == 1 and "from scipy import stats\n" in _src and "optimize." not in _src
+check("the comments next to the two tolerances give the measured values each sits between, as in the CHANGELOG (gap: "
+      "1.1e-13 and 1.07e-7, and 5.8e-11 with volatilities 6 orders apart; eigenvalue ratio: 1.4e-15 and 8.7e-7), and "
+      "the module no longer imports scipy.optimize",
+      missing(flat(_src.replace("#", " ")), (
+          "_KKT_TOL = 1e-10 relative gap; measured for v2.12.22 on 800 covariances of 2 to 50 assets: reference "
+          "solutions at most 1.1e-13, wrong ones at least 1.07e-7 (right ones reach 5.8e-11 with volatilities 6 orders "
+          "apart)", "_PSD_TOL = 1e-10 smallest eigenvalue of the correlation matrix over the largest; measured for "
+          "v2.12.22: positive semi-definite covariances at most 1.4e-15 below zero, wrongly verified ones at least "
+          "8.7e-7")) == [] and "from scipy import stats\n" in _src and "optimize." not in _src
       and "import optimize" not in _src, _src.count("optimize."))
 _ref = flat(read("econometrics/references/empirical-finance.md"))
 check("empirical-finance.md, section 6: how the long-only weights are obtained and verified, 'converged' and "
@@ -115,6 +141,9 @@ check("empirical-finance.md, section 6: how the long-only weights are obtained a
       missing(_ref, ("long-only (`short=False`) by an active-set quadratic programme, each portfolio returned only when "
                      "its optimality conditions hold, in any period units (v2.12.22",
                      "Read `converged` and relay every entry of `warnings`",
+                     "when `cov` is not positive semi-definite (a covariance computed pair by pair on returns with "
+                     "missing values can be) or, with short sales, singular (fewer observations than assets: use "
+                     "`shrink_cov`)",
                      "long-only: no asset with mu above rf; with short sales: rf at or above the minimum-variance "
                      "portfolio's expected return", "Check first that rf is per period, in the units of mu")) == [],
       missing(_ref, ("Read `converged` and relay every entry of `warnings`",)))

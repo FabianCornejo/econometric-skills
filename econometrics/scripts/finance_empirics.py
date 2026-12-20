@@ -682,7 +682,7 @@ def _cov_state(S) -> str:
     zero relative to the largest (the tolerance of numpy.linalg.matrix_rank)."""
     d = np.diag(S)
     pos = d > 0
-    if (d < 0).any() or (S[~pos] != 0).any():
+    if (S[~pos] != 0).any():        # a negative variance, or a zero variance with a covariance
         return "not_psd"
     if not pos.any():
         return "singular"
