@@ -824,9 +824,8 @@ def efficient_frontier(mu, cov, rf: float | None = None, short: bool = True, n_p
       "tangency_weights", "tangency": only with rf; the same shapes as the GMV pair, the portfolio of largest Sharpe;
       "converged": dict, keys ["gmv", "tangency", "frontier_points", "frontier_requested"]: gmv and tangency True when
             the weights are returned (tangency None without rf), and how many of the n_points are in "frontier".
-            Long-only, True means verified as the optimum; with short sales it means the closed form was computed
-            from a finite, positive semi-definite covariance that is not singular to working precision, and the
-            closed form itself is not verified (see below);
+            Long-only, True means verified as the optimum; with short sales (v2.12.23) it means that the estimated
+            relative error of the closed form is 5e-08 or less (see below);
       "warnings": list of dicts, keys ["level", "message", "action"]; relay each one. Weights and statistics are NaN
             when "converged" is False for them: a WARNING says why. Never report a NaN portfolio or replace it.
 
@@ -853,11 +852,24 @@ def efficient_frontier(mu, cov, rf: float | None = None, short: bool = True, n_p
     combines others, an asset of zero variance: put a riskless asset in rf, not in cov). A missing value in mu leaves
     the minimum-variance weights and no frontier. cov is replaced by its symmetric part.
 
-    With short sales the closed form is not verified: a badly conditioned covariance, or expected returns that are
-    nearly equal, lose digits with no warning, and so does a constant column in the returns, such as cash (its
-    variance is rounding noise, not zero: frontier points that are finite and wrong): put a riskless asset in rf,
-    never in cov. Frontier points that are not finite are left out of the table with a WARNING, and with expected
-    returns that are all equal the frontier is the minimum-variance portfolio, in both branches.
+    With short sales (v2.12.23) each portfolio of the closed form (minimum variance, tangency, each frontier point) is
+    returned only if its estimated relative error is 5e-08 or less; otherwise it is NaN, or left out of the frontier
+    table, with a WARNING. The estimate (`_short_error`) is the residual of the portfolio's first-order conditions, not
+    below machine epsilon, times the sum of the absolute weights, over the smallest eigenvalue of the correlation
+    matrix. It is an estimate measured against exact rational arithmetic, not a bound: of 288434 portfolios of 2 to 50
+    assets that were returned and compared, none was wrong by more than 1e-6 (in a weight or in the volatility) and
+    the largest error was 9.4e-08. Before v2.12.23 nothing was checked: the closed form lost digits with no warning.
+    What is refused now: every frontier point when the returns behind cov have a constant column, such as cash (its
+    variance is rounding noise, not zero, and all of those points were wrong: put a riskless asset in rf, never in
+    cov); most frontier points when the expected returns are nearly equal; nearly every portfolio when an asset
+    nearly repeats or combines others; the tangency portfolio with rf within about 1e-10 of the GMV's expected return
+    (relative to the spread of the means). Also refused, though right: 6.5% of the portfolios from n + 1 observations
+    of n assets (0.4% from n + 2, none from 2n) and 29% of the frontier points with volatilities 6 orders of magnitude
+    apart (none with 4). Without a minimum-variance portfolio there is no frontier and no tangency portfolio. With
+    expected returns that are all equal the frontier is the minimum-variance portfolio, in both branches.
+
+    Long-only, an asset of zero variance in a positive semi-definite cov is the minimum-variance portfolio (v2.12.23;
+    with several, the one of largest mean), with a NOTICE: its volatility is 0 and its Sharpe ratio NaN.
 
     The tangency portfolio does not always exist, and then its weights are NaN with a WARNING: long-only, when no asset
     has mu above rf; with short sales, when rf is at or above the GMV's expected return (the closed form would give
