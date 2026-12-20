@@ -809,10 +809,11 @@ check("v2.12.22: an asset with zero variance in cov: the minimum variance cannot
       (_oz["converged"], _onan["converged"], _pwnan))
 _osn, _pwsn = _ef(_m22, _Sn, rf=_rf22, short=True, n_points=3)
 _oov, _pwov = _ef(_m22, _S22 * 1e-310, rf=_rf22, short=True, n_points=3)
+_oove, _ = _ef(np.full(6, 0.05), _S22 * 1e-310, short=True, n_points=3)
 check("v2.12.22: with short sales and a NaN in cov: weights NaN, an empty frontier, 'converged' False for both and "
       "one WARNING that counts the missing values (before: NaN with no word); and when the inverse of cov overflows "
       "(cov times 1e-310), the same with two WARNINGs that say the closed forms are not finite and to rescale, and "
-      "no other Python warning",
+      "no other Python warning (also with equal means: no frontier)",
       _osn["gmv_weights"].isna().all() and _osn["tangency_weights"].isna().all() and len(_osn["frontier"]) == 0
       and _osn["converged"] == {"gmv": False, "tangency": False, "frontier_points": 0, "frontier_requested": 3}
       and [w_["level"] for w_ in _osn["warnings"]] == ["warning"]
@@ -822,7 +823,9 @@ check("v2.12.22: with short sales and a NaN in cov: weights NaN, an empty fronti
       and len(_oov["warnings"]) == 2 and _pwov == [w_["message"] for w_ in _oov["warnings"]]
       and "closed-form minimum-variance weights are not finite" in _at(_pwov, 0)
       and "closed-form tangency weights are not finite" in _at(_pwov, 1)
-      and all("the inverse of cov overflowed" in w_["action"] for w_ in _oov["warnings"]),
+      and all("the inverse of cov overflowed" in w_["action"] for w_ in _oov["warnings"])
+      and _oove["gmv_weights"].isna().all() and len(_oove["frontier"]) == 0
+      and _oove["converged"] == {"gmv": False, "tangency": None, "frontier_points": 0, "frontier_requested": 3},
       (_osn["converged"], _pwsn, _oov["converged"], _pwov))
 _mn = _m22.copy()
 _mn[3] = np.nan
@@ -964,6 +967,16 @@ _Szero = np.diag([0.04, 0.0, 0.09])
 _Szc = _Szero.copy()
 _Szc[0, 1] = _Szc[1, 0] = 1e-3
 _Sbig = np.array([[1e-320, 1.0], [1.0, 1e-320]])
+
+
+def _blk(rho_):
+    """12 assets: two with correlation rho_, ten uncorrelated; eigenvalues 1 - rho_, 1 + rho_ and 1."""
+    B_ = np.eye(12)
+    B_[0, 1] = B_[1, 0] = rho_
+    return B_
+
+
+
 check("v2.12.22: the state of a covariance, from the eigenvalues of its correlation matrix: not positive "
       "semi-definite with a correlation of 1 + 2e-9 (ratio 1e-9, above the tolerance 1e-10), a negative variance, a "
       "zero variance with a covariance, or a correlation that is not finite (variances of 1e-320 with a covariance "
@@ -971,12 +984,14 @@ check("v2.12.22: the state of a covariance, from the eigenvalues of its correlat
       "1 - 8 eps (2 n eps from zero, inside the margin of 8 n eps), an asset of zero variance, a matrix of zeros and "
       "30 of 30 covariances of 12 assets from 12 observations; not singular with a correlation of 1 - 64 eps (16 n "
       "eps), with 14 observations (30 of 30) and with variances of 1 and 1e-16 (each asset is judged in units of its "
-      "own volatility)",
+      "own volatility); with 12 assets, two of them with a correlation of 1 - 128 eps, singular (the threshold is 8 "
+      "times n eps times the largest eigenvalue, 192 eps there), and with 1 - 1024 eps not",
       _cs(_two(1 + 2e-9)) == "not_psd" and _cs(_two(1 + 2e-11)) == "singular"
       and _cs(np.diag([0.04, -1e-30])) == "not_psd" and _cs(_Szc) == "not_psd" and _cs(_Sbig) == "not_psd"
       and _cs(_two(1.0)) == "singular" and _cs(_two(1 - 8 * _eps)) == "singular" and _cs(_Szero) == "singular"
       and _cs(np.zeros((2, 2))) == "singular" and _st_few == ["singular"] * 30
       and _cs(_two(1 - 64 * _eps)) == "ok" and _st_full == ["ok"] * 30
+      and _cs(_blk(1 - 128 * _eps)) == "singular" and _cs(_blk(1 - 1024 * _eps)) == "ok"
       and _cs(np.diag([1.0, 1e-16])) == "ok" and _cs(_S22) == "ok"
       and fe._PSD_TOL == 1e-10 and fe._RANK_TOL == 8,
       (_st_few.count("singular"), _st_full.count("ok"), _cs(_two(1 + 2e-11)), _cs(_two(1 - 8 * _eps)), _cs(_Sbig)))
@@ -1168,10 +1183,10 @@ check("v2.12.22: an infinite value is handled as a missing one, long-only and wi
       "returned, no frontier, no tangency portfolio), in cov (no portfolio; counted once) and in rf (no tangency "
       "portfolio); each with one WARNING that names the input, and no other Python warning",
       all(_infs["mu", sh_][0]["converged"] == {"gmv": True, "tangency": False, "frontier_points": 0, "frontier_requested": 3}
-          and _infs["mu", sh_][1] == [_infs["mu", sh_][0]["warnings"][0]["message"]]
-          and _infs["mu", sh_][1][0].startswith("mu has 1 missing or infinite values: the minimum-variance weights")
+          and _infs["mu", sh_][1] == [_at(_infs["mu", sh_][0]["warnings"], 0, "message")]
+          and _at(_infs["mu", sh_][1], 0).startswith("mu has 1 missing or infinite values: the minimum-variance weights")
           and _infs["cov", sh_][0]["converged"] == {"gmv": False, "tangency": False, "frontier_points": 0, "frontier_requested": 3}
-          and len(_infs["cov", sh_][1]) == 1 and _infs["cov", sh_][1][0].startswith("mu has 0 missing or infinite values and cov has 1 ")
+          and len(_infs["cov", sh_][1]) == 1 and _at(_infs["cov", sh_][1], 0).startswith("mu has 0 missing or infinite values and cov has 1 ")
           and _infs["rf", sh_][0]["converged"] == {"gmv": True, "tangency": False, "frontier_points": 3, "frontier_requested": 3}
           and _infs["rf", sh_][1] == ["rf is not a finite number (inf): the tangency weights are NaN"]
           for sh_ in (False, True)), {k_: (v_[0]["converged"], v_[1]) for k_, v_ in _infs.items()})
@@ -1189,17 +1204,21 @@ check("v2.12.22: a cov that is not symmetric is replaced by its symmetric part, 
           and a_[0]["gmv"] == s_[0]["gmv"] and a_[0]["converged"]["frontier_points"] == 4 for a_, s_ in _asy),
       [(a_[0]["converged"], a_[1]) for a_, s_ in _asy])
 _mnp = [_ef([0.05, np.nan, 0.07], _Snp, rf=0.01, short=sh_, n_points=3) for sh_ in (False, True)]
+_both = [_ef(_mn, _Sn, short=sh_, n_points=3)[1] for sh_ in (False, True)]
 _omz, _pwmz = _ef(_mn, _Sz, short=False, n_points=3)
 check("v2.12.22: a missing mean next to a covariance that gives no minimum-variance portfolio: two WARNINGs, one for "
       "each cause, so that both are fixed at once, and the one about mu does not say that the weights are returned "
-      "(a cov that is not positive semi-definite, both branches; an asset of zero variance, long-only)",
+      "(a cov that is not positive semi-definite, both branches; an asset of zero variance, long-only); with a "
+      "missing value in cov too, one WARNING counts both",
       all(o_["gmv_weights"].isna().all() and len(p_) == 2 and p_[0].startswith("cov is not positive semi-definite")
           and p_[1].startswith("mu has 1 missing or infinite values: the frontier is empty and the tangency weights "
                                "are NaN (the minimum-variance weights do not use mu: they are NaN for the reason")
           for o_, p_ in _mnp)
       and _omz["gmv_weights"].isna().all() and len(_pwmz) == 2 and "could not be verified" in _at(_pwmz, 0)
       and _at(_pwmz, 1).startswith("mu has 1 missing or infinite values: the frontier is empty (the minimum-variance")
-      and "are returned" not in _at(_pwmz, 1), ([p_ for o_, p_ in _mnp], _pwmz))
+      and "are returned" not in _at(_pwmz, 1)
+      and all(len(p_) == 1 and p_[0].startswith("mu has 1 missing or infinite values and cov has 1 ") for p_ in _both),
+      ([p_ for o_, p_ in _mnp], _pwmz, _both))
 
 _rl = np.random.default_rng(221209)
 _lay = []
