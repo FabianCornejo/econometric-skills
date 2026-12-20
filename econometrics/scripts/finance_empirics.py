@@ -589,7 +589,7 @@ def _qp_eq_solve(S, A, b, free):
     sol = None
     try:
         sol = np.linalg.solve(K, rhs)
-        if not np.isfinite(sol).all() or np.abs(K @ sol - rhs).max() > 1e-9 * max(1.0, np.abs(sol).max()):
+        if not np.isfinite(sol).all():
             sol = None
     except np.linalg.LinAlgError:
         sol = None
