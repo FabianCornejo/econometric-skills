@@ -301,10 +301,18 @@ _REF22 = json.loads((Path(__file__).resolve().parents[1] / "tools/r_reference/ou
 
 
 def _ef(mu_, cov_, **kw):
-    """The result and the messages of the Python warnings it raised."""
+    """The result and the messages of the Python warnings it raised. If the call raises, a result with every key and
+    nothing in it, so that the checks on it fail instead of this file stopping."""
     with warnings.catch_warnings(record=True) as wl_:
         warnings.simplefilter("always")
-        out_ = fe.efficient_frontier(mu_, cov_, **kw)
+        try:
+            out_ = fe.efficient_frontier(mu_, cov_, **kw)
+        except Exception as e_:  # noqa: BLE001
+            nan_ = pd.Series(np.full(len(mu_), np.nan), index=getattr(mu_, "index", None))
+            stats_ = {"return": np.nan, "volatility": np.nan, "sharpe": np.nan}
+            out_ = {"method": f"raised {type(e_).__name__}", "gmv_weights": nan_, "gmv": dict(stats_),
+                    "frontier": pd.DataFrame({"return": [], "volatility": []}), "tangency_weights": nan_.copy(),
+                    "tangency": dict(stats_), "converged": {"raised": type(e_).__name__}, "warnings": []}
     return out_, [str(w_.message) for w_ in wl_]
 
 
@@ -617,6 +625,7 @@ _x0p[int(np.argmin(_dts))] = _dts.max() / (_dts.max() - _dts.min())
 _x0p[int(np.argmax(_dts))] = 1 - _x0p[int(np.argmin(_dts))]
 _feas, _desc, _nsteps = True, True, 0
 for _A, _b, _x0 in ((np.ones((1, 6)), np.ones(1), np.eye(6)[3]), (np.ones((1, 6)), np.ones(1), np.eye(6)[2]),
+                    (np.ones((1, 6)), np.ones(1), np.ones(6) / 6),      # two weights turn negative in its first step
                     (np.vstack([np.ones(6), _dts]), np.array([1.0, 0.0]), _x0p)):
     _prev = float(_x0 @ _St22 @ _x0)
     for _k in range(1, 14):
@@ -626,9 +635,29 @@ for _A, _b, _x0 in ((np.ones((1, 6)), np.ones(1), np.eye(6)[3]), (np.ones((1, 6)
         _desc = _desc and _vk <= _prev * (1 + 1e-12)
         _nsteps += int(_vk < _prev * (1 - 1e-9))
         _prev = _vk
-check("v2.12.22: the active-set method stopped after 1 to 13 steps, from two vertices (GMV) and from a two-asset "
-      "point (a frontier target): every intermediate point is feasible and the variance never rises; it falls in at "
-      "least 6 of the steps", _feas and _desc and _nsteps >= 6, (_feas, _desc, _nsteps))
+_xh6, _ = fe._qp_eq_solve(_St22, np.ones((1, 6)), np.ones(1), np.ones(6, bool))
+check("v2.12.22: the active-set method stopped after 1 to 13 steps, from two vertices and from equal weights (GMV; "
+      "from equal weights two weights of the unconstrained optimum are negative, and the step stops at the first to "
+      "reach zero) and from a two-asset point (a frontier target): every intermediate point is feasible and the "
+      "variance never rises; it falls in at least 8 of the steps",
+      _feas and _desc and _nsteps >= 8 and (_xh6 < 0).sum() == 2, (_feas, _desc, _nsteps, int((_xh6 < 0).sum())))
+_real_solve = np.linalg.solve
+_ncall = []
+
+
+def _solve_inf_once(K_, rhs_):
+    _ncall.append(1)
+    return np.full(len(rhs_), np.inf) if len(_ncall) == 1 else _real_solve(K_, rhs_)
+
+
+np.linalg.solve = _solve_inf_once
+try:
+    _wi, _oki = fe._long_only(_S22, "gmv")
+finally:
+    np.linalg.solve = _real_solve
+check("v2.12.22: a linear solve that returns a non-finite vector (what some LAPACK builds do on a singular system, "
+      "with no error) is replaced by least squares: the weights are still R's and certified",
+      len(_ncall) >= 2 and _oki is True and _dmax(_wi, _REF22["annual"]["gmv"]) < 1e-9, (len(_ncall), _oki))
 _lo_none = [fe._long_only(_S22, "tangency", _m22, 0.2), fe._long_only(_S22, "point", _m22, 0.14),
             fe._long_only(_S22, "point", _m22, 0.03), fe._long_only(np.zeros((3, 3)), "gmv"),
             fe._long_only(-_S22, "gmv"), fe._long_only(_S22 * np.nan, "gmv")]

@@ -684,7 +684,7 @@ def _long_only(S, kind: str, m=None, arg: float | None = None):
                 x0[int(np.argmin(np.diag(St)))] = 1.0
             elif kind == "tangency":
                 a = m - arg
-                if not (np.isfinite(a).all() and (a > 0).any() and (np.diag(St) > 0).all()):
+                if not (a > 0).any():
                     return None, False
                 at = np.ldexp(a, -_pow2(np.abs(a).max()))
                 A, b = at[None, :].copy(), np.ones(1)
