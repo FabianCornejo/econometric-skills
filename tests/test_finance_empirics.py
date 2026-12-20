@@ -313,6 +313,11 @@ def _ef(mu_, cov_, **kw):
             out_ = {"method": f"raised {type(e_).__name__}", "gmv_weights": nan_, "gmv": dict(stats_),
                     "frontier": pd.DataFrame({"return": [], "volatility": []}), "tangency_weights": nan_.copy(),
                     "tangency": dict(stats_), "converged": {"raised": type(e_).__name__}, "warnings": []}
+    if kw.get("rf") is not None and not ("tangency_weights" in out_ and "tangency" in out_):
+        # with rf the two tangency keys are always there; if they are not, values no check accepts
+        out_.setdefault("tangency_weights", pd.Series(np.full(len(mu_), np.inf)))
+        out_.setdefault("tangency", {"return": np.inf, "volatility": np.inf, "sharpe": np.inf})
+        out_["converged"] = dict(out_.get("converged", {}), tangency_keys_missing=True)
     return out_, [str(w_.message) for w_ in wl_]
 
 
@@ -645,18 +650,18 @@ _real_solve = np.linalg.solve
 _ncall = []
 
 
-def _solve_inf_once(K_, rhs_):
+def _solve_inf(K_, rhs_):
     _ncall.append(1)
-    return np.full(len(rhs_), np.inf) if len(_ncall) == 1 else _real_solve(K_, rhs_)
+    return np.full(len(rhs_), np.inf)
 
 
-np.linalg.solve = _solve_inf_once
+np.linalg.solve = _solve_inf
 try:
     _wi, _oki = fe._long_only(_S22, "gmv")
 finally:
     np.linalg.solve = _real_solve
-check("v2.12.22: a linear solve that returns a non-finite vector (what some LAPACK builds do on a singular system, "
-      "with no error) is replaced by least squares: the weights are still R's and certified",
+check("v2.12.22: when every linear solve returns a non-finite vector (what some LAPACK builds do on a singular "
+      "system, with no error) least squares takes its place: the weights are still R's and certified",
       len(_ncall) >= 2 and _oki is True and _dmax(_wi, _REF22["annual"]["gmv"]) < 1e-9, (len(_ncall), _oki))
 _lo_none = [fe._long_only(_S22, "tangency", _m22, 0.2), fe._long_only(_S22, "point", _m22, 0.14),
             fe._long_only(_S22, "point", _m22, 0.03), fe._long_only(np.zeros((3, 3)), "gmv"),
