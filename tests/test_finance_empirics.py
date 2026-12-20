@@ -981,17 +981,20 @@ check("v2.12.22: the state of a covariance, from the eigenvalues of its correlat
       and fe._PSD_TOL == 1e-10 and fe._RANK_TOL == 8,
       (_st_few.count("singular"), _st_full.count("ok"), _cs(_two(1 + 2e-11)), _cs(_two(1 - 8 * _eps)), _cs(_Sbig)))
 _big = [_ef([0.05, 0.06], _Sbig, rf=0.01, short=sh_, n_points=3) for sh_ in (False, True)]
-_w308 = [_ef(_m22, _S22 * (1e308 / _S22.max()), short=sh_, n_points=3)[0] for sh_ in (False, True)]
+_w308 = [_ef(_m22, _S22 / _S22.max() * 1e308, short=sh_, n_points=3)[0] for sh_ in (False, True)]
 _xq, _lq = fe._qp_eq_solve(np.array([[np.inf, 1.0], [1.0, 1.0]]), np.ones((1, 2)), np.ones(1), np.array([True, True]))
 check("v2.12.22: inputs at the edge of the floating-point range do not stop or hang the function: variances of "
       "1e-320 with a covariance of 1 give the 'not positive semi-definite' WARNING in both branches (the "
       "correlation is not finite: the long-only call did not return before), a covariance with entries up to 1e308 "
-      "returns in both branches (its symmetric part is computed without overflow), and the linear solve returns NaN "
-      "for a system that is not finite instead of calling LAPACK",
+      "returns in both branches and is not reported as missing or as not positive semi-definite (its symmetric part "
+      "is computed without overflow), and the linear solve returns NaN for a system that is not finite instead of "
+      "calling LAPACK",
       all(o_["gmv_weights"].isna().all() and o_["converged"].get("gmv") is False and len(p_) == 1
           and p_[0].startswith("cov is not positive semi-definite (a covariance is too large for the two variances")
           for o_, p_ in _big)
-      and all("raised" not in o_["converged"] for o_ in _w308) and np.isnan(_xq).all() and np.isnan(_lq).all(),
+      and all("raised" not in o_["converged"] and not any(w_["message"].startswith(("mu has", "cov is"))
+                                                          for w_ in o_["warnings"]) for o_ in _w308)
+      and np.isnan(_xq).all() and np.isnan(_lq).all(),
       ([(o_["converged"], p_) for o_, p_ in _big], [o_["converged"] for o_ in _w308], _xq))
 _Xf = np.random.default_rng(221204).standard_normal((10, 30)) * 0.01
 _Sf = np.cov(_Xf, rowvar=False)
@@ -1197,6 +1200,32 @@ check("v2.12.22: a missing mean next to a covariance that gives no minimum-varia
       and _omz["gmv_weights"].isna().all() and len(_pwmz) == 2 and "could not be verified" in _at(_pwmz, 0)
       and _at(_pwmz, 1).startswith("mu has 1 missing or infinite values: the frontier is empty (the minimum-variance")
       and "are returned" not in _at(_pwmz, 1), ([p_ for o_, p_ in _mnp], _pwmz))
+
+_rl = np.random.default_rng(221209)
+_lay = []
+for _ in range(20):
+    _kl = int(_rl.choice([12, 20, 30]))
+    _Xl = pd.DataFrame(_rl.standard_normal((250, _kl)) * _rl.uniform(0.005, 0.03, _kl) + 3e-4)
+    _Cl0 = np.cov(_Xl.to_numpy(), rowvar=False)        # a numpy array: pandas 3 hands it over in column-major order
+    _ol, _ = _ef(_Xl.mean(), _Cl0, short=True, n_points=4)
+    _S0 = pd.DataFrame(_Cl0).loc[_Xl.columns, _Xl.columns].to_numpy(float)           # the array v2.12.21 worked on
+    _ml, _1l = _Xl.mean().to_numpy(), np.ones(_kl)
+    _Sil = np.linalg.inv(_S0)                                                         # v2.12.21's lines, as they were
+    _Al, _Bl, _Cl = _1l @ _Sil @ _ml, _ml @ _Sil @ _ml, _1l @ _Sil @ _1l
+    _wl = _Sil @ _1l / _Cl
+    _Dl = _Bl * _Cl - _Al ** 2
+    _fl = []
+    for _tg in np.linspace(min(_ml.min(), _wl @ _ml), max(_ml.max(), _wl @ _ml) * 1.5, 4):
+        _wf = _Sil @ ((_Cl * _tg - _Al) / _Dl * _ml + (_Bl - _Al * _tg) / _Dl * _1l)
+        _fl.append((_tg, np.sqrt(_wf @ _S0 @ _wf)))
+    _lay.append(bool(np.array_equal(_ol["gmv_weights"].to_numpy(), _wl)
+                     and _ol["gmv"]["volatility"] == float(np.sqrt(_wl @ _S0 @ _wl))
+                     and np.array_equal(_ol["frontier"].to_numpy(float), np.array(_fl))))
+check("v2.12.22: with short sales and a symmetric cov, the minimum-variance weights and volatility and the frontier "
+      "have the bits of v2.12.21's expressions on the array pandas hands over, in 20 of 20 covariances of 12 to 30 "
+      "assets given as numpy arrays (the symmetric part keeps the memory layout of that array, which is "
+      "column-major with pandas 3: another layout changes the order of the sums and the last bit)",
+      _lay == [True] * 20, (_lay.count(True), _S0.flags.c_contiguous))
 
 # --- the Returns block of the docstring against the real result, both ways, with and without rf
 _doc22 = fe.efficient_frontier.__doc__

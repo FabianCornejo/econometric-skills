@@ -789,9 +789,10 @@ def efficient_frontier(mu, cov, rf: float | None = None, short: bool = True, n_p
     the minimum-variance weights and no frontier. cov is replaced by its symmetric part.
 
     With short sales the closed form is not verified: a badly conditioned covariance, or expected returns that are
-    nearly equal, lose digits with no warning. Frontier points that are not finite are left out of the table with a
-    WARNING (a constant column in the returns, such as cash, does it), and with expected returns that are all equal
-    the frontier is the minimum-variance portfolio, in both branches.
+    nearly equal, lose digits with no warning, and so does a constant column in the returns, such as cash (its
+    variance is rounding noise, not zero: frontier points that are finite and wrong): put a riskless asset in rf,
+    never in cov. Frontier points that are not finite are left out of the table with a WARNING, and with expected
+    returns that are all equal the frontier is the minimum-variance portfolio, in both branches.
 
     The tangency portfolio does not always exist, and then its weights are NaN with a WARNING: long-only, when no asset
     has mu above rf; with short sales, when rf is at or above the GMV's expected return (the closed form would give
@@ -821,8 +822,8 @@ def efficient_frontier(mu, cov, rf: float | None = None, short: bool = True, n_p
         return ret, vol, (ret - rf) / vol if rf is not None else np.nan
 
     w_tan = None
-    with np.errstate(all="ignore"):
-        S = S / 2 + S.T / 2                 # the symmetric part, in both branches (halving first: no overflow)
+    with np.errstate(all="ignore"):         # the symmetric part, in both branches; halving first: no overflow; the
+        S = np.array(S / 2 + S.T / 2, order="F" if S.flags.f_contiguous else "C")    # layout kept: same bits as before
     n_bad = (int((~np.isfinite(m)).sum()), int(np.triu(~np.isfinite(S)).sum()))
     state, why = ("not_finite", "") if n_bad[1] else _cov_state(S)
     no_cov = state == "not_finite" or state == "not_psd" or (short and state == "singular")
@@ -918,7 +919,8 @@ def efficient_frontier(mu, cov, rf: float | None = None, short: bool = True, n_p
                     f"{same_units}; if it is, report the minimum-variance portfolio, or use short=False (a long-only "
                     "tangency portfolio exists when some asset has mu above rf)"))
     else:
-        w_gmv, ok = _long_only(S, "gmv")
+        Sc = np.ascontiguousarray(S)        # row-major for the solver, whatever the layout pandas handed over
+        w_gmv, ok = _long_only(Sc, "gmv")
         front = []
         if not ok:
             w_gmv = nan_w
@@ -931,7 +933,7 @@ def efficient_frontier(mu, cov, rf: float | None = None, short: bool = True, n_p
         elif mu_ok:
             # clipped: with equal means, rounding can put the GMV's return a hair outside their range
             for tgt in np.clip(np.linspace(w_gmv @ m, m.max(), n_points), m.min(), m.max()):
-                w, okp = _long_only(S, "point", m, float(tgt))
+                w, okp = _long_only(Sc, "point", m, float(tgt))
                 if okp:
                     front.append((tgt, np.sqrt(w @ S @ w)))
             conv["frontier_points"] = len(front)
@@ -954,7 +956,7 @@ def efficient_frontier(mu, cov, rf: float | None = None, short: bool = True, n_p
                     f"{same_units}; if it is, no risky portfolio beats the risk-free asset on these means: report "
                     "the minimum-variance portfolio"))
             else:
-                w_tan, okt = _long_only(S, "tangency", m, float(rf))
+                w_tan, okt = _long_only(Sc, "tangency", m, float(rf))
                 if not okt:
                     found.append(_finding(
                         "warning",
