@@ -1056,16 +1056,28 @@ check("v2.12.22: no certificate, no number, for the frontier points too: with th
       and len(_oxp["frontier"]) == 1 and abs(_at(_oxp["frontier"]["return"].tolist(), 0) - _m22.max()) < 1e-15
       and len(_pwxp) == 1 and _pwxp[0].startswith("4 of the 5 long-only frontier points could not be verified")
       and _dmax(_oxp["gmv_weights"], _REF22["annual"]["gmv"]) < 1e-9, (_oxp["converged"], _pwxp))
-_cap = []
-for _sd in range(3):
+_cap, _cap2 = [], []
+for _sd in (4, 9, 11):
     _rc = np.random.default_rng(221206 + _sd)
-    _Xc = _rc.standard_normal((90, 30)) * _rc.uniform(0.005, 0.03, 30)
-    _oc, _pwc = _ef(_rc.normal(3e-4, 3e-4, 30), np.cov(_Xc, rowvar=False), rf=0.0, short=False, n_points=6)
+    _Gc = _rc.normal(size=(20, 23))
+    _Cc = _Gc @ _Gc.T
+    _Cc = _Cc / np.sqrt(np.outer(np.diag(_Cc), np.diag(_Cc)))
+    _vc = 10 ** _rc.uniform(-4, 0, 20)
+    _mc, _Sc = _rc.normal(0.04, 0.05, 20) * _vc, _Cc * np.outer(_vc, _vc)
+    _oc, _pwc = _ef(_mc, _Sc, rf=0.0, short=False, n_points=6)
     _cap.append((_oc["converged"].get("gmv"), _oc["converged"].get("tangency"), _oc["converged"].get("frontier_points"),
-                 int((_oc["gmv_weights"] > 0).sum()), [w_["level"] for w_ in _oc["warnings"]]))
-check("v2.12.22: 30 nearly uncorrelated assets (three covariances): the minimum-variance portfolio holds 20 or more "
-      "of them, so the active-set method takes about as many steps as there are assets; all certified, 6 of 6 points",
-      all(c_[:3] == (True, True, 6) and c_[3] >= 20 and c_[4] == ["notice"] for c_ in _cap), _cap)
+                 [w_["level"] for w_ in _oc["warnings"]]))
+    fe._qp_active_set = lambda S_, A_, b_, x0_, f0_, maxit=None: _real_as(S_, A_, b_, x0_, f0_, maxit=len(S_) + 2)
+    try:
+        _oc2, _ = _ef(_mc, _Sc, rf=0.0, short=False, n_points=6)
+    finally:
+        fe._qp_active_set = _real_as
+    _cap2.append(_oc2["converged"].get("frontier_points"))
+check("v2.12.22: 20 assets with volatilities up to 4 orders of magnitude apart (three covariances): the active-set "
+      "method needs more steps than there are assets (stopped after 22 steps, a frontier point is left without a "
+      "certificate in each of the three); with its own cap all is certified, 6 of 6 points",
+      all(c_ == (True, True, 6, ["notice"]) for c_ in _cap) and all(n_ is not None and n_ < 6 for n_ in _cap2),
+      (_cap, _cap2))
 _og, _ = _ef(_m22, _S22, short=True, n_points=2)
 _rg = _og["gmv"]["return"]
 _sc = float(np.abs(_m22 - _rg).max())
