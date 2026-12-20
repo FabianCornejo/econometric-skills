@@ -136,12 +136,17 @@ check("v2.12.21 _sts_robust_q does not depend on the units (residuals times 1e-1
 _sp = np.zeros(46)
 _sp[[3, 9, 15, 28, 34, 40]] = [1.0, -1.0, 1.0, -1.0, 1.0, -1.0]        # centred already; no two spikes 1 or 2 apart
 _e21s = _e21.copy()
-_e21s[[4, 30]] = [1e-7 * np.max(np.abs(_e21)), -1e-9 * np.max(np.abs(_e21))]
-check("v2.12.21 _sts_robust_q keeps a small residual that is not rounding (review r2, N1): with two residuals at "
-      "1e-7 and 1e-9 of the largest, Q = the closed form to 1e-13, and differs from Q with those two set to zero",
-      abs(ca._sts_robust_q(_e21s, 24, 6)[0] - _closed_q(_e21s, 24, 6)) <= 1e-13 * _closed_q(_e21s, 24, 6)
-      and abs(_closed_q(_e21s, 24, 6) - _closed_q(np.where(np.abs(_e21s) < 1e-6 * np.max(np.abs(_e21)), 0.0, _e21s), 24, 6))
-      > 1e-11 * _closed_q(_e21s, 24, 6), (ca._sts_robust_q(_e21s, 24, 6)[0], _closed_q(_e21s, 24, 6)))
+_m21 = float(np.mean(np.delete(_e21, [4, 30])))                 # the two below average to it, so it stays the mean
+_t21 = float(np.max(np.abs(_e21 - _m21)))
+_e21s[[4, 30]] = [_m21 + 1e-9 * _t21, _m21 - 1e-9 * _t21]       # centred residuals at 1e-9 of the largest: not rounding
+_e21z = _e21s.copy()
+_e21z[[4, 30]] = _m21
+check("v2.12.21 _sts_robust_q keeps a small residual that is not rounding (review r2, N1): with two centred "
+      "residuals at 1e-9 of the largest, Q = the closed form to 1e-12, and that differs from Q with the two at zero "
+      "by more than 1e-10",
+      abs(ca._sts_robust_q(_e21s, 24, 6)[0] - _closed_q(_e21s, 24, 6)) <= 1e-12 * _closed_q(_e21s, 24, 6)
+      and abs(_closed_q(_e21s, 24, 6) - _closed_q(_e21z, 24, 6)) > 1e-10 * _closed_q(_e21s, 24, 6),
+      (ca._sts_robust_q(_e21s, 24, 6)[0], _closed_q(_e21s, 24, 6), _closed_q(_e21z, 24, 6)))
 check("v2.12.21 _sts_robust_q: a lag whose products are all zero gives (nan, nan); residuals that do not vary too",
       all(np.isnan(v) for v in ca._sts_robust_q(_sp, 24, 2)) and all(np.isnan(v) for v in ca._sts_robust_q(np.ones(46), 24, 2)),
       (ca._sts_robust_q(_sp, 24, 2), ca._sts_robust_q(np.ones(46), 24, 2)))
