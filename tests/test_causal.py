@@ -121,9 +121,18 @@ check("v2.12.21 _sts_robust_q: no product joins the two segments (= volatility._
       and abs(_q21 - _vol._robust_q(_e21, 6)[0]) > 1e-3, (_q21, _vol._robust_q(_e21, 6)[0]))
 check("v2.12.21 _sts_robust_q with one segment holding every residual = Q of volatility._robust_q",
       abs(ca._sts_robust_q(_e21, len(_e21) + 1, 5)[0] - _vol._robust_q(_e21, 5)[0]) <= 1e-12 * _q21)
+
+
+def _rq_units(c):
+    """Q in other units; nan when the function raises (the check then fails instead of stopping the file)."""
+    try:
+        return ca._sts_robust_q(_e21 * c, 24, 6)[0]
+    except (OverflowError, FloatingPointError, ZeroDivisionError):
+        return float("nan")
+
+
 check("v2.12.21 _sts_robust_q does not depend on the units (residuals times 1e-150 and 1e150: same Q to 1e-12)",
-      all(abs(ca._sts_robust_q(_e21 * c, 24, 6)[0] - _q21) <= 1e-12 * _q21 for c in (1e-150, 1e150)),
-      [ca._sts_robust_q(_e21 * c, 24, 6)[0] for c in (1e-150, 1e150)])
+      all(abs(_rq_units(c) - _q21) <= 1e-12 * _q21 for c in (1e-150, 1e150)), [_rq_units(c) for c in (1e-150, 1e150)])
 _sp = np.zeros(46)
 _sp[[3, 9, 15, 28, 34, 40]] = [1.0, -1.0, 1.0, -1.0, 1.0, -1.0]        # centred already; no two spikes 1 or 2 apart
 check("v2.12.21 _sts_robust_q: a lag whose products are all zero gives (nan, nan); residuals that do not vary too",
