@@ -56,16 +56,18 @@ _cw = ("878 cells, 2000 gaps per cell for size and 1000 for power, all at level 
        "In the same gaps it rejected 2.7% to 7.5% (with lognormal errors, 2.0% to 9.5%)",
        "was applied to the 405 cells of 20 to 60 periods with no repeated value",
        "4.7% for chi2(lags), 7.45% for chi2(lags − 1)", "(13.2% against 7.5% on average over 200 cells)",
-       "with ρ of 0.7 to 0.9 the review measured 5.4% to 7.6% (normal shocks, 20000 gaps per cell) and 7.4% to 10.1% "
-       "with shocks of lighter tails", "came in 1.3% to 2.2% of those",
+       "with ρ of 0.7 to 0.9 the review measured 5.4% to 7.6% (normal shocks, 20000 gaps per cell), and with ρ of 0.7 "
+       "and shocks of lighter tails (20 to 60 periods) 7.4% to 10.1%", "came in 1.3% to 2.2% of those",
        "With 12 and 16 periods it rejected 4.3% to 9.7% (the classical one 2.5% to 13.7%)",
        "in up to 20.9% of series with 20 to 60 periods and up to 79.5% with 120 and 240",
        "(0.4% to 8.9% of count and intermittent gaps with nothing beyond AR(1)", "stayed at 6.5% to 9.5%",
        "costs at most 1.6 points of power", "in up to 12.3% of normal gaps with 20 periods or more",
        "the warning came in 2.9% to 65.7% of gaps, where the classical statistic rejected in 7.7% to 86.7%",
-       "it rejected in 8.2% to 17.1% of counts with no dynamics whose rate only changed at the treatment date",
-       "it came in 0.2% to 5.6% of gaps with a constant rate, in 3.0% to 11.3% when only the rate changed at the date, "
-       "and in 2.0% to 54.0% with real dynamics",
+       "that rule warned in 5.4% to 17.1% of counts with no dynamics whose rate only changed at the treatment date",
+       "(the classical statistic itself rejected in 8.2% to 17.1% of them)",
+       "it came in 0.2% to 5.6% of gaps with a constant rate and the date in the middle, up to 7.1% with the date 6 "
+       "periods from one end, in 3.0% to 11.3% when only the rate changed at the date, and in 2.0% to 54.0% with real "
+       "dynamics", "of 12 and 16 periods: 5.6% to 14.7% and 3.9% to 14.0%",
        "came in 0.3% to 21.0% of gaps whose variance changes and in 0.6% to 3.1% with one variance",
        "in 12% to 13% of series with 20 and 24 periods and in 15% to 28% with 36 to 60 (classical: 8% to 10% and 13% "
        "to 27%), and in 5% to 11% and 9% to 26% when the standard deviation is also 3 times larger after the date",
@@ -85,8 +87,9 @@ _dw = ('the warning comes from "ljung_box"["robust_p"]', "products inside each s
        "23% when it changes at the treatment date", "the review measured maxima of 35% to 60%",
        "and 1.5% to 6.0% with one variance; the robust one 2.7% to 7.5% in both (lognormal errors apart: 2.0% to 9.5%)",
        "with 12 and 16 periods, 4.3% to 9.7% and the classical one 2.5% to 13.7%",
-       "with ρ of 0.7 to 0.9 the review measured 5.4% to 7.6% (normal shocks, 20000 gaps per cell) and 7.4% to 10.1% "
-       "with shocks of lighter tails (uniform, two values)",
+       "with ρ of 0.7 to 0.9 the review measured 5.4% to 7.6% (normal shocks, 20000 gaps per cell), and with ρ of 0.7 "
+       "and shocks of lighter tails (uniform, two values; 20 to 60 periods) 7.4% to 10.1%",
+       "if the gap is mostly one value the warning then says that it needs confirmation",
        "in 12% to 13% of series with 20 and 24 periods and in 15% to 28% with 36 to 60 (classical: 8% to 10% and 13% "
        "to 27%), and in 5% to 11% and 9% to 26% when the standard deviation is also 3 times larger after the date",
        "in up to 21% of such series with 20 to 60 periods and up to 79% with 120 and 240",
@@ -94,7 +97,8 @@ _dw = ('the warning comes from "ljung_box"["robust_p"]', "products inside each s
        "(it then came in at most 9% of count and intermittent gaps with nothing beyond AR(1), also when the rate of "
        "the count changes at the date)",
        "the warning came in 2.9% to 65.7% of gaps, where the classical statistic rejected in 7.7% to 86.7%",
-       "it rejected in 8.2% to 17.1% of counts with no dynamics whose rate only changed at the treatment date",
+       "the classical statistic rejected in 8.2% to 17.1% of counts with no dynamics whose rate only changed at the "
+       "treatment date (a rule where it decides on such gaps warned in 5.4% to 17.1% of them)",
        "(up to 12% of normal gaps with 20 periods or more, 14% to 24% with 12 and 16), at a measured cost of at most "
        "1.6 points of power", "robust_q, robust_p, df, robust_caution since v2.12.21",
        'each is also in "warnings" with "NOTICE: " in front')
@@ -119,8 +123,10 @@ check("interpretation-rules: section v2.12.21 before v2.12.20's, with its three 
                                "was found by the robust test in 5% to 28% of gaps",
                                "in up to 21% of series with 20 to 60 periods and up to 79% with 120 and 240",
                                "(at most 9% of gaps with nothing beyond AR(1))",
-                               "it came in 0.2% to 5.6% of gaps with a constant rate, in 3.0% to 11.3% when only the "
-                               "rate changed at the treatment date, and in 2.0% to 54.0% with real dynamics",
+                               "it came in 0.2% to 5.6% of gaps with a constant rate (up to 7.1% with the date 6 periods "
+                               "from one end), in 3.0% to 11.3% when only the rate changed at the treatment date, and in "
+                               "2.0% to 54.0% with real dynamics",
+                               "the classical one decides alone and the warning says that it needs confirmation",
                                "the warning came in 2.9% to 65.7% of gaps (24 to 240 periods)",
                                "These rates are those of level 5% and of 20 to 240 periods")) == []
       and _ir.count('`warnings` also holds notices, marked "NOTICE: ": section v2.12.21') == 1, _sec[:200])
@@ -133,6 +139,8 @@ check("the level the notices were measured at is 5%, and the note for another al
       "note is empty from 20 to 240 periods",
       ca._STS_LB_LEVEL == 0.05 and ca._sts_lb_level_note(0.05) == "" and ca._sts_lb_range_note(20) == ""
       and ca._sts_lb_range_note(240) == "" and ca._sts_lb_range_note(19) != "" and ca._sts_lb_range_note(241) != ""
+      and ca._sts_lb_range_note(20, counts=True) == "" and ca._sts_lb_range_note(19, counts=True) != ca._sts_lb_range_note(19)
+      and ca._sts_lb_range_note(241, counts=True) == ca._sts_lb_range_note(241)
       and ca._sts_lb_level_note(0.01) == " These rates were measured at level 5%; at alpha = 0.01 they were not "
       "measured.", ca._sts_lb_level_note(0.01))
 _sk = hashlib.sha256(read("econometrics/SKILL.md").replace("\r\n", "\n").encode("utf-8")).hexdigest()

@@ -3593,8 +3593,13 @@ def _sts_lb_level_note(alpha: float) -> str:
         f" These rates were measured at level 5%; at alpha = {alpha:g} they were not measured."
 
 
-def _sts_lb_range_note(T: int) -> str:
-    """Review r1 (F7): the rates quoted in the notices are those of 20 to 240 periods."""
+def _sts_lb_range_note(T: int, counts: bool = False) -> str:
+    """Review r1 (F7): the rates quoted in the notices are those of 20 to 240 periods. counts (review r2, N3): the
+    notice is about a gap that is mostly one value, whose rates with 12 and 16 periods are other ones."""
+    if T < 20 and counts:
+        return (" These rates are those of 20 periods or more; with 12 and 16 periods and nothing beyond AR(1) the "
+                "robust statistic rejected in 5.6% to 14.7% of simulated count and intermittent gaps and the two "
+                "statistics together in 3.9% to 14.0%.")
     if T < 20:
         return (" These rates are those of 20 periods or more; with 12 and 16 periods and nothing beyond AR(1) the "
                 "robust statistic rejected 4.3% to 9.7% and the classical one 2.5% to 13.7%.")
@@ -3666,7 +3671,8 @@ def did_single_treated(df: pd.DataFrame, unit: str, time: str, y: str, treated, 
     review measured maxima of 35% to 60%) and 1.5% to 6.0% with one variance; the robust one 2.7% to 7.5% in both
     (lognormal errors apart: 2.0% to 9.5%); with 12 and 16 periods, 4.3% to 9.7% and the classical one 2.5% to
     13.7%. The level of the robust test is not exactly 5%: with ρ of 0.7 to 0.9 the review measured 5.4% to 7.6%
-    (normal shocks, 20000 gaps per cell) and 7.4% to 10.1% with shocks of lighter tails (uniform, two values).
+    (normal shocks, 20000 gaps per cell), and with ρ of 0.7 and shocks of lighter tails (uniform, two values; 20
+    to 60 periods) 7.4% to 10.1%.
     One statistic rejecting alone gives a NOTICE, not a warning; the notices are in "notices" and also in
     "warnings", as texts that start with "NOTICE: ". Limits:
     (a) power is low with few periods whatever the statistic: an AR(2) (0.5, 0.3) left in the gap was found by the
@@ -3677,14 +3683,16 @@ def did_single_treated(df: pd.DataFrame, unit: str, time: str, y: str, treated, 
     rejects with no dynamics at all: in up to 21% of such series with 20 to 60 periods and up to 79% with 120 and
     240. "ljung_box"["robust_caution"] is True when skewness² / sqrt(n) of the residuals is above 0.15 or more
     than 75% of the gap values are one number (the two limits of volatility.stylized_facts; it is reported also
-    when robust_p is NaN, where the classical statistic decides alone and the caution is not used). Under caution
+    when robust_p is NaN, where the classical statistic decides alone and the caution is not used; if the gap is
+    mostly one value the warning then says that it needs confirmation). Under caution
     the warning needs the classical statistic to reject too (it then came in at most 9% of count and intermittent
     gaps with nothing beyond AR(1), also when the rate of the count changes at the date) and one statistic alone
     gives a NOTICE that needs confirmation;
     (c) the price of that caution: on a count gap with real dynamics beyond AR(1) (an INAR(2), 24 to 240 periods)
     the warning came in 2.9% to 65.7% of gaps, where the classical statistic rejected in 7.7% to 86.7%. The
-    classical one cannot decide there either: it rejected in 8.2% to 17.1% of counts with no dynamics whose rate
-    only changed at the treatment date. On a count gap neither statistic settles it, the notice says so, and this
+    classical one cannot decide there either: the classical statistic rejected in 8.2% to 17.1% of counts with no
+    dynamics whose rate only changed at the treatment date (a rule where it decides on such gaps warned in 5.4%
+    to 17.1% of them). On a count gap neither statistic settles it, the notice says so, and this
     skill has no model for counts;
     (d) the skewness limit is also passed by chance in short gaps (up to 12% of normal gaps with 20 periods or
     more, 14% to 24% with 12 and 16), at a measured cost of at most 1.6 points of power.
@@ -3815,10 +3823,16 @@ def did_single_treated(df: pd.DataFrame, unit: str, time: str, y: str, treated, 
         (lb_p, "classical Ljung-Box, the robust one could not be computed:")
     under_caution = bool(why_caution) and np.isfinite(lb_rp)
     cl_rej = bool(np.isfinite(lb_p) and lb_p < alpha)
-    lb_notes = _sts_lb_level_note(alpha) + _sts_lb_range_note(len(g))
+    mostly_one = rep_share > _ZERO_SHARE_MAX
+    lb_notes = _sts_lb_level_note(alpha) + _sts_lb_range_note(len(g), counts=mostly_one)
     if np.isfinite(lb_dec) and lb_dec < alpha and (not under_caution or cl_rej):
         also = (f"; the robust statistic is under caution, {' and '.join(why_caution)}, and the classical one rejects "
                 f"too, p = {lb_p:.3f}" if under_caution else "")
+        if not np.isfinite(lb_rp) and mostly_one:
+            # review r2 (N2): the classical statistic decides alone here, on a gap where the notices say that
+            # neither settles it; the warning says so
+            also += (f"; the gap is mostly one value ({rep_txt}), and on such a gap a classical rejection also comes "
+                     "from a rate that only changes at the treatment date, so this needs confirmation")
         w.append(f"The AR(1) residuals still show serial correlation ({lb_name} p = {lb_dec:.3f}, {lags} lags{also}): "
                  "with persistent dynamics beyond AR(1) both routes over-reject (about 20% in the skill's "
                  "simulations); treat the p-value as optimistic and look for seasonality or a break in the gap.")
@@ -3831,7 +3845,7 @@ def did_single_treated(df: pd.DataFrame, unit: str, time: str, y: str, treated, 
             "to 79% of simulated count and intermittent gaps of 20 to 240 periods, where the two statistics together "
             "rejected in at most 9%." + lb_notes + " This rejection needs confirmation: look at the gap (one extreme "
             "period also passes the skewness limit) before reading the p-value of the effect as optimistic.")
-    elif cl_rej and np.isfinite(lb_rp) and rep_share > _ZERO_SHARE_MAX:
+    elif cl_rej and np.isfinite(lb_rp) and mostly_one:
         # review r1 (F1): on a gap that is mostly one value a classical rejection alone is not "the variance": in
         # simulated counts it came with a constant rate, with a rate that changes at the date and with real
         # dynamics (claude/scripts/v21221/tri1/t1_cautela.csv in the development repository)
@@ -3839,9 +3853,9 @@ def did_single_treated(df: pd.DataFrame, unit: str, time: str, y: str, treated, 
             f"The classical Ljung-Box on the AR(1) residuals rejects (p = {lb_p:.3f}, {lags} lags) and the robust "
             f"one does not (p = {lb_rp:.3f}), and the gap is mostly one value ({rep_txt}): neither statistic "
             "settles it on such a gap. No warning. At level 5%, on simulated one-sided counts of 24 to 240 periods "
-            "this came in 0.2% to 5.6% of gaps with a constant rate and nothing beyond AR(1), in 3.0% to 11.3% when "
-            "only the rate changed at the treatment date, and in 2.0% to 54.0% with real dynamics beyond AR(1) "
-            "(6.0% to 54.0% with 120 and 240 periods)." + lb_notes + " So this is not the variance alone and not "
+            "this came in 0.2% to 5.6% of gaps with a constant rate and nothing beyond AR(1) (up to 7.1% with the "
+            "date 6 periods from one end), in 3.0% to 11.3% when only the rate changed at the treatment date, and in "
+            "2.0% to 54.0% with real dynamics beyond AR(1) (6.0% to 54.0% with 120 and 240 periods)." + lb_notes + " So this is not the variance alone and not "
             "proof of dynamics: look at the gap, do not read the p-value of the effect as safe, and say that this "
             "skill has no model for counts.")
     elif cl_rej and np.isfinite(lb_rp):
