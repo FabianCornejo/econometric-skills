@@ -845,6 +845,41 @@ check("v2.12.22: a covariance that is not symmetric gives the portfolios of its 
       "part)", _pwas == [] and _dmax(_oas["gmv_weights"], _REF22["annual"]["gmv"]) < 1e-9
       and _dmax(_oas["tangency_weights"], _REF22["annual"]["tangency_qp"]) < 1e-9, _oas["converged"])
 
+# --- assets with very different volatilities in one covariance (a cash-like asset next to equities): the weights of
+#     the enumeration, with a certificate. Without the refinement step of the linear solve this GMV had a gap of
+#     2e-8 (daily units) and came back NaN; the correlation matrix and the volatilities are written here
+_Ch = np.array([[1.0, 0.0, -0.2, 0.1, -0.2], [0.0, 1.0, 0.0, 0.4, 0.4], [-0.2, 0.0, 1.0, 0.1, -0.1],
+                [0.1, 0.4, 0.1, 1.0, -0.3], [-0.2, 0.4, -0.1, -0.3, 1.0]])
+_mh = np.array([0.08, 0.001, 0.02, 0.10, 1e-5])
+_dh, _okh, _cash = [], True, []
+for _v5, _f in ((6e-6, 1 / 252), (6e-5, 1.0), (6e-7, 1.0)):
+    _vh = np.array([0.5, 0.006, 0.06, 0.7, _v5])
+    _Sh = _Ch * np.outer(_vh, _vh)
+    _oh2, _pwh2 = _ef(_mh * _f, _Sh * _f, rf=0.0, short=False, n_points=4)
+    _okh = _okh and _pwh2 == [] and _oh2["converged"] == {"gmv": True, "tangency": True, "frontier_points": 4,
+                                                           "frontier_requested": 4}
+    _dh += [_dmax(_oh2["gmv_weights"], _enum(_Sh, "gmv")[0]), _dmax(_oh2["tangency_weights"], _enum(_Sh, "tan", _mh, 0.0)[0])]
+    _cash.append(float(_oh2["gmv_weights"].iloc[4]))
+check("v2.12.22: volatilities 5 to 6 orders of magnitude apart in one covariance (0.7 and 6e-6 or 6e-7; three cases, "
+      "one in daily units): GMV, tangency and frontier certified with no warning, the weights of the enumeration "
+      "(1e-12), the GMV almost all in the cash-like asset with small positive hedges",
+      _okh and max(_dh) < 1e-12 and all(0.999 < c_ < 1 for c_ in _cash), (_okh, _dh, _cash))
+_Se = _Sm / 252
+_oeq, _pweq = _ef(np.full(4, 0.0003), _Se, rf=0.0001, short=False, n_points=10)
+_oeq2, _ = _ef(np.full(4, 0.07) / 252, _Se, short=False, n_points=10)
+check("v2.12.22: equal means: the 10 frontier points are returned (they are the GMV, ten times), with no warning, "
+      "for two values of the common mean (rounding can put the GMV's return a hair outside the range of the means)",
+      all(o_["converged"]["frontier_points"] == 10 and len(o_["frontier"]) == 10
+          and abs(o_["frontier"]["volatility"] / o_["gmv"]["volatility"] - 1).max() < 1e-12 for o_ in (_oeq, _oeq2))
+      and _pweq == [] and _dmax(_oeq["gmv_weights"], _gm) < 1e-10, (_oeq["converged"], _oeq2["converged"]))
+_Shedge = 0.04 * np.array([[1.0, -1.0, 0.2], [-1.0, 1.0, -0.2], [0.2, -0.2, 2.0]])
+_ohg, _pwhg = _ef([0.05, 0.06, 0.07], _Shedge, short=False, n_points=3)
+check("v2.12.22: a combination of assets with zero variance (two assets with correlation -1, as in a covariance "
+      "from fewer observations than assets): no optimum can be verified, NaN, and the WARNING names that case and "
+      "shrink_cov", _ohg["gmv_weights"].isna().all() and _ohg["converged"]["gmv"] is False and len(_pwhg) == 1
+      and "of a combination of assets when cov comes from fewer observations than assets" in _at(_ohg["warnings"], 0, "action")
+      and "shrink_cov gives a positive definite one" in _at(_ohg["warnings"], 0, "action"), (_ohg["converged"], _pwhg))
+
 # --- the Returns block of the docstring against the real result, both ways, with and without rf
 _doc22 = fe.efficient_frontier.__doc__
 _blk = _doc22[_doc22.index("Returns a dict (v2.12.22"):]

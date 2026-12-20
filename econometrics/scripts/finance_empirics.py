@@ -577,8 +577,10 @@ def _pow2(x) -> int:
 
 
 def _qp_eq_solve(S, A, b, free):
-    """Minimizer of x'Sx subject to A x = b with x = 0 outside `free`, and the multipliers of A (first-order system;
-    least squares when the system is singular, e.g. a repeated asset)."""
+    """Minimizer of x'Sx subject to A x = b with x = 0 outside `free`, and the multipliers of A (first-order system,
+    with one step of iterative refinement: without it, covariances whose assets differ by 4 or more orders of
+    magnitude in volatility lost digits and their optimum could not be verified; least squares when the system is
+    singular, e.g. a repeated asset)."""
     idx = np.flatnonzero(free)
     r, p = len(idx), A.shape[0]
     K = np.zeros((r + p, r + p))
@@ -589,6 +591,7 @@ def _qp_eq_solve(S, A, b, free):
     sol = None
     try:
         sol = np.linalg.solve(K, rhs)
+        sol = sol + np.linalg.solve(K, rhs - K @ sol)
         if not np.isfinite(sol).all():
             sol = None
     except np.linalg.LinAlgError:
@@ -736,7 +739,8 @@ def efficient_frontier(mu, cov, rf: float | None = None, short: bool = True, n_p
     minimum-variance weights stopped near equal weights (largest weight off by a median of 0.14, above 0.01 in 519 of
     520 portfolios of 2 to 50 assets; annualized inputs, above 0.01 in 215 of 520), with no warning. With an exactly
     singular covariance (a repeated asset) the minimum variance is unique and the weights are not: one optimum is
-    returned.
+    returned. Verified with volatilities up to 6 orders of magnitude apart across the assets; 8 orders apart, part
+    of the portfolios cannot be verified and come as NaN with the WARNING.
 
     The tangency portfolio does not always exist, and then its weights are NaN with a WARNING: long-only, when no asset
     has mu above rf; with short sales, when rf is at or above the GMV's expected return (the closed form would give
@@ -755,8 +759,9 @@ def efficient_frontier(mu, cov, rf: float | None = None, short: bool = True, n_p
     nan_w = np.full(k, np.nan)
     found = []
     conv = {"gmv": True, "tangency": None, "frontier_points": 0, "frontier_requested": int(n_points)}
-    check_inputs = ("check mu and cov for missing or infinite values, a zero variance, or a covariance that is not "
-                    "positive semi-definite (shrink_cov gives a positive definite one), fix them and run again")
+    check_inputs = ("check mu and cov for missing or infinite values, a zero variance (of an asset, or of a "
+                    "combination of assets when cov comes from fewer observations than assets), or a covariance that "
+                    "is not positive semi-definite (shrink_cov gives a positive definite one), fix them and run again")
     same_units = "check that rf is per period, in the units of mu (a daily rf for daily means)"
 
     def stats_of(w):
@@ -816,7 +821,8 @@ def efficient_frontier(mu, cov, rf: float | None = None, short: bool = True, n_p
                 f"conditions fail at a relative gap of {_KKT_TOL:g}): the weights and the frontier are NaN or empty",
                 check_inputs))
         else:
-            for tgt in np.linspace(w_gmv @ m, m.max(), n_points):
+            # clipped: with equal means, rounding can put the GMV's return a hair outside their range
+            for tgt in np.clip(np.linspace(w_gmv @ m, m.max(), n_points), m.min(), m.max()):
                 w, okp = _long_only(Ss, "point", m, float(tgt))
                 if okp:
                     front.append((tgt, np.sqrt(w @ S @ w)))

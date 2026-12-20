@@ -61,14 +61,18 @@ _cw = ("800 covariances of 2 to 50 assets", "each in nine units",
        "least 1.067e-07, 5.99 orders of magnitude apart",
        "(981 of 4680 minimum-variance portfolios certified)", "took 3.02 to 19.06 times the time of `main`",
        "took 0.07 to 0.43 times", "7200 of 7200 minimum-variance portfolios and 72000 of 72000 frontier points certified",
-       "weights within 1.33e-15 of the enumeration (3240 cases) and tangency weights within 4.22e-15 (8028 cases)",
-       "in 800 of 800 covariances; at most 1.37e-12 apart between the other units",
+       "weights within 9.44e-16 of the enumeration (3240 cases) and tangency weights within 4.11e-15 (8028 cases)",
+       "in 800 of 800 covariances; at most 6.76e-14 apart between the other units",
+       "5 of 300 minimum-variance portfolios and 30 of 1800 frontier points had no certificate", "between 1e-6 and 1, 59 and 357",
+       "(and 1 of 300 tangency portfolios without a certificate between 1e-6 and 1)",
+       "35 of 300 minimum-variance portfolios, 55 tangency portfolios and 210 of 1800 frontier points still have no "
+       "certificate",
        "in 10917 of 10917 calls", "in 5736 of them a portfolio found by brute force had a better one",
        "in 2340 of 2340 calls with `rf` 0.001 above", "in 2340 of 2340 with `rf` 0.05 above, 1035 of these with no "
        "warning at all", "a median largest absolute value of 4.12e+14",
-       "took 0.228 s summed over 5 covariances, against 3.429 s on `main`",
+       "took 0.277 s summed over 5 covariances, against 3.434 s on `main`",
        "(quadprog 1.5.8, R 4.6.2; `tools/r_reference/frontier_v21222_reference.R`)",
-       "within 8.882e-16 of R's, and within 6.321e-09 of R's tangency portfolio found by a scan of the frontier "
+       "within 9.992e-16 of R's, and within 6.321e-09 of R's tangency portfolio found by a scan of the frontier "
        "(tolerance 1e-6)", "(scipy 1.14.1, numpy 2.1.3)")
 check("CHANGELOG v2.12.22: each measured number once, in its sentence (the numbers are those of the logs in "
       "claude/scripts/v21222 of the development repository)", missing(flat(entry), _cw) == [], missing(flat(entry), _cw))
@@ -95,7 +99,9 @@ check("docstring of efficient_frontier: the numbers measured on the old weights,
                      "long-only, when no asset has mu above rf; with short sales, when rf is at or above the GMV's "
                      "expected return", "a NOTICE says so whenever tangency weights are returned",
                      "With an exactly singular covariance (a repeated asset) the minimum variance is unique and the "
-                     "weights are not")) == [] and fe._KKT_TOL == 1e-10 and not hasattr(fe, "optimize"),
+                     "weights are not", "Verified with volatilities up to 6 orders of magnitude apart across the "
+                     "assets; 8 orders apart, part of the portfolios cannot be verified")) == []
+      and fe._KKT_TOL == 1e-10 and not hasattr(fe, "optimize"),
       (missing(_doc, ("a relative gap of 1e-10 or less",)), fe._KKT_TOL))
 _src = read("econometrics/scripts/finance_empirics.py")
 check("the comment next to the tolerance gives the two measured gaps it sits between, as in the CHANGELOG (1.1e-13 "
