@@ -867,11 +867,19 @@ check("v2.12.22: volatilities 5 to 6 orders of magnitude apart in one covariance
 _Se = _Sm / 252
 _oeq, _pweq = _ef(np.full(4, 0.0003), _Se, rf=0.0001, short=False, n_points=10)
 _oeq2, _ = _ef(np.full(4, 0.07) / 252, _Se, short=False, n_points=10)
+_rq = np.random.default_rng(2212)
+_neq = []
+for _ in range(20):
+    _Xq = _rq.standard_normal((200, 8)) * _rq.uniform(0.005, 0.03, 8)
+    _oq, _pwq = _ef(np.full(8, 3e-4), np.cov(_Xq, rowvar=False), rf=1e-4, short=False, n_points=10)
+    _neq.append(_oq["converged"]["frontier_points"] if _pwq == [] else -1)
 check("v2.12.22: equal means: the 10 frontier points are returned (they are the GMV, ten times), with no warning, "
-      "for two values of the common mean (rounding can put the GMV's return a hair outside the range of the means)",
+      "for two values of the common mean and in 20 of 20 covariances of 8 assets (rounding can put the GMV's return "
+      "a hair outside the range of the means)",
       all(o_["converged"]["frontier_points"] == 10 and len(o_["frontier"]) == 10
           and abs(o_["frontier"]["volatility"] / o_["gmv"]["volatility"] - 1).max() < 1e-12 for o_ in (_oeq, _oeq2))
-      and _pweq == [] and _dmax(_oeq["gmv_weights"], _gm) < 1e-10, (_oeq["converged"], _oeq2["converged"]))
+      and _pweq == [] and _dmax(_oeq["gmv_weights"], _gm) < 1e-10 and _neq == [10] * 20,
+      (_oeq["converged"], _oeq2["converged"], _neq))
 _Shedge = 0.04 * np.array([[1.0, -1.0, 0.2], [-1.0, 1.0, -0.2], [0.2, -0.2, 2.0]])
 _ohg, _pwhg = _ef([0.05, 0.06, 0.07], _Shedge, short=False, n_points=3)
 check("v2.12.22: a combination of assets with zero variance (two assets with correlation -1, as in a covariance "
