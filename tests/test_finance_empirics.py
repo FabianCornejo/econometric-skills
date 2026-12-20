@@ -1356,6 +1356,23 @@ check("v2.12.23: with short sales, six assets in seven units (inputs times 1e-8 
       "systems solved in rational arithmetic, written here), all are returned and 'converged' says so",
       all(e_[0] < 1e-10 and e_[1] == 7 and c_ == {"gmv": True, "tangency": True, "frontier_points": 5, "frontier_requested": 5}
           and n_ == 0 for e_, c_, _, n_ in _un23), [(e_, c_) for e_, c_, _, _ in _un23])
+# --- R quadprog with equality constraints only, the six assets of the v2.12.22 reference, annual and daily units
+_REF23 = json.loads((Path(__file__).resolve().parents[1] / "tools/r_reference/output/frontier_v21223_reference.json")
+                    .read_text(encoding="utf-8"))
+_r23ok = []
+for un_ in ("annual", "daily"):
+    f_ = _REF23[un_]["scale"]
+    o_, pw_ = _ef(_m22 * f_, _S22 * f_, rf=_rf22 * f_, short=True, n_points=5)
+    _r23ok.append(close(o_["gmv_weights"], _REF23[un_]["gmv"], 1e-9) and close(o_["tangency_weights"], _REF23[un_]["tangency"], 1e-9)
+                  and len(o_["frontier"]) == 5
+                  and close(o_["frontier"]["return"].to_numpy() / np.array(_REF23[un_]["targets"]), np.ones(5), 1e-9)
+                  and close(o_["frontier"]["volatility"].to_numpy() / np.array(_REF23[un_]["point_volatility"]), np.ones(5), 1e-9)
+                  and o_["converged"] == {"gmv": True, "tangency": True, "frontier_points": 5, "frontier_requested": 5}
+                  and [p_ for p_ in pw_ if "large short" not in p_] == [])
+check("v2.12.23: with short sales, GMV and tangency weights equal R quadprog's (solve.QP with equality constraints "
+      "only, quadprog 1.5.8) to 1e-9 and the five frontier points have R's targets and volatilities to 1e-9 relative, "
+      "in annual and in daily units; all are returned, with no WARNING but the one of large short positions",
+      _r23ok == [True, True] and abs(_REF23["daily"]["scale"] * 252 - 1) < 1e-14, _r23ok)
 _p2 = [_ef(_m23 * f_, _S23 * f_ ** 2, rf=float(_m23.min() - 0.2) * f_, short=True, n_points=5)[0] for f_ in (1.0, 2.0 ** -8, 2.0 ** 10)]
 check("v2.12.23: with the inputs multiplied by 2^-8 and by 2^10 (an exact change of units) the weights returned with "
       "short sales are bit for bit the same, and so is 'converged': the estimate does not depend on the unit",

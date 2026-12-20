@@ -221,7 +221,7 @@
    "all_within_tolerance": true
   },
   "finance_empirics.efficient_frontier": {
-   "comparisons": 15,
+   "comparisons": 23,
    "worst_diff": 6.320669487802633e-09,
    "tolerance": 1e-06,
    "kind": "abs",
