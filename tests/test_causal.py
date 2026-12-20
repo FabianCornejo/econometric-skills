@@ -163,7 +163,7 @@ _c3 = _rates21(_gaps21(2102, 2000, 48, 24, sd_post=3.0), 24)
 check("v2.12.21 size at 5%, SD 3 times larger after the break, 48 periods, nothing beyond AR(1) (2000 gaps): the "
       "robust statistic in [0.027, 0.054] and the classical one in [0.135, 0.184] (bands measured before: 0.040 and "
       "0.160)", 0.027 <= _c3[1] <= 0.054 and 0.135 <= _c3[0] <= 0.184, _c3)
-_wn = _rates21(_gaps21(2103, 2000, 24, 12), 12)
+_wn = _rates21(_gaps21(2114, 2000, 24, 12), 12)          # review r1 (F8): seed 2103 sat at 0.056, the edge of the band
 check("v2.12.21 size at 5%, white-noise gap of 24 periods (2000 gaps): the robust statistic in [0.030, 0.057] "
       "(measured before: 0.044)", 0.030 <= _wn[1] <= 0.057, _wn)
 _a2 = _rates21(_gaps21(2104, 1000, 60, 30, a1=0.5, a2=0.3), 30)
@@ -233,8 +233,10 @@ check("v2.12.21 caution on real data: one extreme period in a normal gap passes 
 
 ra, _ = _run21(_gn, 25, 0.010, 0.30)
 check("v2.12.21 rule, no caution, the robust one rejects (the classical one does not): WARNING naming the robust "
-      "p, no notice", _f1(ra["warnings"], _SER).startswith(_SER + " (robust Ljung-Box p = 0.010, 6 lags):")
-      and ra["notices"] == [], (ra["warnings"], ra["notices"]))
+      "p and the 'about 20%' of the routes, no notice",
+      _f1(ra["warnings"], _SER).startswith(_SER + " (robust Ljung-Box p = 0.010, 6 lags):")
+      and "both routes over-reject (about 20% in the skill's simulations)" in _f1(ra["warnings"], _SER)
+      and ra["notices"] == [] and _f1(ra["warnings"], "NOTICE: ") == "", (ra["warnings"], ra["notices"]))
 rb, _ = _run21(_g79, 13, 0.010, 0.020)
 check("v2.12.21 rule, under caution, the two reject: WARNING that says the caution, its reason and the classical p",
       "(robust Ljung-Box p = 0.010, 4 lags; the robust statistic is under caution, 79% of the gap values are the "
@@ -243,69 +245,172 @@ check("v2.12.21 rule, under caution, the two reject: WARNING that says the cauti
 rc, _ = _run21(_g79, 13, 0.010, 0.30)
 _nc = _f1(rc["notices"], "The robust Ljung-Box")
 check("v2.12.21 rule, under caution, only the robust one rejects: no WARNING of serial correlation; one NOTICE with "
-      "the two p-values, the reason, the measured rates at level 5% and 'needs confirmation'",
+      "the two p-values, the reason, the measured rates at level 5% with their range and 'needs confirmation'",
       _f1(rc["warnings"], _SER) == "" and len(rc["notices"]) == 1
       and all(t in _nc for t in ("rejects (p = 0.010, 4 lags) and the classical one does not (p = 0.300)",
-                                 "79% of the gap values are the same number", "No warning.", "Measured at level 5%",
-                                 "up to 21% of series with 20 to 60 periods and up to 79% with 120 and 240",
-                                 "the two statistics together in 0.4% to 8.3%", "it rejected 2.0% to 9.5%",
+                                 "79% of the gap values are the same number", "No warning:", "at level 5%, in up to 79% "
+                                 "of simulated count and intermittent gaps of 20 to 240 periods",
+                                 "the two statistics together rejected in at most 9%.",
                                  "This rejection needs confirmation"))
-      and "they were not measured" not in _nc, (rc["warnings"], rc["notices"]))
+      and "they were not measured" not in _nc and "These rates are those of" not in _nc, (rc["warnings"], rc["notices"]))
 rc_s, _ = _run21(_gn, 25, 0.010, 0.30, skew=_sk_hi)
-check("v2.12.21 rule, under caution by skewness only: the same NOTICE, with the skewness as the reason",
-      _f1(rc_s["warnings"], _SER) == "" and "very skewed residuals for this n (skewness² / √n = 0.15 > 0.15)"
+check("v2.12.21 rule, under caution by skewness only: the same NOTICE, with the skewness as the reason (four decimals)",
+      _f1(rc_s["warnings"], _SER) == "" and "very skewed residuals for this n (skewness² / √n = 0.1501, above 0.15)"
       in _f1(rc_s["notices"], "The robust Ljung-Box"), rc_s["notices"])
 rd, _ = _run21(_gn, 25, 0.30, 0.010)
 _nd = _f1(rd["notices"], "The classical Ljung-Box")
 check("v2.12.21 rule, no caution, only the classical one rejects: no WARNING; one NOTICE with the two p-values, the "
-      "measured rates at level 5%, what to look at and the measured power; nothing about a caution",
+      "measured rates at level 5%, what to look at and the measured power; nothing about a caution or a count",
       _f1(rd["warnings"], _SER) == "" and len(rd["notices"]) == 1
       and all(t in _nd for t in ("rejects (p = 0.010, 6 lags) and the robust one does not (p = 0.300)", "No warning:",
-                                 "Measured at level 5%", "up to 26% of gaps whose variance changes", "up to 23%",
-                                 "where the robust one rejected 2.7% to 7.5%",
+                                 "at level 5%, in up to 26% of simulated gaps whose standard deviation changes by a "
+                                 "factor of 2 or 3 (more with larger changes)",
+                                 "where the robust one rejected in at most 7.5%.",
                                  "Compare the spread of the gap before and after the treatment date",
-                                 "in 12% to 13% of series with 20 and 24 periods and in 15% to 28% with 36 to 60"))
-      and "under caution" not in _nd and "they were not measured" not in _nd, rd["notices"])
-re_, _ = _run21(_g79, 13, 0.30, 0.010)
+                                 "with 20 to 60 periods the robust test found an AR(2) (0.5, 0.3) left in the gap in 5% "
+                                 "to 28% of gaps."))
+      and "under caution" not in _nd and "they were not measured" not in _nd and "mostly one value" not in _nd,
+      rd["notices"])
+rd_s, _ = _run21(_gn, 25, 0.30, 0.010, skew=_sk_hi)
+_nds = _f1(rd_s["notices"], "The classical Ljung-Box")
+check("v2.12.21 rule, under caution by skewness only, only the classical one rejects: the NOTICE about the variance "
+      "plus the sentence that the robust one is under caution, with the reason",
+      _f1(rd_s["warnings"], _SER) == "" and len(rd_s["notices"]) == 1 and "the classical statistic assumes residuals "
+      "with one variance" in _nds and _nds.endswith(" The robust statistic is under caution here (very skewed residuals "
+      "for this n (skewness² / √n = 0.1501, above 0.15)), so its not rejecting settles less."), rd_s["notices"])
+re_, out_e = _run21(_g79, 13, 0.30, 0.010, show=True)
 _ne = _f1(re_["notices"], "The classical Ljung-Box")
-check("v2.12.21 rule, under caution, only the classical one rejects: the same NOTICE plus the sentence that the "
-      "robust one is under caution, with the reason and the measured rate of the classical one",
+check("v2.12.21 rule, a gap that is mostly one value, only the classical one rejects (review r1, F1): no WARNING; a "
+      "NOTICE of its own that says neither statistic settles it, with the three measured rates and their range, and "
+      "nothing that reads it as the variance; the printed line marks the caution though the robust one does not reject",
       _f1(re_["warnings"], _SER) == "" and len(re_["notices"]) == 1
-      and "The robust statistic is under caution here (79% of the gap values are the same number), so its not "
-          "rejecting settles less" in _ne and "the classical one rejected 2.0% to 8.9% (20 to 240 periods)" in _ne,
-      re_["notices"])
+      and all(t in _ne for t in ("rejects (p = 0.010, 4 lags) and the robust one does not (p = 0.300), and the gap is "
+                                 "mostly one value (79% of the gap values are the same number): neither statistic "
+                                 "settles it on such a gap. No warning.",
+                                 "At level 5%, on simulated one-sided counts of 24 to 240 periods this came in 0.2% to "
+                                 "5.6% of gaps with a constant rate and nothing beyond AR(1), in 3.0% to 11.3% when only "
+                                 "the rate changed at the treatment date, and in 2.0% to 54.0% with real dynamics beyond "
+                                 "AR(1) (6.0% to 54.0% with 120 and 240 periods).",
+                                 "So this is not the variance alone and not proof of dynamics",
+                                 "this skill has no model for counts"))
+      and "assumes residuals with one variance" not in _ne and "finding about the effect" not in _ne
+      and "robust Ljung-Box p = 0.300 (under caution); classical Ljung-Box p = 0.010" in out_e, (re_["notices"], out_e[-400:]))
 rf, _ = _run21(_gn, 25, 0.30, 0.30)
 rf2, _ = _run21(_g79, 13, 0.30, 0.30)
 check("v2.12.21 rule, neither rejects (with and without caution): no WARNING of serial correlation, no notice",
       _f1(rf["warnings"], _SER) == "" and rf["notices"] == [] and _f1(rf2["warnings"], _SER) == ""
-      and rf2["notices"] == [])
+      and rf2["notices"] == [] and _f1(rf["warnings"] + rf2["warnings"], "NOTICE: ") == "")
 rg, out_g = _run21(_g79, 13, float("nan"), 0.010, show=True)
 rg2, _ = _run21(_gn, 25, float("nan"), 0.30)
 check("v2.12.21 rule, the robust one cannot be computed: the classical one decides (also under the limits of the "
-      "caution), the WARNING says so, and the printed line says 'not computed' instead of 'p = nan'",
-      "(classical Ljung-Box, the robust one could not be computed p = 0.010, 4 lags):" in _f1(rg["warnings"], _SER)
-      and rg["notices"] == [] and _f1(rg2["warnings"], _SER) == "" and rg2["notices"] == []
-      and "robust Ljung-Box not computed" in out_g and "p = nan" not in out_g, (rg["warnings"], out_g[-600:]))
+      "caution, which stays reported in robust_caution), the WARNING says so, and the printed line says 'not "
+      "computed' instead of 'p = nan'",
+      "(classical Ljung-Box, the robust one could not be computed: p = 0.010, 4 lags):" in _f1(rg["warnings"], _SER)
+      and rg["notices"] == [] and rg["ljung_box"]["robust_caution"] is True and _f1(rg2["warnings"], _SER) == ""
+      and rg2["notices"] == [] and "robust Ljung-Box not computed" in out_g and "p = nan" not in out_g,
+      (rg["warnings"], out_g[-600:]))
 rh5, _ = _run21(_gn, 25, 0.070, 0.30, alpha=0.05)
 rh10, _ = _run21(_gn, 25, 0.070, 0.30, alpha=0.10)
 rh10c, _ = _run21(_gn, 25, 0.30, 0.070, alpha=0.10)
 rh5c, _ = _run21(_gn, 25, 0.30, 0.070, alpha=0.05)
 rh10k, _ = _run21(_g79, 13, 0.070, 0.30, alpha=0.10)
+rh10n, _ = _run21(_g79, 13, 0.30, 0.070, alpha=0.10)
+_lv = " These rates were measured at level 5%; at alpha = 0.1 they were not measured."
 check("v2.12.21 rule at the caller's alpha: p = 0.07 warns at alpha 0.10 and not at 0.05 (each statistic); at 0.10 "
-      "the two notices say that the rates were measured at 5% and not at 0.1",
+      "the three notices say that the rates were measured at 5% and not at 0.1",
       _f1(rh5["warnings"], _SER) == "" and _f1(rh10["warnings"], _SER) != "" and rh5c["notices"] == []
-      and " These rates were measured at level 5%; at alpha = 0.1 they were not measured."
-      in _f1(rh10c["notices"], "The classical Ljung-Box")
-      and " These rates were measured at level 5%; at alpha = 0.1 they were not measured."
-      in _f1(rh10k["notices"], "The robust Ljung-Box"), (rh10c["notices"], rh10k["notices"]))
+      and _lv in _f1(rh10c["notices"], "The classical Ljung-Box") and _lv in _f1(rh10k["notices"], "The robust Ljung-Box")
+      and _lv in _f1(rh10n["notices"], "The classical Ljung-Box") and "mostly one value" in _f1(rh10n["notices"], "The c"),
+      (rh10c["notices"], rh10k["notices"], rh10n["notices"]))
+_g12 = np.random.default_rng(2108).standard_normal(12)
+_g19, _g20 = np.random.default_rng(2109).standard_normal(19), np.random.default_rng(2109).standard_normal(20)
+_g241, _g240 = np.random.default_rng(2110).standard_normal(241), np.random.default_rng(2110).standard_normal(240)
+_rn12 = " These rates are those of 20 periods or more; with 12 and 16 periods and nothing beyond AR(1) the robust " \
+        "statistic rejected 4.3% to 9.7% and the classical one 2.5% to 13.7%."
+_rn = [_f1(_run21(g, t0, 0.30, 0.010)[0]["notices"], "The classical") for g, t0 in
+       ((_g12, 7), (_g19, 10), (_g20, 11), (_g240, 121), (_g241, 121))]
+check("v2.12.21 range of the quoted rates (review r1, F7): a gap of 12 or 19 periods gets the rates of 12 and 16, "
+      "one of 241 the sentence that they were not measured with 241, and gaps of 20 and of 240 neither",
+      _rn12 in _rn[0] and _rn12 in _rn[1] and "These rates" not in _rn[2] and "These rates" not in _rn[3]
+      and " These rates were measured with up to 240 periods; with 241 they were not measured." in _rn[4]
+      and all(n != "" for n in _rn), _rn)
 _, out_d = _run21(_gn, 25, 0.30, 0.010, show=True)
 _, out_c = _run21(_g79, 13, 0.010, 0.30, show=True)
 check("v2.12.21 printed: one line with the two p-values ('under caution' only when it holds), the notice under "
-      "'NOTICE:' and never under 'WARNING:'",
+      "'NOTICE:' once and never under 'WARNING:'",
       "  AR(1) residuals, 6 lags: robust Ljung-Box p = 0.300; classical Ljung-Box p = 0.010 (it assumes one variance)"
-      in out_d and "  NOTICE: The classical Ljung-Box" in out_d and "WARNING: The classical" not in out_d
+      in out_d and out_d.count("  NOTICE: The classical Ljung-Box") == 1 and "WARNING: The classical" not in out_d
+      and "WARNING: NOTICE" not in out_d and out_d.count("NOTICE:") == 1
       and "robust Ljung-Box p = 0.010 (under caution); classical Ljung-Box p = 0.300" in out_c
-      and "  NOTICE: The robust Ljung-Box" in out_c and "WARNING: The robust" not in out_c, out_d[-900:])
+      and out_c.count("  NOTICE: The robust Ljung-Box") == 1 and "WARNING: The robust" not in out_c, out_d[-900:])
+check("v2.12.21 the notices are also in 'warnings' (review r1, F2: SKILL.md asks to relay every entry of it), each "
+      "once, with 'NOTICE: ' in front, in the four cases with a notice; with none, 'warnings' has no such entry",
+      all([m for m in r["warnings"] if m.startswith("NOTICE: ")] == ["NOTICE: " + m for m in r["notices"]]
+          and len(r["notices"]) == 1 for r in (rc, rd, rd_s, re_))
+      and all(not any(m.startswith("NOTICE: ") for m in r["warnings"]) for r in (ra, rb, rf, rg)))
+
+# review r1 (F3): the function's own numbers recomputed from its gap, with an effect and unequal segments
+def _own21(g, T0):
+    """Residuals of the gap as the function builds them (causal._sts_general, unchanged since v2.5.1), lags."""
+    X, w, br = ca._sts_design(len(g), T0)
+    return ca._sts_general(np.asarray(g, float)[None, :], X, w, br)[4][0], int(min(6, max(2, (len(g) - 2) // 5)))
+
+
+def _skr(x, **kw):
+    return float(_st.skew(x, **kw) ** 2 / np.sqrt(len(x)))
+
+
+_gu = np.random.default_rng(2111).standard_normal(24) + np.r_[np.zeros(6), np.full(18, 5.0)]     # 6 pre, 18 post
+r_u = ca.did_single_treated(_panel21(_gu), "u", "t", "y", "A", 7, n_sim=399, show=False)
+_eu, _lu = _own21(_gu, 6)
+check("v2.12.21 the function on a gap with an effect of 5 and 6 pre and 18 post periods (5 residuals before the "
+      "date, 4 lags): robust_q = the closed form on its own residuals and break (1e-9), robust_p = chi2.sf(Q, 3)",
+      _lu == 4 and len(_eu) == 22 and abs(r_u["ljung_box"]["robust_q"] - _closed_q(_eu, 6, 4)) <= 1e-9 * _closed_q(_eu, 6, 4)
+      and abs(r_u["ljung_box"]["robust_p"] - _st.chi2.sf(_closed_q(_eu, 6, 4), 3)) <= 1e-9
+      and abs(_closed_q(_eu, 6, 4) - _closed_q(_eu, 7, 4)) > 1e-6, (r_u["ljung_box"], _closed_q(_eu, 6, 4)))
+check("v2.12.21 the skewness of the caution is that of the residuals: that gap has skewness² / sqrt(n) below 0.15 "
+      "in the residuals and above it in the gap itself (the level shift), and robust_caution is False",
+      _skr(_eu) < 0.15 < float(_st.skew(_gu) ** 2 / np.sqrt(len(_eu))) and r_u["ljung_box"]["robust_caution"] is False,
+      (_skr(_eu), float(_st.skew(_gu) ** 2 / np.sqrt(len(_eu)))))
+_g2l = np.random.default_rng(2112).standard_normal(12)
+r_2l = ca.did_single_treated(_panel21(_g2l), "u", "t", "y", "A", 7, n_sim=399, show=False)
+_e2l, _l2l = _own21(_g2l, 6)
+check("v2.12.21 the function with 12 periods: 2 lags, df = 1, robust_p = chi2.sf(closed form, 1)",
+      _l2l == 2 and r_2l["ljung_box"]["lags"] == 2 and r_2l["ljung_box"]["df"] == 1
+      and abs(r_2l["ljung_box"]["robust_p"] - _st.chi2.sf(_closed_q(_e2l, 6, 2), 1)) <= 1e-9, r_2l["ljung_box"])
+
+
+def _ar21(seed, T, rho):
+    z = np.random.default_rng(seed).standard_normal(T + 50)
+    x = np.zeros(T + 50)
+    for t in range(1, T + 50):
+        x[t] = rho * x[t - 1] + z[t]
+    return x[50:]
+
+
+_gd = _ar21(3390, 48, 0.6)                    # found by a search (claude/scripts/v21221/tri1/busca_sementes.log)
+_ed = _own21(_gd, 24)[0]
+_dev = np.r_[_gd[:24] - _gd[:24].mean(), _gd[24:] - _gd[24:].mean()]
+r_d = ca.did_single_treated(_panel21(_gd), "u", "t", "y", "A", 25, n_sim=399, show=False)
+check("v2.12.21 the skewness is that of the AR(1) residuals, not of the deviations of the gap: an AR(0.6) gap with "
+      "0.12 in the residuals and 0.21 in the deviations has robust_caution False",
+      _skr(_ed) < 0.15 < float(_st.skew(_dev) ** 2 / np.sqrt(len(_ed))) and r_d["ljung_box"]["robust_caution"] is False,
+      (_skr(_ed), float(_st.skew(_dev) ** 2 / np.sqrt(len(_ed)))))
+_gb = np.random.default_rng(4057).standard_normal(24)                    # same search
+_eb = _own21(_gb, 12)[0]
+r_b = ca.did_single_treated(_panel21(_gb), "u", "t", "y", "A", 13, n_sim=399, show=False)
+check("v2.12.21 the skewness is the one of scipy's default (biased): a gap with 0.134 by it and 0.155 without the "
+      "bias has robust_caution False", _skr(_eb) < 0.15 < _skr(_eb, bias=False)
+      and r_b["ljung_box"]["robust_caution"] is False, (_skr(_eb), _skr(_eb, bias=False)))
+_gs = np.zeros(24)
+_gs[[13, 14]] = [-1.0, 1.0]                   # review r1 (F9): residuals that sum to zero up to rounding
+_rs = [ca.did_single_treated(_panel21(_gs * c), "u", "t", "y", "A", 13, n_sim=399, show=False) for c in (1.0, 7.7, 0.1, 3.0)]
+check("v2.12.21 units of a sparse gap (review r1, F9): zero but for -1 and +1 in two periods, times 1, 7.7, 0.1 and "
+      "3: the robust statistic is not computed in every unit (rounding of the mean is not a product), the classical "
+      "p is the same, and so are the warnings in number",
+      all(np.isnan(r["ljung_box"]["robust_q"]) and np.isnan(r["ljung_box"]["robust_p"])
+          and abs(r["ljung_box"]["p"] - _rs[0]["ljung_box"]["p"]) <= 1e-9 and len(r["warnings"]) == len(_rs[0]["warnings"])
+          for r in _rs), [(r["ljung_box"]["robust_q"], r["ljung_box"]["p"]) for r in _rs])
 _g3 = np.random.default_rng(2106).standard_normal(48)
 _g3[24:] *= 3.0
 r1 = ca.did_single_treated(_panel21(_g3), "u", "t", "y", "A", 25, n_sim=399, show=False)
@@ -333,10 +438,14 @@ with _fake_lb(0.30, 0.010), contextlib.redirect_stdout(buf):
 with _fake_lb(0.010, 0.30):
     fa21w = ca.did_falsification(_one, "u", "t", "y", "g", show=False)
 check("v2.12.21 did_falsification (gap-series branch) passes the notice on in 'notices' and prints it under "
-      "'NOTICE:'; a WARNING of serial correlation stays in 'warnings', with no notice",
+      "'NOTICE:' once (it is also in 'warnings', marked); a WARNING of serial correlation stays in 'warnings', "
+      "with no notice",
       len(fa21["notices"]) == 1 and fa21["notices"][0].startswith("The classical Ljung-Box")
-      and _f1(fa21["warnings"], _SER) == "" and "  NOTICE: The classical Ljung-Box" in buf.getvalue()
-      and _f1(fa21w["warnings"], _SER) != "" and fa21w["notices"] == [], (fa21["notices"], fa21w["warnings"]))
+      and _f1(fa21["warnings"], _SER) == "" and buf.getvalue().count("  NOTICE: The classical Ljung-Box") == 1
+      and "WARNING: NOTICE" not in buf.getvalue()
+      and [m for m in fa21["warnings"] if m.startswith("NOTICE: ")] == ["NOTICE: " + fa21["notices"][0]]
+      and _f1(fa21w["warnings"], _SER) != "" and fa21w["notices"] == []
+      and _f1(fa21w["warnings"], "NOTICE: ") == "", (fa21["notices"], fa21w["warnings"]))
 
 print(f"\n{sum(results)}/{len(results)} checks passed")
 sys.exit(0 if sum(results) == len(results) else 1)

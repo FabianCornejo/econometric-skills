@@ -3571,6 +3571,7 @@ def _sts_robust_q(e: np.ndarray, T0: int, lags: int):
     if not np.isfinite(top) or top == 0.0:
         return float("nan"), float("nan")
     xc = xc / top                                   # the statistic does not depend on the units of the gap
+    xc[np.abs(xc) < 1e-12] = 0.0                    # review r1 (F9): a residual of rounding size is a zero, whatever the units
     seg = [xc[:T0 - 1], xc[T0 - 1:]]
     q = 0.0
     for k in range(1, lags + 1):
@@ -3590,6 +3591,16 @@ _STS_LB_LEVEL = 0.05
 def _sts_lb_level_note(alpha: float) -> str:
     return "" if abs(alpha - _STS_LB_LEVEL) < 1e-12 else \
         f" These rates were measured at level 5%; at alpha = {alpha:g} they were not measured."
+
+
+def _sts_lb_range_note(T: int) -> str:
+    """Review r1 (F7): the rates quoted in the notices are those of 20 to 240 periods."""
+    if T < 20:
+        return (" These rates are those of 20 periods or more; with 12 and 16 periods and nothing beyond AR(1) the "
+                "robust statistic rejected 4.3% to 9.7% and the classical one 2.5% to 13.7%.")
+    if T > 240:
+        return f" These rates were measured with up to 240 periods; with {T} they were not measured."
+    return ""
 
 
 def _sts_regular(idx) -> bool:
@@ -3648,22 +3659,35 @@ def did_single_treated(df: pd.DataFrame, unit: str, time: str, y: str, treated, 
     Serial correlation left in the AR(1) residuals (v2.12.21): the warning comes from "ljung_box"["robust_p"], the
     robust Ljung-Box (the statistic of volatility._robust_q, products inside each segment only, chi2(lags − 1));
     "ljung_box"["p"] is the classical one, as before, which assumes residuals with one variance. Measured at level
-    5% with nothing beyond AR(1) in the gap (2000 series per cell; 20 to 240 periods; the break in the middle or 6
-    periods on one side; ρ from 0 to 0.7): the classical one rejected in up to 26% of gaps whose variance changes
-    (up to 23% when the standard deviation is 2 or 3 times larger, or 3 times smaller, after the treatment date)
-    and 1.5% to 6.0% with one variance; the robust one 2.7% to 7.5% in both (lognormal errors apart: 2.0%
-    to 9.5%); with 12 and 16 periods, 4.3% to 9.7% and the classical one 2.5% to 13.7%. Only the
-    classical one rejecting gives a NOTICE, not a warning. Limits: (a) power is low with few periods whatever the
-    statistic: an AR(2) (0.5, 0.3) left in the gap was found by the robust test in 12% to 13% of series with 20 and 24
-    periods and in 15% to 28% with 36 to 60 (classical: 8% to 10% and 13% to 27%); not rejecting is not evidence
-    that AR(1) is enough; (b) on a gap that is mostly one value (a rare count on one side, an intermittent
-    series) the robust statistic rejects with no dynamics at all: in up to 21% of such series with 20 to 60
-    periods and up to 79% with 120 and 240. "ljung_box"["robust_caution"] is True when skewness² / sqrt(n) of the
-    residuals is above 0.15 or more than 75% of the gap values are one number (the two limits of
-    volatility.stylized_facts); under caution the warning needs the classical statistic to reject too (then it
-    came in 0.4% to 8.3% of those series) and the robust one alone gives a NOTICE that needs confirmation. The
-    skewness limit is also passed by chance in short gaps (up to 12% of normal gaps with 20 periods or more, 14%
-    to 24% with 12 and 16), at a measured cost of at most 1.6 points of power.
+    5% with nothing beyond AR(1) in the gap (2000 series per cell; 20 to 60 periods with the break in the middle or
+    6 periods on one side and ρ from 0 to 0.7; 120 and 240 periods with the break in the middle and ρ of 0 and
+    0.4): the classical one rejected in up to 26% of gaps whose standard deviation changes by a factor of 2 or 3
+    (up to 23% when it changes at the treatment date; with a factor of 5 or 10, or a change placed elsewhere, the
+    review measured maxima of 35% to 60%) and 1.5% to 6.0% with one variance; the robust one 2.7% to 7.5% in both
+    (lognormal errors apart: 2.0% to 9.5%); with 12 and 16 periods, 4.3% to 9.7% and the classical one 2.5% to
+    13.7%. The level of the robust test is not exactly 5%: with ρ of 0.7 to 0.9 the review measured 5.4% to 7.6%
+    (normal shocks, 20000 gaps per cell) and 7.4% to 10.1% with shocks of lighter tails (uniform, two values).
+    One statistic rejecting alone gives a NOTICE, not a warning; the notices are in "notices" and also in
+    "warnings", as texts that start with "NOTICE: ". Limits:
+    (a) power is low with few periods whatever the statistic: an AR(2) (0.5, 0.3) left in the gap was found by the
+    robust test in 12% to 13% of series with 20 and 24 periods and in 15% to 28% with 36 to 60 (classical: 8% to
+    10% and 13% to 27%), and in 5% to 11% and 9% to 26% when the standard deviation is also 3 times larger after
+    the date; not rejecting is not evidence that AR(1) is enough;
+    (b) on a gap that is mostly one value (a rare count on one side, an intermittent series) the robust statistic
+    rejects with no dynamics at all: in up to 21% of such series with 20 to 60 periods and up to 79% with 120 and
+    240. "ljung_box"["robust_caution"] is True when skewness² / sqrt(n) of the residuals is above 0.15 or more
+    than 75% of the gap values are one number (the two limits of volatility.stylized_facts; it is reported also
+    when robust_p is NaN, where the classical statistic decides alone and the caution is not used). Under caution
+    the warning needs the classical statistic to reject too (it then came in at most 9% of count and intermittent
+    gaps with nothing beyond AR(1), also when the rate of the count changes at the date) and one statistic alone
+    gives a NOTICE that needs confirmation;
+    (c) the price of that caution: on a count gap with real dynamics beyond AR(1) (an INAR(2), 24 to 240 periods)
+    the warning came in 2.9% to 65.7% of gaps, where the classical statistic rejected in 7.7% to 86.7%. The
+    classical one cannot decide there either: it rejected in 8.2% to 17.1% of counts with no dynamics whose rate
+    only changed at the treatment date. On a count gap neither statistic settles it, the notice says so, and this
+    skill has no model for counts;
+    (d) the skewness limit is also passed by chance in short gaps (up to 12% of normal gaps with 20 periods or
+    more, 14% to 24% with 12 and 16), at a measured cost of at most 1.6 points of power.
 
     Pre-period checks, both with the same calibrated AR(1) route and an MDE (≈ (critical value + 0.84)·SE, 80% power)
     that says how large a departure they could have seen; not rejecting does not show parallel trends:
@@ -3682,7 +3706,8 @@ def did_single_treated(df: pd.DataFrame, unit: str, time: str, y: str, treated, 
     Returns the output contract (estimand, estimate, se, ci_low, ci_high, p, n, method, warnings) for the main
     route, plus rho, critical value, the second route ("blocks"), routes_agree, pre_trend, pre_placebo, mde, the
     gap series, "ljung_box" (q, p, lags: the classical one; robust_q, robust_p, df, robust_caution since
-    v2.12.21) and "notices" (v2.12.21: findings that are not warnings, a list of texts)."""
+    v2.12.21) and "notices" (v2.12.21: findings that are not warnings, a list of texts; each is also in
+    "warnings" with "NOTICE: " in front, so that relaying every entry of "warnings" relays them)."""
     if not 0 < alpha < 1:
         raise ValueError("alpha must be in (0, 1)")
     tr = list(treated) if isinstance(treated, (list, tuple, set, np.ndarray, pd.Index)) else [treated]
@@ -3748,10 +3773,10 @@ def did_single_treated(df: pd.DataFrame, unit: str, time: str, y: str, treated, 
         warnings.simplefilter("ignore")
         skew_ratio = float(stats.skew(main["innovations"]) ** 2 / np.sqrt(len(main["innovations"])))
     rep_share = float(np.unique(g, return_counts=True)[1].max() / len(g))
-    why_caution = (([f"very skewed residuals for this n (skewness² / √n = {skew_ratio:.2f} > {_SKEW_RATIO_MAX:g})"]
+    rep_txt = f"{100 * rep_share:.0f}% of the gap values are the same number"
+    why_caution = (([f"very skewed residuals for this n (skewness² / √n = {skew_ratio:.4f}, above {_SKEW_RATIO_MAX:g})"]
                     if skew_ratio > _SKEW_RATIO_MAX else [])
-                   + ([f"{100 * rep_share:.0f}% of the gap values are the same number"]
-                      if rep_share > _ZERO_SHARE_MAX else []))
+                   + ([rep_txt] if rep_share > _ZERO_SHARE_MAX else []))
     notices = []
     z80 = stats.norm.ppf(0.8)
     mde = (main["crit"] + z80) * main["se"]
@@ -3787,9 +3812,10 @@ def did_single_treated(df: pd.DataFrame, unit: str, time: str, y: str, treated, 
     # the robust statistic decides; the classical one only when the robust one could not be computed. Under caution
     # the warning needs the two to reject (the rule of unobserved_components since v2.12.19, measured here)
     lb_dec, lb_name = (lb_rp, "robust Ljung-Box") if np.isfinite(lb_rp) else \
-        (lb_p, "classical Ljung-Box, the robust one could not be computed")
+        (lb_p, "classical Ljung-Box, the robust one could not be computed:")
     under_caution = bool(why_caution) and np.isfinite(lb_rp)
     cl_rej = bool(np.isfinite(lb_p) and lb_p < alpha)
+    lb_notes = _sts_lb_level_note(alpha) + _sts_lb_range_note(len(g))
     if np.isfinite(lb_dec) and lb_dec < alpha and (not under_caution or cl_rej):
         also = (f"; the robust statistic is under caution, {' and '.join(why_caution)}, and the classical one rejects "
                 f"too, p = {lb_p:.3f}" if under_caution else "")
@@ -3799,28 +3825,39 @@ def did_single_treated(df: pd.DataFrame, unit: str, time: str, y: str, treated, 
     elif under_caution and lb_rp < alpha:
         notices.append(
             f"The robust Ljung-Box on the AR(1) residuals rejects (p = {lb_rp:.3f}, {lags} lags) and the classical "
-            f"one does not (p = {lb_p:.3f}), and the robust one is under caution: {' and '.join(why_caution)}. No "
-            "warning. Measured at level 5% with nothing beyond AR(1) in the gap: on a gap that is a rare count on one "
-            "side or an intermittent series the robust statistic rejected in up to 21% of series with 20 to 60 "
-            "periods and up to 79% with 120 and 240, and the two statistics together in 0.4% to 8.3%; with errors "
-            "that were only skewed (lognormal) it rejected 2.0% to 9.5%, and the function cannot tell the two "
-            "apart." + _sts_lb_level_note(alpha) + " This rejection needs confirmation: look at the gap (a single "
-            "extreme period also passes the skewness limit; a count or an intermittent gap is not what the AR(1) "
-            "model with one variance describes) before reading the p-value of the effect as optimistic.")
+            f"one does not (p = {lb_p:.3f}); the robust one is under caution: {' and '.join(why_caution)}. No "
+            "warning: on a gap that is mostly one value (a rare count, an intermittent series) or whose residuals "
+            "are very skewed, the robust statistic rejects with nothing beyond AR(1) in the gap: at level 5%, in up "
+            "to 79% of simulated count and intermittent gaps of 20 to 240 periods, where the two statistics together "
+            "rejected in at most 9%." + lb_notes + " This rejection needs confirmation: look at the gap (one extreme "
+            "period also passes the skewness limit) before reading the p-value of the effect as optimistic.")
+    elif cl_rej and np.isfinite(lb_rp) and rep_share > _ZERO_SHARE_MAX:
+        # review r1 (F1): on a gap that is mostly one value a classical rejection alone is not "the variance": in
+        # simulated counts it came with a constant rate, with a rate that changes at the date and with real
+        # dynamics (claude/scripts/v21221/tri1/t1_cautela.csv in the development repository)
+        notices.append(
+            f"The classical Ljung-Box on the AR(1) residuals rejects (p = {lb_p:.3f}, {lags} lags) and the robust "
+            f"one does not (p = {lb_rp:.3f}), and the gap is mostly one value ({rep_txt}): neither statistic "
+            "settles it on such a gap. No warning. At level 5%, on simulated one-sided counts of 24 to 240 periods "
+            "this came in 0.2% to 5.6% of gaps with a constant rate and nothing beyond AR(1), in 3.0% to 11.3% when "
+            "only the rate changed at the treatment date, and in 2.0% to 54.0% with real dynamics beyond AR(1) "
+            "(6.0% to 54.0% with 120 and 240 periods)." + lb_notes + " So this is not the variance alone and not "
+            "proof of dynamics: look at the gap, do not read the p-value of the effect as safe, and say that this "
+            "skill has no model for counts.")
     elif cl_rej and np.isfinite(lb_rp):
         notices.append(
             f"The classical Ljung-Box on the AR(1) residuals rejects (p = {lb_p:.3f}, {lags} lags) and the robust "
             f"one does not (p = {lb_rp:.3f}). No warning: the classical statistic assumes residuals with one "
-            "variance. Measured at level 5% with nothing beyond AR(1) in the gap (20 to 240 periods): it rejected in "
-            "up to 26% of gaps whose variance changes (up to 23% when the standard deviation is 2 or 3 times larger, "
-            "or 3 times smaller, after the treatment date), where the robust one rejected 2.7% to 7.5%."
-            + _sts_lb_level_note(alpha) + " Compare the spread of the gap before and after the treatment date: a "
-            "treatment that changes the variance of the outcome is a finding about the effect, not serial "
-            "correlation. This is not evidence that AR(1) is enough either: an AR(2) (0.5, 0.3) left in the gap was "
-            "found by the robust test in 12% to 13% of series with 20 and 24 periods and in 15% to 28% with 36 to 60."
+            "variance. With nothing beyond AR(1) in the gap it rejected, at level 5%, in up to 26% of simulated gaps "
+            "whose standard deviation changes by a factor of 2 or 3 (more with larger changes), where the robust one "
+            "rejected in at most 7.5%." + lb_notes + " Compare the spread of the gap before and after the treatment "
+            "date: a treatment that changes the variance of the outcome is a finding about the effect, not serial "
+            "correlation. Not rejecting is not evidence that AR(1) is enough: with 20 to 60 periods the robust test "
+            "found an AR(2) (0.5, 0.3) left in the gap in 5% to 28% of gaps."
             + (f" The robust statistic is under caution here ({' and '.join(why_caution)}), so its not rejecting "
-               "settles less: on simulated count and intermittent gaps with nothing beyond AR(1) the classical one "
-               "rejected 2.0% to 8.9% (20 to 240 periods)." if under_caution else ""))
+               "settles less." if under_caution else ""))
+    # review r1 (F2): SKILL.md asks to relay every entry of "warnings"; the notices are there too, marked
+    w.extend("NOTICE: " + m for m in notices)
     if agree is False:
         w.append(f"The two routes disagree at alpha = {alpha:g} (main p = {main['p']:.3f}, block means p = "
                  f"{blk['p']:.3f}): the evidence depends on the model for the serial correlation; report both.")
@@ -3884,9 +3921,7 @@ def did_single_treated(df: pd.DataFrame, unit: str, time: str, y: str, treated, 
               "variance)")
         print("  HAC / Newey-West / Prais-Winsten p-values on this series over-reject with so few periods: not used.")
         for m in w:
-            print("  WARNING: " + m)
-        for m in notices:
-            print("  NOTICE: " + m)
+            print("  " + m if m.startswith("NOTICE: ") else "  WARNING: " + m)
     return out
 
 
@@ -3956,7 +3991,7 @@ def did_falsification(df: pd.DataFrame, unit: str, time: str, y: str, gvar: str,
     unreliable (a warning). anticipation moves the start of the post period back in the gap-series branch too.
     Returns: table (one row per check), headline (att_gt overall or did_single_treated), rejected (names),
     uninformative (names), verdict, warnings, notices (v2.12.21: the notices of did_single_treated in the gap-series
-    branch, passed on; an empty list otherwise)."""
+    branch, passed on, each also in warnings with "NOTICE: " in front; an empty list otherwise)."""
     if not 0 < alpha < 1:
         raise ValueError("alpha must be in (0, 1)")
     if anticipation < 0 or int(anticipation) != anticipation:
@@ -4156,7 +4191,5 @@ def did_falsification(df: pd.DataFrame, unit: str, time: str, y: str, gvar: str,
         print("  → " + verdict)
         print("  Not rejecting a check never proves parallel trends or a valid design.")
         for m in warns:
-            print("  WARNING: " + m)
-        for m in notices:
-            print("  NOTICE: " + m)
+            print("  " + m if m.startswith("NOTICE: ") else "  WARNING: " + m)
     return out
