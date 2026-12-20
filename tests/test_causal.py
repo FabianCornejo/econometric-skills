@@ -420,6 +420,11 @@ check("v2.12.21 printed (review r2, N1): every entry of 'warnings' that is not a
       and bufp.getvalue().count("  WARNING: ") == len(_wp) and bufp.getvalue().count("  NOTICE: ") == 1
       and len(_ip) == 1 and any(m.startswith("n_sim = 199") for m in r_p["warnings"][_ip[0] + 1:])
       and not any(m.startswith("n_sim = 199") for m in r_p["warnings"][:_ip[0]]), (r_p["warnings"], bufp.getvalue()[-500:]))
+r_p16, _ = _run21(np.random.default_rng(2115).standard_normal(16), 9, 0.30, 0.010)
+_i16 = [k for k, m in enumerate(r_p16["warnings"]) if m.startswith("NOTICE: ")]
+check("v2.12.21 place of the notice in 'warnings' (review r2, N1): after the warning of a short series (16 periods), "
+      "which is added before the rule",
+      len(_i16) == 1 and any(m.startswith("Only 16 periods") for m in r_p16["warnings"][:_i16[0]]), r_p16["warnings"])
 check("v2.12.21 the notices are also in 'warnings' (review r1, F2: SKILL.md asks to relay every entry of it), each "
       "once, with 'NOTICE: ' in front, in the four cases with a notice; with none, 'warnings' has no such entry",
       all([m for m in r["warnings"] if m.startswith("NOTICE: ")] == ["NOTICE: " + m for m in r["notices"]]
