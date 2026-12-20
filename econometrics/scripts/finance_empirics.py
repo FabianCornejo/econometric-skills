@@ -26,7 +26,8 @@ Events and performance
 
 Portfolios
     shrink_cov(returns)                           Ledoit-Wolf covariance (less estimation error than the sample one)
-    efficient_frontier(mu, cov, rf, short)        minimum-variance and tangency portfolios, frontier points
+    efficient_frontier(mu, cov, rf, short)        minimum-variance and tangency portfolios, frontier points;
+                                                  long-only weights verified by their optimality conditions
 
 Conventions: returns as decimals (0.012 = 1.2%), aligned on the same dates; rf per period in the
 same frequency (e.g. daily CDI for daily returns; SGS series 12 is the daily CDI rate in % per day).
@@ -38,7 +39,7 @@ import warnings
 
 import numpy as np
 import pandas as pd
-from scipy import optimize, stats
+from scipy import stats
 
 ALPHA = 0.05
 
@@ -565,58 +566,415 @@ def shrink_cov(rets: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
-def efficient_frontier(mu, cov, rf: float | None = None, short: bool = True, n_points: int = 50) -> dict:
-    """Markowitz mean-variance frontier (Ang ch. 7).
+# Long-only portfolios (v2.12.22): quadratic programmes solved by an active-set method on an internal scale, each
+# solution accepted only with a certificate from its optimality (KKT) conditions.
+_KKT_TOL = 1e-10      # relative gap; measured for v2.12.22 on 800 covariances of 2 to 50 assets: reference solutions at
+                      # most 1.1e-13, wrong ones at least 1.07e-7 (right ones reach 5.8e-11 with volatilities 6 orders apart)
+_PSD_TOL = 1e-10      # smallest eigenvalue of the correlation matrix over the largest; measured for v2.12.22: positive
+                      # semi-definite covariances at most 1.33e-15 below zero, wrongly verified ones at least 8.7e-7
+_RANK_TOL = 8         # times n eps: singular below it; measured for v2.12.22: collinear assets at most 2.1, covariances
+                      # of full rank at least 4.5e4 (119 in the independent review, 500 assets from 501 observations)
 
-    short=True: closed form (Merton 1972) for the global minimum-variance (GMV) portfolio, the
-    tangency portfolio (max Sharpe, needs rf) and the frontier; short=False: long-only weights by
-    quadratic programming (SLSQP). mu and cov in the same period units (e.g. annualized).
-    Estimated means are very noisy: the optimizer magnifies their errors ("error maximization").
-    Prefer shrink_cov for the covariance, long-only or bounded weights, and treat the tangency
-    portfolio as illustrative unless the mean estimates are well founded."""
+
+def _pow2(x) -> int:
+    """Exponent e with x / 2**e in [0.5, 1): dividing by 2**e changes exponents only, so it is exact."""
+    return int(np.frexp(float(x))[1])
+
+
+def _qp_eq_solve(S, A, b, free):
+    """Minimizer of x'Sx subject to A x = b with x = 0 outside `free`, and the multipliers of A (first-order system,
+    with one step of iterative refinement: without it, covariances whose assets differ by 4 or more orders of
+    magnitude in volatility lost digits and their optimum could not be verified; least squares when the system is
+    singular, e.g. a repeated asset)."""
+    idx = np.flatnonzero(free)
+    r, p = len(idx), A.shape[0]
+    K = np.zeros((r + p, r + p))
+    K[:r, :r] = 2 * S[np.ix_(idx, idx)]
+    K[:r, r:] = -A[:, idx].T
+    K[r:, :r] = A[:, idx]
+    rhs = np.r_[np.zeros(r), b]
+    if not (np.isfinite(K).all() and np.isfinite(rhs).all()):    # LAPACK's least squares does not return on these
+        return np.full(len(S), np.nan), np.full(p, np.nan)
+    sol = None
+    try:
+        sol = np.linalg.solve(K, rhs)
+        sol = sol + np.linalg.solve(K, rhs - K @ sol)
+        if not np.isfinite(sol).all():
+            sol = None
+    except np.linalg.LinAlgError:
+        sol = None
+    if sol is None:
+        sol = np.linalg.lstsq(K, rhs, rcond=None)[0]
+    x = np.zeros(len(S))
+    x[idx] = sol[:r]
+    return x, sol[r:]
+
+
+def _qp_active_set(S, A, b, x0, free0, maxit: int | None = None):
+    """min x'Sx subject to A x = b and x >= 0 by a primal active-set method, from the feasible point x0 with support
+    free0: solve on the free set; a negative component shortens the step and leaves the set; with none, the most
+    negative multiplier enters. Stops when no multiplier is negative or after maxit steps; the caller does not trust
+    the stopping reason: it checks the result with `_kkt_gap`."""
+    k = len(S)
+    x, free = x0.copy(), free0.copy()
+    for _ in range(20 * k + 50 if maxit is None else maxit):
+        xh, lam = _qp_eq_solve(S, A, b, free)
+        neg = np.flatnonzero(free & (xh < -1e-13))
+        if len(neg):
+            step = x[neg] / (x[neg] - xh[neg])
+            j = int(np.argmin(step))
+            x = np.clip(x + float(step[j]) * (xh - x), 0, None)
+            x[neg[j]] = 0.0
+            free[neg[j]] = False
+            continue
+        x = np.where(free, np.clip(xh, 0, None), 0.0)
+        if free.all():
+            break
+        g = 2 * (S @ x)
+        mult = g - A.T @ lam
+        out = np.flatnonzero(~free)
+        j = out[int(np.argmin(mult[out]))]
+        if mult[j] >= -1e-13 * max(float(np.abs(g).max()), 1e-300):
+            break
+        free[j] = True
+    return x
+
+
+def _kkt_gap(S, w, a=None, d=None) -> float:
+    """Relative optimality gap of long-only weights w (>= 0, sum 1), unit-free; inf when it cannot be computed.
+    With g = S w and c = w'S w:
+      minimum variance      max_i (1 - g_i / c): every long-only portfolio v then has v'S v >= (1 - gap)^2 c;
+      tangency (a = mu-rf)  max_i (a_i / (w'a) - g_i / c): every long-only v has Sharpe(v) <= Sharpe(w) (1 + gap sqrt(c / c_gmv));
+      frontier point (d = mu - target, with d'w = 0)  min over gamma of max_i (1 - g_i / c + gamma d_i): the same bound
+        as the minimum variance, among portfolios with that target.
+    The bounds follow from the first-order conditions and Cauchy-Schwarz, which needs S positive semi-definite (the
+    caller checks it: with an indefinite S a small gap proves nothing); they do not depend on how w was found."""
+    if not (np.isfinite(w).all() and (w >= 0).all()):
+        return np.inf
+    g = S @ w
+    c = float(w @ g)
+    if not (np.isfinite(g).all() and c > 0):
+        return np.inf
+    if a is not None:
+        e = float(w @ a)
+        return float(np.max(a / e - g / c)) if e > 0 else np.inf
+    al = 1 - g / c
+    if d is None:
+        return float(np.max(al))
+    dmax = float(np.abs(d).max())
+    if not np.isfinite(dmax):
+        return np.inf
+    if dmax == 0:
+        return float(np.max(al))
+    be = d / dmax
+    if abs(float(w @ be)) > 1e-9:
+        return np.inf
+    pos, neg, zero = np.flatnonzero(be > 0), np.flatnonzero(be < 0), be == 0
+    if not (len(pos) and len(neg)):     # the target is the smallest or the largest mean: only those assets are feasible
+        return float(np.max(al[zero])) if zero.any() else np.inf
+    # min over gamma of the largest line = largest crossing of a rising and a falling line (linear-programming duality)
+    up, down = be[pos][:, None], -be[neg][None, :]
+    cross = float(((al[pos][:, None] * down + al[neg][None, :] * up) / (up + down)).max())
+    return max(cross, float(np.max(al[zero]))) if zero.any() else cross
+
+
+def _cov_state(S):
+    """("not_psd", "singular" or "ok", why) for a finite symmetric covariance, from the eigenvalues of its correlation
+    matrix (each asset in units of its own volatility, so assets of very different volatilities are judged alike).
+    Not positive semi-definite: a negative variance, a zero variance with a non-zero covariance, a correlation that
+    is not finite, or a smallest eigenvalue below -_PSD_TOL times the largest. Singular: an asset of zero variance,
+    or a smallest eigenvalue within _RANK_TOL n eps of zero relative to the largest (numpy.linalg.matrix_rank uses
+    n eps; the margin is for assets that are exact combinations of others)."""
+    d = np.diag(S)
+    pos = d > 0
+    if (S[~pos] != 0).any():
+        return "not_psd", "an asset whose variance is not positive has a non-zero entry in its row"
+    if not pos.any():
+        return "singular", ""
+    sd = np.sqrt(d[pos])
+    with np.errstate(all="ignore"):
+        R = S[np.ix_(pos, pos)] / sd[:, None] / sd[None, :]
+    if not np.isfinite(R).all():
+        return "not_psd", "a covariance is too large for the two variances: the correlation is not finite"
+    ev = np.linalg.eigvalsh(R)
+    if ev[0] < -_PSD_TOL * ev[-1]:
+        return "not_psd", f"the smallest eigenvalue of its correlation matrix is {ev[0] / ev[-1]:.2g} times the largest"
+    return ("singular" if not pos.all() or ev[0] <= _RANK_TOL * len(ev) * np.finfo(float).eps * ev[-1] else "ok"), ""
+
+
+def _long_only(S, kind: str, m=None, arg: float | None = None):
+    """Long-only weights of the minimum-variance portfolio (kind "gmv"), the tangency portfolio ("tangency", arg = rf)
+    or the frontier point with expected return arg ("point"), and whether the optimality gap is within _KKT_TOL.
+    S positive semi-definite (`_cov_state`). Returns (weights or None, certified)."""
+    k = len(S)
+    try:
+        with np.errstate(all="ignore"):
+            scale = float(np.mean(np.diag(S)))
+            if not (np.isfinite(S).all() and scale > 0):
+                return None, False
+            St = np.ldexp(S, -_pow2(scale))
+            x0 = np.zeros(k)
+            a = d = None
+            if kind == "gmv":
+                A, b = np.ones((1, k)), np.ones(1)
+                x0[int(np.argmin(np.diag(St)))] = 1.0
+            elif kind == "tangency":
+                a = m - arg
+                if not (a > 0).any():
+                    return None, False
+                at = np.ldexp(a, -_pow2(np.abs(a).max()))
+                A, b = at[None, :].copy(), np.ones(1)
+                j = int(np.argmax(np.where(at > 0, at / np.sqrt(np.diag(St)), -np.inf)))
+                x0[j] = 1.0 / at[j]
+            else:
+                d = m - arg
+                if not np.isfinite(d).all() or d.max() < 0 or d.min() > 0:
+                    return None, False
+                dmax = float(np.abs(d).max())
+                dt = np.ldexp(d, -_pow2(dmax)) if dmax > 0 else d
+                A, b = np.vstack([np.ones(k), dt]), np.array([1.0, 0.0])
+                i, j = int(np.argmin(dt)), int(np.argmax(dt))
+                if dt[i] == dt[j]:
+                    x0[int(np.argmin(np.diag(St)))] = 1.0
+                else:
+                    x0[i] = dt[j] / (dt[j] - dt[i])
+                    x0[j] = 1.0 - x0[i]
+            x = _qp_active_set(St, A, b, x0, x0 > 0)
+            if not (np.isfinite(x).all() and x.sum() > 0):
+                return None, False
+            w = x / x.sum()
+            return w, bool(_kkt_gap(St, w, a=a, d=d) <= _KKT_TOL)
+    except (np.linalg.LinAlgError, FloatingPointError, ValueError):
+        return None, False
+
+
+def efficient_frontier(mu, cov, rf: float | None = None, short: bool = True, n_points: int = 50) -> dict:
+    """Markowitz mean-variance frontier (Ang ch. 7): minimum-variance (GMV) and tangency portfolios, frontier points.
+
+    Returns a dict (v2.12.22: keys exact):
+      "method": str;
+      "gmv_weights": Series (index = the assets of mu);
+      "gmv": dict, keys ["return", "volatility", "sharpe"] (sharpe NaN without rf);
+      "frontier": DataFrame, columns ["return", "volatility"], one row per frontier point;
+      "tangency_weights", "tangency": only with rf; the same shapes as the GMV pair, the portfolio of largest Sharpe;
+      "converged": dict, keys ["gmv", "tangency", "frontier_points", "frontier_requested"]: gmv and tangency True when
+            the weights are returned (tangency None without rf), and how many of the n_points are in "frontier".
+            Long-only, True means verified as the optimum; with short sales it means the closed form was computed
+            from a finite, positive semi-definite covariance that is not singular to working precision, and the
+            closed form itself is not verified (see below);
+      "warnings": list of dicts, keys ["level", "message", "action"]; relay each one. Weights and statistics are NaN
+            when "converged" is False for them: a WARNING says why. Never report a NaN portfolio or replace it.
+
+    short=True: closed form (Merton 1972). short=False: long-only weights. mu and cov in the same period units, rf
+    per period like mu; any unit gives the same weights (daily, monthly, annualized).
+
+    Long-only (v2.12.22): each portfolio is a quadratic programme solved by an active-set method on an internal scale,
+    and is returned only if its optimality (KKT) conditions hold with a relative gap of 1e-10 or less, which bounds
+    how far it can be from the optimum whatever the route: for the minimum-variance portfolio and the frontier points,
+    variance within a factor (1 - gap)^2 of the minimum; for the tangency portfolio, a bound on the Sharpe ratio (in
+    `_kkt_gap`). Before v2.12.22 the weights came from SLSQP with an absolute tolerance and no check: with daily
+    returns the minimum-variance weights stopped near equal weights (the largest error in a weight had a median of
+    0.14 and was above 0.01 in 519 of 520 portfolios of 2 to 50 assets; annualized inputs, above 0.01 in 215 of 520),
+    with no warning. With an exactly singular covariance (a repeated asset) the minimum variance is unique and the
+    weights are not: one optimum is returned. Measured with volatilities up to 6 orders of magnitude apart across the
+    assets (1 tangency portfolio of 300 not verified at 6 orders); 8 orders apart, part of the portfolios cannot be
+    verified and come as NaN with the WARNING.
+
+    Inputs that give no portfolio, with a WARNING that names the cause: a missing or infinite value in cov; a cov
+    that is not positive semi-definite (smallest eigenvalue of its correlation matrix below -1e-10 times the
+    largest: a covariance computed pair by pair on returns with missing values, one of fewer observations than
+    assets that was stored with few digits or computed in single precision, correlations typed by hand); with short
+    sales, a cov that is singular to working precision (fewer observations than assets, an asset that repeats or
+    combines others, an asset of zero variance: put a riskless asset in rf, not in cov). A missing value in mu leaves
+    the minimum-variance weights and no frontier. cov is replaced by its symmetric part.
+
+    With short sales the closed form is not verified: a badly conditioned covariance, or expected returns that are
+    nearly equal, lose digits with no warning, and so does a constant column in the returns, such as cash (its
+    variance is rounding noise, not zero: frontier points that are finite and wrong): put a riskless asset in rf,
+    never in cov. Frontier points that are not finite are left out of the table with a WARNING, and with expected
+    returns that are all equal the frontier is the minimum-variance portfolio, in both branches.
+
+    The tangency portfolio does not always exist, and then its weights are NaN with a WARNING: long-only, when no asset
+    has mu above rf; with short sales, when rf is at or above the GMV's expected return (the closed form would give
+    the portfolio of lowest Sharpe). Check first that rf is per period, like mu.
+
+    Estimated means are very noisy and the optimizer magnifies their errors ("error maximization"): a NOTICE says so
+    whenever tangency weights are returned. Prefer shrink_cov for the covariance, long-only weights, and treat the
+    tangency portfolio as illustrative unless the mean estimates are well founded."""
+    from reporting import _finding
     mu = pd.Series(mu, dtype=float)
     S = pd.DataFrame(cov).loc[mu.index, mu.index].to_numpy(float)
     m = mu.to_numpy()
     k = len(m)
     names = list(mu.index)
     one = np.ones(k)
+    nan_w = np.full(k, np.nan)
+    found = []
+    conv = {"gmv": True, "tangency": None, "frontier_points": 0, "frontier_requested": int(n_points)}
+    check_inputs = ("check cov for a zero variance (of an asset: a riskless asset goes in rf, not in cov; or of a "
+                    "combination of assets when cov comes from fewer observations than assets: shrink_cov gives a "
+                    "positive definite covariance) and for volatilities many orders of magnitude apart, fix it and "
+                    "run again")
+    same_units = "check that rf is per period, in the units of mu (a daily rf for daily means)"
 
     def stats_of(w):
         ret, vol = float(w @ m), float(np.sqrt(w @ S @ w))
         return ret, vol, (ret - rf) / vol if rf is not None else np.nan
 
-    if short:
-        Si = np.linalg.inv(S)
-        A, B, C = one @ Si @ m, m @ Si @ m, one @ Si @ one
-        w_gmv = Si @ one / C
-        targets = np.linspace(min(m.min(), w_gmv @ m), max(m.max(), w_gmv @ m) * 1.5, n_points)
-        D = B * C - A ** 2
-        front = []
-        for tgt in targets:
-            lam, gam = (C * tgt - A) / D, (B - A * tgt) / D
-            w = Si @ (lam * m + gam * one)
-            front.append((tgt, np.sqrt(w @ S @ w)))
-        w_tan = None
+    w_tan = None
+    with np.errstate(all="ignore"):         # the symmetric part, in both branches; halving first: no overflow; the
+        S = np.array(S / 2 + S.T / 2, order="F" if S.flags.f_contiguous else "C")    # layout kept: same bits as before
+    n_bad = (int((~np.isfinite(m)).sum()), int(np.triu(~np.isfinite(S)).sum()))
+    state, why = ("not_finite", "") if n_bad[1] else _cov_state(S)
+    no_cov = state == "not_finite" or state == "not_psd" or (short and state == "singular")
+    mu_ok = n_bad[0] == 0
+    rf_ok = rf is None or bool(np.isfinite(rf))
+    if rf is not None and not rf_ok:
+        found.append(_finding("warning", f"rf is not a finite number ({rf}): the tangency weights are NaN",
+                              "pass rf as a finite number per period, in the units of mu"))
+    if no_cov:
+        w_gmv, front, conv["gmv"] = nan_w, [], False
+        nothing = "no portfolio is computed: the weights are NaN and the frontier is empty"
+        if state == "not_finite":
+            found.append(_finding(
+                "warning", f"mu has {n_bad[0]} missing or infinite values and cov has {n_bad[1]} (variances and "
+                f"covariances, each pair of assets counted once): {nothing}",
+                "drop or fill the assets or periods with missing values and run again"))
+        elif state == "not_psd":
+            found.append(_finding(
+                "warning",
+                f"cov is not positive semi-definite ({why}): some combination of assets would have a negative "
+                f"variance; {nothing}",
+                "the usual causes: (1) a covariance computed pair by pair on returns with missing values (pandas "
+                ".cov()): drop the assets or periods with most gaps and use shrink_cov, which keeps the complete "
+                "rows; (2) a covariance of fewer observations than assets, or with a repeated asset, that was stored "
+                "with few digits or computed in single precision: compute it again in double precision from the "
+                "returns, or use shrink_cov; (3) correlations typed by hand that are not a correlation matrix: "
+                "correct them. Then run again"))
+        else:
+            found.append(_finding(
+                "warning",
+                "cov is singular to working precision (fewer observations than assets, an asset that repeats or "
+                "combines others, or an asset of zero variance): with short sales the minimum-variance portfolio is "
+                f"not defined; {nothing}",
+                "use shrink_cov for the covariance, or short=False (long-only portfolios are verified one by one), "
+                "and run again; a riskless asset goes in rf, not in cov"))
         if rf is not None:
-            z = Si @ (m - rf * one)
-            w_tan = z / z.sum()
+            w_tan, conv["tangency"] = nan_w, False
+    elif short:
+        overflow = "the inverse of cov overflowed: rescale mu and cov to ordinary units (returns per period) and run again"
+        front = []
+        with np.errstate(all="ignore"):
+            Si = np.linalg.inv(S)
+            C = one @ Si @ one
+            w_gmv = Si @ one / C
+            closed_ok = bool(np.isfinite(w_gmv).all())
+            if closed_ok and mu_ok and m.max() == m.min():
+                # equal means: every portfolio has that return; B C - A^2 below is zero up to rounding
+                front = [(float(w_gmv @ m), float(np.sqrt(w_gmv @ S @ w_gmv)))] * n_points
+            elif closed_ok and mu_ok:
+                A, B = one @ Si @ m, m @ Si @ m
+                targets = np.linspace(min(m.min(), w_gmv @ m), max(m.max(), w_gmv @ m) * 1.5, n_points)
+                D = B * C - A ** 2
+                for tgt in targets:
+                    lam, gam = (C * tgt - A) / D, (B - A * tgt) / D
+                    w = Si @ (lam * m + gam * one)
+                    front.append((tgt, np.sqrt(w @ S @ w)))
+                finite = [row for row in front if np.isfinite(row[1])]
+                if len(finite) < len(front):
+                    found.append(_finding(
+                        "warning",
+                        f"{len(front) - len(finite)} of the {n_points} frontier points of the closed form are not "
+                        "finite and are left out of the frontier table",
+                        "the closed form of the frontier cancels when the expected returns are nearly all equal or "
+                        "when an asset has a variance that is rounding noise (a constant column in the returns, such "
+                        "as cash): put a riskless asset in rf, not in cov; or use short=False, where each point is "
+                        "verified"))
+                front = finite
+        conv["frontier_points"] = len(front)
+        if not closed_ok:
+            conv["gmv"] = False
+            found.append(_finding("warning", "the closed-form minimum-variance weights are not finite: the weights and "
+                                  "the frontier are NaN", overflow))
+        if rf is not None:
+            ret_gmv = float(w_gmv @ m)
+            if not (rf_ok and mu_ok):
+                w_tan, conv["tangency"] = nan_w, False
+            elif not closed_ok:
+                w_tan, conv["tangency"] = nan_w, False
+                found.append(_finding("warning", "the closed-form tangency weights are not finite: the tangency "
+                                      "weights are NaN", overflow))
+            elif ret_gmv - rf > 1e-12 * float(np.abs(m - rf).max()):
+                z = Si @ (m - rf * one)
+                w_tan = z / z.sum()
+                conv["tangency"] = True
+            else:
+                w_tan = nan_w
+                conv["tangency"] = False
+                found.append(_finding(
+                    "warning",
+                    f"the risk-free rate ({rf:.6g}) is at or above the expected return of the minimum-variance "
+                    f"portfolio ({ret_gmv:.6g}): with short sales no tangency portfolio exists (the closed form gives "
+                    "the portfolio of lowest Sharpe ratio, on the inefficient branch); the tangency weights are NaN",
+                    f"{same_units}; if it is, report the minimum-variance portfolio, or use short=False (a long-only "
+                    "tangency portfolio exists when some asset has mu above rf)"))
     else:
-        cons = [{"type": "eq", "fun": lambda w: w.sum() - 1}]
-        bnds = [(0, 1)] * k
-        w0 = one / k
-        r = optimize.minimize(lambda w: w @ S @ w, w0, bounds=bnds, constraints=cons, method="SLSQP")
-        w_gmv = r.x
+        Sc = np.ascontiguousarray(S)        # row-major for the solver, whatever the layout pandas handed over
+        w_gmv, ok = _long_only(Sc, "gmv")
         front = []
-        for tgt in np.linspace(w_gmv @ m, m.max(), n_points):
-            c2 = cons + [{"type": "eq", "fun": lambda w, t=tgt: w @ m - t}]
-            rr = optimize.minimize(lambda w: w @ S @ w, w0, bounds=bnds, constraints=c2, method="SLSQP")
-            if rr.success:
-                front.append((tgt, np.sqrt(rr.fun)))
-        w_tan = None
+        if not ok:
+            w_gmv = nan_w
+            conv["gmv"] = False
+            found.append(_finding(
+                "warning",
+                "the long-only minimum-variance weights could not be verified as an optimum (their optimality "
+                f"conditions fail at a relative gap of {_KKT_TOL:g}): the weights and the frontier are NaN or empty",
+                check_inputs))
+        elif mu_ok:
+            # clipped: with equal means, rounding can put the GMV's return a hair outside their range
+            for tgt in np.clip(np.linspace(w_gmv @ m, m.max(), n_points), m.min(), m.max()):
+                w, okp = _long_only(Sc, "point", m, float(tgt))
+                if okp:
+                    front.append((tgt, np.sqrt(w @ S @ w)))
+            conv["frontier_points"] = len(front)
+            if len(front) < n_points:
+                found.append(_finding(
+                    "warning",
+                    f"{n_points - len(front)} of the {n_points} long-only frontier points could not be verified as "
+                    "optima and are left out of the frontier table",
+                    f"use the {len(front)} points returned; to recover the others, {check_inputs}"))
         if rf is not None:
-            rr = optimize.minimize(lambda w: -(w @ m - rf) / np.sqrt(w @ S @ w), w0, bounds=bnds,
-                                   constraints=cons, method="SLSQP")
-            w_tan = rr.x
+            w_tan, okt = None, False
+            if not (rf_ok and mu_ok):
+                pass
+            elif not (m - rf > 0).any():
+                found.append(_finding(
+                    "warning",
+                    f"no asset has an expected return above the risk-free rate (largest mu {float(m.max()):.6g}, rf "
+                    f"{rf:.6g}): no long-only tangency portfolio exists (no long-only portfolio has a positive "
+                    "Sharpe ratio); the tangency weights are NaN",
+                    f"{same_units}; if it is, no risky portfolio beats the risk-free asset on these means: report "
+                    "the minimum-variance portfolio"))
+            else:
+                w_tan, okt = _long_only(Sc, "tangency", m, float(rf))
+                if not okt:
+                    found.append(_finding(
+                        "warning",
+                        "the long-only tangency weights could not be verified as an optimum (their optimality "
+                        f"conditions fail at a relative gap of {_KKT_TOL:g}): the tangency weights are NaN",
+                        check_inputs))
+            conv["tangency"] = bool(okt)
+            if not okt:
+                w_tan = nan_w
+    if not mu_ok and state != "not_finite":
+        rest = "the frontier is empty" + (" and the tangency weights are NaN" if rf is not None else "")
+        found.append(_finding(
+            "warning",
+            f"mu has {n_bad[0]} missing or infinite values: " + (
+                f"the minimum-variance weights do not use mu and are returned (their expected return is NaN); {rest}"
+                if conv["gmv"] else
+                f"{rest} (the minimum-variance weights do not use mu: they are NaN for the reason in the other WARNING)"),
+            "drop or fill the assets with a missing mean and run again"))
     out = {"method": "mean-variance (" + ("short sales allowed" if short else "long only") + ")",
            "gmv_weights": pd.Series(w_gmv, index=names), "frontier": pd.DataFrame(front, columns=["return", "volatility"])}
     g = stats_of(w_gmv)
@@ -625,6 +983,21 @@ def efficient_frontier(mu, cov, rf: float | None = None, short: bool = True, n_p
         t = stats_of(w_tan)
         out["tangency_weights"] = pd.Series(w_tan, index=names)
         out["tangency"] = {"return": t[0], "volatility": t[1], "sharpe": t[2]}
-        if short and (w_tan < -0.5).any():
-            warnings.warn("tangency portfolio has large short positions: mean estimates are probably driving it")
+        if conv["tangency"]:
+            if short and (w_tan < -0.5).any():
+                found.append(_finding(
+                    "warning", "tangency portfolio has large short positions: mean estimates are probably driving it",
+                    "do not read these weights as a recommendation: use short=False or bounded weights, and "
+                    "shrink_cov for the covariance"))
+            found.append(_finding(
+                "notice",
+                "the tangency weights depend strongly on the expected returns: small errors in mu move them a lot, and "
+                "nothing in this output measures the error of mu",
+                "treat the tangency portfolio as illustrative unless the means come from a model you trust; the "
+                "minimum-variance portfolio needs no means"))
+    out["converged"] = conv
+    out["warnings"] = found
+    for w_ in found:
+        if w_["level"] == "warning":
+            warnings.warn(w_["message"])
     return out

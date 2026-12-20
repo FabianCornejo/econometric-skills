@@ -277,5 +277,991 @@ for _n13, _p13 in ((80, 6), (30, 20)):
           and list(_out.columns) == list(_R.columns) and list(_out.index) == list(_R.columns)
           and not np.allclose(_S, np.cov(_Y.T, ddof=1), rtol=1e-3), (_out.attrs["shrinkage"], _b2 / _d2))
 
+# ---------------------------------------------------------------------------------------------------------------
+# v2.12.22: efficient_frontier with short=False. Before, the long-only weights came from SLSQP with an absolute
+# tolerance and no check, and were wrong with no warning (in daily units the minimum-variance weights stopped near
+# equal weights; claude/medicoes-v2.12.22.md in the development repository). Now each long-only portfolio is solved
+# by an active-set method and returned only with a certificate from its optimality conditions.
+# References, none of them the implementation's route:
+#   R quadprog::solve.QP (Goldfarb-Idnani dual method), run once: tools/r_reference/frontier_v21222_reference.R,
+#     R 4.6.2, quadprog 1.5.8, output in tools/r_reference/output/frontier_v21222_reference.json (quadprog is GPL:
+#     only its numbers are here). The tangency portfolio by two routes there: one quadratic programme, and a scan of
+#     the frontier with optimize() (tolerance 1e-6 for that one: it is a one-dimensional search);
+#   closed forms: two assets; Merton's formulas when the unconstrained weights are already positive;
+#   enumeration of supports written here: for each subset of assets the first-order linear system, feasible when the
+#     weights are non-negative; the best feasible subset is the optimum (no optimizer, no tolerance on the objective);
+#   problems built backwards from chosen weights and multipliers, so the answer is known by construction.
+# Tolerance 1e-9 on weights unless said (linear systems with condition numbers up to about 1e5).
+# ---------------------------------------------------------------------------------------------------------------
+import itertools
+import json
+
+_REF22 = json.loads((Path(__file__).resolve().parents[1] / "tools/r_reference/output/frontier_v21222_reference.json")
+                    .read_text(encoding="utf-8"))
+
+
+def _ef(mu_, cov_, **kw):
+    """The result and the messages of the Python warnings it raised. If the call raises, a result with every key and
+    nothing in it, so that the checks on it fail instead of this file stopping."""
+    with warnings.catch_warnings(record=True) as wl_:
+        warnings.simplefilter("always")
+        try:
+            out_ = fe.efficient_frontier(mu_, cov_, **kw)
+        except Exception as e_:  # noqa: BLE001
+            nan_ = pd.Series(np.full(len(mu_), np.nan), index=getattr(mu_, "index", None))
+            stats_ = {"return": np.nan, "volatility": np.nan, "sharpe": np.nan}
+            out_ = {"method": f"raised {type(e_).__name__}", "gmv_weights": nan_, "gmv": dict(stats_),
+                    "frontier": pd.DataFrame({"return": [], "volatility": []}), "tangency_weights": nan_.copy(),
+                    "tangency": dict(stats_), "converged": {"raised": type(e_).__name__}, "warnings": []}
+    if kw.get("rf") is not None and not ("tangency_weights" in out_ and "tangency" in out_):
+        # with rf the two tangency keys are always there; if they are not, values no check accepts
+        out_.setdefault("tangency_weights", pd.Series(np.full(len(mu_), np.inf)))
+        out_.setdefault("tangency", {"return": np.inf, "volatility": np.inf, "sharpe": np.inf})
+        out_["converged"] = dict(out_.get("converged", {}), tangency_keys_missing=True)
+    out_.setdefault("converged", {"key_missing": True})    # read by the checks and by their failure messages
+    out_.setdefault("warnings", [])
+    return out_, [str(w_.message) for w_ in wl_]
+
+
+def _enum(S_, kind, m_=None, arg=None):
+    """Long-only optimum by enumeration of supports: (weights, objective) or (None, None).
+    kind "gmv": least variance; "tan": largest Sharpe with a = m_ - arg; "point": least variance with return arg."""
+    k_ = len(S_)
+    best, wbest = None, None
+    for r_ in range(1, k_ + 1):
+        for sup in itertools.combinations(range(k_), r_):
+            ia = list(sup)
+            SA = S_[np.ix_(ia, ia)]
+            try:
+                if kind == "gmv":
+                    z = np.linalg.solve(SA, np.ones(r_))
+                    wA = z / z.sum()
+                elif kind == "tan":
+                    aA = (m_ - arg)[ia]
+                    z = np.linalg.solve(SA, aA)
+                    if not aA @ z > 0 or not z.sum() > 0:
+                        continue
+                    wA = z / z.sum()
+                else:
+                    mA = m_[ia]
+                    if r_ == 1:
+                        if mA[0] != arg:
+                            continue
+                        wA = np.ones(1)
+                    else:
+                        K_ = np.zeros((r_ + 2, r_ + 2))
+                        K_[:r_, :r_] = 2 * SA
+                        K_[:r_, r_] = K_[r_, :r_] = 1.0
+                        K_[:r_, r_ + 1] = K_[r_ + 1, :r_] = mA
+                        wA = np.linalg.solve(K_, np.r_[np.zeros(r_), 1.0, arg])[:r_]
+            except np.linalg.LinAlgError:
+                continue
+            if not np.isfinite(wA).all() or (wA < -1e-11).any():
+                continue
+            w_ = np.zeros(k_)
+            w_[ia] = np.clip(wA, 0, None)
+            w_ /= w_.sum()
+            if kind == "point" and abs(w_ @ m_ - arg) > 1e-9 * np.abs(m_).max():
+                continue
+            v_ = w_ @ S_ @ w_
+            obj = -((w_ @ (m_ - arg)) / np.sqrt(v_)) if kind == "tan" else v_
+            if best is None or obj < best:
+                best, wbest = obj, w_
+    return wbest, best
+
+
+def _dmax(a_, b_):
+    """Largest absolute difference; inf when one side is missing or not a vector of the same length (so that a
+    check fails, instead of the file stopping, when the function returns nothing)."""
+    try:
+        d_ = np.abs(np.asarray(a_, float) - np.asarray(b_, float))
+        return float(d_.max()) if d_.size and np.isfinite(d_).all() else np.inf
+    except (TypeError, ValueError):
+        return np.inf
+
+
+def _at(seq, i, key=None):
+    """seq[i] or seq[i][key]; "" when it is not there (a check then fails instead of the file stopping)."""
+    try:
+        return seq[i] if key is None else seq[i][key]
+    except (IndexError, KeyError, TypeError):
+        return ""
+
+
+def close(a, b, tol):
+    """The comparisons with R go through here: tools/validation_diffs.py wraps this helper and records the largest
+    difference and its tolerance for VALIDATION.md."""
+    return _dmax(a, b) <= tol
+
+
+# --- R quadprog, six assets with binding constraints, in annual and in daily units
+_sd22 = np.array(_REF22["sd"])
+_S22 = np.outer(_sd22, _sd22) * np.array(_REF22["corr"])
+_m22 = np.array(_REF22["mu_annual"])
+_rf22 = _REF22["rf_annual"]
+_na22 = 0
+for _u in ("annual", "daily"):
+    _f = _REF22[_u]["scale"]
+    _o, _pw = _ef(_m22 * _f, _S22 * _f, rf=_rf22 * _f, short=False, n_points=7)
+    _rg, _rq, _rs = (np.array(_REF22[_u][k_]) for k_ in ("gmv", "tangency_qp", "tangency_scan"))
+    check(f"v2.12.22: long-only GMV and tangency weights equal R quadprog's ({_u} units; 1e-9; the frontier scan of "
+          "the tangency portfolio at 1e-6), the weights at the bound exactly zero here (R's are zero to 1e-18), no warning",
+          close(_o["gmv_weights"], _rg, 1e-9) and close(_o["tangency_weights"], _rq, 1e-9)
+          and close(_o["tangency_weights"], _rs, 1e-6) and (_o["gmv_weights"] == 0).sum() == 2
+          and (_o["tangency_weights"] == 0).sum() == 3 and _pw == []
+          and _o["converged"] == {"gmv": True, "tangency": True, "frontier_points": 7, "frontier_requested": 7},
+          (_dmax(_o["gmv_weights"], _rg), _dmax(_o["tangency_weights"], _rq), _o["converged"], _pw))
+    _dp, _dv = [], []
+    for _tg, _wr, _vr in zip(_REF22["targets_annual"], _REF22[_u]["points"], _REF22[_u]["points_vol"]):
+        if any(isinstance(x_, str) for x_ in _wr):      # R wrote NA: solve.QP refused that programme
+            _na22 += 1
+            continue
+        _w, _okp = fe._long_only(_S22 * _f, "point", _m22 * _f, _tg * _f)
+        _dp.append(close(_w, _wr, 1e-9) and _okp)
+        _dv.append(abs(np.sqrt(_w @ (_S22 * _f) @ _w) / _vr - 1) if _w is not None else np.inf)
+    check(f"v2.12.22: the long-only frontier points at R's targets equal quadprog's weights and volatilities ({_u} "
+          f"units, {len(_dp)} points)", len(_dp) >= 4 and all(_dp) and max(_dv) < 1e-9, (_dp, _dv))
+check("v2.12.22: R's solve.QP refused exactly one programme (the point of largest return, in daily units: "
+      "'constraints are inconsistent'); the function solves it: all the weight in the asset of largest mean",
+      _na22 == 1 and _dmax(fe._long_only(_S22 / 252, "point", _m22 / 252, _m22.max() / 252)[0], np.eye(6)[3]) < 1e-12,
+      _na22)
+
+# --- closed forms
+_s1, _s2, _rho = 0.20, 0.30, 0.10
+_S2 = np.array([[_s1 ** 2, _rho * _s1 * _s2], [_rho * _s1 * _s2, _s2 ** 2]])
+_w1 = (_s2 ** 2 - _rho * _s1 * _s2) / (_s1 ** 2 + _s2 ** 2 - 2 * _rho * _s1 * _s2)
+_m2 = np.array([0.05, 0.09])
+_a2 = _m2 - 0.02
+_t1 = (_a2[0] * _s2 ** 2 - _a2[1] * _rho * _s1 * _s2) / (_a2[0] * _s2 ** 2 + _a2[1] * _s1 ** 2
+                                                          - (_a2[0] + _a2[1]) * _rho * _s1 * _s2)
+_d2 = []
+for _f in (1.0, 1 / 252, 1e-8, 1e8):
+    _o, _ = _ef(_m2 * _f, _S2 * _f, rf=0.02 * _f, short=False, n_points=3)
+    _d2 += [abs(_o["gmv_weights"].iloc[0] - _w1), abs(_o["tangency_weights"].iloc[0] - _t1)]
+check("v2.12.22: two assets, long-only GMV and tangency weights equal the textbook closed forms in four units "
+      "(annual, daily, 1e-8 and 1e8 times; 1e-12)", max(_d2) < 1e-12 and 0 < _w1 < 1 and 0 < _t1 < 1, (_d2, _w1, _t1))
+_sdm = np.array([0.15, 0.20, 0.25, 0.18])
+_Sm = np.outer(_sdm, _sdm) * (0.1 + 0.9 * np.eye(4))
+_mm = np.array([0.06, 0.08, 0.10, 0.07])
+_Sim = np.linalg.inv(_Sm)
+_gm = _Sim @ np.ones(4) / (np.ones(4) @ _Sim @ np.ones(4))
+_zm = _Sim @ (_mm - 0.02)
+_om, _ = _ef(_mm / 252, _Sm / 252, rf=0.02 / 252, short=False)
+check("v2.12.22: when Merton's unconstrained GMV and tangency weights are all positive, the long-only ones are the "
+      "same (daily units; 1e-10)", (_gm > 0.05).all() and (_zm / _zm.sum() > 0.05).all()
+      and _dmax(_om["gmv_weights"], _gm) < 1e-10 and _dmax(_om["tangency_weights"], _zm / _zm.sum()) < 1e-10,
+      (_dmax(_om["gmv_weights"], _gm), _dmax(_om["tangency_weights"], _zm / _zm.sum())))
+
+# --- enumeration of supports: 18 covariances of 3, 5 and 8 assets (6 with two assets correlated 0.999), means of
+#     both signs, in daily units: GMV, tangency (two risk-free rates) and every row of the frontier table
+_g22 = np.random.default_rng(212221)
+_dg, _dt, _df, _bind, _ntan, _rows, _mono = [], [], [], 0, 0, 0, True
+for _i in range(18):
+    _k = (3, 5, 8)[_i % 3]
+    _G = _g22.normal(size=(_k, _k + 4))
+    _S = _G @ _G.T / (_k + 4) * 0.04
+    if _i >= 12:
+        _dd = np.sqrt(np.diag(_S))
+        _C = _S / np.outer(_dd, _dd)
+        _C[0, 1] = _C[1, 0] = 0.999
+        _C[0, 2:] = _C[1, 2:]
+        _C[2:, 0] = _C[2:, 1]
+        _S = _C * np.outer(_dd, _dd)
+        if np.linalg.eigvalsh(_S).min() <= 0:
+            continue
+    _m = _g22.normal(0.03, 0.06, size=_k)
+    _S, _m = _S / 252, _m / 252
+    _wg, _ = _enum(_S, "gmv")
+    _o, _pw = _ef(_m, _S, rf=None, short=False, n_points=6)
+    _dg.append(_dmax(_o["gmv_weights"], _wg) if _o["converged"]["gmv"] and _pw == [] else np.inf)
+    _bind += int((_wg == 0).any())
+    _fr = _o["frontier"]
+    _rows += len(_fr)
+    _mono = _mono and bool((np.diff(_fr["volatility"]) > -1e-15).all()) and bool((np.diff(_fr["return"]) >= 0).all())
+    for _tg, _vol in _fr.itertuples(index=False):
+        _, _v = _enum(_S, "point", _m, _tg)
+        _df.append(abs(_vol / np.sqrt(_v) - 1) if _v is not None else np.inf)
+    _df.append(abs(_fr["volatility"].iloc[0] / _o["gmv"]["volatility"] - 1) + abs(_fr["return"].iloc[-1] / _m.max() - 1)
+               if len(_fr) else np.inf)
+    for _rf in (float(_wg @ _m) - 1e-3 / 252, float(np.sort(_m)[-2])):
+        _wt, _ = _enum(_S, "tan", _m, _rf)
+        _o2, _ = _ef(_m, _S, rf=_rf, short=False, n_points=2)
+        if _wt is not None:
+            _ntan += 1
+            _dt.append(_dmax(_o2["tangency_weights"], _wt) if _o2["converged"]["tangency"] else np.inf)
+check(f"v2.12.22: long-only GMV weights equal the enumeration of supports ({len(_dg)} covariances in daily units, "
+      f"{_bind} with a weight at the bound)", len(_dg) >= 15 and _bind >= 8 and max(_dg) < 1e-9, (max(_dg), _bind))
+check(f"v2.12.22: long-only tangency weights equal the enumeration ({_ntan} cases, rf just below the GMV return and "
+      "at the second largest mean)", _ntan >= 30 and max(_dt) < 1e-9, (max(_dt), _ntan))
+check(f"v2.12.22: every row of the long-only frontier table has the least volatility for its return (enumeration; "
+      f"{_rows} rows, all the 6 points of each call), the first row is the GMV, the last the largest mean, and "
+      "volatility does not fall along the table", _rows == 6 * len(_dg) and max(_df) < 1e-9 and _mono,
+      (max(_df), _rows, _mono))
+
+# --- answer known by construction. GMV: with S = D S0 D and D = diag(1 / (S0 x)), S w = constant for w proportional
+#     to x (S0 x); a fifth asset with covariance c (1 + delta) with all of them (c = the optimal variance) has a
+#     positive multiplier delta and stays out. Tangency: with a = S w on the support, S^-1 a = w; an asset with half
+#     the excess return its covariances would need stays out.
+_S0 = np.array([[0.040, 0.006, 0.004, 0.002], [0.006, 0.090, 0.010, 0.005],
+                [0.004, 0.010, 0.060, 0.008], [0.002, 0.005, 0.008, 0.030]])
+_x = np.array([0.7, 1.3, 0.9, 1.1])
+_D = np.diag(1 / (_S0 @ _x))
+_SA = _D @ _S0 @ _D
+_wA = _x * (_S0 @ _x) / (_x * (_S0 @ _x)).sum()
+_c = float(_wA @ _SA @ _wA)
+_col = np.full(4, _c * 1.2)
+_Sp = np.block([[_SA, _col[:, None]], [_col[None, :], np.array([[10 * float(_col @ np.linalg.solve(_SA, _col))]])]])
+_op, _ = _ef(np.zeros(5), _Sp * 1e-4, short=False, n_points=2)
+_ap = _Sp @ np.r_[_wA, 0.0]
+_ap[4] *= 0.5
+_ot, _ = _ef(0.01 + _ap, _Sp, rf=0.01, short=False, n_points=2)
+check("v2.12.22: a problem built backwards from its solution: the long-only GMV weights are the planted ones and the "
+      "asset with a positive multiplier gets exactly 0 (1e-12); the same for a planted tangency portfolio",
+      _dmax(_op["gmv_weights"], np.r_[_wA, 0.0]) < 1e-12 and _op["gmv_weights"].iloc[4] == 0 and (_wA > 0.05).all()
+      and _dmax(_ot["tangency_weights"], np.r_[_wA, 0.0]) < 1e-12 and _ot["tangency_weights"].iloc[4] == 0,
+      (_dmax(_op["gmv_weights"], np.r_[_wA, 0.0]), _dmax(_ot["tangency_weights"], np.r_[_wA, 0.0])))
+
+# --- the unit does not matter: seven units against the annual one, and bit for bit between two powers of 2
+_o1, _ = _ef(_m22, _S22, rf=_rf22, short=False, n_points=5)
+_du, _same = [], True
+for _f in (1e-8, 1e-4, 1 / 252, 0.0025, 1e4, 1e8):
+    _o, _pw = _ef(_m22 * _f, _S22 * _f, rf=_rf22 * _f, short=False, n_points=5)
+    _du += [_dmax(_o["gmv_weights"], _o1["gmv_weights"]), _dmax(_o["tangency_weights"], _o1["tangency_weights"]),
+            _dmax(_o["frontier"]["volatility"] / np.sqrt(_f), _o1["frontier"]["volatility"]),
+            abs(_o["tangency"]["sharpe"] / np.sqrt(_f) / _o1["tangency"]["sharpe"] - 1)]
+    _same = _same and _o["converged"] == _o1["converged"] and _pw == [] \
+        and [w_["level"] for w_ in _o["warnings"]] == [w_["level"] for w_ in _o1["warnings"]] == ["notice"]
+_oa, _ = _ef(_m22 * 2.0 ** -8, _S22 * 2.0 ** -8, rf=_rf22 * 2.0 ** -8, short=False, n_points=5)
+_ob, _ = _ef(_m22 * 2.0 ** 10, _S22 * 2.0 ** 10, rf=_rf22 * 2.0 ** 10, short=False, n_points=5)
+check("v2.12.22: the same portfolios in six other units (1e-8 to 1e8 times, daily included): weights, frontier and "
+      "Sharpe within 1e-10 of the annual ones after rescaling, the same 'converged' and the same findings",
+      max(_du) < 1e-10 and _same, (max(_du), _same))
+check("v2.12.22: inputs multiplied by 2**-8 and by 2**10 give the same weights bit for bit (the internal scale is a "
+      "power of 2)", _oa["gmv_weights"].to_numpy().tobytes() == _ob["gmv_weights"].to_numpy().tobytes()
+      and _oa["tangency_weights"].to_numpy().tobytes() == _ob["tangency_weights"].to_numpy().tobytes()
+      and np.array_equal(_oa["gmv_weights"].to_numpy(), _o1["gmv_weights"].to_numpy())
+      and np.array_equal(_oa["frontier"]["volatility"].to_numpy() * 2.0 ** 4, _ob["frontier"]["volatility"].to_numpy() / 2.0 ** 5)
+      and len(_oa["frontier"]) == 5)
+_od, _ = _ef(_m22 / 252, _S22 / 252, short=False, n_points=2)
+check("v2.12.22: in daily units the GMV is not the equal-weight portfolio the old optimizer stopped at (largest "
+      "weight 0.888 here, R's number)", abs(_od["gmv_weights"].max() - 0.887798663633350) < 1e-9
+      and _dmax(_od["gmv_weights"], np.ones(6) / 6) > 0.7, _od["gmv_weights"].max())
+
+# --- no certificate, no number: the active-set method stopped after one step (a real unfinished state), the
+#     optimality conditions fail, weights and statistics are NaN and a WARNING with an action says so
+_real_as = fe._qp_active_set
+fe._qp_active_set = lambda S_, A_, b_, x0_, f0_, maxit=None: _real_as(S_, A_, b_, x0_, f0_, maxit=1)
+try:
+    _ox, _pwx = _ef(_m22, _S22, rf=_rf22, short=False, n_points=5)
+    _w1step, _ok1 = fe._long_only(_S22, "gmv")
+finally:
+    fe._qp_active_set = _real_as
+_wx = [w_ for w_ in _ox["warnings"] if w_["level"] == "warning"]
+check("v2.12.22: with the solver stopped after one step the weights it holds are not the optimum (0.11 or more "
+      "from R's) and are not certified",
+      _ok1 is False and _dmax(_w1step, _REF22["annual"]["gmv"]) > 0.11, (_ok1, _dmax(_w1step, _REF22["annual"]["gmv"])))
+check("v2.12.22: then GMV and tangency weights and statistics are NaN, the frontier is empty, 'converged' is False "
+      "for both with 0 of 5 points, two WARNINGs with an action say which, the same texts go out as Python warnings, "
+      "and there is no NOTICE about a tangency portfolio that was not returned",
+      _ox["gmv_weights"].isna().all() and _ox["tangency_weights"].isna().all() and len(_ox["frontier"]) == 0
+      and all(np.isnan(v_) for v_ in _ox["gmv"].values()) and all(np.isnan(v_) for v_ in _ox["tangency"].values())
+      and _ox["converged"] == {"gmv": False, "tangency": False, "frontier_points": 0, "frontier_requested": 5}
+      and len(_wx) == 2 == len(_ox["warnings"]) and "minimum-variance weights could not be verified" in _at(_wx, 0, "message")
+      and "tangency weights could not be verified" in _at(_wx, 1, "message")
+      and all(w_["action"].startswith("check cov for a zero variance") for w_ in _wx)
+      and _pwx == [w_["message"] for w_ in _wx], (_ox["converged"], _ox["warnings"], _pwx))
+
+# --- the certificate itself. Its promise, checked against the enumeration: with gap g, no long-only portfolio has a
+#     variance below (1 - g)^2 times the one certified, nor (tangency) a Sharpe above (1 + g sqrt(c / c_gmv)) times it
+_wge, _vge = _enum(_S22, "gmv")
+_wte, _ste = _enum(_S22, "tan", _m22, _rf22)
+_gr = np.random.default_rng(22122)
+_okb, _gaps = True, []
+for _w in list(_gr.dirichlet(np.ones(6), 40)) + list(_gr.dirichlet(np.ones(6) * 0.2, 40)) + [np.ones(6) / 6]:
+    _g1 = fe._kkt_gap(_S22, _w)
+    _g2 = fe._kkt_gap(_S22, _w, a=_m22 - _rf22)
+    _c = _w @ _S22 @ _w
+    _gaps.append(_g1)
+    _okb = _okb and _g1 > 1e-6 and _vge >= (1 - _g1) ** 2 * _c * (1 - 1e-12) if _g1 < 1 else _okb
+    if np.isfinite(_g2):
+        _okb = _okb and -_ste <= (_w @ (_m22 - _rf22)) / np.sqrt(_c) * (1 + _g2 * np.sqrt(_c / _vge)) * (1 + 1e-12)
+_wp, _vp = _enum(_S22, "point", _m22, 0.095)
+check("v2.12.22: the gap of the certificate is a true bound: for 81 long-only portfolios that are not optimal, the "
+      "least variance (enumeration) is at least (1 - gap)^2 times theirs and the best Sharpe at most (1 + gap "
+      "sqrt(c / c_gmv)) times theirs; at the optima of the enumeration the three gaps are below 1e-12",
+      _okb and sum(g_ < 1 for g_ in _gaps) >= 30 and abs(fe._kkt_gap(_S22, _wge)) < 1e-12
+      and abs(fe._kkt_gap(_S22, _wte, a=_m22 - _rf22)) < 1e-12 and abs(fe._kkt_gap(_S22, _wp, d=_m22 - 0.095)) < 1e-12,
+      (_okb, sum(g_ < 1 for g_ in _gaps), fe._kkt_gap(_S22, _wge), fe._kkt_gap(_S22, _wp, d=_m22 - 0.095)))
+_wneg = _wge.copy()
+_wneg[1], _wneg[0] = -0.01, _wge[0] + 0.01
+_Sz0 = np.zeros((2, 2))
+check("v2.12.22: the gap is infinite, so nothing is certified, for weights with a negative entry or a NaN, for a "
+      "frontier point that does not have its target return, for a tangency candidate with no excess return, and with "
+      "zero variance; and a portfolio that is optimal for another target is not certified for this one",
+      fe._kkt_gap(_S22, _wneg) == np.inf and fe._kkt_gap(_S22, np.full(6, np.nan)) == np.inf
+      and fe._kkt_gap(_S22, _wge, d=_m22 - 0.095) == np.inf and fe._kkt_gap(_S22, _wge, a=_m22 - 0.2) == np.inf
+      and fe._kkt_gap(_Sz0, np.array([0.5, 0.5])) == np.inf and fe._kkt_gap(_S22, _wp, d=_m22 - 0.11) == np.inf)
+# a nearly right answer is refused: the planted problem with x[0] tiny has an optimal weight of about 1e-6 in asset 0;
+# the solution that leaves that asset out is within 1e-6 of the optimum in every weight and has a gap near 1e-6
+_xs = np.array([1e-5, 1.3, 0.9, 1.1])
+_Ds = np.diag(1 / (_S0 @ _xs))
+_Ss = _Ds @ _S0 @ _Ds
+_wstar = _xs * (_S0 @ _xs) / (_xs * (_S0 @ _xs)).sum()
+_wnear = np.r_[0.0, _enum(_Ss[1:, 1:], "gmv")[0]]
+_gnear = fe._kkt_gap(_Ss, _wnear)
+fe._qp_active_set = lambda S_, A_, b_, x0_, f0_, maxit=None: _wnear.copy()
+try:
+    _wn2, _okn = fe._long_only(_Ss, "gmv")
+finally:
+    fe._qp_active_set = _real_as
+_oss, _ = _ef(np.zeros(4), _Ss, short=False, n_points=2)
+check("v2.12.22: the tolerance of the certificate is 1e-10: a solution within 1e-6 of the optimum in every weight "
+      "(gap between 1e-8 and 1e-4) is not certified, and the function itself returns the planted optimum, with its "
+      "weight of about 1e-6",
+      1e-9 < _dmax(_wnear, _wstar) < 1e-6 and 1e-8 < _gnear < 1e-4 and _okn is False and fe._KKT_TOL == 1e-10
+      and _dmax(_oss["gmv_weights"], _wstar) < 1e-12 and 1e-7 < _oss["gmv_weights"].iloc[0] < 1e-5,
+      (_dmax(_wnear, _wstar), _gnear, _okn, _oss["gmv_weights"].iloc[0]))
+
+# --- the active-set method, step by step (stopped after 1, 2, ... steps): every point it holds is feasible (weights
+#     >= 0 that meet the equalities) and the variance never rises from one step to the next, down to the optimum
+_St22 = np.ldexp(_S22, -fe._pow2(np.mean(np.diag(_S22))))
+_dts = _m22 - 0.095
+_dts = np.ldexp(_dts, -fe._pow2(np.abs(_dts).max()))
+_x0p = np.zeros(6)
+_x0p[int(np.argmin(_dts))] = _dts.max() / (_dts.max() - _dts.min())
+_x0p[int(np.argmax(_dts))] = 1 - _x0p[int(np.argmin(_dts))]
+_feas, _desc, _nsteps = True, True, 0
+for _A, _b, _x0 in ((np.ones((1, 6)), np.ones(1), np.eye(6)[3]), (np.ones((1, 6)), np.ones(1), np.eye(6)[2]),
+                    (np.ones((1, 6)), np.ones(1), np.ones(6) / 6),      # two weights turn negative in its first step
+                    (np.vstack([np.ones(6), _dts]), np.array([1.0, 0.0]), _x0p)):
+    _prev = float(_x0 @ _St22 @ _x0)
+    for _k in range(1, 14):
+        _xk = _real_as(_St22, _A, _b, _x0, _x0 > 0, maxit=_k)
+        _vk = float(_xk @ _St22 @ _xk)
+        _feas = _feas and bool((_xk >= 0).all()) and float(np.abs(_A @ _xk - _b).max()) < 1e-12
+        _desc = _desc and _vk <= _prev * (1 + 1e-12)
+        _nsteps += int(_vk < _prev * (1 - 1e-9))
+        _prev = _vk
+_xh6, _ = fe._qp_eq_solve(_St22, np.ones((1, 6)), np.ones(1), np.ones(6, bool))
+check("v2.12.22: the active-set method stopped after 1 to 13 steps, from two vertices and from equal weights (GMV; "
+      "from equal weights two weights of the unconstrained optimum are negative, and the step stops at the first to "
+      "reach zero) and from a two-asset point (a frontier target): every intermediate point is feasible and the "
+      "variance never rises; it falls in at least 8 of the steps",
+      _feas and _desc and _nsteps >= 8 and (_xh6 < 0).sum() == 2, (_feas, _desc, _nsteps, int((_xh6 < 0).sum())))
+_real_solve = np.linalg.solve
+_ncall = []
+
+
+def _solve_inf(K_, rhs_):
+    _ncall.append(1)
+    return np.full(len(rhs_), np.inf)
+
+
+np.linalg.solve = _solve_inf
+try:
+    _wi, _oki = fe._long_only(_S22, "gmv")
+finally:
+    np.linalg.solve = _real_solve
+check("v2.12.22: when every linear solve returns a non-finite vector (what some LAPACK builds do on a singular "
+      "system, with no error) least squares takes its place: the weights are still R's and certified",
+      len(_ncall) >= 2 and _oki is True and _dmax(_wi, _REF22["annual"]["gmv"]) < 1e-9, (len(_ncall), _oki))
+_lo_none = [fe._long_only(_S22, "tangency", _m22, 0.2), fe._long_only(_S22, "point", _m22, 0.14),
+            fe._long_only(_S22, "point", _m22, 0.03), fe._long_only(np.zeros((3, 3)), "gmv"),
+            fe._long_only(-_S22, "gmv"), fe._long_only(_S22 * np.nan, "gmv")]
+check("v2.12.22: with nothing to solve the solver returns no weights at all, not uncertified ones: no asset above rf, "
+      "a target above the largest mean or below the smallest, a zero or negative covariance, a NaN",
+      all(w_ is None and ok_ is False for w_, ok_ in _lo_none), [(w_ is None, ok_) for w_, ok_ in _lo_none])
+
+# --- frontier points that fail are counted and said, not dropped in silence
+_real_lo = fe._long_only
+_calls = []
+
+
+def _lo_two_fail(S_, kind, m_=None, arg=None):
+    w_, ok_ = _real_lo(S_, kind, m_, arg)
+    if kind == "point":
+        _calls.append(arg)
+        if len(_calls) in (3, 5):
+            return w_, False
+    return w_, ok_
+
+
+fe._long_only = _lo_two_fail
+try:
+    _of, _pwf = _ef(_m22, _S22, short=False, n_points=10)
+finally:
+    fe._long_only = _real_lo
+_wf = [w_ for w_ in _of["warnings"] if w_["level"] == "warning"]
+check("v2.12.22: two frontier points without a certificate: the table has the other 8, 'converged' counts 8 of 10 "
+      "and one WARNING says '2 of the 10' and how many were returned",
+      len(_calls) == 10 and len(_of["frontier"]) == 8 and _of["converged"]["frontier_points"] == 8
+      and _of["converged"]["frontier_requested"] == 10 and _of["converged"]["gmv"] is True and len(_wf) == 1
+      and _at(_wf, 0, "message").startswith("2 of the 10 long-only frontier points could not be verified")
+      and "use the 8 points returned" in _at(_wf, 0, "action") and _pwf == [_at(_wf, 0, "message")], (_of["converged"], _wf))
+
+# --- a tangency portfolio that does not exist is NaN with a WARNING. Long-only: no asset with mu above rf
+_oe, _pwe = _ef(_m22, _S22, rf=float(_m22.max()), short=False, n_points=3)
+_on, _pwn = _ef(_m22, _S22, rf=float(_m22.max()) - 1e-9, short=False, n_points=3)
+_wn, _ = _enum(_S22, "tan", _m22, float(_m22.max()) - 1e-9)
+_we = [w_ for w_ in _oe["warnings"] if w_["level"] == "warning"]
+check("v2.12.22: long-only with rf equal to the largest mean: tangency weights and statistics NaN, 'converged' False "
+      "for the tangency and True for the GMV (whose weights are R's), one WARNING with both numbers and the action "
+      "(check the units of rf), no NOTICE",
+      _oe["tangency_weights"].isna().all() and all(np.isnan(v_) for v_ in _oe["tangency"].values())
+      and _oe["converged"]["tangency"] is False and _oe["converged"]["gmv"] is True
+      and _dmax(_oe["gmv_weights"], _REF22["annual"]["gmv"]) < 1e-9 and len(_oe["warnings"]) == 1 == len(_we)
+      and "no asset has an expected return above the risk-free rate (largest mu 0.13, rf 0.13)" in _at(_we, 0, "message")
+      and "check that rf is per period, in the units of mu" in _at(_we, 0, "action") and _pwe == [_at(_we, 0, "message")],
+      (_oe["warnings"], _oe["converged"]))
+check("v2.12.22: with rf 1e-9 below the largest mean the tangency portfolio exists and equals the enumeration (a "
+      "NOTICE, no WARNING)", _on["converged"]["tangency"] is True and _dmax(_on["tangency_weights"], _wn) < 1e-9
+      and [w_["level"] for w_ in _on["warnings"]] == ["notice"] and _pwn == [],
+      (_on["converged"], _on["warnings"]))
+
+# --- with short sales: rf at or above the GMV's expected return. The closed form z / sum(z) then gives the portfolio
+#     of LOWEST Sharpe (what the function returned before v2.12.22, with no word about it)
+_Si22 = np.linalg.inv(_S22)
+_gu = _Si22 @ np.ones(6) / (np.ones(6) @ _Si22 @ np.ones(6))
+_rgu = float(_gu @ _m22)
+_zo = _Si22 @ (_m22 - (_rgu + 0.01))
+_wold = _zo / _zo.sum()
+_sh = lambda w_, rf_: (w_ @ _m22 - rf_) / np.sqrt(w_ @ _S22 @ w_)  # noqa: E731
+_gr22 = np.random.default_rng(2212)
+_Wr = _gu + _gr22.normal(size=(4000, 6)) @ (np.eye(6) - np.ones((6, 6)) / 6) * 0.5      # 4000 portfolios with sum 1
+_shr = (_Wr @ _m22 - (_rgu + 0.01)) / np.sqrt(np.einsum("ij,jk,ik->i", _Wr, _S22, _Wr))
+_oh, _pwh = _ef(_m22, _S22, rf=_rgu + 0.01, short=True, n_points=4)
+_oq, _pwq = _ef(_m22, _S22, rf=_rgu, short=True, n_points=4)
+_ol, _pwl = _ef(_m22, _S22, rf=_rgu - 0.01, short=True, n_points=4)
+_zl = _Si22 @ (_m22 - (_rgu - 0.01))
+_wh = [w_ for w_ in _oh["warnings"] if w_["level"] == "warning"]
+check("v2.12.22: with short sales and rf 0.01 above the GMV return, the old closed form is the portfolio of lowest "
+      "Sharpe: below the GMV's, and below every one of 4000 random portfolios with weights that sum to 1, some of "
+      "which have a positive Sharpe",
+      _sh(_wold, _rgu + 0.01) < _sh(_gu, _rgu + 0.01) < 0 and (_shr > _sh(_wold, _rgu + 0.01)).all()
+      and abs(_Wr.sum(1) - 1).max() < 1e-12 and (_shr > 0).sum() > 100,
+      (_sh(_wold, _rgu + 0.01), _sh(_gu, _rgu + 0.01), _shr.min(), (_shr > 0).sum()))
+check("v2.12.22: there, and with rf equal to the GMV return, the tangency weights and statistics are NaN, 'converged' "
+      "says False for the tangency and True for the GMV, and one WARNING gives rf, the GMV return and the action; GMV "
+      "weights and frontier are untouched",
+      all(o_["tangency_weights"].isna().all() and all(np.isnan(v_) for v_ in o_["tangency"].values())
+          and o_["converged"] == {"gmv": True, "tangency": False, "frontier_points": 4, "frontier_requested": 4}
+          and len(o_["warnings"]) == 1 and _dmax(o_["gmv_weights"], _gu) < 1e-12 and len(o_["frontier"]) == 4
+          for o_ in (_oh, _oq))
+      and f"the risk-free rate ({_rgu + 0.01:.6g}) is at or above the expected return of the minimum-variance "
+          f"portfolio ({_rgu:.6g})" in _at(_wh, 0, "message") and "or use short=False" in _at(_wh, 0, "action")
+      and _pwh == [_at(_wh, 0, "message")] and len(_pwq) == 1, (_oh["warnings"], _oq["converged"]))
+check("v2.12.22: with rf 0.01 below the GMV return the tangency portfolio is Merton's, bit for bit the old formula, "
+      "with a Sharpe above the GMV's; a NOTICE comes with it",
+      np.array_equal(_ol["tangency_weights"].to_numpy(), _zl / _zl.sum()) and _ol["converged"]["tangency"] is True
+      and _ol["tangency"]["sharpe"] > _sh(_gu, _rgu - 0.01) > 0 and _at(_ol["warnings"], -1, "level") == "notice",
+      (_ol["converged"], [w_["level"] for w_ in _ol["warnings"]]))
+_os, _pws = _ef(mu, cov, rf=0.03, short=True)
+check("v2.12.22: with short sales, GMV weights, frontier and tangency of the v2.1 example are bit for bit the closed "
+      "forms written here (nothing changed there), 'converged' is all True and the only finding is the NOTICE",
+      np.array_equal(_os["gmv_weights"].to_numpy(), Si @ np.ones(4) / (np.ones(4) @ Si @ np.ones(4)))
+      and np.array_equal(_os["tangency_weights"].to_numpy(), (Si @ (mu.to_numpy() - 0.03)) / (Si @ (mu.to_numpy() - 0.03)).sum())
+      and _os["converged"] == {"gmv": True, "tangency": True, "frontier_points": 50, "frontier_requested": 50}
+      and [w_["level"] for w_ in _os["warnings"]] == ["notice"] and _pws == [] and len(_os["frontier"]) == 50)
+_ob2, _pwb = _ef(_m22, _S22, rf=_rgu - 0.001, short=True, n_points=3)
+check("v2.12.22: the old warning of large short positions keeps its text as a Python warning and is also a WARNING "
+      "with an action in 'warnings', before the NOTICE",
+      (_ob2["tangency_weights"] < -0.5).any()
+      and _pwb == ["tangency portfolio has large short positions: mean estimates are probably driving it"]
+      and [w_["level"] for w_ in _ob2["warnings"]] == ["warning", "notice"]
+      and _at(_ob2["warnings"], 0, "message") == _at(_pwb, 0) and "use short=False or bounded weights" in _at(_ob2["warnings"], 0, "action"),
+      (_pwb, _ob2["warnings"]))
+
+# --- the NOTICE on the tangency weights (the note that was only in the docstring), and no tangency without rf
+_o0, _pw0 = _ef(_m22, _S22, short=False, n_points=3)
+check("v2.12.22: without rf there are no tangency keys, 'converged' has tangency None, and 'warnings' is empty; with "
+      "rf the last finding is a NOTICE that the weights depend on the means, with its action",
+      "tangency_weights" not in _o0 and "tangency" not in _o0 and _o0["converged"]["tangency"] is None
+      and _o0["warnings"] == [] and _pw0 == [] and _at(_o1["warnings"], -1, "level") == "notice"
+      and "depend strongly on the expected returns" in _at(_o1["warnings"], -1, "message")
+      and "the minimum-variance portfolio needs no means" in _at(_o1["warnings"], -1, "action"), _o0["warnings"])
+
+# --- inputs: a repeated asset (singular covariance), a riskless row, NaN, one asset, labels, an asymmetric matrix
+_Sr = np.block([[_S22, _S22[:, :1]], [_S22[:1, :], _S22[:1, :1]]])
+_mr = np.r_[_m22, _m22[0]]
+_or, _pwr = _ef(_mr / 252, _Sr / 252, rf=_rf22 / 252, short=False, n_points=4)
+_wr_ = _or["gmv_weights"].to_numpy()
+check("v2.12.22: a repeated asset (exactly singular covariance): certified, no warning; the two copies together "
+      "hold the weight R gives the asset and the others hold R's weights (the split between the copies is free)",
+      _or["converged"] == {"gmv": True, "tangency": True, "frontier_points": 4, "frontier_requested": 4} and _pwr == []
+      and _dmax(np.r_[_wr_[0] + _wr_[6], _wr_[1:6]], _REF22["daily"]["gmv"]) < 1e-9
+      and _dmax(np.r_[_or["tangency_weights"].iloc[0] + _or["tangency_weights"].iloc[6],
+                      _or["tangency_weights"].to_numpy()[1:6]], _REF22["daily"]["tangency_qp"]) < 1e-9,
+      (_or["converged"], float(_wr_[0]), float(_wr_[6])))
+_Sz = _S22.copy()
+_Sz[2, :] = _Sz[:, 2] = 0.0
+_oz, _pwz = _ef(_m22, _Sz, short=False, n_points=3)
+_Sn = _S22.copy()
+_Sn[1, 4] = _Sn[4, 1] = np.nan
+_onan, _pwnan = _ef(_m22, _Sn, rf=_rf22, short=False, n_points=3)
+check("v2.12.22: an asset with zero variance in cov: the minimum variance cannot be verified, the weights are NaN "
+      "and the WARNING says that a riskless asset goes in rf; a NaN in one covariance: every weight NaN, an empty "
+      "frontier and one WARNING that counts it once (no number, no exception)",
+      _oz["gmv_weights"].isna().all() and _oz["converged"]["gmv"] is False and len(_pwz) == 1
+      and "a riskless asset goes in rf, not in cov" in _at(_oz["warnings"], 0, "action")
+      and _onan["gmv_weights"].isna().all() and _onan["tangency_weights"].isna().all() and len(_onan["frontier"]) == 0
+      and _onan["converged"] == {"gmv": False, "tangency": False, "frontier_points": 0, "frontier_requested": 3}
+      and len(_pwnan) == 1 and _at(_pwnan, 0).startswith("mu has 0 missing or infinite values and cov has 1 "),
+      (_oz["converged"], _onan["converged"], _pwnan))
+_osn, _pwsn = _ef(_m22, _Sn, rf=_rf22, short=True, n_points=3)
+_oov, _pwov = _ef(_m22, _S22 * 1e-310, rf=_rf22, short=True, n_points=3)
+_oove, _ = _ef(np.full(6, 0.05), _S22 * 1e-310, short=True, n_points=3)
+check("v2.12.22: with short sales and a NaN in cov: weights NaN, an empty frontier, 'converged' False for both and "
+      "one WARNING that counts the missing values (before: NaN with no word); and when the inverse of cov overflows "
+      "(cov times 1e-310), the same with two WARNINGs that say the closed forms are not finite and to rescale, and "
+      "no other Python warning (also with equal means: no frontier)",
+      _osn["gmv_weights"].isna().all() and _osn["tangency_weights"].isna().all() and len(_osn["frontier"]) == 0
+      and _osn["converged"] == {"gmv": False, "tangency": False, "frontier_points": 0, "frontier_requested": 3}
+      and [w_["level"] for w_ in _osn["warnings"]] == ["warning"]
+      and _at(_pwsn, 0).startswith("mu has 0 missing or infinite values and cov has 1 ")
+      and _oov["gmv_weights"].isna().all() and _oov["tangency_weights"].isna().all() and len(_oov["frontier"]) == 0
+      and _oov["converged"] == {"gmv": False, "tangency": False, "frontier_points": 0, "frontier_requested": 3}
+      and len(_oov["warnings"]) == 2 and _pwov == [w_["message"] for w_ in _oov["warnings"]]
+      and "closed-form minimum-variance weights are not finite" in _at(_pwov, 0)
+      and "closed-form tangency weights are not finite" in _at(_pwov, 1)
+      and all("the inverse of cov overflowed" in w_["action"] for w_ in _oov["warnings"])
+      and _oove["gmv_weights"].isna().all() and len(_oove["frontier"]) == 0
+      and _oove["converged"] == {"gmv": False, "tangency": None, "frontier_points": 0, "frontier_requested": 3},
+      (_osn["converged"], _pwsn, _oov["converged"], _pwov))
+_mn = _m22.copy()
+_mn[3] = np.nan
+_omn, _pwmn = _ef(_mn, _S22, short=False, n_points=4)
+_omr, _pwmr = _ef(_mn, _S22, rf=_rf22, short=False, n_points=4)
+_cf_gmv = np.linalg.solve(_S22, np.ones(6))
+_cf_gmv = _cf_gmv / _cf_gmv.sum()
+_oms, _pwms = _ef(_mn, _S22, short=True, n_points=4)
+_omsr, _pwmsr = _ef(_mn, _S22, rf=_rf22, short=True, n_points=4)
+check("v2.12.22: a NaN in mu: the GMV weights need no means and are returned (long-only R's, with short sales the "
+      "closed form), its return is NaN, the frontier is empty, the tangency weights are NaN, and one WARNING says "
+      "how many means are missing (before, with short sales: a frontier of NaN rows and no word)",
+      _dmax(_omn["gmv_weights"], _REF22["annual"]["gmv"]) < 1e-9 and np.isnan(_omn["gmv"]["return"])
+      and _omn["converged"] == {"gmv": True, "tangency": None, "frontier_points": 0, "frontier_requested": 4}
+      and _dmax(_oms["gmv_weights"], _cf_gmv) < 1e-12 and np.isnan(_oms["gmv"]["return"]) and len(_oms["frontier"]) == 0
+      and _oms["converged"] == {"gmv": True, "tangency": None, "frontier_points": 0, "frontier_requested": 4}
+      and all(o_["tangency_weights"].isna().all() and len(o_["frontier"]) == 0
+              and o_["converged"] == {"gmv": True, "tangency": False, "frontier_points": 0, "frontier_requested": 4}
+              for o_ in (_omr, _omsr))
+      and all(len(p_) == 1 and p_[0].startswith("mu has 1 missing or infinite values: the minimum-variance weights "
+                                                "do not use mu") for p_ in (_pwmn, _pwmr, _pwms, _pwmsr))
+      and "and the tangency weights are NaN" in _at(_pwmr, 0) and "tangency" not in _at(_pwmn, 0),
+      (_omn["converged"], _oms["converged"], _omr["converged"], _omsr["converged"], _pwmn, _pwmsr))
+_frn = [_ef(_m22, _S22, rf=float("nan"), short=sh_, n_points=4) for sh_ in (False, True)]
+_fr0 = [_ef(_m22, _S22, short=sh_, n_points=4)[0] for sh_ in (False, True)]
+check("v2.12.22: rf is NaN: the tangency weights are NaN and one WARNING names rf (before: 'no asset has an expected "
+      "return above the risk-free rate', which was not the cause); the GMV and the frontier are those of a call "
+      "without rf, long-only and with short sales",
+      all(o_["tangency_weights"].isna().all() and o_["converged"]["tangency"] is False and o_["converged"]["gmv"] is True
+          and len(p_) == 1 and p_[0].startswith("rf is not a finite number (nan)")
+          and np.array_equal(o_["gmv_weights"].to_numpy(), r_["gmv_weights"].to_numpy())
+          and np.array_equal(o_["frontier"].to_numpy(), r_["frontier"].to_numpy()) and len(o_["frontier"]) == 4
+          for (o_, p_), r_ in zip(_frn, _fr0)), [(o_["converged"], p_) for o_, p_ in _frn])
+_o1a, _pw1a = _ef([0.08], [[0.04]], rf=0.02, short=False, n_points=3)
+_o1b, _ = _ef([0.08], [[0.04]], rf=0.09, short=False, n_points=3)
+check("v2.12.22: one asset: weight 1, volatility 0.2, Sharpe 0.3, three equal frontier points; with rf above its mean "
+      "the tangency is NaN",
+      _o1a["gmv_weights"].tolist() == [1.0] and _o1a["tangency_weights"].tolist() == [1.0]
+      and abs(_o1a["tangency"]["sharpe"] - 0.3) < 1e-12 and abs(_o1a["gmv"]["volatility"] - 0.2) < 1e-12
+      and _o1a["converged"]["frontier_points"] == 3 and _pw1a == [] and _o1b["tangency_weights"].isna().all()
+      and _o1b["gmv_weights"].tolist() == [1.0], (_o1a["converged"], _o1a["gmv"]))
+_lab = list("abcdef")
+_mus = pd.Series(_m22, index=_lab)
+_cdf = pd.DataFrame(_S22, index=_lab, columns=_lab)
+_perm = ["d", "a", "f", "c", "b", "e"]
+_ol1, _ = _ef(_mus, _cdf.loc[_perm, _perm], rf=_rf22, short=False, n_points=3)
+_ol2, _ = _ef(_mus.loc[_perm], _cdf, rf=_rf22, short=False, n_points=3)
+check("v2.12.22: labels: cov is aligned on mu's index whatever its order (weights by asset equal R's, 1e-9), and the "
+      "result is indexed in mu's order",
+      list(_ol1["gmv_weights"].index) == _lab and list(_ol2["gmv_weights"].index) == _perm
+      and _dmax(_ol1["gmv_weights"], _REF22["annual"]["gmv"]) < 1e-9
+      and _dmax(_ol2["tangency_weights"].loc[_lab], _REF22["annual"]["tangency_qp"]) < 1e-9)
+_Sasym = _S22.copy()
+_Sasym[0, 3] += 0.004
+_Sasym[3, 0] -= 0.004
+_oas, _pwas = _ef(_m22, _Sasym, rf=_rf22, short=False, n_points=3)
+check("v2.12.22: a covariance that is not symmetric gives the portfolios of its symmetric part (w'Sw only sees that "
+      "part)", _pwas == [] and _dmax(_oas["gmv_weights"], _REF22["annual"]["gmv"]) < 1e-9
+      and _dmax(_oas["tangency_weights"], _REF22["annual"]["tangency_qp"]) < 1e-9, _oas["converged"])
+
+# --- assets with very different volatilities in one covariance (a cash-like asset next to equities): the weights of
+#     the enumeration, with a certificate. Without the refinement step of the linear solve this GMV had a gap of
+#     2e-8 (daily units) and came back NaN; the correlation matrix and the volatilities are written here
+_Ch = np.array([[1.0, 0.0, -0.2, 0.1, -0.2], [0.0, 1.0, 0.0, 0.4, 0.4], [-0.2, 0.0, 1.0, 0.1, -0.1],
+                [0.1, 0.4, 0.1, 1.0, -0.3], [-0.2, 0.4, -0.1, -0.3, 1.0]])
+_mh = np.array([0.08, 0.001, 0.02, 0.10, 1e-5])
+_dh, _okh, _cash = [], True, []
+for _v5, _f in ((6e-6, 1 / 252), (6e-5, 1.0), (6e-7, 1.0)):
+    _vh = np.array([0.5, 0.006, 0.06, 0.7, _v5])
+    _Sh = _Ch * np.outer(_vh, _vh)
+    _oh2, _pwh2 = _ef(_mh * _f, _Sh * _f, rf=0.0, short=False, n_points=4)
+    _okh = _okh and _pwh2 == [] and _oh2["converged"] == {"gmv": True, "tangency": True, "frontier_points": 4,
+                                                           "frontier_requested": 4}
+    _dh += [_dmax(_oh2["gmv_weights"], _enum(_Sh, "gmv")[0]), _dmax(_oh2["tangency_weights"], _enum(_Sh, "tan", _mh, 0.0)[0])]
+    _cash.append(float(_oh2["gmv_weights"].iloc[4]))
+check("v2.12.22: volatilities 5 to 6 orders of magnitude apart in one covariance (0.7 and 6e-6 or 6e-7; three cases, "
+      "one in daily units): GMV, tangency and frontier certified with no warning, the weights of the enumeration "
+      "(1e-12), the GMV almost all in the cash-like asset with small positive hedges",
+      _okh and max(_dh) < 1e-12 and all(0.999 < c_ < 1 for c_ in _cash), (_okh, _dh, _cash))
+_Se = _Sm / 252
+_oeq, _pweq = _ef(np.full(4, 0.0003), _Se, rf=0.0001, short=False, n_points=10)
+_oeq2, _ = _ef(np.full(4, 0.07) / 252, _Se, short=False, n_points=10)
+_rq = np.random.default_rng(2212)
+_neq = []
+for _ in range(20):
+    _Xq = _rq.standard_normal((200, 8)) * _rq.uniform(0.005, 0.03, 8)
+    _oq, _pwq = _ef(np.full(8, 3e-4), np.cov(_Xq, rowvar=False), rf=1e-4, short=False, n_points=10)
+    _neq.append(_oq["converged"]["frontier_points"] if _pwq == [] else -1)
+check("v2.12.22: equal means: the 10 frontier points are returned (they are the GMV, ten times), with no warning, "
+      "for two values of the common mean and in 20 of 20 covariances of 8 assets (rounding can put the GMV's return "
+      "a hair outside the range of the means)",
+      all(o_["converged"]["frontier_points"] == 10 and len(o_["frontier"]) == 10
+          and abs(o_["frontier"]["volatility"] / o_["gmv"]["volatility"] - 1).max() < 1e-12 for o_ in (_oeq, _oeq2))
+      and _pweq == [] and _dmax(_oeq["gmv_weights"], _gm) < 1e-10 and _neq == [10] * 20,
+      (_oeq["converged"], _oeq2["converged"], _neq))
+_Shedge = 0.04 * np.array([[1.0, -1.0, 0.2], [-1.0, 1.0, -0.2], [0.2, -0.2, 2.0]])
+_ohg, _pwhg = _ef([0.05, 0.06, 0.07], _Shedge, short=False, n_points=3)
+check("v2.12.22: a combination of assets with zero variance (two assets with correlation -1, as in a covariance "
+      "from fewer observations than assets): no optimum can be verified, NaN, and the WARNING names that case and "
+      "shrink_cov", _ohg["gmv_weights"].isna().all() and _ohg["converged"]["gmv"] is False and len(_pwhg) == 1
+      and "of a combination of assets when cov comes from fewer observations than assets" in _at(_ohg["warnings"], 0, "action")
+      and "shrink_cov gives a positive definite covariance" in _at(_ohg["warnings"], 0, "action"),
+      (_ohg["converged"], _pwhg))
+
+# --- after the independent review (r1): a covariance that is not positive semi-definite, a singular one with short
+#     sales, the certificate of a frontier point shown wrong points, the iteration cap, the threshold of "rf at or
+#     above the GMV's return", and the memory of the certificate
+_Snp = np.outer([0.3, 0.4, 0.4], [0.3, 0.4, 0.4]) * np.array([[1.0, 0.8, 0.8], [0.8, 1.0, -0.9], [0.8, -0.9, 1.0]])
+_npsd = [_ef([0.05, 0.06, 0.07], _Snp, rf=0.01, short=sh_, n_points=3) for sh_ in (False, True)]
+check("v2.12.22: a covariance that is not positive semi-definite (correlations 0.8, 0.8 and -0.9; smallest eigenvalue "
+      "-0.088): no portfolio, long-only and with short sales: weights NaN, an empty frontier, 'converged' False and "
+      "one WARNING that names it, with the ratio of the eigenvalues, and whose action has the three usual causes "
+      "(the first-order conditions also hold at points that are not the minimum: without the test, asset 1 alone was "
+      "returned as verified, with 11 times the variance of the half-half portfolio of the other two)",
+      np.linalg.eigvalsh(_Snp)[0] < -0.08 and fe._kkt_gap(_Snp, np.array([1.0, 0.0, 0.0])) <= 1e-10
+      and 0.3 ** 2 / (np.array([0, 0.5, 0.5]) @ _Snp @ np.array([0, 0.5, 0.5])) > 11
+      and all(o_["gmv_weights"].isna().all() and o_["tangency_weights"].isna().all() and len(o_["frontier"]) == 0
+              and o_["converged"] == {"gmv": False, "tangency": False, "frontier_points": 0, "frontier_requested": 3}
+              and len(p_) == 1 and p_[0].startswith("cov is not positive semi-definite (the smallest eigenvalue of "
+                                                    "its correlation matrix is -0.35 times the largest)")
+              and all(t_ in _at(o_["warnings"], 0, "action") for t_ in ("pair by pair", "single precision", "typed by hand"))
+              for o_, p_ in _npsd),
+      [(o_["converged"], p_) for o_, p_ in _npsd])
+_two = lambda rho_: np.array([[1.0, rho_], [rho_, 1.0]])    # noqa: E731  eigenvalues 1 - rho and 1 + rho
+
+
+def _cs(S_):
+    try:
+        return fe._cov_state(np.asarray(S_, float))[0]
+    except Exception as e_:  # noqa: BLE001
+        return f"raised {type(e_).__name__}"
+
+
+_eps = float(np.finfo(float).eps)
+_rs = np.random.default_rng(221203)
+_st_few = [_cs(np.cov(_rs.standard_normal((12, 12)), rowvar=False)) for _ in range(30)]    # rank 11
+_st_full = [_cs(np.cov(_rs.standard_normal((14, 12)), rowvar=False)) for _ in range(30)]
+_Szero = np.diag([0.04, 0.0, 0.09])
+_Szc = _Szero.copy()
+_Szc[0, 1] = _Szc[1, 0] = 1e-3
+_Sbig = np.array([[1e-320, 1.0], [1.0, 1e-320]])
+
+
+def _blk(rho_):
+    """12 assets: two with correlation rho_, ten uncorrelated; eigenvalues 1 - rho_, 1 + rho_ and 1."""
+    B_ = np.eye(12)
+    B_[0, 1] = B_[1, 0] = rho_
+    return B_
+
+
+
+check("v2.12.22: the state of a covariance, from the eigenvalues of its correlation matrix: not positive "
+      "semi-definite with a correlation of 1 + 2e-9 (ratio 1e-9, above the tolerance 1e-10), a negative variance, a "
+      "zero variance with a covariance, or a correlation that is not finite (variances of 1e-320 with a covariance "
+      "of 1); with 1 + 2e-11 (ratio 1e-11) it is not flagged; singular with a correlation of exactly 1 or of "
+      "1 - 8 eps (2 n eps from zero, inside the margin of 8 n eps), an asset of zero variance, a matrix of zeros and "
+      "30 of 30 covariances of 12 assets from 12 observations; not singular with a correlation of 1 - 64 eps (16 n "
+      "eps), with 14 observations (30 of 30) and with variances of 1 and 1e-16 (each asset is judged in units of its "
+      "own volatility); with 12 assets, two of them with a correlation of 1 - 128 eps, singular (the threshold is 8 "
+      "times n eps times the largest eigenvalue, 192 eps there), and with 1 - 1024 eps not",
+      _cs(_two(1 + 2e-9)) == "not_psd" and _cs(_two(1 + 2e-11)) == "singular"
+      and _cs(np.diag([0.04, -1e-30])) == "not_psd" and _cs(_Szc) == "not_psd" and _cs(_Sbig) == "not_psd"
+      and _cs(_two(1.0)) == "singular" and _cs(_two(1 - 8 * _eps)) == "singular" and _cs(_Szero) == "singular"
+      and _cs(np.zeros((2, 2))) == "singular" and _st_few == ["singular"] * 30
+      and _cs(_two(1 - 64 * _eps)) == "ok" and _st_full == ["ok"] * 30
+      and _cs(_blk(1 - 128 * _eps)) == "singular" and _cs(_blk(1 - 1024 * _eps)) == "ok"
+      and _cs(np.diag([1.0, 1e-16])) == "ok" and _cs(_S22) == "ok"
+      and fe._PSD_TOL == 1e-10 and fe._RANK_TOL == 8,
+      (_st_few.count("singular"), _st_full.count("ok"), _cs(_two(1 + 2e-11)), _cs(_two(1 - 8 * _eps)), _cs(_Sbig)))
+_big = [_ef([0.05, 0.06], _Sbig, rf=0.01, short=sh_, n_points=3) for sh_ in (False, True)]
+_w308 = [_ef(_m22, _S22 / _S22.max() * 1e308, short=sh_, n_points=3)[0] for sh_ in (False, True)]
+_xq, _lq = fe._qp_eq_solve(np.array([[np.inf, 1.0], [1.0, 1.0]]), np.ones((1, 2)), np.ones(1), np.array([True, True]))
+check("v2.12.22: inputs at the edge of the floating-point range do not stop or hang the function: variances of "
+      "1e-320 with a covariance of 1 give the 'not positive semi-definite' WARNING in both branches (the "
+      "correlation is not finite: the long-only call did not return before), a covariance with entries up to 1e308 "
+      "returns in both branches and is not reported as missing or as not positive semi-definite (its symmetric part "
+      "is computed without overflow), and the linear solve returns NaN for a system that is not finite instead of "
+      "calling LAPACK",
+      all(o_["gmv_weights"].isna().all() and o_["converged"].get("gmv") is False and len(p_) == 1
+          and p_[0].startswith("cov is not positive semi-definite (a covariance is too large for the two variances")
+          for o_, p_ in _big)
+      and all("raised" not in o_["converged"] and not any(w_["message"].startswith(("mu has", "cov is"))
+                                                          for w_ in o_["warnings"]) for o_ in _w308)
+      and np.isnan(_xq).all() and np.isnan(_lq).all(),
+      ([(o_["converged"], p_) for o_, p_ in _big], [o_["converged"] for o_ in _w308], _xq))
+_Xf = np.random.default_rng(221204).standard_normal((10, 30)) * 0.01
+_Sf = np.cov(_Xf, rowvar=False)
+_mf = np.linspace(2e-4, 6e-4, 30)
+_osf, _pwsf = _ef(_mf, _Sf, rf=1e-4, short=True, n_points=5)
+_Srep = np.block([[_S22, _S22[:, :1]], [_S22[:1, :], _S22[:1, :1]]])
+_osr, _pwsr = _ef(np.r_[_m22, _m22[0]], _Srep, short=True, n_points=5)
+check("v2.12.22: with short sales, a covariance of 30 assets from 10 observations (singular to working precision) and "
+      "a repeated asset: no portfolio, weights NaN, an empty frontier, 'converged' False and one WARNING that names "
+      "the singular covariance, shrink_cov and short=False (before, depending on rounding: numpy's LinAlgError, or "
+      "numbers far from their own first-order conditions with no warning)",
+      _osf["gmv_weights"].isna().all() and _osf["tangency_weights"].isna().all() and len(_osf["frontier"]) == 0
+      and _osf["converged"] == {"gmv": False, "tangency": False, "frontier_points": 0, "frontier_requested": 5}
+      and len(_pwsf) == 1 and _pwsf[0].startswith("cov is singular to working precision")
+      and "shrink_cov" in _at(_osf["warnings"], 0, "action") and "short=False" in _at(_osf["warnings"], 0, "action")
+      and _osr["gmv_weights"].isna().all() and _osr["converged"]["gmv"] is False and len(_osr["frontier"]) == 0
+      and len(_pwsr) == 1 and _pwsr[0].startswith("cov is singular to working precision"),
+      (_osf["converged"], _pwsf, _osr["converged"], _pwsr))
+
+# the certificate of a frontier point, shown points that have the target return and are not the optimum
+from scipy.optimize import linprog    # noqa: E402  an independent route to the minimum over gamma
+
+
+def _gap_lp(S_, w_, d_):
+    """min over gamma of max_i (1 - g_i / c + gamma d_i / max|d|), as a linear programme in (gamma, t)."""
+    g_ = S_ @ w_
+    al_ = 1 - g_ / (w_ @ g_)
+    be_ = d_ / np.abs(d_).max()
+    r_ = linprog([0.0, 1.0], A_ub=np.c_[be_, -np.ones(len(be_))], b_ub=-al_, bounds=[(None, None), (None, None)])
+    return float(r_.fun) if r_.status == 0 else np.inf
+
+
+_gp = np.random.default_rng(221205)
+_okp, _np_, _dlp, _gmin = True, 0, [], np.inf
+for _t in (0.07, 0.085, 0.095, 0.105):
+    _vt = _enum(_S22, "point", _m22, _t)[1]
+    _d = _m22 - _t
+    _lo, _hi = np.flatnonzero(_d < 0), np.flatnonzero(_d > 0)
+    for _ in range(40):
+        _a, _b = _gp.dirichlet(np.ones(len(_lo))), _gp.dirichlet(np.ones(len(_hi)))
+        _wl, _wh = np.zeros(6), np.zeros(6)
+        _wl[_lo], _wh[_hi] = _a, _b
+        _th = (_wh @ _d) / (_wh @ _d - _wl @ _d)
+        _w = _th * _wl + (1 - _th) * _wh              # long-only, sums to 1, has the target return
+        _g = fe._kkt_gap(_S22, _w, d=_d)
+        _c = _w @ _S22 @ _w
+        _np_ += 1
+        _gmin = min(_gmin, _g)
+        _dlp.append(abs(_g - _gap_lp(_S22, _w, _d)))
+        _okp = _okp and _g > 1e-6 and (_g >= 1 or _vt >= (1 - _g) ** 2 * _c * (1 - 1e-12))
+_wtie = np.array([0.5, 0.5, 0.0])
+_Stie = np.diag([0.04, 0.09, 0.01])
+_wopt = _enum(_S22, "point", _m22, 0.095)[0]
+_d95 = _m22 - 0.095
+check("v2.12.22: the certificate of a frontier point is a true bound and refuses points that are not the optimum: "
+      "for 160 long-only portfolios with the target return (four targets) the gap is above 1e-6, the least variance "
+      "for the target (enumeration) is at least (1 - gap)^2 times theirs, and the gap equals the minimum over gamma "
+      "found by linear programming (scipy linprog, 1e-9); the half-half portfolio of two assets of variances 0.04 "
+      "and 0.09 has a gap of 0.385 when the target is the largest mean, which the two share, and of 1 with equal "
+      "means and a third asset of variance 0.01, and of 1 too when that third asset has the target return and the "
+      "other two are either side of it; a point 1e-6 off its target return is refused and one 1e-12 off is not",
+      _okp and _np_ == 160 and max(_dlp) < 1e-9
+      and abs(fe._kkt_gap(_Stie, _wtie, d=np.array([0.0, 0.0, -0.02])) - (1 - 0.02 / 0.0325)) < 1e-12
+      and fe._kkt_gap(_Stie, _wtie, d=np.zeros(3)) == 1.0
+      and fe._kkt_gap(_Stie, _wtie, d=np.array([-0.025, 0.025, 0.0])) == 1.0
+      and abs(_gap_lp(_Stie, _wtie, np.array([-0.025, 0.025, 0.0])) - 1.0) < 1e-9
+      and fe._kkt_gap(_S22, _wopt, d=_d95 + 1e-6 * np.abs(_d95).max()) == np.inf
+      and fe._kkt_gap(_S22, _wopt, d=_d95 + 1e-12 * np.abs(_d95).max()) < 1e-9,
+      (_okp, _np_, max(_dlp), _gmin, fe._kkt_gap(_Stie, _wtie, d=np.array([0.0, 0.0, -0.02]))))
+_real_as = fe._qp_active_set
+fe._qp_active_set = lambda S_, A_, b_, x0_, f0_, maxit=None: _real_as(S_, A_, b_, x0_, f0_,
+                                                                      maxit=1 if len(b_) == 2 else None)
+try:
+    _oxp, _pwxp = _ef(_m22, _S22, rf=_rf22, short=False, n_points=5)
+finally:
+    fe._qp_active_set = _real_as
+check("v2.12.22: no certificate, no number, for the frontier points too: with the solver stopped after one step in "
+      "the programme of each point (the GMV and the tangency portfolio solved as usual), only the point at the "
+      "largest mean is returned (its optimum is the starting vertex), the other 4 are left out, and one WARNING "
+      "counts them",
+      _oxp["converged"] == {"gmv": True, "tangency": True, "frontier_points": 1, "frontier_requested": 5}
+      and len(_oxp["frontier"]) == 1 and abs(_at(_oxp["frontier"]["return"].tolist(), 0) - _m22.max()) < 1e-15
+      and len(_pwxp) == 1 and _pwxp[0].startswith("4 of the 5 long-only frontier points could not be verified")
+      and _dmax(_oxp["gmv_weights"], _REF22["annual"]["gmv"]) < 1e-9, (_oxp["converged"], _pwxp))
+_cap, _cap2 = [], []
+for _sd in (4, 9, 11):
+    _rc = np.random.default_rng(221206 + _sd)
+    _Gc = _rc.normal(size=(20, 23))
+    _Cc = _Gc @ _Gc.T
+    _Cc = _Cc / np.sqrt(np.outer(np.diag(_Cc), np.diag(_Cc)))
+    _vc = 10 ** _rc.uniform(-4, 0, 20)
+    _mc, _Sc = _rc.normal(0.04, 0.05, 20) * _vc, _Cc * np.outer(_vc, _vc)
+    _oc, _pwc = _ef(_mc, _Sc, rf=0.0, short=False, n_points=6)
+    _cap.append((_oc["converged"].get("gmv"), _oc["converged"].get("tangency"), _oc["converged"].get("frontier_points"),
+                 [w_["level"] for w_ in _oc["warnings"]]))
+    fe._qp_active_set = lambda S_, A_, b_, x0_, f0_, maxit=None: _real_as(S_, A_, b_, x0_, f0_, maxit=len(S_) + 2)
+    try:
+        _oc2, _ = _ef(_mc, _Sc, rf=0.0, short=False, n_points=6)
+    finally:
+        fe._qp_active_set = _real_as
+    _cap2.append(_oc2["converged"].get("frontier_points"))
+check("v2.12.22: 20 assets with volatilities up to 4 orders of magnitude apart (three covariances): the active-set "
+      "method needs more steps than there are assets (stopped after 22 steps, a frontier point or the "
+      "minimum-variance portfolio is left without a certificate in each of the three); with its own cap all is "
+      "certified, 6 of 6 points",
+      all(c_ == (True, True, 6, ["notice"]) for c_ in _cap) and all(n_ is not None and n_ < 6 for n_ in _cap2),
+      (_cap, _cap2))
+_og, _ = _ef(_m22, _S22, short=True, n_points=2)
+_rg = _og["gmv"]["return"]
+_sc = float(np.abs(_m22 - _rg).max())
+_thr = [(_ef(_m22, _S22, rf=_rg - k_ * _sc, short=True, n_points=2)[0]["converged"]["tangency"]) for k_ in (1e-9, 1e-14, 0.0, -1e-9)]
+check("v2.12.22: with short sales the tangency portfolio exists when rf is below the GMV's expected return by more "
+      "than rounding: it is returned with rf 1e-9 (of the spread of the means) below, and is NaN with rf 1e-14 "
+      "below, equal or above", _thr == [True, False, False, False], _thr)
+import tracemalloc    # noqa: E402
+
+_rm = np.random.default_rng(221207)
+_Xm = _rm.standard_normal((600, 300)) * _rm.uniform(0.005, 0.03, 300) + np.outer(_rm.standard_normal(600) * 0.01, np.ones(300))
+tracemalloc.start()
+_om, _pwm = _ef(_rm.normal(3e-4, 3e-4, 300), np.cov(_Xm, rowvar=False), short=False, n_points=3)
+_peak = tracemalloc.get_traced_memory()[1]
+tracemalloc.stop()
+check("v2.12.22: 300 assets: certified, and the certificate of the frontier points needs a table of rising by falling "
+      "lines, not of their pairs by the assets (peak memory of the call below 20 MB; the table by assets took 54 MB "
+      "for one point)", _om["converged"] == {"gmv": True, "tangency": None, "frontier_points": 3, "frontier_requested": 3}
+      and _pwm == [] and _peak < 20e6, (_om["converged"], _peak))
+
+# --- after the second independent review (r2): the frontier with short sales when the closed form cancels, inputs
+#     that are infinite, a covariance that is not symmetric, and a missing mean next to a refused covariance
+_rk = np.random.default_rng(221208)
+_cash = []
+for _ in range(5):
+    _Xk = pd.DataFrame(_rk.standard_normal((250, 5)) * 0.01 + 3e-4)
+    _Xk[5] = 1e-4                                               # a cash column: a constant daily return
+    _Sk = _Xk.cov()
+    _ok, _pwk = _ef(_Xk.mean(), _Sk, short=True, n_points=5)
+    _cash.append((float(_Sk.iloc[5, 5]), _ok["converged"].get("gmv"), _ok["converged"].get("frontier_points"),
+                  len(_ok["frontier"]), bool(np.isfinite(_ok["frontier"]["volatility"].to_numpy(float)).all()), len(_pwk),
+                  _at(_pwk, 0)[:60], "a constant column in the returns" in _at(_ok["warnings"], 0, "action"),
+                  float(_ok["gmv_weights"].iloc[5])))
+check("v2.12.22: with short sales and a cash column in the returns (a constant; pandas gives it a variance that is "
+      "rounding noise, not zero, so cov is neither singular nor refused): the closed form of the frontier cancels; "
+      "the points that are not finite are left out of the table and of the count, one WARNING says how many and "
+      "names the constant column and rf, and the minimum-variance portfolio is the cash asset (before: a table of "
+      "NaN counted as 5 of 5 points, with no word)",
+      all(0 < c_[0] < 1e-30 and c_[1] is True and c_[2] == c_[3] < 5 and c_[4] and c_[5] == 1
+          and (str(5 - c_[2]) + " of the 5 frontier points of the closed form are not finite").startswith(c_[6][:50])
+          and c_[7] and c_[8] > 0.999 for c_ in _cash), _cash)
+_eqs = [_ef(np.full(6, v_), _S22, rf=r_, short=True, n_points=5) for v_, r_ in ((0.0, None), (0.05, None), (0.05, 0.01))]
+_gcf = np.linalg.solve(_S22, np.ones(6))
+_gcf = _gcf / _gcf.sum()
+check("v2.12.22: with short sales and expected returns that are all equal, the frontier is the minimum-variance "
+      "portfolio (5 equal rows with its return and volatility, as long-only), with no warning; the tangency "
+      "portfolio, with rf below, is that portfolio too (before: rows of NaN, or of rounding noise with volatilities "
+      "below the minimum, counted as points)",
+      all(o_["converged"]["gmv"] is True and o_["converged"]["frontier_points"] == 5 and len(o_["frontier"]) == 5
+          and _dmax(o_["gmv_weights"], _gcf) < 1e-12
+          and _dmax(o_["frontier"]["volatility"], np.full(5, o_["gmv"]["volatility"])) == 0.0
+          and _dmax(o_["frontier"]["return"], np.full(5, o_["gmv"]["return"])) == 0.0
+          and [w_["level"] for w_ in o_["warnings"]] == (["notice"] if "tangency" in o_ else []) for o_, p_ in _eqs)
+      and _dmax(_eqs[2][0]["tangency_weights"], _gcf) < 1e-10 and abs(_eqs[1][0]["gmv"]["volatility"] - np.sqrt(_gcf @ _S22 @ _gcf)) < 1e-15,
+      [(o_["converged"], p_, o_["frontier"]["volatility"].tolist()) for o_, p_ in _eqs])
+_minf = _m22.copy()
+_minf[2] = np.inf
+_Sinf = _S22.copy()
+_Sinf[0, 0] = np.inf
+_infs = {(what_, sh_): _ef(_minf if what_ == "mu" else _m22, _Sinf if what_ == "cov" else _S22,
+                           rf=np.inf if what_ == "rf" else _rf22, short=sh_, n_points=3)
+         for what_ in ("mu", "cov", "rf") for sh_ in (False, True)}
+check("v2.12.22: an infinite value is handled as a missing one, long-only and with short sales: in mu (the GMV is "
+      "returned, no frontier, no tangency portfolio), in cov (no portfolio; counted once) and in rf (no tangency "
+      "portfolio); each with one WARNING that names the input, and no other Python warning",
+      all(_infs["mu", sh_][0]["converged"] == {"gmv": True, "tangency": False, "frontier_points": 0, "frontier_requested": 3}
+          and _infs["mu", sh_][1] == [_at(_infs["mu", sh_][0]["warnings"], 0, "message")]
+          and _at(_infs["mu", sh_][1], 0).startswith("mu has 1 missing or infinite values: the minimum-variance weights")
+          and _infs["cov", sh_][0]["converged"] == {"gmv": False, "tangency": False, "frontier_points": 0, "frontier_requested": 3}
+          and len(_infs["cov", sh_][1]) == 1 and _at(_infs["cov", sh_][1], 0).startswith("mu has 0 missing or infinite values and cov has 1 ")
+          and _infs["rf", sh_][0]["converged"] == {"gmv": True, "tangency": False, "frontier_points": 3, "frontier_requested": 3}
+          and _infs["rf", sh_][1] == ["rf is not a finite number (inf): the tangency weights are NaN"]
+          for sh_ in (False, True)), {k_: (v_[0]["converged"], v_[1]) for k_, v_ in _infs.items()})
+_Ssym = np.array([[1.0, 0.5], [0.5, 1.0]]) / 16                 # powers of 2: the symmetric part below is exact
+_Sasy = _Ssym + np.array([[0.0, -1.0], [1.0, 0.0]]) / 16         # its lower triangle alone would give a correlation of 1.5
+_asy = [(_ef([0.05, 0.08], _Sasy, rf=0.01, short=sh_, n_points=4), _ef([0.05, 0.08], _Ssym, rf=0.01, short=sh_, n_points=4))
+        for sh_ in (False, True)]
+check("v2.12.22: a cov that is not symmetric is replaced by its symmetric part, long-only and with short sales: the "
+      "same weights, statistics and frontier as with the symmetric part, to the last bit, and no warning (the test "
+      "of the input and the solution use the same matrix)",
+      all(a_[0]["converged"] == s_[0]["converged"] and a_[0]["converged"]["gmv"] is True and a_[1] == s_[1] == []
+          and np.array_equal(a_[0]["gmv_weights"].to_numpy(), s_[0]["gmv_weights"].to_numpy())
+          and np.array_equal(a_[0]["tangency_weights"].to_numpy(), s_[0]["tangency_weights"].to_numpy())
+          and np.array_equal(a_[0]["frontier"].to_numpy(), s_[0]["frontier"].to_numpy())
+          and a_[0]["gmv"] == s_[0]["gmv"] and a_[0]["converged"]["frontier_points"] == 4 for a_, s_ in _asy),
+      [(a_[0]["converged"], a_[1]) for a_, s_ in _asy])
+_mnp = [_ef([0.05, np.nan, 0.07], _Snp, rf=0.01, short=sh_, n_points=3) for sh_ in (False, True)]
+_both = [_ef(_mn, _Sn, short=sh_, n_points=3)[1] for sh_ in (False, True)]
+_omz, _pwmz = _ef(_mn, _Sz, short=False, n_points=3)
+check("v2.12.22: a missing mean next to a covariance that gives no minimum-variance portfolio: two WARNINGs, one for "
+      "each cause, so that both are fixed at once, and the one about mu does not say that the weights are returned "
+      "(a cov that is not positive semi-definite, both branches; an asset of zero variance, long-only); with a "
+      "missing value in cov too, one WARNING counts both",
+      all(o_["gmv_weights"].isna().all() and len(p_) == 2 and p_[0].startswith("cov is not positive semi-definite")
+          and p_[1].startswith("mu has 1 missing or infinite values: the frontier is empty and the tangency weights "
+                               "are NaN (the minimum-variance weights do not use mu: they are NaN for the reason")
+          for o_, p_ in _mnp)
+      and _omz["gmv_weights"].isna().all() and len(_pwmz) == 2 and "could not be verified" in _at(_pwmz, 0)
+      and _at(_pwmz, 1).startswith("mu has 1 missing or infinite values: the frontier is empty (the minimum-variance")
+      and "are returned" not in _at(_pwmz, 1)
+      and all(len(p_) == 1 and p_[0].startswith("mu has 1 missing or infinite values and cov has 1 ") for p_ in _both),
+      ([p_ for o_, p_ in _mnp], _pwmz, _both))
+
+_rl = np.random.default_rng(221209)
+_lay = []
+for _ in range(20):
+    _kl = int(_rl.choice([12, 20, 30]))
+    _Xl = pd.DataFrame(_rl.standard_normal((250, _kl)) * _rl.uniform(0.005, 0.03, _kl) + 3e-4)
+    _Cl0 = np.cov(_Xl.to_numpy(), rowvar=False)        # a numpy array: pandas 3 hands it over in column-major order
+    _ol, _ = _ef(_Xl.mean(), _Cl0, short=True, n_points=4)
+    _S0 = pd.DataFrame(_Cl0).loc[_Xl.columns, _Xl.columns].to_numpy(float)           # the array v2.12.21 worked on
+    _ml, _1l = _Xl.mean().to_numpy(), np.ones(_kl)
+    _Sil = np.linalg.inv(_S0)                                                         # v2.12.21's lines, as they were
+    _Al, _Bl, _Cl = _1l @ _Sil @ _ml, _ml @ _Sil @ _ml, _1l @ _Sil @ _1l
+    _wl = _Sil @ _1l / _Cl
+    _Dl = _Bl * _Cl - _Al ** 2
+    _fl = []
+    for _tg in np.linspace(min(_ml.min(), _wl @ _ml), max(_ml.max(), _wl @ _ml) * 1.5, 4):
+        _wf = _Sil @ ((_Cl * _tg - _Al) / _Dl * _ml + (_Bl - _Al * _tg) / _Dl * _1l)
+        _fl.append((_tg, np.sqrt(_wf @ _S0 @ _wf)))
+    _lay.append(bool(np.array_equal(_ol["gmv_weights"].to_numpy(), _wl)
+                     and _ol["gmv"]["volatility"] == float(np.sqrt(_wl @ _S0 @ _wl))
+                     and np.array_equal(_ol["frontier"].to_numpy(float), np.array(_fl))))
+check("v2.12.22: with short sales and a symmetric cov, the minimum-variance weights and volatility and the frontier "
+      "have the bits of v2.12.21's expressions on the array pandas hands over, in 20 of 20 covariances of 12 to 30 "
+      "assets given as numpy arrays (the symmetric part keeps the memory layout of that array, which is "
+      "column-major with pandas 3: another layout changes the order of the sums and the last bit)",
+      _lay == [True] * 20, (_lay.count(True), _S0.flags.c_contiguous))
+
+# --- the Returns block of the docstring against the real result, both ways, with and without rf
+_doc22 = fe.efficient_frontier.__doc__
+_blk = _doc22[_doc22.index("Returns a dict (v2.12.22"):]
+_blk = _blk[:_blk.index("\n\n")]
+_keys_doc = [k_ for line in _blk.splitlines()[1:] if line.lstrip().startswith("\"")   # 3.13 dedents docstrings
+             for k_ in __import__("re").findall(r'"([a-z_]+)"', line.split(":")[0])]
+check("v2.12.22: the Returns block names the keys of the result, all and only (with rf), the two 'only with rf' are "
+      "absent without it, the inner keys it lists are the real ones, and it ends inside the first 2500 characters",
+      sorted(_keys_doc) == sorted(_o1) and sorted(set(_o1) - set(_o0)) == ["tangency", "tangency_weights"]
+      and '"tangency_weights", "tangency": only with rf' in _blk
+      and 'keys ["return", "volatility", "sharpe"]' in _blk and list(_o1["gmv"]) == ["return", "volatility", "sharpe"]
+      and 'columns ["return", "volatility"]' in _blk and list(_o1["frontier"].columns) == ["return", "volatility"]
+      and 'keys ["gmv", "tangency", "frontier_points", "frontier_requested"]' in _blk
+      and list(_o1["converged"]) == ["gmv", "tangency", "frontier_points", "frontier_requested"]
+      and 'keys ["level", "message", "action"]' in _blk and list(_at(_o1["warnings"], 0)) == ["level", "message", "action"]
+      and _doc22.index(_blk) + len(_blk) < 2500, (_keys_doc, sorted(_o1)))
+
 print(f"\n{sum(ok)}/{len(ok)} checks passed")
 sys.exit(0 if all(ok) else 1)

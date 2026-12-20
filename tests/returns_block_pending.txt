@@ -92,7 +92,6 @@ estimation.trinity_test
 finance_empirics.adjusted_beta
 finance_empirics.car_regression
 finance_empirics.dimson_beta
-finance_empirics.efficient_frontier
 finance_empirics.event_study
 finance_empirics.factor_model
 finance_empirics.fama_macbeth
