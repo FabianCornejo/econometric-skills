@@ -220,6 +220,14 @@
    "what": "test_estimation.py: W17.3 tottime",
    "all_within_tolerance": true
   },
+  "finance_empirics.efficient_frontier": {
+   "comparisons": 15,
+   "worst_diff": 6.320669432291481e-09,
+   "tolerance": 1e-06,
+   "kind": "abs",
+   "what": "test_finance_empirics.py: v2.12.22: long-only GMV and tangency weights equal R quadprog's (daily units; 1e-9; the frontier scan of the tangency portfolio at 1e-6), some weights exactly at the bound in both, no warning",
+   "all_within_tolerance": true
+  },
   "forecasting.conformal_intervals": {
    "comparisons": 2,
    "worst_diff": 2.220446049250313e-16,

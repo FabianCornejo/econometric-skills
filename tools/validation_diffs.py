@@ -145,6 +145,9 @@ GENERIC = {
     "test_bayes.py": ("same", {                              # v2.11.0
         "bayes.beta_binomial": ["beta_binomial k=", "beta_binomial predictive against R", "beta_binomial one-sided bound (k = 0, n = 30, uniform) against R"],
         "bayes.normal_mean": ["normal_mean reference prior against R t.test"]}),
+    "test_finance_empirics.py": ("close", {                  # v2.12.22
+        "finance_empirics.efficient_frontier": ["v2.12.22: long-only GMV and tangency weights equal R quadprog's",
+                                                "v2.12.22: the long-only frontier points at R's targets"]}),
 }
 
 
