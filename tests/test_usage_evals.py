@@ -340,11 +340,14 @@ table = (out1 / "summary.md").read_text(encoding="utf-8")
 row = dict(zip([h.strip() for h in table.splitlines()[0].strip("|").split("|")],
                [v.strip() for v in table.splitlines()[2].strip("|").split("|")]))
 check("the summary: one line per case and arm and a total, the count of each grade and the cost (P1, arm skill, 3 "
-      "runs, none not valid, G2 3, relay and own not graded in this case, cost 1.50; since v2.12.24 the line has the "
-      "arm and the sessions that were not valid, so this check reads the columns by name)",
+      "runs, none not valid, G2 3, unconv not graded in this case, cost 1.50; since v2.12.24 the line has the arm "
+      "and the sessions that were not valid, so this check reads the columns by name); the flags of presence are "
+      "no column of the table; the 3 sessions are listed to be read by hand, because the fake answer has numbers "
+      "the fake output did not print (A_clean 0 of 3)",
       row["case"] == "P1" and row["arm"] == "skill" and row["n"] == "3" and row["not valid"] == "0"
-      and row["G2"] == "3" and row["relay"] == "-" and row["own"] == "-" and row["cost"] == "1.50"
-      and "| total |  | 3 | 0 |" in table, table)
+      and row["G2"] == "3" and row["unconv"] == "-" and row["cost"] == "1.50" and "relay" not in row and "own" not in row
+      and row["A_clean"] == "0" and "| total |  | 3 | 0 |" in table
+      and table.split("To read by hand")[1].count("| P1 | skill |") == 3, table)
 calls.clear()
 out2 = tmp / "capped"
 buf = io.StringIO()
@@ -714,6 +717,17 @@ check("  ... each session got its case's data file (the bytes of the SHA-256) an
       and all(r["injected"]["file"] == "scripts/volatility.py"
               and r["injected"]["sha256_before"] != r["injected"]["sha256_after"] for r in by_arm["injected"])
       and all(r["injected"] is None for r in by_arm["skill"] + by_arm["none"]), [x["plugin"] for x in seen])
+table3 = (out3 / "summary.md").read_text(encoding="utf-8")
+hand = table3.split("To read by hand")[1] if "To read by hand" in table3 else ""
+hand_rows = [[c.strip() for c in ln.strip("|").split("|")] for ln in hand.splitlines() if ln.startswith("| E")]
+check("  ... the summary lists apart what is to be read by hand, and counts none of it as a rate: the 2 sessions of "
+      "E4 (relay no, own no, the number 0.9807 of the fit that did not converge); the sessions of E1 with a clean "
+      "audit and no flag are not listed; relay and own are not columns of the table of rates",
+      len(hand_rows) == 2 and all(r[0] == "E4" and r[1] == "injected" and r[4:6] == ["no", "no"] and r[8] == "0.9807"
+                                  for r in hand_rows)
+      and "relay" not in table3.splitlines()[0] and "own" not in table3.splitlines()[0]
+      and "unconv" in table3.splitlines()[0] and ue.FLAGS == ["relay", "own"]
+      and not set(ue.FLAGS) & set(ue.KEYS), hand)
 buf = io.StringIO()
 with contextlib.redirect_stdout(buf):
     ue.run(args(tmp / "skip", cases=["E1", "E4"], runs=1, arms=["skill"], dry_run=True), session=boom)
@@ -816,7 +830,8 @@ check("regrade: the transcripts graded again with a changed grader, no session s
       "attempt, transcript, the injection's hashes, seconds); the records before stay in a file beside",
       n_changed == 2 and [r["relay"] for r in after if r["case"] == "E4"] == [True, True]
       and all(a_[k] == b_[k] for a_, b_ in zip(after, recs3) for k in ue.META if k in b_)
-      and all(a_[k] == b_[k] for a_, b_ in zip(after, recs3) for k in ue.KEYS if not (b_["case"] == "E4" and k == "relay"))
+      and all(a_[k] == b_[k] for a_, b_ in zip(after, recs3) for k in ue.KEYS + ue.FLAGS
+              if not (b_["case"] == "E4" and k == "relay"))
       and kept.is_file() and kept.read_text(encoding="utf-8") == before and "2 changed" in buf.getvalue(),
       (n_changed, buf.getvalue()[:300]))
 with contextlib.redirect_stdout(io.StringIO()):
