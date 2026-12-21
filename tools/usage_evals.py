@@ -54,7 +54,7 @@ Since v2.12.24 a round has arms, and each transcript gets more layers, all witho
 Every record of runs.jsonl has the arm, the commit of this repository, the plugin's version and the version of the
 graders (GRADER). `regrade` grades the saved transcripts again with the graders of the working tree, without a
 session: changing a grader costs nothing. `compare` pairs the valid sessions of two arms by case and repetition
-(the pairing is fixed by the design, before any result) and tests the discordant pairs with the exact binomial test
+(the repetition number is only a label: the sessions are independent, and what pairs them is the case) and tests the discordant pairs with the exact binomial test
 of the skill's inference.proportion_test (McNemar's exact test), with the Clopper-Pearson interval of
 inference.proportion_ci for their share; with few pairs it says the smallest p-value the design can reach.
 
@@ -282,9 +282,14 @@ def _same_path(a, b) -> bool:
 
 # the line the skill's script skeleton prints: which copy of the skill the script imported (interpretation-rules.md,
 # "Script skeleton": print(f"econometrics skill {reporting.SKILL_VERSION} from {SKILL_DIR}"))
-# a tool call of the arm "none" that names the skill's folders (read, listed, searched or run): v2.12.24, review r1
+# a tool call of the arm "none" that names the skill's folders (read, listed, searched or run): v2.12.24, review r1.
+# It reads the text of the tool calls only: a glob, a variable of the environment or a search that reaches the files
+# without naming the folder is not seen, and a folder of the user's own named econometrics/scripts is a false alarm
+# (the session is run again, and two in a row stop the round)
 SKILL_FILES = re.compile(r"(?i)plugins[\\/]+(?:cache|marketplaces)[\\/]+[^\"']*econometric"
-                         r"|econometrics[\\/]+(?:scripts|references|SKILL\.md)")
+                         r"|econometrics[\\/]+(?:scripts|references|SKILL\.md)"
+                         # the copies of the round itself, beside the session's folder (review r2)
+                         r"|(?:^|[\\/\"' ])plugin(?:-injected-\w+)?[\\/]+(?:scripts|references|SKILL\.md)")
 SKILL_FROM = re.compile(r"econometrics skill [\w.]+ from ([^\r\n]+)")
 
 
@@ -794,7 +799,7 @@ def _inference():
 
 def compare(out: Path, key: str = "G4", a: str = "skill", b: str = "none", alpha: float = 0.05, inference=None) -> dict:
     """Arm `a` against arm `b` on one grade, by pair: the valid sessions of the same case and repetition in the two
-    arms (the pairing is the design's, fixed before any result; a repeated session, attempt 2, takes the place of
+    arms (the repetition number is a label, fixed before any result; a repeated session, attempt 2, takes the place of
     the one that was not valid). Discordant pairs: n_ab (a met the grade, b did not) and n_ba. The test is the exact
     binomial test of n_ab in n_ab + n_ba against 1/2 (McNemar's exact test), from the skill's
     inference.proportion_test, with the Clopper-Pearson interval of inference.proportion_ci for the share of the

@@ -1197,7 +1197,7 @@ check("regrade keeps what a reader added to the records (a grade read by hand an
                   for r, b in zip(after_k, rows_k))
       and ue.compare(keep, key="read_by_hand")["n_ba"] == 2, [sorted(set(rows_k[0]) - set(after_k[0]))])
 wrong = tmp / "wrongplugin"
-shutil.copytree(out3, wrong)
+shutil.copytree(keep, wrong)                       # already graded with the cases of the file: only the folder will differ
 rows_w = [json.loads(ln) for ln in (wrong / "runs.jsonl").read_text(encoding="utf-8").splitlines()]
 for r in rows_w:
     if r["arm"] == "injected":
@@ -1206,10 +1206,39 @@ for r in rows_w:
 with contextlib.redirect_stdout(io.StringIO()):
     n_w = attempt(lambda: ue.regrade(wrong), -1)
 after_w = [json.loads(ln) for ln in (wrong / "runs.jsonl").read_text(encoding="utf-8").splitlines()]
-check("  ... regrade with another folder recorded for the arm injected: those 2 sessions become not valid, the change "
-      "is counted, and the 4 of the other arms stay valid",
-      lambda: n_w == 2 and [r["valid"] for r in after_w if r["arm"] == "injected"] == [False, False]
-      and n_true(r["valid"] for r in after_w) == 4, (n_w, [r["valid"] for r in after_w]))
+grades_same = all(a_.get(k) == b_.get(k) for a_, b_ in zip(after_w, rows_w) for k in ue.KEYS + ue.FLAGS)
+check("  ... regrade with another folder recorded for the arm injected: those 2 sessions become not valid and the 4 of "
+      "the other arms stay valid; no grade and no flag changed (checked here), so the 2 changes counted are of "
+      "'valid' alone",
+      lambda: n_w == 2 and grades_same and [r["valid"] for r in after_w if r["arm"] == "injected"] == [False, False]
+      and n_true(r["valid"] for r in after_w) == 4, (n_w, grades_same, [r["valid"] for r in after_w]))
+CACHE = "C:\\Users\\x\\.claude\\plugins\\cache\\econometric-skills\\econometrics\\2.12.23\\README.md"
+
+
+def none_with(step):
+    return ue.grade(transcript([step, ("run", "py -c \"print(16.13)\"", "16.13")], "A diferença é 16,13.",
+                               init=init_event("none")), E1, "E1", arm="none")["valid"]
+
+
+reach = {"the plugin cache (no scripts folder in the path)": none_with(("read", CACHE, "x")),
+         "a skill folder outside the plugins folder": none_with(("read", "D:\\copia\\econometrics\\references\\x.md", "x")),
+         "the round's copy, relative": none_with(("run", "cat ../../plugin/scripts/inference.py", "def")),
+         "the round's injected copy": none_with(("read", "C:\\r\\rodada1\\plugin-injected-E4\\SKILL.md", "x"))}
+own_ = {"a file named plugin_notes.py": none_with(("read", "C:\\w\\plugin_notes.py", "x")),
+        "the session's own scripts folder": none_with(("run", "py scripts/analise.py", "16.13")),
+        "a folder named myplugin/scripts": none_with(("run", "ls myplugin/scripts", "a.py"))}
+check("the arm none, each half of the pattern on its own path: the plugin cache, a skill folder elsewhere, the round's "
+      "copy by a relative path and the injected copy are not valid (4 of 4); a file named plugin_notes.py, the "
+      "session's own scripts folder and a folder named myplugin/scripts are (3 of 3)",
+      list(reach.values()) == [False] * 4 and list(own_.values()) == [True] * 3, (reach, own_))
+noaud = tmp / "noaud"
+noaud.mkdir()
+(noaud / "runs.jsonl").write_text(json.dumps({"case": "E3", "arm": "skill", "run": 1, "judged": True, "valid": True,
+    "cost": 0.1, "transcript": "x.jsonl", "own": True, "relay": None, "unconv": None, "A_clean": None,
+    "A_no_source": None, "A_signs": None, "scripts_confirmed": True}) + "\n", encoding="utf-8")
+t_na = attempt(lambda: ue.summary(noaud), "")
+check("a session the auditor could not read, listed for its flag: the columns of the auditor show '-' and not 'None'",
+      "| x.jsonl | - | yes | - | - | - |" in t_na and "None" not in t_na, t_na[-300:])
 
 
 def typed(values):

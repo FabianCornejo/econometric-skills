@@ -63,7 +63,8 @@ check("version 2.12.24 or later in reporting.py and the marketplace; the v2.12.2
       (reporting.SKILL_VERSION, mk["version"]))
 _cw = ("in 35 of 35 sessions", "missed 1 of 6", "37 of 38", "imported the installed plugin",
        "33 sessions, all 33 valid", "0 of 9", "2 of 15 sessions with the skill and 13 of 15 without it",
-       "5 or 6 of 15 sessions with the skill (one is doubtful) against 14 of 15 without it",
+       "at least 5 or 6 of 15 sessions with the skill (one is doubtful) against 14 of 15 without it",
+       "6 or 7 of 15 and p = 0.0078 or 0.0156",
        "9 or 8 discordant pairs, all of them with the computation only in the arm without the plugin",
        "p = 0.003906 or 0.007813", "11 discordant pairs and p = 0.0009766", "15 of 15 in both arms",
        "0 of 3 sessions with the skill", "0 of 3 answers with the skill said", "0.25")
