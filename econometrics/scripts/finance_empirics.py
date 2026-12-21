@@ -577,8 +577,8 @@ _RANK_TOL = 8         # times n eps: singular below it; measured for v2.12.22: c
 _ERR_TOL = 5e-8       # estimated relative error of a closed-form portfolio (`_short_error`); measured for v2.12.23 against
                       # exact rational arithmetic: portfolios wrong by more than 1e-6 had an estimate of 3.7e-7 or more
                       # (489943 portfolios of fresh seeds); the largest error among those returned was 7.3e-8.
-                      # Not a bound: outside those designs an independent review found a frontier point wrong by
-                      # 1.24e-6 next to a cash-like column
+                      # Not a bound: outside those designs two independent reviews found frontier points wrong by
+                      # 1.2e-6 next to a cash-like column
 _TAN_TOL = 1e-9       # times max|mu - rf|: with rf closer than this below the GMV's expected return the tangency
                       # portfolio is refused. The normalization z / sum(z) cancels there and the estimate does not see
                       # it when an asset has a much lower volatility: with 1e-12, 144 of 61903 tangency portfolios
@@ -865,32 +865,36 @@ def efficient_frontier(mu, cov, rf: float | None = None, short: bool = True, n_p
     below machine epsilon, times the sum of the absolute weights, over the smallest eigenvalue of the correlation
     matrix. It is an estimate measured against exact rational arithmetic, not a bound: of 235054 portfolios of 2 to 50
     assets that were returned and compared, none was wrong by more than 1e-6 (in a weight or in the volatility) and
-    the largest error was 7.3e-08; outside those designs an independent review found one frontier point wrong by
-    1.24e-06, next to a cash-like column of small variance. So `converged` True says that the estimate is within the
+    the largest error was 7.3e-08; outside those designs two independent reviews found frontier points wrong by
+    1.2e-06, next to a cash-like column of small variance. So `converged` True says that the estimate is within the
     tolerance, not that the portfolio is proven, and an input near the tolerance can be returned on one machine and
     refused on another. Before v2.12.23 nothing was checked: the closed form lost digits with no warning.
     What is refused now: every frontier point when the returns behind cov have a constant column, such as cash (its
     variance is rounding noise, not zero, and all of those points were wrong: put a riskless asset in rf, never in
     cov); most frontier points when the expected returns are nearly equal; nearly every portfolio when an asset
     nearly repeats or combines others; the tangency portfolio with rf below the GMV's expected return by less than
-    1e-09 of the largest |mu - rf| (all leverage: with 1e-12 as the limit and an asset of much lower volatility, 144
+    1e-09 of the largest |mu - rf| (unchecked: with 1e-12 as the limit and an asset of much lower volatility, 144
     of 61903 tangency portfolios returned were wrong by more than 1e-6, up to 3.5e-05, with estimates below the
     tolerance; with 1e-09, none of 33525, largest error 6.8e-08). Also refused, though right, at rates that are those of the
     designs measured and grow with the number of assets: from n + 1 observations of n assets, 1.0% of the portfolios
     with 2 assets and 24.3% with 50 (from n + 2: none up to 10 assets, 1.7% with 50; from 2n: none); with volatilities
     6 orders of magnitude apart, none with 2 or 3 assets and 56.9% with 50, all of them frontier points (none with 4
     orders). Without a minimum-variance portfolio there is no frontier and no tangency portfolio. With
-    expected returns that are all equal the frontier is the minimum-variance portfolio, in both branches.
+    expected returns that are all equal the frontier is the minimum-variance portfolio, in both branches (long-only
+    with an asset of zero variance the table is then empty: see below).
 
     Long-only, an asset of zero variance in a positive semi-definite cov is the minimum-variance portfolio (v2.12.23;
     with several, the one of largest mean), with a NOTICE: its volatility is 0 and its Sharpe ratio NaN. The frontier
-    table starts above it (a point at that asset's own return is the asset and is left out), and with rf below its
+    table starts above it (a point at that asset's own return is the asset and is left out; the table is empty when
+    no asset has a larger mean), and with rf below its
     return there is no long-only tangency portfolio (two riskless rates), with a WARNING.
 
     The tangency portfolio does not always exist, and then its weights are NaN with a WARNING: long-only, when no asset
     has mu above rf; with short sales, when rf is at or above the GMV's expected return (the closed form would give
     the portfolio of lowest Sharpe); it is also NaN when rf is below that return by less than 1e-09 of the largest
-    |mu - rf| (it exists, but is all leverage and unchecked). Check first that rf is per period, like mu.
+    |mu - rf| (it exists, often with moderate weights, but the closed form is unchecked there: with a nearly
+    riskless asset in cov and rf equal to its mean return, 218 of 760 right tangency portfolios were refused; put
+    that asset's return in rf and drop it from mu and cov). Check first that rf is per period, like mu.
 
     Estimated means are very noisy and the optimizer magnifies their errors ("error maximization"): a NOTICE says so
     whenever tangency weights are returned. Prefer shrink_cov for the covariance, long-only weights, and treat the
@@ -1025,11 +1029,12 @@ def efficient_frontier(mu, cov, rf: float | None = None, short: bool = True, n_p
                 found.append(_finding(
                     "warning",
                     f"the risk-free rate ({rf:.6g}) is below the expected return of the minimum-variance portfolio "
-                    f"({ret_gmv:.6g}) by less than {_TAN_TOL:g} of the largest |mu - rf|: the tangency portfolio is "
-                    "all leverage there (weights of the order of a billion) and the closed form loses digits with "
-                    "no sign of it; the tangency weights are NaN",
-                    f"{same_units}; if it is, report the minimum-variance portfolio: on these means no portfolio "
-                    "with a usable Sharpe ratio beats it"))
+                    f"({ret_gmv:.6g}) by less than {_TAN_TOL:g} of the largest |mu - rf|: the normalization of the "
+                    "closed form cancels there and the estimate of its error does not see it, so the weights are "
+                    "not checked; the tangency weights are NaN",
+                    f"{same_units}; if an asset in cov is nearly riskless (cash, a money-market fund), pass its "
+                    "return as rf and drop it from mu and cov; or use short=False, where each portfolio is verified "
+                    "as an optimum"))
             else:
                 w_tan = nan_w
                 conv["tangency"] = False
@@ -1053,7 +1058,8 @@ def efficient_frontier(mu, cov, rf: float | None = None, short: bool = True, n_p
                 "notice",
                 f"asset {names[j]!r} has zero variance in cov: alone it is the long-only minimum-variance portfolio "
                 "(volatility 0; its Sharpe ratio is not defined); a frontier point at this asset's own expected "
-                "return is that same portfolio and is left out of the frontier table",
+                "return is that same portfolio and is left out of the frontier table, which is empty when no asset "
+                "has a larger expected return",
                 "a riskless asset goes in rf, not in cov: pass its return as rf and drop it from mu and cov to get the "
                 "frontier and the tangency portfolio of the risky assets"))
         else:

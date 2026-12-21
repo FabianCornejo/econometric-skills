@@ -66,6 +66,9 @@ _cw = ("On 60840 covariances of 2 to 50 assets in nine units",
        "144 of the 61903 tangency portfolios returned were wrong by more than 1e-6 (the largest by 3.479e-05)",
        "none of the 33525 returned is wrong and the largest error is 6.765e-08",
        "23153 tangency portfolios that were right", "4791 designs", "wrong by 1.2388e-06",
+       "4221 of 4900 exact tangency portfolios of the band with a sum of absolute weights below 100",
+       "returned 760 tangency portfolios before the guard and refuses 218 of them now, all 218 right",
+       "the second review found two more (1.17e-06)",
        "100625 frontier points returned, none above 1e-6, the largest error 8.556e-07",
        "2.65 times as long with 10 assets (0.0022 s) and 1.22 times with 1000 (0.2681 s against 0.2191 s)",
        "(300 calls of each)", "within 3.331e-15 of R's (tolerance 1e-9)", "quadprog 1.5.8, R 4.6.2")
@@ -105,10 +108,11 @@ check("docstring of efficient_frontier: what 'converged' means with short sales,
                      "It is an estimate measured against exact rational arithmetic, not a bound",
                      "of 235054 portfolios of 2 to 50 assets that were returned and compared, none was wrong by more "
                      "than 1e-6 (in a weight or in the volatility) and the largest error was 7.3e-08",
-                     "outside those designs an independent review found one frontier point wrong by 1.24e-06",
+                     "outside those designs two independent reviews found frontier points wrong by 1.2e-06",
+                     "218 of 760 right tangency portfolios were refused",
                      "`converged` True says that the estimate is within the tolerance, not that the portfolio is proven",
                      "an input near the tolerance can be returned on one machine and refused on another",
-                     "1e-09 of the largest |mu - rf| (all leverage:",
+                     "1e-09 of the largest |mu - rf| (unchecked:",
                      "144 of 61903 tangency portfolios returned were wrong by more than 1e-6, up to 3.5e-05",
                      "with 1e-09, none of 33525, largest error 6.8e-08",
                      "The frontier table starts above it",
@@ -131,7 +135,7 @@ check("the comment next to the tolerance of the estimate gives the measured valu
           "_ERR_TOL = 5e-8 estimated relative error of a closed-form portfolio (`_short_error`); measured for v2.12.23 "
           "against exact rational arithmetic: portfolios wrong by more than 1e-6 had an estimate of 3.7e-7 or more "
           "(489943 portfolios of fresh seeds); the largest error among those returned was 7.3e-8. Not a bound: outside "
-          "those designs an independent review found a frontier point wrong by 1.24e-6 next to a cash-like column",
+          "those designs two independent reviews found frontier points wrong by 1.2e-6 next to a cash-like column",
           "with 1e-12, 144 of 61903 tangency portfolios returned were wrong by more than 1e-6 (the largest by 3.5e-5); "
           "with 1e-9, none of 33525 (the largest error 6.8e-8), in 4791 designs measured against exact rational "
           "arithmetic")) == []
@@ -143,10 +147,12 @@ check("empirical-finance.md, section 6: with short sales each closed-form portfo
       missing(_ref, ("with short sales (v2.12.23) each portfolio of the closed form is returned only with an estimated "
                      "relative error of 5e-08 or less (before, nothing was checked: with a cash column in the returns "
                      "every frontier point was wrong, with no warning)",
-                     "whose action is to remove the cause or use `short=False`",
+                     "whose action is to remove the cause (a nearly riskless asset goes in `rf`, not in `cov`) or use "
+                     "`short=False`",
                      "Read `converged` and relay every entry of `warnings`",
                      "a riskless asset goes in `rf`, never as a constant column in the returns behind `cov`")) == [],
-      missing(_ref, ("whose action is to remove the cause or use `short=False`",)))
+      missing(_ref, ("whose action is to remove the cause (a nearly riskless asset goes in `rf`, not in `cov`) or "
+                     "use `short=False`",)))
 _vr = [r for r in read("VALIDATION.md").splitlines() if r.startswith("| `finance_empirics.efficient_frontier` |")]
 _vd = json.loads(read("tools/validation_diffs.json"))["functions"].get("finance_empirics.efficient_frontier", {})
 check("VALIDATION.md: one row for efficient_frontier, at level A, with R's quadprog and its script as the reference of "
