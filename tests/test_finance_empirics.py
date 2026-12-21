@@ -1729,8 +1729,8 @@ check("v2.12.23 (review r1): the residual of the target return is relative to th
 # refused by the guard, and returned and right. (2) Two assets with correlation 0.9, variances 0.01 and 0.04, means
 # 0.05 and 0.10: by hand the GMV is (11/7, -4/7), its return 0.15/7 is below both means, so the largest |mu - rf| is
 # 0.55/7 = 0.0786 and not the spread of the means (0.05): with rf 8e-10 of the former below (1.26e-9 of the spread)
-# the guard refuses; at 1.3e-9 it is the estimate that refuses. (3) Following the action of the WARNING gives a
-# tangency portfolio. (4) Long-only, a zero-variance asset with the largest mean, or all means equal: the table is
+# the guard refuses; at 1.05e-9 it is the estimate that refuses. (3) On this input, following the action of the
+# WARNING gives a tangency portfolio (not in general: measured in the CHANGELOG). (4) Long-only, a zero-variance asset with the largest mean, or all means equal: the table is
 # empty and the NOTICE says so; with rf above every mean the WARNING is the one of rf, not of the zero variance
 _sF1 = float(np.abs(_mF1 - _rgF1).max())
 _g7, _pg7 = _ef(_mF1, _SF1, rf=_rgF1 - 7e-10 * _sF1, short=True, n_points=2)
@@ -1741,7 +1741,7 @@ _S2c, _m2c = np.array([[0.01, 0.018], [0.018, 0.04]]), np.array([0.05, 0.10])
 _o2c, _ = _ef(_m2c, _S2c, short=True, n_points=2)
 _rg2c = _o2c["gmv"]["return"]
 _c8 = _ef(_m2c, _S2c, rf=_rg2c - 0.8e-9 * 0.55 / 7, short=True, n_points=2)
-_c13 = _ef(_m2c, _S2c, rf=_rg2c - 1.3e-9 * 0.55 / 7, short=True, n_points=2)
+_c13 = _ef(_m2c, _S2c, rf=_rg2c - 1.05e-9 * 0.55 / 7, short=True, n_points=2)
 _Sz0 = np.array([[0.0, 0.0, 0.0], [0.0, 0.04, 0.01], [0.0, 0.01, 0.09]])
 _ze = [_ef(np.array(mu_), _Sz0, short=False, n_points=4) for mu_ in ([0.2, 0.05, 0.1], [0.05, 0.05, 0.05])]
 _zr, _pzr = _ef(np.array([0.02, 0.05, 0.1]), _Sz0, rf=0.5, short=False, n_points=4)
@@ -1749,13 +1749,16 @@ _GUARD = "by less than 1e-09 of the largest |mu - rf|: the normalization of the 
 check("v2.12.23 (review r2): the guard of the tangency portfolio is 1e-9 of the largest |mu - rf|: next to a "
       "cash-like asset, rf 7e-10 below the GMV's expected return is refused by the guard and 2e-9 below is returned "
       "and right (1e-7, exact reference); the scale is the largest |mu - rf|, not the spread of the means nor |rf| "
-      "(two assets by hand: 8e-10 of 0.0786 is refused by the guard, 1.3e-9 by the estimate); the WARNING says "
-      "that the weights are not checked, not that they are large, and both of its actions give a tangency "
-      "portfolio (the nearly riskless asset moved to rf; short=False); long-only with a zero-variance asset of the "
+      "(two assets by hand: 8e-10 of 0.0786 is refused by the guard, 1.05e-9 by the estimate); the WARNING says "
+      "that the tangency portfolio is not returned, not that its weights are large, and on this input each of "
+      "its routes gives a tangency portfolio (the nearly riskless asset moved to rf; short=False); long-only with a zero-variance asset of the "
       "largest mean, or with equal means, the frontier table is empty with the NOTICE that says so and no WARNING, "
       "and with rf above every mean the one WARNING is that no asset has an expected return above rf",
       _g7["converged"]["tangency"] is False and len(_pg7) == 1 and _GUARD in _at(_pg7, 0)
-      and "pass its return as rf and drop it from mu and cov; or use short=False" in _at(_g7["warnings"], 0, "action")
+      and "pass its return as rf and drop it from mu and cov; without an asset of much lower volatility" in
+      _at(_g7["warnings"], 0, "action")
+      and "short=False gives the long-only tangency portfolio, which is another portfolio" in
+      _at(_g7["warnings"], 0, "action")
       and "billion" not in _at(_pg7, 0) and "leverage" not in _at(_pg7, 0)
       and _g2["converged"]["tangency"] is True and _xerr(_g2, _mF1, _SF1, _rgF1 - 2e-9 * _sF1)[0] < 1e-7
       and not any(_GUARD in p_ for p_ in _pg2)
@@ -1766,7 +1769,7 @@ check("v2.12.23 (review r2): the guard of the tangency portfolio is 1e-9 of the 
       and "tangency weights have an estimated relative error above 5e-08" in _at(_c13[1], 0)
       and all(len(o_["frontier"]) == 0 and p_ == [] and [w_["level"] for w_ in o_["warnings"]] == ["notice"]
               and o_["converged"] == {"gmv": True, "tangency": None, "frontier_points": 0, "frontier_requested": 4}
-              and "which is empty when no asset has a larger expected return" in _at(o_["warnings"], 0, "message")
+              and "which is empty when every point is that one" in _at(o_["warnings"], 0, "message")
               and o_["gmv_weights"].tolist() == [1.0, 0.0, 0.0] for o_, p_ in _ze)
       and len(_pzr) == 1 and "no long-only portfolio has a positive Sharpe ratio" in _at(_pzr, 0)
       and len(_zr["frontier"]) == 3 and _zr["converged"]["tangency"] is False,

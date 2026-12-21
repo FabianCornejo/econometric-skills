@@ -886,15 +886,16 @@ def efficient_frontier(mu, cov, rf: float | None = None, short: bool = True, n_p
     Long-only, an asset of zero variance in a positive semi-definite cov is the minimum-variance portfolio (v2.12.23;
     with several, the one of largest mean), with a NOTICE: its volatility is 0 and its Sharpe ratio NaN. The frontier
     table starts above it (a point at that asset's own return is the asset and is left out; the table is empty when
-    no asset has a larger mean), and with rf below its
+    every point is that one), and with rf below its
     return there is no long-only tangency portfolio (two riskless rates), with a WARNING.
 
     The tangency portfolio does not always exist, and then its weights are NaN with a WARNING: long-only, when no asset
     has mu above rf; with short sales, when rf is at or above the GMV's expected return (the closed form would give
     the portfolio of lowest Sharpe); it is also NaN when rf is below that return by less than 1e-09 of the largest
-    |mu - rf| (it exists, often with moderate weights, but the closed form is unchecked there: with a nearly
-    riskless asset in cov and rf equal to its mean return, 218 of 760 right tangency portfolios were refused; put
-    that asset's return in rf and drop it from mu and cov). Check first that rf is per period, like mu.
+    |mu - rf| (it exists, and the closed form is unchecked there. Without an asset of much lower volatility its
+    positions are enormous. With a nearly riskless asset in cov and rf equal to its mean return, 218 of 760 right
+    tangency portfolios were refused, each with more than 99.9% in that asset: put its return in rf and drop it from
+    mu and cov). Check first that rf is per period, like mu.
 
     Estimated means are very noisy and the optimizer magnifies their errors ("error maximization"): a NOTICE says so
     whenever tangency weights are returned. Prefer shrink_cov for the covariance, long-only weights, and treat the
@@ -1030,11 +1031,13 @@ def efficient_frontier(mu, cov, rf: float | None = None, short: bool = True, n_p
                     "warning",
                     f"the risk-free rate ({rf:.6g}) is below the expected return of the minimum-variance portfolio "
                     f"({ret_gmv:.6g}) by less than {_TAN_TOL:g} of the largest |mu - rf|: the normalization of the "
-                    "closed form cancels there and the estimate of its error does not see it, so the weights are "
-                    "not checked; the tangency weights are NaN",
+                    "closed form cancels there and the estimate of its error may not see it (it does not next to an "
+                    "asset of much lower volatility), so the tangency portfolio is not returned; the tangency "
+                    "weights are NaN",
                     f"{same_units}; if an asset in cov is nearly riskless (cash, a money-market fund), pass its "
-                    "return as rf and drop it from mu and cov; or use short=False, where each portfolio is verified "
-                    "as an optimum"))
+                    "return as rf and drop it from mu and cov; without an asset of much lower volatility the "
+                    "tangency portfolio has enormous positions there: report the minimum-variance portfolio; "
+                    "short=False gives the long-only tangency portfolio, which is another portfolio"))
             else:
                 w_tan = nan_w
                 conv["tangency"] = False
@@ -1058,8 +1061,8 @@ def efficient_frontier(mu, cov, rf: float | None = None, short: bool = True, n_p
                 "notice",
                 f"asset {names[j]!r} has zero variance in cov: alone it is the long-only minimum-variance portfolio "
                 "(volatility 0; its Sharpe ratio is not defined); a frontier point at this asset's own expected "
-                "return is that same portfolio and is left out of the frontier table, which is empty when no asset "
-                "has a larger expected return",
+                "return is that same portfolio and is left out of the frontier table, which is empty when every "
+                "point is that one (no asset with a larger expected return, or n_points=1)",
                 "a riskless asset goes in rf, not in cov: pass its return as rf and drop it from mu and cov to get the "
                 "frontier and the tangency portfolio of the risky assets"))
         else:
