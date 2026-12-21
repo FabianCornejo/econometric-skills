@@ -1695,6 +1695,35 @@ check("v2.12.23 (review r1): a cash-like asset and rf 3e-12 of the spread below 
       and _coherent(_oF1b),
       (_errF1, _oF1["converged"], _pwF1, _oF1b["converged"], _xerr(_oF1b, _mF1, _SF1, _rfF1b)))
 
+# --- review r1 of v2.12.23: three things its mutants showed without a check. (1) The residual of the target is
+# relative to sum|w|: a frontier portfolio of three uncorrelated assets (Merton's formula, here in the test) with a
+# target of 0.08, twice the largest mean, so with short positions (sum|w| = 3.84), judged against a target that is
+# off by delta: the estimate is delta / (max|mu - target| * lam), with no factor sum|w|. (2) and (3): two assets of
+# zero variance, long-only
+_S3d, _m3d = np.diag([0.04, 0.09, 0.01]), np.array([0.01, 0.02, 0.04])
+_i3d = np.linalg.inv(_S3d)
+_A3, _B3, _C3 = float(np.ones(3) @ _i3d @ _m3d), float(_m3d @ _i3d @ _m3d), float(np.ones(3) @ _i3d @ np.ones(3))
+_w3d = ((_B3 - _A3 * 0.08) * (_i3d @ np.ones(3)) + (_C3 * 0.08 - _A3) * (_i3d @ _m3d)) / (_B3 * _C3 - _A3 ** 2)
+_off3 = [(_se(_S3d, _w3d, 1.0, d=_m3d - (0.08 + dl_)), dl_ / float(np.abs(_m3d - (0.08 + dl_)).max()))
+         for dl_ in (1e-9, 1e-7)]
+_mzn = _m22.copy()
+_mzn[4] = np.nan
+_ozn, _pwzn = _ef(_mzn, _Sz2, short=False, n_points=3)
+_ozr, _pwzr = _ef(_mz3, _Sz2, rf=0.03, short=False, n_points=3)
+check("v2.12.23 (review r1): the residual of the target return is relative to the sum of the absolute weights (a "
+      "portfolio with sum|w| = 3.84 judged against a target off by 1e-9 and by 1e-7: the estimate is that distance "
+      "over max|mu - target|, within 1%, not 3.84 times it; on its own target the estimate is below 1e-13); with "
+      "two assets of zero variance and a missing mean in the second, the minimum-variance portfolio is the first "
+      "of them (the means cannot choose) and nothing raises; and with rf between their returns the WARNING that "
+      "there is no long-only tangency portfolio names the one above rf (asset 4, 0.07), not the first",
+      abs(float(np.abs(_w3d).sum()) - 3.8367346938775517) < 1e-9 and _se(_S3d, _w3d, 1.0, d=_m3d - 0.08) < 1e-13
+      and all(abs(e_ / x_ - 1) < 0.01 for e_, x_ in _off3)
+      and _ozn["gmv_weights"].tolist() == [0.0, 1.0, 0.0, 0.0, 0.0, 0.0] and len(_pwzn) == 1
+      and _at(_pwzn, 0).startswith("mu has 1 missing or infinite values: the minimum-variance weights do not use mu")
+      and len(_pwzr) == 1 and _at(_pwzr, 0).startswith("asset 4 has zero variance in cov and an expected return "
+                                                       "(0.07) above the risk-free rate (0.03)")
+      and _ozr["tangency_weights"].isna().all(), (_off3, _ozn["gmv_weights"].tolist(), _pwzn, _pwzr))
+
 # --- the Returns block of the docstring against the real result, both ways, with and without rf
 _doc22 = fe.efficient_frontier.__doc__
 _blk = _doc22[_doc22.index("Returns a dict (v2.12.22"):]
