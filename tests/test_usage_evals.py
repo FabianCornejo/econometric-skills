@@ -460,6 +460,74 @@ check("grade carries the isolation: judged and valid with the arm and the copy's
       and g_cut["judged"] and g_cut["valid"] is None and g_cut["invalid_why"] == "no init event"
       and g_arm["grader"] == g_no["grader"] == ue.GRADER, (g_arm["valid"], g_no["valid"], g_cut["valid"]))
 
+# the scripts run, not only the skill listed (found by the first sessions of v2.12.24: with the copy's SKILL.md
+# loaded, every script imported the plugin installed on the computer)
+MARKET = "C:\\Users\\Fabian Cornejo\\.claude\\plugins\\marketplaces\\econometric-skills\\econometrics"
+rules_text = (ROOT / "econometrics" / "references" / "interpretation-rules.md").read_text(encoding="utf-8")
+check("the line the grader reads is the one the skill's script skeleton prints, and the skeleton's locator reads "
+      "ECONOMETRICS_SKILL_DIR first (both in references/interpretation-rules.md): if either changes, this fails",
+      'print(f"econometrics skill {reporting.SKILL_VERSION} from {SKILL_DIR}")' in rules_text
+      and 'for c in (os.environ.get("ECONOMETRICS_SKILL_DIR"),' in rules_text
+      and ue.SKILL_FROM.search("econometrics skill 2.12.23 from " + MARKET + "\r\nmean difference").group(1) == MARKET)
+
+
+def ran(path_printed, arm="skill", kind="run"):
+    steps = [("skill", "econometrics:econometrics"), ("write", "t.py", TWO0),
+             (kind, "py t.py", (f"econometrics skill 2.12.23 from {path_printed}\r\n" if path_printed else "") + "16.13\r\n")]
+    return ue.grade(transcript(steps, "A diferença é 16,13."), cases["E1"], "E1", arm=arm, plugin=PLUGIN_AT)
+
+
+TWO0 = "import sys\nsys.path.insert(0, f'{SKILL_DIR}/scripts')\nimport inference\nprint(inference.two_sample(n, a))\n"
+r_copy, r_market, r_silent = ran(PLUGIN_AT), ran(MARKET), ran(None)
+check("the scripts the session ran: the copy's folder printed by the skeleton's line: valid and confirmed; the "
+      "installed plugin's folder printed (the real line of the first sessions): not valid, with the folder in the "
+      "reason, although the init event is the same; no line printed: valid, not confirmed",
+      r_copy["valid"] is True and r_copy["scripts_confirmed"] is True and r_copy["scripts_from"] == [PLUGIN_AT]
+      and r_market["valid"] is False and r_market["scripts_confirmed"] is False and MARKET in r_market["invalid_why"]
+      and r_market["G2"] and r_silent["valid"] is True and r_silent["scripts_confirmed"] is False
+      and r_silent["scripts_from"] == [], (r_copy["valid"], r_market["invalid_why"], r_silent["scripts_confirmed"]))
+r_raw, r_inj, r_fwd = ran(MARKET, kind="raw"), ran(MARKET, arm="injected"), ran(PLUGIN_AT.replace("\\", "/") + "/")
+check("  ... the same when the tool result is a plain string and in the arm injected (2 of 2 not valid); the copy's "
+      "folder written with other slashes and a trailing slash is the copy (valid, confirmed)",
+      r_raw["valid"] is False and r_inj["valid"] is False and r_fwd["valid"] is True and r_fwd["scripts_confirmed"] is True,
+      (r_raw["valid"], r_inj["valid"], r_fwd["valid"]))
+n_reach = ue.grade(transcript([("write", "t.py", TWO0), ("run", "py t.py", "16.13")], "A diferença é 16,13.",
+                              init=init_event("none")), cases["E1"], "E1", arm="none")
+n_clean = ue.grade(transcript([("run", "py -c \"import statistics; print(16.13)\"", "16.13")], "A diferença é 16,13.",
+                              init=init_event("none")), cases["E1"], "E1", arm="none")
+check("the arm none: a session with a clean init event whose code reaches the skill's scripts (it found the "
+      "installed plugin on the disk) is not valid; one that computes with the standard library is",
+      n_reach["valid"] is False and "reaches the skill's scripts" in n_reach["invalid_why"] and n_clean["valid"] is True,
+      (n_reach["valid"], n_reach["invalid_why"], n_clean["valid"]))
+env_s = ue.session_env(Path("/x/plugin"), "skill", {"PATH": "p", "ECONOMETRICS_SKILL_DIR": "/old"})
+env_i = ue.session_env(Path("/x/inj"), "injected", {"PATH": "p"})
+env_n = ue.session_env(Path("/x/plugin"), "none", {"PATH": "p", "ECONOMETRICS_SKILL_DIR": "/old"})
+check("the environment of a session: ECONOMETRICS_SKILL_DIR is the copy in the arms skill and injected (whatever the "
+      "computer had), and is not there in the arm none; the rest of the environment is kept",
+      env_s == {"PATH": "p", "ECONOMETRICS_SKILL_DIR": str(Path("/x/plugin"))}
+      and env_i == {"PATH": "p", "ECONOMETRICS_SKILL_DIR": str(Path("/x/inj"))} and env_n == {"PATH": "p"})
+sent = []
+
+
+def fake_claude(cmd_, **kw):
+    sent.append((list(cmd_), kw.get("env"), kw.get("cwd")))
+    return subprocess.CompletedProcess(cmd_, 0, "", "")
+
+
+real_run0 = ue.subprocess.run
+ue.subprocess.run = fake_claude
+try:
+    for k_, arm_ in enumerate(("skill", "none")):
+        ue.one_session(Path(PLUGIN_AT), tmp / f"one{k_}", tmp / f"one{k_}.jsonl", "pedido", 5, {"d.csv": b"a\n"}, arm_)
+finally:
+    ue.subprocess.run = real_run0
+cl = [x for x in sent if x[0][:2] == ["claude", "-p"]]
+check("one_session: the session of the arm skill is started with --plugin-dir and ECONOMETRICS_SKILL_DIR both at "
+      "the copy; the one of the arm none with neither; each in its own folder, with the data file there",
+      len(cl) == 2 and "--plugin-dir" in cl[0][0] and cl[0][1]["ECONOMETRICS_SKILL_DIR"] == str(Path(PLUGIN_AT))
+      and "--plugin-dir" not in cl[1][0] and "ECONOMETRICS_SKILL_DIR" not in cl[1][1]
+      and cl[0][2] == tmp / "one0" and (tmp / "one1" / "d.csv").read_bytes() == b"a\n", [(x[0][:4], x[2]) for x in cl])
+
 # ----------------------------------------------------------------------------------- 6. the layers of the answer
 TWO = ("import sys\nsys.path.insert(0, 'S/econometrics/scripts')\nimport inference\n"
        "print(inference.two_sample(n, a))\n")

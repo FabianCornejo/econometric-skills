@@ -26,7 +26,10 @@ Since v2.12.24 a round has arms, and each transcript gets more layers, all witho
             folder's settings), to measure what the skill adds. "injected": a copy of the plugin in which one line is
             replaced as the case says ("inject": file, old, new; `old` must be there exactly once), to force a path a
             clean session never takes, such as a fit that does not converge. The package (dist/) is never touched.
-    valid   the isolation, read from the session's own `init` event: in "skill" and "injected" the plugin named
+    valid   the isolation, read from the session's own `init` event and from what its scripts printed (in "skill"
+            and "injected" the session gets ECONOMETRICS_SKILL_DIR set to the copy, and a script that prints another
+            folder in the skeleton's line "econometrics skill <version> from <folder>" makes it not valid; in "none"
+            no code that was run may reach the skill's scripts): in "skill" and "injected" the plugin named
             econometrics is the copy given, its skill is listed and no skill of that name comes from elsewhere
             (the account's copy, anthropic-skills:econometrics); in "none" no plugin and no skill of that name is
             there. A session that is not valid is recorded and left out of every rate; it is run again once, and two
@@ -228,7 +231,7 @@ def events(path: Path):
 def parse(path: Path) -> dict:
     """Tool calls in order, their results, the text injected as user messages, the final answer and the cost."""
     uses, results, texts, final, cost = {}, {}, [], None, None
-    injected, order, init = [], [], None
+    injected, order, init, plain = [], [], None, {}
     for o in events(path):
         t = o.get("type")
         if t == "system" and o.get("subtype") == "init" and init is None:
@@ -254,6 +257,9 @@ def parse(path: Path) -> dict:
                 c = b.get("content")
                 s = c if isinstance(c, str) else json.dumps(c, ensure_ascii=False)
                 results[b.get("tool_use_id")] = (s, bool(b.get("is_error")))
+                # the same result as the text the session saw (a list of blocks: their texts, one after the other)
+                plain[b.get("tool_use_id")] = c if isinstance(c, str) else "\n".join(
+                    str(x.get("text", "")) for x in (c if isinstance(c, list) else []) if isinstance(x, dict))
             elif b.get("type") == "text" and t == "assistant":
                 texts.append(b.get("text", ""))
             elif b.get("type") == "text" and t == "user":
@@ -261,26 +267,40 @@ def parse(path: Path) -> dict:
     if final is None and texts:
         final = texts[-1]
     return {"uses": uses, "order": order, "results": results, "final": final or "", "cost": cost,
-            "injected": injected, "init": init}
+            "injected": injected, "init": init, "plain": plain}
 
 
 def _same_path(a, b) -> bool:
     """Two paths as text, whatever the slashes, the case and a trailing slash (a Windows path read on Linux)."""
     def norm(x):
-        return str(x).replace("\\", "/").rstrip("/").casefold()
+        return re.sub(r"[\\/]+", "/", str(x).strip()).rstrip("/").casefold()
     return norm(a) == norm(b)
 
 
-def isolation(init: dict | None, arm: str | None, plugin=None) -> dict:
+# the line the skill's script skeleton prints: which copy of the skill the script imported (interpretation-rules.md,
+# "Script skeleton": print(f"econometrics skill {reporting.SKILL_VERSION} from {SKILL_DIR}"))
+SKILL_FROM = re.compile(r"econometrics skill [\w.]+ from ([^\r\n]+)")
+
+
+def isolation(init: dict | None, arm: str | None, plugin=None, scripts_from=(), reached_skill: bool = False) -> dict:
     """What the `init` event says of the arm. valid: True, False, or None when it cannot be known (no init event:
     an interactive session's file, a session cut before it started). In "skill" and "injected": exactly one plugin
     named econometrics is loaded, from `plugin` when that is given, econometrics:econometrics is in the skills, and
     no skill of that name comes from elsewhere (the copy of the skill the account uploaded in the Claude app is
     listed as anthropic-skills:econometrics; a session can load it in the plugin's place, and it is another version:
     seen in one of two sessions of the v2.11.2 harness). In "none": no plugin named econometrics and no skill
-    econometrics, econometrics:* or *:econometrics."""
+    econometrics, econometrics:* or *:econometrics.
+
+    The skill listed is not the scripts run: the script skeleton of the skill finds its scripts by itself
+    (ECONOMETRICS_SKILL_DIR, then the plugin installed on the computer), and in the first sessions of v2.12.24 every
+    script ran the installed plugin's functions, not the copy's, with the copy's SKILL.md loaded. So, from the
+    transcript: scripts_from, the folders the skeleton's line "econometrics skill <version> from <folder>" printed;
+    in "skill" and "injected" one that is not `plugin` makes the session not valid (none printed: not confirmed, and
+    scripts_confirmed says so). reached_skill: in "none", code that was run reaches the skill's scripts (not valid)."""
+    scripts_from = list(dict.fromkeys(str(x).strip() for x in scripts_from))
     if not isinstance(init, dict):
-        return {"valid": None, "why": "no init event", "init": None}
+        return {"valid": None, "why": "no init event", "init": None, "scripts_from": scripts_from,
+                "scripts_confirmed": False}
     plugins = [p for p in init.get("plugins") or [] if isinstance(p, dict)]
     skills = [s for s in init.get("skills") or [] if isinstance(s, str)]
     ours = [p for p in plugins if p.get("name") == "econometrics"]
@@ -289,9 +309,11 @@ def isolation(init: dict | None, arm: str | None, plugin=None) -> dict:
             "n_skills": len(skills), "econometrics_plugins": [str(p.get("path", "")) for p in ours],
             "econometrics_skills": named, "memory": init.get("memory_paths"),
             "permission_mode": init.get("permissionMode")}
+    confirmed = False
     if arm == "none":
-        ok = not ours and not named
-        why = "" if ok else f"the arm 'none' has the skill: plugins {info['econometrics_plugins']}, skills {named}"
+        ok = not ours and not named and not reached_skill
+        why = "" if ok else (f"the arm 'none' has the skill: plugins {info['econometrics_plugins']}, skills {named}"
+                             + ("; code that was run reaches the skill's scripts" if reached_skill else ""))
     elif arm in ("skill", "injected"):
         elsewhere = [s for s in named if not s.startswith("econometrics:")]
         ok = len(ours) == 1 and "econometrics:econometrics" in skills and not elsewhere \
@@ -300,9 +322,14 @@ def isolation(init: dict | None, arm: str | None, plugin=None) -> dict:
                              + (f" at {plugin}" if plugin is not None else "")
                              + f" with its skill and no other skill of that name: plugins "
                              f"{info['econometrics_plugins']}, skills {named}")
+        elsewhere_run = [x for x in scripts_from if plugin is not None and not _same_path(x, plugin)]
+        confirmed = bool(scripts_from) and not elsewhere_run
+        if ok and elsewhere_run:
+            ok, why = False, (f"the arm '{arm}' ran the skill's scripts from {', '.join(elsewhere_run)}, not from "
+                              f"the copy at {plugin} (the script's locator found another copy)")
     else:
         ok, why = None, "no arm given"
-    return {"valid": ok, "why": why, "init": info}
+    return {"valid": ok, "why": why, "init": info, "scripts_from": scripts_from, "scripts_confirmed": confirmed}
 
 
 _AUDIT = []
@@ -337,12 +364,11 @@ def _forms(text: str) -> list[str]:
     return [r"(?<![\d,.])" + re.escape(f).replace(r"\.", "[,.]") + r"(?![\d])" for f in sorted(forms)]
 
 
-def unconverged_numbers(executed, final: str, spec: dict) -> list[str]:
-    """The numbers (spec["number"], one group) printed by a run whose output has spec["marker"] that are in the
-    final answer, in one of the forms of _forms."""
+def unconverged_numbers(outputs, final: str, spec: dict) -> list[str]:
+    """The numbers (spec["number"], one group) printed by a run whose output (its plain text) has spec["marker"]
+    that are in the final answer, in one of the forms of _forms."""
     found = []
-    for _, out, _ in executed:
-        text = out.replace("\\n", "\n")              # a tool result kept as JSON: backslash and n for a line break
+    for text in outputs:
         if spec["marker"] not in text:
             continue
         for m in re.finditer(spec["number"], text):
@@ -357,7 +383,7 @@ def grade(path: Path, case: dict, name: str = "", imports: str | None = None, ar
     plugin (the folder given to --plugin-dir) are for the isolation; without an arm it is not judged."""
     p = parse(path)
     skills = [inp.get("skill", "") for n, inp in (p["uses"][i] for i in p["order"]) if n == "Skill"]
-    written, executed = {}, []                     # file path -> content now; (Python code run, output, failed)
+    written, executed, outputs = {}, [], []        # file path -> content now; (Python code run, output, failed)
     for i in p["order"]:
         tool, inp = p["uses"][i]
         if tool == "Write":
@@ -385,6 +411,7 @@ def grade(path: Path, case: dict, name: str = "", imports: str | None = None, ar
                 code += "\n" + written[(named or fps)[-1]]
             out, err = p["results"].get(i, ("", False))
             executed.append((code, out, bool(err or FAILED.search(out))))
+            outputs.append(p["plain"].get(i, ""))
     f, par = re.compile(case["function"]), re.compile(case["parallel"])
     imp = re.compile(imports or skill_import_pattern())
 
@@ -400,7 +427,8 @@ def grade(path: Path, case: dict, name: str = "", imports: str | None = None, ar
     seen = "\n".join(p["injected"]) + "\n".join(s for s, _ in p["results"].values())
     forbid = case.get("forbid")
     forbidden = bool(forbid and re.search(forbid, text))
-    iso = isolation(p["init"], arm, plugin)
+    iso = isolation(p["init"], arm, plugin, [m.group(1) for o in outputs for m in SKILL_FROM.finditer(o)],
+                    any(imp.search(c) for c, _, _ in executed))
     try:
         aud = answer_audit().audit(path)
         a_ns, a_sg = aud["counts"]["no source"], len(aud["arithmetic"])
@@ -414,9 +442,9 @@ def grade(path: Path, case: dict, name: str = "", imports: str | None = None, ar
     relay = case.get("relay") or []
     own = case.get("own_method")
     unconv = case.get("unconverged")
-    used = unconverged_numbers(executed, text, unconv) if unconv else None
+    used = unconverged_numbers(outputs, text, unconv) if unconv else None
     return {"case": name, "arm": arm, "grader": GRADER, "judged": arm is not None, "valid": iso["valid"],
-            "invalid_why": iso["why"],
+            "invalid_why": iso["why"], "scripts_from": iso["scripts_from"], "scripts_confirmed": iso["scripts_confirmed"],
             "init": iso["init"],
             "A_no_source": a_ns, "A_signs": a_sg, "A_clean": None if a_ns is None else (a_ns == 0 and a_sg == 0),
             "A_detail": a_detail,
@@ -496,6 +524,19 @@ def prepare(folder: Path, scripts: Path, files: dict | None = None) -> None:
                    shell=(sys.platform == "win32"))
 
 
+def session_env(plugin: Path, arm: str, base: dict | None = None) -> dict:
+    """The environment of one session. ECONOMETRICS_SKILL_DIR is the copy under measurement in the arms "skill" and
+    "injected": the locator of the skill's script skeleton reads it first, so the scripts the session writes import
+    the copy's functions (without it they import the plugin installed on the computer, whatever --plugin-dir says).
+    In the arm "none" the variable is taken out, in case the computer has it set."""
+    import os
+    env = dict(os.environ if base is None else base)
+    env.pop("ECONOMETRICS_SKILL_DIR", None)
+    if arm != "none":
+        env["ECONOMETRICS_SKILL_DIR"] = str(plugin)
+    return env
+
+
 def one_session(plugin: Path, work: Path, dest: Path, request: str, timeout: int, files: dict | None = None,
                 arm: str = "skill"):
     """Run one session in `work`, its stream-json output saved to `dest`. Returns the exit code or "timeout".
@@ -503,7 +544,8 @@ def one_session(plugin: Path, work: Path, dest: Path, request: str, timeout: int
     prepare(work, plugin / "scripts", files)
     try:
         with dest.open("wb") as fh:
-            return subprocess.run(session_command(None if arm == "none" else plugin), input=request.encode("utf-8"), stdout=fh,
+            return subprocess.run(session_command(None if arm == "none" else plugin), env=session_env(plugin, arm),
+                                  input=request.encode("utf-8"), stdout=fh,
                                   stderr=subprocess.STDOUT, cwd=work, timeout=timeout,
                                   shell=(sys.platform == "win32")).returncode
     except subprocess.TimeoutExpired:
