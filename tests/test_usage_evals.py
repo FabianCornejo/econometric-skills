@@ -599,21 +599,22 @@ check("the arms of a case: its own list, or skill and none; E4 runs in the arm i
       and ue.case_arms(base_case) == ["skill", "none"])
 src = tmp / "srcplug"
 (src / "scripts").mkdir(parents=True)
-(src / "scripts" / "a.py").write_text("x = fit(1)\ny = 2\n", encoding="utf-8")
-(src / "scripts" / "b.py").write_text("x = fit(1)\n", encoding="utf-8")
-(src / "SKILL.md").write_text("# skill\n", encoding="utf-8")
+# bytes, not text: on Windows write_text turns the line ends into CRLF (v2.5.0.1), and the hashes below are of bytes
+(src / "scripts" / "a.py").write_bytes(b"x = fit(1)\ny = 2\n")
+(src / "scripts" / "b.py").write_bytes(b"x = fit(1)\n")
+(src / "SKILL.md").write_bytes(b"# skill\n")
 info = ue.write_injected_copy(src, tmp / "inj1", {"file": "scripts/a.py", "old": "fit(1)", "new": "fit(1, maxiter=1)"})
-same = [q.relative_to(src).as_posix() for q in sorted(src.rglob("*")) if q.is_file()
-        and (tmp / "inj1" / q.relative_to(src)).read_bytes() == q.read_bytes()]
+same = sorted(q.relative_to(src).as_posix() for q in src.rglob("*") if q.is_file()
+              and (tmp / "inj1" / q.relative_to(src)).read_bytes() == q.read_bytes())
 check("the injected copy differs from the copy it is made from in the one file named, where the text was replaced; "
       "the other files are the same bytes, and the SHA-256 of the file before and after are returned",
-      same == ["SKILL.md", "scripts/b.py"] and (tmp / "inj1" / "scripts" / "a.py").read_text(encoding="utf-8")
-      == "x = fit(1, maxiter=1)\ny = 2\n" and info["file"] == "scripts/a.py"
+      same == ["SKILL.md", "scripts/b.py"] and (tmp / "inj1" / "scripts" / "a.py").read_bytes()
+      == b"x = fit(1, maxiter=1)\ny = 2\n" and info["file"] == "scripts/a.py"
       and info["sha256_before"] == hashlib.sha256(b"x = fit(1)\ny = 2\n").hexdigest()
       and info["sha256_after"] == hashlib.sha256(b"x = fit(1, maxiter=1)\ny = 2\n").hexdigest(), (same, info))
 n_inj = 0
 for k, (old, text) in enumerate((("fit(9)", "x = fit(1)\n"), ("fit(1)", "x = fit(1)\ny = fit(1)\n"))):
-    (src / "scripts" / "a.py").write_text(text, encoding="utf-8")
+    (src / "scripts" / "a.py").write_bytes(text.encode("utf-8"))
     try:
         ue.write_injected_copy(src, tmp / f"injbad{k}", {"file": "scripts/a.py", "old": old, "new": "z"})
     except ValueError as e:
