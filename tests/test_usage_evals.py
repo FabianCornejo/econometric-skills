@@ -57,7 +57,7 @@ def check(name, cond, info=""):
     if callable(cond):                 # v2.12.24: a condition that raises is a failed check, not a crash of the file
         try:
             cond = cond()
-        except Exception as e:  # noqa: BLE001
+        except (Exception, SystemExit) as e:  # noqa: BLE001  (the harness stops with SystemExit)
             cond, info = False, f"{type(e).__name__}: {e}"
     ok.append(bool(cond))
     print(("PASS " if cond else "FAIL ") + name, info if not cond else "")
@@ -68,7 +68,7 @@ def attempt(fn, default=None):
     it raise has to show as a FAIL of the check that reads the result)."""
     try:
         return fn()
-    except Exception as e:  # noqa: BLE001
+    except (Exception, SystemExit) as e:  # noqa: BLE001
         print(f"(raised {type(e).__name__}: {e})")
         return default
 
