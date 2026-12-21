@@ -541,12 +541,30 @@ shapes = {"no plugins and no skills keys": {"type": "system", "subtype": "init"}
           "skills as dicts": {**init_event("none"), "skills": [{"name": "econometrics:econometrics"}]},
           "plugins as names": {**init_event("none"), "plugins": ["econometrics@econometric-skills"]},
           "plugins missing": {k: v for k, v in init_event("none").items() if k != "plugins"}}
-odd = {k: iso(v, "none") for k, v in shapes.items()}
+odd = attempt(lambda: {k: iso(v, "none") for k, v in shapes.items()}, {k: {"valid": "raised", "why": ""} for k in shapes})
 cap = iso({**init_event("none"), "skills": ["Econometrics:Econometrics"]}, "none")
+cap_p = iso({**init_event("none"), "plugins": [{"name": "Econometrics", "path": other, "source": "x", "version": "1"}]}, "none")
+bare = iso({**init_event("none"), "skills": ["econometrics"]}, "none")
+foreign = iso(init_event("skill", skills=["econometrics:econometrics", "otherplugin:econometrics"]), "skill", PLUGIN_AT)
+two_from = ue.grade(transcript([("skill", "econometrics:econometrics"), ("write", "a.py", TWO0),
+                                ("run", "py a.py", f"econometrics skill 9 from {PLUGIN_AT}\n16.13\n"),
+                                ("run", "py a.py", f"econometrics skill 9 from {MARKET}\n16.13\n")],
+                               "A diferença é 16,13."), cases["E1"], "E1", arm="skill", plugin=PLUGIN_AT)
+s_read = ue.grade(transcript([("skill", "econometrics:econometrics"), ("read", PLUGIN_AT + "\\econometrics\\scripts\\inference.py", "x"),
+                              ("write", "a.py", TWO0), ("run", "py a.py", f"econometrics skill 9 from {PLUGIN_AT}\n16.13\n")],
+                             "A diferença é 16,13."), cases["E1"], "E1", arm="skill", plugin=PLUGIN_AT)
+check("names of the skill: a plugin listed as 'Econometrics' and a bare skill 'econometrics' make the arm none not "
+      "valid; a skill of that name from another plugin makes the arm skill not valid; the folder printed by a second "
+      "run counts (the copy, then the installed plugin: not valid); in the arm skill, reading the skill's own files "
+      "is not a reason (valid)",
+      lambda: cap_p["valid"] is False and bare["valid"] is False and foreign["valid"] is False
+      and two_from["valid"] is False and len(two_from["scripts_from"]) == 2 and s_read["valid"] is True,
+      (cap_p["valid"], bare["valid"], foreign["valid"], two_from["valid"], s_read["valid"]))
 check("the arm none with an init event of another shape (4 shapes) is not judged valid: valid is None, with the "
       "reason; the same shapes in the arm skill too; a skill listed as 'Econometrics:Econometrics' is the skill",
       all(r["valid"] is None and "shape" in r["why"] for r in odd.values())
-      and all(iso(v, "skill", PLUGIN_AT)["valid"] is None for v in shapes.values()) and cap["valid"] is False,
+      and all(attempt(lambda v=v: iso(v, "skill", PLUGIN_AT)["valid"], "raised") is None for v in shapes.values())
+      and cap["valid"] is False,
       {k: r["valid"] for k, r in odd.items()})
 INST = "C:\\Users\\x\\.claude\\plugins\\marketplaces\\econometric-skills\\econometrics\\scripts\\inference.py"
 n_read = ue.grade(transcript([("read", INST, "def two_sample(...)"), ("run", "py -c \"print(16.13)\"", "16.13")],
@@ -1156,7 +1174,7 @@ inj3 = [r for r in recs3 if r.get("arm") == "injected"]
 check("the record of a session of the arm injected holds the folder of the injected copy, not the base copy's, and the "
       "commit of the harness; in the summary of that round the column 'not confirmed' has 0 in the arm injected and 2 "
       "in the arm skill (its fake sessions print no line of the scripts' folder, and count)",
-      lambda: len(inj3) == 2 and all(Path(r["plugin"]).name == "plugin-injected-E4" and "commit" in r
+      lambda: len(inj3) == 2 and all(Path(r["plugin"]).name == "plugin-injected-E4" and r["commit"] == ue._commit()
                                      and r["scripts_confirmed"] is True for r in inj3)
       and {(c[1].strip(), c[2].strip()): c[5].strip() for c in (ln.split("|") for ln in table3.split("\n\n")[0].splitlines()[2:])
            if len(c) > 6}.get(("E4", "injected")) == "0"
@@ -1226,9 +1244,24 @@ c_a20 = attempt(lambda: ue.compare(paired([True] * 6, [False] * 6), alpha=0.2), 
 check("compare pairs the repetition that was valid, not the first attempt (the pair is discordant for 'none'); "
       "--alpha reaches the interval: with 6 of 6 discordant pairs the lower Clopper-Pearson limit is 0.025^(1/6) = "
       "0.5407 at 95% and 0.1^(1/6) = 0.6813 at 80%",
-      lambda: (c_last["pairs"], c_last["n_ab"], c_last["n_ba"]) == (1, 0, 1)
+      lambda: (c_last["pairs"], c_last["n_ab"], c_last["n_ba"]) == (1, 0, 1) and c_last["min_p"] == 1.0
       and abs(c_a05["share_ci"][0] - 0.025 ** (1 / 6)) < 1e-9 and abs(c_a20["share_ci"][0] - 0.1 ** (1 / 6)) < 1e-9
       and c_a20["alpha"] == 0.2, (c_last, c_a05.get("share_ci"), c_a20.get("share_ci")))
+two_cases = tmp / "twocases"
+two_cases.mkdir()
+(two_cases / "runs.jsonl").write_text("".join(json.dumps(r) + "\n" for r in (
+    {"case": "E1", "run": 1, "arm": "skill", "judged": True, "valid": True, "G4": True},
+    {"case": "P1", "run": 1, "arm": "none", "judged": True, "valid": True, "G4": False})), encoding="utf-8")
+c_two = attempt(lambda: ue.compare(two_cases, key="G4"), {"pairs": "raised"})
+check("a pair is the same case and the same repetition: E1 run 1 in one arm and P1 run 1 in the other are no pair",
+      c_two.get("pairs") == 0, c_two)
+g_path = transcript([("write", "t.py", TWO0), ("run", "py t.py", "16.13")], "A diferença é 16,13.", init=init_event("none"))
+buf = io.StringIO()
+with contextlib.redirect_stdout(buf):
+    rc_g = attempt(lambda: ue.main(["grade", str(g_path), "--case", "E1", "--arm", "none"]), -1)
+check("the command line of grade takes the arm: the transcript of a session without the plugin whose script imports the "
+      "skill is graded in the arm none and is not valid",
+      lambda: '"arm": "none"' in buf.getvalue() and '"valid": false' in buf.getvalue(), buf.getvalue()[:300])
 buf = io.StringIO()
 with contextlib.redirect_stdout(buf):
     rc_cli = attempt(lambda: ue.main(["compare", str(out3), "--key", "G1", "--a", "none", "--b", "skill", "--alpha", "0.2"]), -1)
