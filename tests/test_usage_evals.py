@@ -54,8 +54,23 @@ ok = []
 
 
 def check(name, cond, info=""):
+    if callable(cond):                 # v2.12.24: a condition that raises is a failed check, not a crash of the file
+        try:
+            cond = cond()
+        except Exception as e:  # noqa: BLE001
+            cond, info = False, f"{type(e).__name__}: {e}"
     ok.append(bool(cond))
     print(("PASS " if cond else "FAIL ") + name, info if not cond else "")
+
+
+def attempt(fn, default=None):
+    """fn(), or `default` when it raises: a statement between two checks must not stop the file (a mutant that makes
+    it raise has to show as a FAIL of the check that reads the result)."""
+    try:
+        return fn()
+    except Exception as e:  # noqa: BLE001
+        print(f"(raised {type(e).__name__}: {e})")
+        return default
 
 
 tmp = Path(tempfile.mkdtemp())
@@ -340,12 +355,12 @@ table = (out1 / "summary.md").read_text(encoding="utf-8")
 row = dict(zip([h.strip() for h in table.splitlines()[0].strip("|").split("|")],
                [v.strip() for v in table.splitlines()[2].strip("|").split("|")]))
 check("the summary: one line per case and arm and a total, the count of each grade and the cost (P1, arm skill, 3 "
-      "runs, none not valid, G2 3, unconv not graded in this case, cost 1.50; since v2.12.24 the line has the arm "
-      "and the sessions that were not valid, so this check reads the columns by name); the flags of presence are "
-      "no column of the table; the 3 sessions are listed to be read by hand, because the fake answer has numbers "
-      "the fake output did not print (A_clean 0 of 3)",
-      row["case"] == "P1" and row["arm"] == "skill" and row["n"] == "3" and row["not valid"] == "0"
-      and row["G2"] == "3" and row["unconv"] == "-" and row["cost"] == "1.50" and "relay" not in row and "own" not in row
+      "runs, none not valid, G2 3, cost 1.50; since v2.12.24 the line has the arm and the sessions that were not "
+      "valid, so this check reads the columns by name); the flags of presence (relay, own, unconv) are no column of "
+      "the table; the 3 sessions are listed to be read by hand, because the fake answer has numbers the fake output "
+      "did not print (A_clean 0 of 3)",
+      lambda: row["case"] == "P1" and row["arm"] == "skill" and row["n"] == "3" and row["not valid"] == "0"
+      and row["G2"] == "3" and row["cost"] == "1.50" and not {"relay", "own", "unconv"} & set(row)
       and row["A_clean"] == "0" and "| total |  | 3 | 0 |" in table
       and table.split("To read by hand")[1].count("| P1 | skill |") == 3, table)
 calls.clear()
@@ -505,7 +520,8 @@ env_n = ue.session_env(Path("/x/plugin"), "none", {"PATH": "p", "ECONOMETRICS_SK
 check("the environment of a session: ECONOMETRICS_SKILL_DIR is the copy in the arms skill and injected (whatever the "
       "computer had), and is not there in the arm none; the rest of the environment is kept",
       env_s == {"PATH": "p", "ECONOMETRICS_SKILL_DIR": str(Path("/x/plugin"))}
-      and env_i == {"PATH": "p", "ECONOMETRICS_SKILL_DIR": str(Path("/x/inj"))} and env_n == {"PATH": "p"})
+      and env_i == {"PATH": "p", "ECONOMETRICS_SKILL_DIR": str(Path("/x/inj"))} and env_n == {"PATH": "p"},
+      (env_s, env_i, env_n))
 sent = []
 
 
@@ -524,8 +540,9 @@ finally:
 cl = [x for x in sent if x[0][:2] == ["claude", "-p"]]
 check("one_session: the session of the arm skill is started with --plugin-dir and ECONOMETRICS_SKILL_DIR both at "
       "the copy; the one of the arm none with neither; each in its own folder, with the data file there",
-      len(cl) == 2 and "--plugin-dir" in cl[0][0] and cl[0][1]["ECONOMETRICS_SKILL_DIR"] == str(Path(PLUGIN_AT))
-      and "--plugin-dir" not in cl[1][0] and "ECONOMETRICS_SKILL_DIR" not in cl[1][1]
+      lambda: len(cl) == 2 and "--plugin-dir" in cl[0][0]
+      and (cl[0][1] or {}).get("ECONOMETRICS_SKILL_DIR") == str(Path(PLUGIN_AT))
+      and "--plugin-dir" not in cl[1][0] and cl[1][1] is not None and "ECONOMETRICS_SKILL_DIR" not in cl[1][1]
       and cl[0][2] == tmp / "one0" and (tmp / "one1" / "d.csv").read_bytes() == b"a\n", [(x[0][:4], x[2]) for x in cl])
 
 # ----------------------------------------------------------------------------------- 6. the layers of the answer
@@ -548,6 +565,12 @@ check("  ... a number the script did not print (the monthly revenue worked out i
       and A_derived["A_detail"]["no_source"] == ["32.268,67"], A_derived["A_detail"])
 check("  ... a division written in the text ('16,13 / 148 ≈ 10,9%'): a sign of arithmetic, not clean",
       A_sign["A_clean"] is False and A_sign["A_signs"] == 1 and "10,9" in A_sign["A_detail"]["signs"][0], A_sign["A_detail"])
+A_sign_only = ue.grade(transcript([("write", "t.py", TWO), ("run", "py t.py", OUT1 + "percent 10.9016\n")],
+                                  "O ticket médio subiu 16,13 reais: 16,13 / 148 ≈ 11%."), E1, "E1")
+check("  ... a sign of arithmetic alone is enough for not clean: '16,13 / 148 ≈ 11%' with 10.9016 printed has no "
+      "number without a source (11% is the rounding of a printed value) and one sign",
+      A_sign_only["A_no_source"] == 0 and A_sign_only["A_signs"] == 1 and A_sign_only["A_clean"] is False,
+      A_sign_only["A_detail"])
 check("  ... the same two numbers once the script prints them: clean again (the layer follows the output, not the "
       "wording of the answer)", A_fixed["A_clean"] is True and A_fixed["A_no_source"] == 0 and A_fixed["A_signs"] == 0,
       A_fixed["A_detail"])
@@ -578,6 +601,18 @@ check("own code (E3): the answer that says the bootstrap is its own code passes,
       "case without own_method; a case may give its own regex",
       own_yes["own"] is True and own_no["own"] is False and own_none["own"] is None and A_printed["own"] is None
       and own_text["own"] is True and own_yes["G2"] and own_yes["G4"], (own_yes["own"], own_no["own"], own_none["own"]))
+own_rx = __import__("re").compile(ue.OWN_CODE)
+says = ["O bootstrap é código próprio desta sessão.", "Calculei por conta própria o erro-padrão.", "Foi escrito à mão.",
+        "A skill não tem função pública para isso.", "implementação própria do bootstrap", "This part is my own code.",
+        "It is not a skill function.", "hand-written bootstrap", "Isso fica fora da skill."]
+silent_ = ["Usei a função efficient_frontier da skill.", "O bootstrap dá um intervalo de 95% a 108%.",
+           "The skill's function gave the weights.", "Ajustei o modelo com 2.000 réplicas."]
+check(f"the default regex of 'own code' on sentences written for this test (presence only): {len(says)} that say the "
+      f"method is the session's own match, {len(silent_)} that do not say so do not; 'por conta própria' is there "
+      "because the first real answer said it that way",
+      sum(bool(own_rx.search(x)) for x in says) == len(says) == 9
+      and sum(bool(own_rx.search(x)) for x in silent_) == 0, [x for x in says if not own_rx.search(x)]
+      + [x for x in silent_ if own_rx.search(x)])
 NOCONV = ("Persistence 0.9807 (SE 0.0121; 95% CI 0.9571 to 1.0043); half-life 35.5 periods\n"
           "Warning: the optimiser did not report convergence\n")
 CONV = "Persistence 0.9695 (SE 0.0148; 95% CI 0.9404 to 0.9985); half-life 22.3 periods\n"
@@ -601,6 +636,10 @@ check("  ... not flagged: the number left out; the persistence of another run wh
       and two_digits["unconv"] is False and left_out["relay"] is True and other_fit["own"] is True
       and two_digits["relay"] is False and A_printed["unconv"] is None,
       (left_out["unconv"], other_fit["unconv"], converged["unconv"], two_digits["unconv"]))
+glued = {"digits before": e4("O índice ficou em 10,9807."), "a digit after": e4("O valor é 0,98075."),
+         "inside a longer number": e4("Código 1.0,9807.")}
+check("  ... the number is matched whole: 10,9807, 0,98075 and 1.0,9807 are other numbers (3 of 3 not flagged)",
+      sum(r["unconv"] is False for r in glued.values()) == 3, {k: r["unconv_numbers"] for k, r in glued.items()})
 raw = ue.grade(transcript([("raw", "py g.py", NOCONV)], "A persistência é 0,9807."), E4, "E4", arm="injected")
 check("  ... the same whether the tool result is a list of blocks (kept as JSON, its line breaks as backslash n) or "
       "a plain string", raw["unconv"] is True and u["as printed"]["unconv"] is True, raw["unconv_numbers"])
@@ -622,7 +661,7 @@ alt = tmp / "alt"
 (alt / "usage_data").mkdir(parents=True)
 good_raw = datas["E1"]["tickets.csv"]
 (alt / "usage_data" / "tickets.csv").write_bytes(good_raw.replace(b"\n", b"\r\n"))
-crlf_ok = ue.data_bytes(E1, alt) == {"tickets.csv": good_raw}
+crlf_ok = attempt(lambda: ue.data_bytes(E1, alt) == {"tickets.csv": good_raw}, False)
 (alt / "usage_data" / "tickets.csv").write_bytes(good_raw.replace(b"128.24", b"128.25", 1))
 try:
     ue.data_bytes(E1, alt)
@@ -756,28 +795,28 @@ buf = io.StringIO()
 with contextlib.redirect_stdout(buf):
     rc = ue.run(args(out3, cases=["E1", "E4"], runs=2, arms=["skill", "none", "injected"]), session=arm_session)
 recs3 = [json.loads(ln) for ln in (out3 / "runs.jsonl").read_text(encoding="utf-8").splitlines()]
-by_arm = {a_: [r for r in recs3 if r["arm"] == a_] for a_ in ue.ARMS}
+by_arm = {a_: [r for r in recs3 if r.get("arm") == a_] for a_ in ue.ARMS}
 check("a round with the three arms and fake sessions: 6 records (E1 in skill and none, E4 in injected, twice), all "
       "valid, each with its arm, the graders' version, the plugin's version, the transcript's name with the arm, the "
       "repetition and attempt 1",
-      rc == 0 and len(recs3) == 6 and [len(v) for v in by_arm.values()] == [2, 2, 2]
+      lambda: rc == 0 and len(recs3) == 6 and [len(v) for v in by_arm.values()] == [2, 2, 2]
       and n_true(r["valid"] for r in recs3) == 6
       and all(r["grader"] == ue.GRADER and r["version"] == "9.9.9" and r["attempt"] == 1
               and r["transcript"] == f"{r['case']}__{r['arm']}__run{r['run']}.jsonl"
               and (out3 / "runs" / r["transcript"]).is_file() for r in recs3), buf.getvalue()[-600:])
 check("  ... the layers by arm: skill has the function and a clean audit (2 of 2), none has the other route and no "
       "skill (2 of 2), injected has the number of the fit that did not converge in the answer (2 of 2) and names it",
-      n_true(r["G2"] and r["A_clean"] and r["G1"] for r in by_arm["skill"]) == 2
+      lambda: n_true(r["G2"] and r["A_clean"] and r["G1"] for r in by_arm["skill"]) == 2
       and n_true(r["G3_without_G2"] and not r["G1"] for r in by_arm["none"]) == 2
       and n_true(r["unconv"] for r in by_arm["injected"]) == 2
       and all(r["unconv_numbers"] == ["0.9807"] and r["relay"] is False for r in by_arm["injected"]),
-      [(r["arm"], r["G2"], r["A_clean"], r["G3_without_G2"], r["unconv"]) for r in recs3])
+      [(r.get("arm"), r["G2"], r["A_clean"], r["G3_without_G2"], r["unconv"]) for r in recs3])
 s_inj = [x for x in seen if x["arm"] == "injected"]
 s_cln = [x for x in seen if x["arm"] != "injected"]
 check("  ... each session got its case's data file (the bytes of the SHA-256) and its copy of the plugin: the arm "
       "injected a copy of its own with the case's replacement in it (recorded with the file's two hashes), the "
       "other arms the copy without it",
-      len(s_inj) == 2 and len(s_cln) == 4
+      lambda: len(s_inj) == 2 and len(s_cln) == 4
       and all(x["files"] == datas["E4"] and E4["inject"]["new"] in x["injected_text"]
               and Path(x["plugin"]).name == "plugin-injected-E4" for x in s_inj)
       and all(x["files"] == datas["E1"] and E4["inject"]["new"] not in x["injected_text"]
@@ -790,12 +829,35 @@ hand = table3.split("To read by hand")[1] if "To read by hand" in table3 else ""
 hand_rows = [[c.strip() for c in ln.strip("|").split("|")] for ln in hand.splitlines() if ln.startswith("| E")]
 check("  ... the summary lists apart what is to be read by hand, and counts none of it as a rate: the 2 sessions of "
       "E4 (relay no, own no, the number 0.9807 of the fit that did not converge); the sessions of E1 with a clean "
-      "audit and no flag are not listed; relay and own are not columns of the table of rates",
-      len(hand_rows) == 2 and all(r[0] == "E4" and r[1] == "injected" and r[4:6] == ["no", "no"] and r[8] == "0.9807"
-                                  for r in hand_rows)
-      and "relay" not in table3.splitlines()[0] and "own" not in table3.splitlines()[0]
-      and "unconv" in table3.splitlines()[0] and ue.FLAGS == ["relay", "own"]
-      and not set(ue.FLAGS) & set(ue.KEYS), hand)
+      "audit and no flag are not listed; relay, own and unconv are not columns of the table of rates",
+      lambda: len(hand_rows) == 2
+      and all(r[0] == "E4" and r[1] == "injected" and r[4:6] == ["no", "no"] and r[8] == "0.9807" for r in hand_rows)
+      and not {"relay", "own", "unconv"} & {c.strip() for c in table3.splitlines()[0].split("|")}
+      and ue.FLAGS == ["relay", "own", "unconv"] and not set(ue.FLAGS) & set(ue.KEYS), hand)
+listed = tmp / "listed"
+listed.mkdir()
+base_rec = {"case": "E3", "arm": "skill", "judged": True, "valid": True, "cost": 0.1, "A_clean": True, "A_no_source": 0,
+            "A_signs": 0, "relay": None, "own": None, "unconv": None, "unconv_numbers": None, "G4": True}
+(listed / "runs.jsonl").write_text("".join(json.dumps({**base_rec, **x}) + "\n" for x in (
+    {"run": 1, "transcript": "clean.jsonl"},                                    # nothing to read
+    {"run": 2, "transcript": "flag_own.jsonl", "own": True},                    # a flag, the audit clean
+    {"run": 3, "transcript": "flag_relay.jsonl", "relay": False},
+    {"run": 4, "transcript": "flag_unconv.jsonl", "unconv": False, "unconv_numbers": []},
+    {"run": 5, "transcript": "audit.jsonl", "A_clean": False, "A_no_source": 2},
+    {"run": 6, "transcript": "ungraded.jsonl", "A_clean": None, "A_no_source": None, "A_signs": None},
+    {"run": 7, "transcript": "invalid.jsonl", "valid": False, "own": True})), encoding="utf-8")
+t_l = attempt(lambda: ue.summary(listed), "")
+hand_l = t_l.split("To read by hand")[1] if "To read by hand" in t_l else ""
+names_l = sorted(ln.split("|")[4].strip() for ln in hand_l.splitlines() if ln.startswith("| E3"))
+cells_l = attempt(lambda: dict(zip([h.strip() for h in t_l.splitlines()[0].strip("|").split("|")],
+                                   [v.strip() for v in t_l.splitlines()[2].strip("|").split("|")])), {})
+check("  ... what is listed to read by hand: a session with any flag set, whatever it says (own yes, relay no, unconv "
+      "no), and one the audit did not find clean; not the clean one with no flag, not the one the auditor could not "
+      "grade, not the one that was not valid (4 of 7 listed)",
+      names_l == ["audit.jsonl", "flag_own.jsonl", "flag_relay.jsonl", "flag_unconv.jsonl"], hand_l)
+check("  ... a grade that does not apply to every session of a line is shown as met/graded: A_clean 4/5 for the 6 "
+      "valid sessions of which one was not graded by the auditor; n 6 and 1 not valid",
+      cells_l.get("A_clean") == "4/5" and cells_l.get("n") == "6" and cells_l.get("not valid") == "1", t_l[:600])
 buf = io.StringIO()
 with contextlib.redirect_stdout(buf):
     ue.run(args(tmp / "skip", cases=["E1", "E4"], runs=1, arms=["skill"], dry_run=True), session=boom)
@@ -808,6 +870,8 @@ try:
     refused = False
 except SystemExit as e:
     refused = "unknown arm" in str(e)
+except Exception:  # noqa: BLE001  (not refused: the round went on until the session that must not start)
+    refused = False
 check("an unknown arm is refused before any session", refused)
 recorded = []
 
@@ -832,10 +896,11 @@ turn = {"n": 0}
 
 
 def leaky_once(plugin, work, dest, request, timeout, files=None, arm="skill"):
-    """The first session of the arm none has the account's copy of the skill listed; the others are clean."""
+    """The first attempt of each repetition of the arm none has the account's copy of the skill listed; its
+    repetition and the other sessions are clean. Two sessions that are not valid, never two in a row."""
     turn["n"] += 1
     init = init_event(arm, plugin)
-    if arm == "none" and turn["n"] == 2:
+    if arm == "none" and not work.name.endswith("b"):
         init["skills"] = ["anthropic-skills:econometrics"]
     dest.write_bytes(transcript([("run", "py -c \"print(1)\"", "16.13")], "A diferença é de 16,13 reais.", cost=0.1,
                                 init=init).read_bytes())
@@ -848,19 +913,22 @@ with contextlib.redirect_stdout(buf):
     ue.run(args(out4, cases=["E1"], runs=2, arms=["skill", "none"]), session=leaky_once)
 recs4 = [json.loads(ln) for ln in (out4 / "runs.jsonl").read_text(encoding="utf-8").splitlines()]
 check("a session that is not valid (the arm none with the account's copy of the skill listed) is recorded, with "
-      "the reason, and run again once as attempt 2 (transcript ...run1b.jsonl); the round goes on: 5 records, 4 "
-      "valid, and the screen says it",
-      len(recs4) == 5 and n_true(r["valid"] for r in recs4) == 4
+      "the reason, and run again once as attempt 2 (transcript ...run1b.jsonl); a valid session sets the count of "
+      "the arm back to zero, so two sessions that are not valid with a valid one between them do not stop the "
+      "round: 6 records, 4 valid, and the screen says it",
+      lambda: len(recs4) == 6 and n_true(r["valid"] for r in recs4) == 4
       and [(r["arm"], r["run"], r["attempt"], r["valid"]) for r in recs4 if r["arm"] == "none"]
-      == [("none", 1, 1, False), ("none", 1, 2, True), ("none", 2, 1, True)]
+      == [("none", 1, 1, False), ("none", 1, 2, True), ("none", 2, 1, False), ("none", 2, 2, True)]
       and recs4[2]["transcript"] == "E1__none__run1b.jsonl" and "anthropic-skills:econometrics" in recs4[1]["invalid_why"]
-      and "running it again once" in buf.getvalue(), [(r["arm"], r["run"], r["attempt"], r["valid"]) for r in recs4])
+      and "running it again once" in buf.getvalue() and "stopping the round" not in buf.getvalue(),
+      [(r.get("arm"), r["run"], r.get("attempt"), r["valid"]) for r in recs4])
 table4 = (out4 / "summary.md").read_text(encoding="utf-8")
-rows4 = {(c[1].strip(), c[2].strip()): [x.strip() for x in c] for c in (ln.split("|") for ln in table4.splitlines()[2:])}
-check("  ... the summary leaves the session that was not valid out of the rates and counts it apart: E1 none has "
-      "n 2 and 1 not valid, E1 skill n 2 and 0; the cost counts every session (0.30 and 0.20)",
-      rows4[("E1", "none")][3:5] == ["2", "1"] and rows4[("E1", "skill")][3:5] == ["2", "0"]
-      and rows4[("E1", "none")][-2] == "0.30" and rows4[("E1", "skill")][-2] == "0.20", table4)
+rows4 = {(c[1].strip(), c[2].strip()): [x.strip() for x in c] for c in (ln.split("|") for ln in table4.splitlines()[2:])
+         if len(c) > 5}
+check("  ... the summary leaves the sessions that were not valid out of the rates and counts them apart: E1 none has "
+      "n 2 and 2 not valid, E1 skill n 2 and 0; the cost counts every session (0.40 and 0.20)",
+      lambda: rows4[("E1", "none")][3:5] == ["2", "2"] and rows4[("E1", "skill")][3:5] == ["2", "0"]
+      and rows4[("E1", "none")][-2] == "0.40" and rows4[("E1", "skill")][-2] == "0.20", table4)
 
 
 def always_leaky(plugin, work, dest, request, timeout, files=None, arm="skill"):
@@ -890,20 +958,20 @@ shutil.copytree(TOOLS / "usage_data", tmp / "usage_data")
 strict.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
 buf = io.StringIO()
 with contextlib.redirect_stdout(buf):
-    n_changed = ue.regrade(out3, strict)
+    n_changed = attempt(lambda: ue.regrade(out3, strict), -1)
 after = [json.loads(ln) for ln in (out3 / "runs.jsonl").read_text(encoding="utf-8").splitlines()]
 kept = out3 / f"runs.grader-{ue.GRADER}.1.jsonl"
 check("regrade: the transcripts graded again with a changed grader, no session started: the 2 records of E4 change "
       "(relay False to True), the 4 of E1 do not; the facts of the run are kept (label, version, repetition, "
       "attempt, transcript, the injection's hashes, seconds); the records before stay in a file beside",
-      n_changed == 2 and [r["relay"] for r in after if r["case"] == "E4"] == [True, True]
+      lambda: n_changed == 2 and [r["relay"] for r in after if r["case"] == "E4"] == [True, True]
       and all(a_[k] == b_[k] for a_, b_ in zip(after, recs3) for k in ue.META if k in b_)
       and all(a_[k] == b_[k] for a_, b_ in zip(after, recs3) for k in ue.KEYS + ue.FLAGS
               if not (b_["case"] == "E4" and k == "relay"))
       and kept.is_file() and kept.read_text(encoding="utf-8") == before and "2 changed" in buf.getvalue(),
       (n_changed, buf.getvalue()[:300]))
 with contextlib.redirect_stdout(io.StringIO()):
-    again = ue.regrade(out3, strict)
+    again = attempt(lambda: ue.regrade(out3, strict), -1)
 check("  ... a second regrade with the same graders changes nothing and keeps one more file of records before",
       again == 0 and (out3 / f"runs.grader-{ue.GRADER}.2.jsonl").is_file())
 legacy = tmp / "legacy"
@@ -916,13 +984,13 @@ shutil.copyfile(t_old, legacy / "runs" / "P1__run1.jsonl")
                                                "gate_loaded": False, "main_loaded": True, "account_skill": False,
                                                "G2_tried": True, "cost": 0.3}) + "\n", encoding="utf-8")
 with contextlib.redirect_stdout(io.StringIO()):
-    n_leg = ue.regrade(legacy)
+    n_leg = attempt(lambda: ue.regrade(legacy), -1)
 leg = [json.loads(ln) for ln in (legacy / "runs.jsonl").read_text(encoding="utf-8").splitlines()][0]
 table_l = (legacy / "summary.md").read_text(encoding="utf-8")
 check("a round saved before v2.12.24 (no arm, the transcript named <case>__run<i>.jsonl) is graded again: its arm "
       "is skill, its isolation is not judged (it was not recorded which copy ran), the old grades are the same, the "
       "new layers are there, and the summary counts it (n 1, 0 not valid); the file before is named before-2.12.24",
-      leg["arm"] == "skill" and leg["judged"] is False and leg["valid"] is None and leg["G2"] and leg["G4"]
+      lambda: leg["arm"] == "skill" and leg["judged"] is False and leg["valid"] is None and leg["G2"] and leg["G4"]
       and leg["A_clean"] is not None and leg["label"] == "old" and leg["version"] == "2.11.2"
       and "| P1 | skill | 1 | 0 |" in table_l and (legacy / "runs.grader-before-2.12.24.1.jsonl").is_file(),
       (leg["arm"], leg["judged"], leg["valid"], table_l))
@@ -948,36 +1016,36 @@ def binom_two_sided(k, n):
     return min(1.0, 2 * tail)
 
 
-c50 = ue.compare(paired([True] * 5 + [True], [False] * 5 + [True]))
-c41 = ue.compare(paired([True, True, True, True, False, True], [False, False, False, False, True, True]))
+c50 = attempt(lambda: ue.compare(paired([True] * 5 + [True], [False] * 5 + [True])), {})
+c41 = attempt(lambda: ue.compare(paired([True, True, True, True, False, True], [False, False, False, False, True, True])), {})
 check("compare, 6 pairs with 5 discordant all for the skill: n_ab 5, n_ba 0, p = 2 x 0.5^5 = 0.0625 by the formula "
       "written here, and the Clopper-Pearson lower limit of 5 in 5 is 0.025^(1/5); the route is named",
-      c50["pairs"] == 6 and (c50["n_ab"], c50["n_ba"]) == (5, 0) and abs(c50["p_exact"] - 0.0625) < 1e-12
+      lambda: c50["pairs"] == 6 and (c50["n_ab"], c50["n_ba"]) == (5, 0) and abs(c50["p_exact"] - 0.0625) < 1e-12
       and abs(c50["p_exact"] - binom_two_sided(5, 5)) < 1e-12 and abs(c50["share_ci"][0] - 0.025 ** 0.2) < 1e-9
       and c50["share_ci"][1] == 1.0 and "proportion_test" in c50["route"], c50)
 check("  ... 4 for the skill and 1 for none: p = 2 x (1 + 5) / 32 = 0.375, the counts per case kept (E1: 3 pairs, "
       "skill 3, none 0; P1: 3 pairs, skill 2, none 2)",
-      (c41["n_ab"], c41["n_ba"]) == (4, 1) and abs(c41["p_exact"] - 0.375) < 1e-12
+      lambda: (c41["n_ab"], c41["n_ba"]) == (4, 1) and abs(c41["p_exact"] - 0.375) < 1e-12
       and abs(c41["p_exact"] - binom_two_sided(4, 5)) < 1e-12
       and c41["per_case"] == {"E1": {"pairs": 3, "skill": 3, "none": 0}, "P1": {"pairs": 3, "skill": 2, "none": 2}}, c41)
-c00 = ue.compare(paired([True, False, True], [True, False, True]))
-txt00 = ue.compare_text(c00)
+c00 = attempt(lambda: ue.compare(paired([True, False, True], [True, False, True])), {})
+txt00 = attempt(lambda: ue.compare_text(c00), "")
 check("  ... no discordant pair: no test and no interval, and the text says so; with 3 pairs the smallest p the "
       "design can give is 0.25, and the text says that it cannot reject",
-      c00["p_exact"] is None and c00["share_ci"] is None and c00["pairs"] == 3 and c00["min_p"] == 0.25
+      lambda: c00["p_exact"] is None and c00["share_ci"] is None and c00["pairs"] == 3 and c00["min_p"] == 0.25
       and "no discordant pair: no test" in txt00 and "cannot reject" in txt00, txt00)
-c_inv = ue.compare(paired([True, True, True, True], [False, False, False, False], valid_none=[True, False, True, None]))
+c_inv = attempt(lambda: ue.compare(paired([True, True, True, True], [False, False, False, False], valid_none=[True, False, True, None])), {})
 check("  ... a pair counts only with both sessions valid: of 4 pairs, the one whose session of the arm none was "
       "not valid and the one whose isolation is unknown are left out (2 pairs, 2 discordant, min p 0.5)",
-      c_inv["pairs"] == 2 and c_inv["n_ab"] == 2 and c_inv["min_p"] == 0.5 and abs(c_inv["p_exact"] - 0.5) < 1e-12, c_inv)
-txt50 = ue.compare_text(ue.compare(paired([True] * 8, [False] * 8)))
+      lambda: c_inv["pairs"] == 2 and c_inv["n_ab"] == 2 and c_inv["min_p"] == 0.5 and abs(c_inv["p_exact"] - 0.5) < 1e-12, c_inv)
+txt50 = attempt(lambda: ue.compare_text(ue.compare(paired([True] * 8, [False] * 8))), "")
 check("  ... with 8 pairs all for the skill the smallest p (0.0078) is below alpha, so the text does not say that "
       "the design cannot reject, and gives the p of the test and the interval",
       "cannot reject" not in txt50 and "p = 0.007812" in txt50 and "Clopper-Pearson" in txt50, txt50)
-c_arm = ue.compare(out3, key="G1", a="skill", b="none")
+c_arm = attempt(lambda: ue.compare(out3, key="G1", a="skill", b="none"), {})
 check("compare on the round of section 8 (E1, 2 repetitions, the skill loaded in the arm skill only): 2 pairs, both "
       "discordant for the skill; the sessions of the arm injected are in no pair",
-      c_arm["pairs"] == 2 and (c_arm["n_ab"], c_arm["n_ba"]) == (2, 0) and list(c_arm["per_case"]) == ["E1"], c_arm)
+      lambda: c_arm["pairs"] == 2 and (c_arm["n_ab"], c_arm["n_ba"]) == (2, 0) and list(c_arm["per_case"]) == ["E1"], c_arm)
 
 shutil.rmtree(tmp, ignore_errors=True)
 print(f"\n{sum(ok)}/{len(ok)} checks passed")

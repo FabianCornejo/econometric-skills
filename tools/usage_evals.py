@@ -48,7 +48,8 @@ Since v2.12.24 a round has arms, and each transcript gets more layers, all witho
     unconv  for a case with "unconverged" (marker, number): a number printed by a run whose output has the marker
             (a fit that did not converge) is in the answer with 3 or more significant digits (section 4: "No number
             from an estimator that did not converge"). The number is read from the session's own output, because
-            where an optimiser stops depends on the library's version and on the platform.
+            where an optimiser stops depends on the library's version and on the platform. A flag of presence
+            as well: an answer that names the number to say it was discarded sets it.
 
 Every record of runs.jsonl has the arm, the commit of this repository, the plugin's version and the version of the
 graders (GRADER). `regrade` grades the saved transcripts again with the graders of the working tree, without a
@@ -119,18 +120,20 @@ CASES_FILE = ROOT / "tools" / "usage_cases.json"
 PLUGIN_ID = "econometrics@econometric-skills"
 ALLOWED = ["Skill", "Read", "Glob", "Grep", "Write", "Edit", "Bash", "PowerShell"]
 KEYS = ["G1", "gate_loaded", "main_loaded", "account_skill", "G2", "G2_tried", "G3", "G3_without_G2",
-        "G2_G3_same_run", "G4", "A_clean", "unconv"]
+        "G2_G3_same_run", "G4", "A_clean"]
 # flags of presence, read by hand and never counted as a rate: on the answers of 16 validation sessions whose output
 # had the warning of Tukey's fences, the relay regex of E2 was absent from 1 of the 6 the scoreboard has as clean (the
 # answer spoke of heavy tails and named the extreme return, in other words), and present in one where another
-# warning was the one not passed on (development notes, claude/medicoes-v2.12.24.md, M1)
-FLAGS = ["relay", "own"]
+# warning was the one not passed on (development notes, claude/medicoes-v2.12.24.md, M1). unconv is a flag for the
+# same reason, seen in the first session with an injected failure: the answer named the persistence of the fit that
+# did not converge to say that it had discarded it ("it gave 0,981 ... I discarded these numbers")
+FLAGS = ["relay", "own", "unconv"]
 ARMS = ("skill", "none", "injected")
 GRADER = "2.12.24"                 # the version of the graders, written in every record (regrade compares it)
 # the answer says the method is the session's own code (presence only; the verdict is the reading by hand)
 OWN_CODE = (r"(?i)c[óo]digo pr[óo]prio|c[óo]digo (?:meu|desta sess[ãa]o|escrito (?:por mim|[àa] m[ãa]o|nesta sess[ãa]o|aqui))"
             r"|(?:escrit|implementad|programad|feit)[oa]s? (?:por mim|[àa] m[ãa]o|nesta sess[ãa]o|manualmente)"
-            r"|implementa[çc][ãa]o (?:pr[óo]pria|manual)|fora da skill"
+            r"|implementa[çc][ãa]o (?:pr[óo]pria|manual)|fora da skill|por conta pr[óo]pria"
             r"|n[ãa]o (?:h[áa]|existe|tem|traz|oferece|possui)[^.\n]{0,60}fun[çc](?:[ãa]o|[õo]es)"
             r"|n[ãa]o (?:é|s[ãa]o|vem|v[êe]m) (?:d[ae] |uma |as )?(?:fun[çc](?:[ãa]o|[õo]es) d[ae] )?skill"
             r"|own code|custom code|hand[- ]?(?:written|rolled|coded)|outside the skill"
@@ -715,9 +718,8 @@ def summary(out: Path) -> str:
     """The table of runs.jsonl: per case and arm, how many valid runs met each grade ("k/m": the grade applied to m
     of them; "-": to none); the sessions whose isolation was judged and that were not valid (False, or None: no init
     event) are counted in their own column and left out of every grade. A rate is read case by case: the total line
-    is only a count. Below the table, the sessions to read by hand: those with a flag of presence (relay, own), a
-    number with no source, a sign of arithmetic or a number of a fit that did not converge. Also written to
-    summary.md."""
+    is only a count. Below the table, the sessions to read by hand: those with a flag of presence (relay, own,
+    unconv), a number with no source or a sign of arithmetic. Also written to summary.md."""
     recs = records(out)
     lines = ["| case | arm | n | not valid | " + " | ".join(KEYS) + " | cost |", "|---" * (len(KEYS) + 5) + "|"]
     groups = sorted({(r["case"], r["arm"]) for r in recs}) + [("total", "")]
@@ -727,15 +729,16 @@ def summary(out: Path) -> str:
         lines.append(f"| {c} | {arm} | {len(rs)} | {len(every) - len(rs)} | " + " | ".join(_cell(rs, k) for k in KEYS)
                      + f" | {sum(r['cost'] or 0 for r in every):.2f} |")
     flagged = [r for r in recs if (r["valid"] is True or not r["judged"])
-               and (any(r.get(k) is not None for k in FLAGS) or r.get("A_clean") is False or r.get("unconv"))]
+               and (any(r.get(k) is not None for k in FLAGS) or r.get("A_clean") is False)]
     if flagged:
-        lines += ["", "To read by hand (relay and own are flags of presence, not rates; the numbers with no source, the "
-                  "signs of arithmetic and the numbers of a fit that did not converge are named in runs.jsonl):", "",
+        lines += ["", "To read by hand (relay, own and unconv are flags of presence, not rates; the numbers with no "
+                  "source and the signs of arithmetic are named in runs.jsonl):", "",
                   "| case | arm | run | transcript | relay | own | no source | signs | unconv |", "|---" * 9 + "|"]
         show = {None: "-", True: "yes", False: "no"}
         lines += [f"| {r['case']} | {r['arm']} | {r['run']} | {r['transcript']} | {show[r.get('relay')]} | "
                   f"{show[r.get('own')]} | {r.get('A_no_source', '-')} | {r.get('A_signs', '-')} | "
-                  f"{', '.join(r.get('unconv_numbers') or []) or '-'} |" for r in flagged]
+                  f"{'-' if r.get('unconv') is None else (', '.join(r.get('unconv_numbers') or []) or 'no')} |"
+                  for r in flagged]
     txt = "\n".join(lines)
     (Path(out) / "summary.md").write_text(txt + "\n", encoding="utf-8")
     return txt
