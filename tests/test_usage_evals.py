@@ -986,7 +986,7 @@ shutil.copyfile(t_old, legacy / "runs" / "P1__run1.jsonl")
 with contextlib.redirect_stdout(io.StringIO()):
     n_leg = attempt(lambda: ue.regrade(legacy), -1)
 leg = [json.loads(ln) for ln in (legacy / "runs.jsonl").read_text(encoding="utf-8").splitlines()][0]
-table_l = (legacy / "summary.md").read_text(encoding="utf-8")
+table_l = attempt(lambda: (legacy / "summary.md").read_text(encoding="utf-8"), "")
 check("a round saved before v2.12.24 (no arm, the transcript named <case>__run<i>.jsonl) is graded again: its arm "
       "is skill, its isolation is not judged (it was not recorded which copy ran), the old grades are the same, the "
       "new layers are there, and the summary counts it (n 1, 0 not valid); the file before is named before-2.12.24",
