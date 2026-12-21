@@ -147,7 +147,8 @@ GENERIC = {
         "bayes.normal_mean": ["normal_mean reference prior against R t.test"]}),
     "test_finance_empirics.py": ("close", {                  # v2.12.22
         "finance_empirics.efficient_frontier": ["v2.12.22: long-only GMV and tangency weights equal R quadprog's",
-                                                "v2.12.22: the long-only frontier points at R's targets"]}),
+                                                "v2.12.22: the long-only frontier points at R's targets",
+                                                "v2.12.23: with short sales, GMV and tangency weights equal R quadprog's"]}),
 }
 
 

@@ -113,11 +113,15 @@ check("CHANGELOG v2.12.22: the entry names the rule of SKILL.md the function now
 _m = re.search(r"\*\*Checks:\*\* (\d+) in (\d+) files", entry)
 _rd = re.search(r"\*\*(\d+) checks\*\* in `tests/`", read("README.md"))
 _md = re.search(r"(\d+) tested checks", mk["description"])
-check("the number of checks is the same in the CHANGELOG entry, the README and the marketplace description (read "
-      "from the files, not fixed here), and the number of test files is the one on disk",
-      _m is not None and _rd is not None and _md is not None and _m.group(1) == _rd.group(1) == _md.group(1)
-      and int(_m.group(2)) == len(list((ROOT / "tests").glob("test_*.py"))),
-      (_m and _m.groups(), _rd and _rd.group(1), _md and _md.group(1), len(list((ROOT / "tests").glob("test_*.py")))))
+if tuple(int(v) for v in reporting.SKILL_VERSION.split(".")) == (2, 12, 22):
+    check("the number of checks is the same in the CHANGELOG entry, the README and the marketplace description (read "
+          "from the files, not fixed here), and the number of test files is the one on disk",
+          _m is not None and _rd is not None and _md is not None and _m.group(1) == _rd.group(1) == _md.group(1)
+          and int(_m.group(2)) == len(list((ROOT / "tests").glob("test_*.py"))),
+          (_m and _m.groups(), _rd and _rd.group(1), _md and _md.group(1), len(list((ROOT / "tests").glob("test_*.py")))))
+else:
+    print("SKIP the count of checks: it compared this entry with the current README (v2.12.23: it holds only while "
+          "2.12.22 is the current version)")
 
 _doc = flat(fe.efficient_frontier.__doc__)
 check("docstring of efficient_frontier: the numbers measured on the old weights, each once, the tolerance of the "
@@ -126,8 +130,8 @@ check("docstring of efficient_frontier: the numbers measured on the old weights,
                      "above 0.01 in 519 of 520 portfolios of 2 to 50 assets; annualized inputs, above 0.01 in 215 of "
                      "520)", "for the tangency portfolio, a bound on the Sharpe ratio",
                      "smallest eigenvalue of its correlation matrix below -1e-10 times the largest",
-                     "the closed form itself is not verified", "put a riskless asset in rf, never in cov",
-                     "cov is replaced by its symmetric part",
+                     "put a riskless asset in rf, never in cov",       # v2.12.23 verifies the closed form: the
+                     "cov is replaced by its symmetric part",          # sentence that it was not verified left
                      "long-only, when no asset has mu above rf; with short sales, when rf is at or above the GMV's "
                      "expected return", "a NOTICE says so whenever tangency weights are returned",
                      "With an exactly singular covariance (a repeated asset) the minimum variance is unique and the "
@@ -165,11 +169,12 @@ check("empirical-finance.md, section 6: how the long-only weights are obtained a
 _vr = [r for r in read("VALIDATION.md").splitlines() if r.startswith("| `finance_empirics.efficient_frontier` |")]
 _vd = json.loads(read("tools/validation_diffs.json"))["functions"].get("finance_empirics.efficient_frontier", {})
 check("VALIDATION.md: one row for efficient_frontier, at level A, with R's quadprog and its script as the long-only "
-      "reference and the measured difference of tools/validation_diffs.json (15 comparisons, all within tolerance); "
+      "reference and the measured difference of tools/validation_diffs.json (15 comparisons in v2.12.22, more since "
+      "v2.12.23, all within tolerance); "
       "tools/validation_diffs.py measures it from the test",
       len(_vr) == 1 and _vr[0].split(" | ")[1] == "A" and "R: quadprog::solve.QP (quadprog 1.5.8)" in _vr[0]
       and "tools/r_reference/frontier_v21222_reference.R" in _vr[0] and " | 6.3e-09 of 1e-06 | " in _vr[0]
-      and _vd.get("comparisons") == 15 and _vd.get("all_within_tolerance") is True and _vd.get("tolerance") == 1e-06
+      and _vd.get("comparisons", 0) >= 15 and _vd.get("all_within_tolerance") is True and _vd.get("tolerance") == 1e-06
       and '"test_finance_empirics.py": ("close", {' in read("tools/validation_diffs.py"), (_vr, _vd))
 _rt = read("tools/r_reference/output/frontier_v21222_reference.txt")
 _rj = json.loads(read("tools/r_reference/output/frontier_v21222_reference.json"))
