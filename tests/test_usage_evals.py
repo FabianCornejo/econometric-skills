@@ -421,10 +421,13 @@ bad_skill = {"another folder": iso(init_event("skill", plugin=other), "skill", P
                  {"name": "econometrics", "path": PLUGIN_AT, "source": "econometrics@inline", "version": "9"}, installed,
                  BUILTIN]), "skill", PLUGIN_AT),
              "the plugin loaded and its skill not listed": iso(init_event("skill", skills=["x:y"]), "skill", PLUGIN_AT),
+             "the account's copy of the skill listed beside the plugin's": iso(init_event(
+                 "skill", skills=SKILLS5 + ["anthropic-skills:econometrics"]), "skill", PLUGIN_AT),
              "no plugin at all": iso(init_event("none"), "skill", PLUGIN_AT)}
 check("  ... not valid, each with its reason: the plugin from another folder, the installed plugin beside the copy, "
-      "the skill not listed, no plugin (4 of 4 False)",
-      all(r["valid"] is False and r["why"] for r in bad_skill.values()) and len(bad_skill) == 4,
+      "the skill not listed, the account's copy of the skill listed too (as in a session of the v2.11.2 harness), no "
+      "plugin (5 of 5 False)",
+      all(r["valid"] is False and r["why"] for r in bad_skill.values()) and len(bad_skill) == 5,
       {k: r["valid"] for k, r in bad_skill.items()})
 ok_none = iso(init_event("none"), "none")
 bad_none = {"the plugin": iso(init_event("skill"), "none"),

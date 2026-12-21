@@ -27,7 +27,8 @@ Since v2.12.24 a round has arms, and each transcript gets more layers, all witho
             replaced as the case says ("inject": file, old, new; `old` must be there exactly once), to force a path a
             clean session never takes, such as a fit that does not converge. The package (dist/) is never touched.
     valid   the isolation, read from the session's own `init` event: in "skill" and "injected" the plugin named
-            econometrics is the copy given and its skill is listed; in "none" no plugin and no skill of that name is
+            econometrics is the copy given, its skill is listed and no skill of that name comes from elsewhere
+            (the account's copy, anthropic-skills:econometrics); in "none" no plugin and no skill of that name is
             there. A session that is not valid is recorded and left out of every rate; it is run again once, and two
             in a row in one arm stop the round. Without an `init` event the isolation is unknown (None), not valid.
     A       tools/answer_audit.py on the transcript: how many numbers of the answer have no source (A_no_source) and
@@ -265,9 +266,11 @@ def _same_path(a, b) -> bool:
 def isolation(init: dict | None, arm: str | None, plugin=None) -> dict:
     """What the `init` event says of the arm. valid: True, False, or None when it cannot be known (no init event:
     an interactive session's file, a session cut before it started). In "skill" and "injected": exactly one plugin
-    named econometrics is loaded, from `plugin` when that is given, and econometrics:econometrics is in the skills.
-    In "none": no plugin named econometrics and no skill econometrics, econometrics:* or *:econometrics (the copy of
-    the skill the account uploaded in the Claude app is listed as anthropic-skills:econometrics)."""
+    named econometrics is loaded, from `plugin` when that is given, econometrics:econometrics is in the skills, and
+    no skill of that name comes from elsewhere (the copy of the skill the account uploaded in the Claude app is
+    listed as anthropic-skills:econometrics; a session can load it in the plugin's place, and it is another version:
+    seen in one of two sessions of the v2.11.2 harness). In "none": no plugin named econometrics and no skill
+    econometrics, econometrics:* or *:econometrics."""
     if not isinstance(init, dict):
         return {"valid": None, "why": "no init event", "init": None}
     plugins = [p for p in init.get("plugins") or [] if isinstance(p, dict)]
@@ -282,11 +285,13 @@ def isolation(init: dict | None, arm: str | None, plugin=None) -> dict:
         ok = not ours and not named
         why = "" if ok else f"the arm 'none' has the skill: plugins {info['econometrics_plugins']}, skills {named}"
     elif arm in ("skill", "injected"):
-        ok = len(ours) == 1 and "econometrics:econometrics" in skills \
+        elsewhere = [s for s in named if not s.startswith("econometrics:")]
+        ok = len(ours) == 1 and "econometrics:econometrics" in skills and not elsewhere \
             and (plugin is None or _same_path(ours[0].get("path", ""), plugin))
         why = "" if ok else (f"the arm '{arm}' needs one plugin econometrics"
                              + (f" at {plugin}" if plugin is not None else "")
-                             + f" with its skill: plugins {info['econometrics_plugins']}, skills {named}")
+                             + f" with its skill and no other skill of that name: plugins "
+                             f"{info['econometrics_plugins']}, skills {named}")
     else:
         ok, why = None, "no arm given"
     return {"valid": ok, "why": why, "init": info}
