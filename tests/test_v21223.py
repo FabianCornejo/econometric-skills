@@ -58,10 +58,15 @@ _cw = ("On 60840 covariances of 2 to 50 assets in nine units",
        "10072 wrong portfolios had a residual below the largest residual of a right one",
        "among 489943 portfolios, the smallest estimate of a portfolio wrong by more than 1e-6 was 3.741e-07 "
        "(5.786e-07 on the grid where the tolerance was chosen)",
-       "Of 498498 portfolios, `main` returned 420178 and the function now returns 293864, each bit for bit the one of "
-       "`main`; of the 288434 with an exact reference, none is wrong by more than 1e-6 and the largest error is 9.421e-08",
-       "Well-behaved covariances: 5 of 30240 portfolios", "28 of 7560; from 2n: none", "489 of 7560 (6.5%)",
-       "2181 of 7560 (29%); 8 orders: 2980 of 7560; 2 and 4 orders: none",
+       "Of 498498 portfolios, `main` returned 420178 and the function now returns 240484, each bit for bit the one of "
+       "`main`; of the 235054 with an exact reference, none is wrong by more than 1e-6 and the largest error is 7.337e-08",
+       "Well-behaved covariances: 5 of 30240 portfolios", "28 of 7560; from 2n: none", "489 of 7560 (6.5%",
+       "2181 of 7560 (29%", "8 orders: 2980 of 7560; 2 and 4 orders: none",
+       "12 of 1260 with 2 assets and 306 of 1260 (24.3%) with 50", "none with 2 or 3 assets and 717 of 1260 (56.9%) with 50",
+       "144 of the 61903 tangency portfolios returned were wrong by more than 1e-6 (the largest by 3.479e-05)",
+       "none of the 33525 returned is wrong and the largest error is 6.765e-08",
+       "23153 tangency portfolios that were right", "4791 designs", "wrong by 1.2388e-06",
+       "100625 frontier points returned, none above 1e-6, the largest error 8.556e-07",
        "2.65 times as long with 10 assets (0.0022 s) and 1.22 times with 1000 (0.2681 s against 0.2191 s)",
        "(300 calls of each)", "within 3.331e-15 of R's (tolerance 1e-9)", "quadprog 1.5.8, R 4.6.2")
 check("CHANGELOG v2.12.23: each measured number once, in its sentence (the numbers are those of the logs in "
@@ -71,7 +76,9 @@ check("CHANGELOG v2.12.23: the entry says what was wrong, what does not detect i
       "changes for a user, what was not measured or done, that SKILL.md is unchanged, the checks and the levels",
       missing(flat(entry), ("**What was wrong.**", "**What does not detect it (two measurements whose rule failed).**",
                             "**What the function does now.**", "It is an estimate measured against exact arithmetic, "
-                            "not a bound.", "**What is refused that was right (declared).**",
+                            "not a bound.", "**What the independent review found, and what was done.**",
+                            "`converged` True with short sales means that the estimate is within the tolerance, not "
+                            "that the portfolio is proven", "**What is refused that was right (declared).**",
                             "**Long-only with an asset of zero variance.**", "**What changes for a user.**",
                             "**Not measured, not done.**", "`SKILL.md` is unchanged (no routing round)", "**Checks:**",
                             "**Levels in `VALIDATION.md` after this release**")) == [], entry[:200])
@@ -96,25 +103,38 @@ check("docstring of efficient_frontier: what 'converged' means with short sales,
                      "the residual of the portfolio's first-order conditions, not below machine epsilon, times the sum "
                      "of the absolute weights, over the smallest eigenvalue of the correlation matrix",
                      "It is an estimate measured against exact rational arithmetic, not a bound",
-                     "of 288434 portfolios of 2 to 50 assets that were returned and compared, none was wrong by more "
-                     "than 1e-6 (in a weight or in the volatility) and the largest error was 9.4e-08",
+                     "of 235054 portfolios of 2 to 50 assets that were returned and compared, none was wrong by more "
+                     "than 1e-6 (in a weight or in the volatility) and the largest error was 7.3e-08",
+                     "outside those designs an independent review found one frontier point wrong by 1.24e-06",
+                     "`converged` True says that the estimate is within the tolerance, not that the portfolio is proven",
+                     "an input near the tolerance can be returned on one machine and refused on another",
+                     "1e-09 of the largest |mu - rf| (all leverage:",
+                     "144 of 61903 tangency portfolios returned were wrong by more than 1e-6, up to 3.5e-05",
+                     "with 1e-09, none of 33525, largest error 6.8e-08",
+                     "The frontier table starts above it",
                      "every frontier point when the returns behind cov have a constant column, such as cash",
                      "put a riskless asset in rf, never in cov",
-                     "6.5% of the portfolios from n + 1 observations of n assets (0.4% from n + 2, none from 2n) and 29% "
-                     "of the frontier points with volatilities 6 orders of magnitude apart (none with 4)",
+                     "at rates that are those of the designs measured and grow with the number of assets",
+                     "1.0% of the portfolios with 2 assets and 24.3% with 50 (from n + 2: none up to 10 assets, 1.7% "
+                     "with 50; from 2n: none)", "none with 2 or 3 assets and 56.9% with 50, all of them frontier points",
                      "Without a minimum-variance portfolio there is no frontier and no tangency portfolio",
                      "an asset of zero variance in a positive semi-definite cov is the minimum-variance portfolio "
                      "(v2.12.23; with several, the one of largest mean), with a NOTICE")) == []
-      and fe._ERR_TOL == 5e-8 and "the closed form itself is not verified" not in _doc,
+      and fe._ERR_TOL == 5e-8 and fe._TAN_TOL == 1e-9 and "the closed form itself is not verified" not in _doc,
       (missing(_doc, ("returned only if its estimated relative error is 5e-08 or less",)), fe._ERR_TOL))
 _src = read("econometrics/scripts/finance_empirics.py")
 check("the comment next to the tolerance of the estimate gives the measured values it sits between (wrong portfolios "
-      "at least 3.7e-7, the largest error returned 9.4e-8), as in the CHANGELOG, and the docstring of the estimate "
-      "says why it has a floor of eps and that it is not a bound",
+      "at least 3.7e-7, the largest error returned 7.3e-8, and what the review found outside those designs), the "
+      "comment of the tangency guard gives its measurement, and the docstring of the estimate says why it has a "
+      "floor of eps and that it is not a bound",
       missing(flat(_src.replace("#", " ")), (
           "_ERR_TOL = 5e-8 estimated relative error of a closed-form portfolio (`_short_error`); measured for v2.12.23 "
           "against exact rational arithmetic: portfolios wrong by more than 1e-6 had an estimate of 3.7e-7 or more "
-          "(489943 portfolios of fresh seeds); the largest error among those returned was 9.4e-8",)) == []
+          "(489943 portfolios of fresh seeds); the largest error among those returned was 7.3e-8. Not a bound: outside "
+          "those designs an independent review found a frontier point wrong by 1.24e-6 next to a cash-like column",
+          "with 1e-12, 144 of 61903 tangency portfolios returned were wrong by more than 1e-6 (the largest by 3.5e-5); "
+          "with 1e-9, none of 33525 (the largest error 6.8e-8), in 4791 designs measured against exact rational "
+          "arithmetic")) == []
       and "the residual can be exactly zero in a wrong portfolio" in flat(fe._short_error.__doc__)
       and "not a bound" in flat(fe._short_error.__doc__), fe._short_error.__doc__[:120])
 _ref = flat(read("econometrics/references/empirical-finance.md"))

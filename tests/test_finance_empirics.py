@@ -1122,15 +1122,19 @@ check("v2.12.22: 20 assets with volatilities up to 4 orders of magnitude apart (
 _og, _ = _ef(_m22, _S22, short=True, n_points=2)
 _rg = _og["gmv"]["return"]
 _sc = float(np.abs(_m22 - _rg).max())
-_thr3 = [_ef(_m22, _S22, rf=_rg - k_ * _sc, short=True, n_points=2) for k_ in (1e-6, 1e-9, 1e-14, 0.0, -1e-9)]
+_thr3 = [_ef(_m22, _S22, rf=_rg - k_ * _sc, short=True, n_points=2) for k_ in (1e-6, 1e-8, 3e-10, 1e-14, 0.0, -1e-9)]
 _thr = [o_["converged"].get("tangency") for o_, _ in _thr3]
 check("v2.12.22, changed in v2.12.23: with short sales the tangency portfolio is returned with rf 1e-6 (of the spread "
-      "of the means) below the GMV's expected return; with rf 1e-9 below it exists but z / sum(z) cancels, its "
+      "of the means) below the GMV's expected return; with rf 1e-8 below it exists but z / sum(z) cancels, its "
       "estimated error is above the tolerance and it is NaN with the WARNING of the estimate (before v2.12.23: "
-      "returned); with rf 1e-14 below, equal or above, it is NaN with the WARNING that no tangency portfolio exists",
-      _thr == [True, False, False, False, False]
-      and [("estimated relative error above 5e-08" in _at(p_, 0), "no tangency portfolio exists" in _at(p_, 0))
-           for _, p_ in _thr3[1:]] == [(True, False)] + [(False, True)] * 3
+      "returned); with rf 3e-10 or 1e-14 below (closer than 1e-9: the guard of v2.12.23, 1e-12 before) it is NaN "
+      "with a WARNING that says it is below by less than 1e-09 and is all leverage, not that it does not exist; "
+      "with rf equal or above, NaN with the WARNING that no tangency portfolio exists",
+      _thr == [True, False, False, False, False, False] and fe._TAN_TOL == 1e-9
+      and [("estimated relative error above 5e-08" in _at(p_, 0),
+            "by less than 1e-09 of the largest |mu - rf|" in _at(p_, 0), "no tangency portfolio exists" in _at(p_, 0))
+           for _, p_ in _thr3[1:]] == [(True, False, False)] + [(False, True, False)] * 2 + [(False, False, True)] * 2
+      and all(len(p_) == 1 for _, p_ in _thr3[1:])
       and all(o_["tangency_weights"].isna().all() for o_, _ in _thr3[1:]), (_thr, [p_ for _, p_ in _thr3]))
 import tracemalloc    # noqa: E402
 
@@ -1578,6 +1582,7 @@ check("v2.12.23: long-only with two assets of zero variance the minimum-variance
       and f"asset {1 if _m22[1] > _m22[4] else 4} has zero variance in cov" in _at(_oz2["warnings"], 0, "message")
       and "a riskless asset goes in rf, not in cov" in _at(_oz2["warnings"], 0, "action")
       and int(np.argmax(_oz3["gmv_weights"].to_numpy())) == 4 and _oz3["gmv"]["return"] == 0.07
+      and _at(_oz3["warnings"], 0, "message").startswith("asset 4 has zero variance in cov")    # the one chosen
       and _oz4["converged"]["gmv"] is True and int(np.argmax(_oz4["gmv_weights"].to_numpy())) == int(np.argmax(_m22))
       and _coherent(_oz2) and _coherent(_oz3) and _coherent(_oz4)
       and _ozs["converged"]["gmv"] is False and len(_pwzs) == 1 and _at(_pwzs, 0).startswith("cov is singular to working precision"),
@@ -1594,6 +1599,101 @@ check("v2.12.23: two assets with a correlation of 1 - 24 eps are singular to wor
       and fe._RANK_TOL == 8 and fe._cov_state(np.array([[1.0, 0.5], [0.5, 1.0]])) == ("ok", "")
       and abs(fe._cov_state_lam(np.array([[4.0, 1.0], [1.0, 1.0]]))[2] - 0.5) < 1e-15
       and np.isnan(fe._cov_state_lam(np.array([[1.0, 2.0], [2.0, 1.0]]))[2]), _two23)
+
+# --- review r1 of v2.12.23 (F4): what comes next to a zero-variance asset, long-only. _Sz: asset 2 (mean 0.11) has
+# zero variance; the only asset of larger mean is asset 3 (0.13, volatility 0.30), so the frontier above asset 2 mixes
+# the two: at a target of 0.12 half of each, volatility 0.15 by hand
+_ozf, _pwzf = _ef(_m22, _Sz, short=False, n_points=3)
+_ozt = [_ef(_m22, _Sz, rf=rf_, short=False, n_points=3) for rf_ in (0.109, 0.03, 0.11)]
+_risky = [0, 1, 3, 4, 5]
+_osub, _ = _ef(_m22[_risky], _S22[np.ix_(_risky, _risky)], rf=0.11, short=False, n_points=3)
+check("v2.12.23 (review r1): long-only next to an asset of zero variance: the frontier point at that asset's own "
+      "return is the asset itself, is left out and the NOTICE says so, with no WARNING that a point 'could not be "
+      "verified' (2 rows of 3: volatility 0.15 at 0.12, half of the riskless asset and half of the asset of mean "
+      "0.13 and volatility 0.30, by hand; 0.30 at 0.13); with rf below that asset's return there is no tangency "
+      "portfolio and the WARNING names the asset and the two riskless rates (before: 'could not be verified'); "
+      "with rf equal to its return the tangency portfolio is the one of the risky assets alone",
+      len(_ozf["frontier"]) == 2 and _pwzf == [] and [w_["level"] for w_ in _ozf["warnings"]] == ["notice"]
+      and "is left out of the frontier table" in _at(_ozf["warnings"], 0, "message")
+      and _ozf["converged"] == {"gmv": True, "tangency": None, "frontier_points": 2, "frontier_requested": 3}
+      and float(np.sqrt(_S22[3, 3])) == 0.3
+      and np.allclose(_ozf["frontier"].to_numpy(float), [[0.12, 0.15], [0.13, 0.30]], rtol=0, atol=1e-12)
+      and all(o_["converged"]["tangency"] is False and o_["tangency_weights"].isna().all() and len(p_) == 1
+              and p_[0].startswith(f"asset 2 has zero variance in cov and an expected return (0.11) above the "
+                                   f"risk-free rate ({rf_:.6g}): its Sharpe ratio is unbounded")
+              and len(o_["frontier"]) == 2 for (o_, p_), rf_ in zip(_ozt[:2], (0.109, 0.03)))
+      and _ozt[2][0]["converged"]["tangency"] is True and _ozt[2][1] == []
+      and _ozt[2][0]["tangency_weights"].to_numpy()[2] == 0.0
+      and _dmax(_ozt[2][0]["tangency_weights"].to_numpy()[_risky], _osub["tangency_weights"]) < 1e-9,
+      (_ozf["frontier"].to_numpy().tolist(), _pwzf, [(o_["converged"], p_) for o_, p_ in _ozt]))
+
+# --- review r1 of v2.12.23 (F2): the smallest eigenvalue of the correlation matrix decides. Two assets of equal
+# variance: the minimum-variance weights are one half each whatever the correlation (by symmetry), the residual is
+# zero and the estimate is eps * 1 / (1 - r). With r = 1 - 1e-6 it is 2e-10 and the weights are returned; with
+# r = 1 - 1e-10 it is 2e-6, 44 times the tolerance, and they are refused though right: only the eigenvalue differs
+_lam23 = []
+for d_ in (1e-6, 1e-10):
+    S_ = np.array([[0.04, 0.04 * (1 - d_)], [0.04 * (1 - d_), 0.04]])
+    _lam23.append((_ef([0.05, 0.08], S_, short=True, n_points=3), fe._cov_state_lam(S_)[2]))
+_seen23 = []
+_orig_se = fe._short_error
+
+
+def _spy_se(S_, w_, lam_, a=None, d=None):
+    _seen23.append(("a" if a is not None else "d" if d is not None else "g", lam_))
+    return _orig_se(S_, w_, lam_, a=a, d=d)
+
+
+fe._short_error = _spy_se
+try:
+    _ospy, _ = _ef(_m23, _S23, rf=float(_m23.min()) - 0.05, short=True, n_points=4)
+finally:
+    fe._short_error = _orig_se
+_lam_true = fe._cov_state_lam(_S23 / 2 + _S23.T / 2)[2]
+check("v2.12.23 (review r1): the smallest eigenvalue of the correlation matrix is in the estimate of every portfolio: "
+      "two assets of equal variance and correlation 1 - 1e-6 give the weights one half each (by symmetry; 1e-9), "
+      "and with 1 - 1e-10 the same weights are refused with the WARNING of the estimate (eps / 1e-10 is 44 times "
+      "the tolerance); and in one call the minimum-variance portfolio, the 4 frontier points and the tangency "
+      "portfolio are each estimated with the eigenvalue of that covariance (0 < lam < 1), not with a constant",
+      _lam23[0][0][0]["converged"]["gmv"] is True and _dmax(_lam23[0][0][0]["gmv_weights"], [0.5, 0.5]) < 1e-9
+      and abs(_lam23[0][1] / 1e-6 - 1) < 1e-3 and abs(_lam23[1][1] / 1e-10 - 1) < 1e-3
+      and _lam23[1][0][0]["converged"]["gmv"] is False and _lam23[1][0][0]["gmv_weights"].isna().all()
+      and "minimum-variance weights have an estimated relative error above 5e-08" in _at(_lam23[1][0][1], 0)
+      and sorted(k_ for k_, _ in _seen23) == ["a", "d", "d", "d", "d", "g"] and 0 < _lam_true < 1
+      and all(l_ == _lam_true for _, l_ in _seen23) and _ospy["converged"]["frontier_points"] == 4
+      and _ospy["converged"]["tangency"] is True and fe._short_error is _orig_se,
+      (_lam23[0][0][0]["converged"], _lam23[1][0][1], _seen23, _lam_true))
+
+# --- review r1 of v2.12.23 (F1): a tangency portfolio that the closed form gets wrong by more than 1e-6 while the
+# estimate says 6e-9. Three assets (1000 daily returns, the first cash-like with a volatility of 1.6e-5), rf below the
+# GMV's expected return by 3e-12 of the spread of the means: the normalization z / sum(z) cancels, sum|w| stays
+# moderate for the size of the cancellation and the first-order residual is at rounding level. Exact reference in
+# fractions. Now refused by the guard of 1e-9 (fe._TAN_TOL); at 1e-7 of the spread it is returned and right
+_mF1 = np.array([0.00012286930353058799, 0.00737615592313, 0.0022279588670090504])
+_SF1 = np.array([[2.4100120322021414e-10, -9.720726883985916e-09, -1.8152750895465417e-09],
+                 [-9.720726883985916e-09, 0.0029790920706342194, 6.8115215286269036e-06],
+                 [-1.8152750895465417e-09, 6.8115215286269036e-06, 0.00013675765290194469]])
+_rfF1 = 0.0001229246138657604
+_wxF1 = np.array([float(v_) for v_ in _xport(_mF1, _SF1, "tan", _rfF1)])
+_zF1 = np.linalg.inv(_SF1) @ (_mF1 - _rfF1)
+_errF1 = float(np.abs(_zF1 / _zF1.sum() - _wxF1).max()) / float(np.abs(_wxF1).max())
+_oF1, _pwF1 = _ef(_mF1, _SF1, rf=_rfF1, short=True, n_points=2)
+_rgF1 = _oF1["gmv"]["return"]
+_rfF1b = _rgF1 - 1e-7 * float(np.abs(_mF1 - _rgF1).max())
+_oF1b, _pwF1b = _ef(_mF1, _SF1, rf=_rfF1b, short=True, n_points=2)
+check("v2.12.23 (review r1): a cash-like asset and rf 3e-12 of the spread below the GMV's expected return: the "
+      "tangency portfolio exists (exact weights of the order of 2e5), z / sum(z) in float64 is wrong by more than "
+      "3e-7 of the largest weight (2.5e-6 where measured) and v2.12.23 as first written returned it with "
+      "'converged' True; now it is NaN with the WARNING that rf is below by less than 1e-09, 'converged' False, "
+      "and the GMV is still returned and right; with rf 1e-7 of the spread below, the tangency portfolio is "
+      "returned and equals the exact one (1e-7)",
+      1e5 < float(np.abs(_wxF1).max()) < 3e5 and _errF1 > 3e-7
+      and _oF1["converged"]["tangency"] is False and _oF1["tangency_weights"].isna().all() and len(_pwF1) == 1
+      and "by less than 1e-09 of the largest |mu - rf|" in _at(_pwF1, 0) and _oF1["converged"]["gmv"] is True
+      and _xerr({k_: v_ for k_, v_ in _oF1.items() if k_ != "tangency_weights"}, _mF1, _SF1)[0] < 1e-9
+      and _oF1b["converged"]["tangency"] is True and _xerr(_oF1b, _mF1, _SF1, _rfF1b)[0] < 1e-7 and _coherent(_oF1)
+      and _coherent(_oF1b),
+      (_errF1, _oF1["converged"], _pwF1, _oF1b["converged"], _xerr(_oF1b, _mF1, _SF1, _rfF1b)))
 
 # --- the Returns block of the docstring against the real result, both ways, with and without rf
 _doc22 = fe.efficient_frontier.__doc__
