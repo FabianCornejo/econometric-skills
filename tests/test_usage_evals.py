@@ -1043,6 +1043,30 @@ check("  ... with 8 pairs all for the skill the smallest p (0.0078) is below alp
       "the design cannot reject, and gives the p of the test and the interval",
       "cannot reject" not in txt50 and "p = 0.007812" in txt50 and "Clopper-Pearson" in txt50, txt50)
 c_arm = attempt(lambda: ue.compare(out3, key="G1", a="skill", b="none"), {})
+
+
+def refused_key(folder, key):
+    try:
+        ue.compare(folder, key=key)
+    except SystemExit as e:
+        return str(e)
+    except Exception as e:  # noqa: BLE001
+        return f"raised {type(e).__name__}"
+    return ""
+
+
+hand = tmp / "hand"
+hand.mkdir()
+(hand / "runs.jsonl").write_text("".join(
+    json.dumps({"case": "E1", "run": i, "arm": arm, "judged": True, "valid": True, "read_by_hand": v}) + "\n"
+    for i, pair in enumerate([(False, True), (False, True), (True, True), (False, False)], 1)
+    for arm, v in zip(("skill", "none"), pair)), encoding="utf-8")
+c_hand = attempt(lambda: ue.compare(hand, key="read_by_hand"), {})
+check("compare takes a grade read by hand and added to the records (4 pairs; 2 with it only in 'none', 0 only in "
+      "'skill'; p = 2 x 0.5^2 = 0.5); a flag of presence is refused as a grade, and so is a key no record has",
+      lambda: (c_hand["pairs"], c_hand["n_ab"], c_hand["n_ba"]) == (4, 0, 2) and abs(c_hand["p_exact"] - 0.5) < 1e-12
+      and "flag of presence" in refused_key(out3, "relay") and "no valid record" in refused_key(hand, "G4"),
+      (c_hand, refused_key(out3, "relay"), refused_key(hand, "G4")))
 check("compare on the round of section 8 (E1, 2 repetitions, the skill loaded in the arm skill only): 2 pairs, both "
       "discordant for the skill; the sessions of the arm injected are in no pair",
       lambda: c_arm["pairs"] == 2 and (c_arm["n_ab"], c_arm["n_ba"]) == (2, 0) and list(c_arm["per_case"]) == ["E1"], c_arm)

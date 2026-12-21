@@ -765,7 +765,11 @@ def compare(out: Path, key: str = "G4", a: str = "skill", b: str = "none", alpha
     discordant pairs that favour `a`. With no discordant pair there is no test. min_p is the smallest two-sided
     p-value this number of pairs could give (every pair discordant, all one way): when it is above alpha, the round
     cannot reject whatever happens, and the text says so."""
+    if key in FLAGS:
+        raise SystemExit(f"'{key}' is a flag of presence, to read by hand: it is not a grade to compare")
     recs = [r for r in records(out) if r.get("valid") is True and r.get(key) is not None]
+    if not recs:
+        raise SystemExit(f"no valid record of {out} has the grade '{key}'")
     by = {}
     for r in recs:                                  # the last valid record of a case, arm and repetition
         by[(r["case"], r["run"], r["arm"])] = bool(r[key])
@@ -839,7 +843,9 @@ def main(argv=None) -> int:
     rg.add_argument("--cases-file", default=str(CASES_FILE))
     c = sub.add_parser("compare", help="one arm against another on a grade, by pair (needs the skill's packages)")
     c.add_argument("out")
-    c.add_argument("--key", default="G4", choices=KEYS)
+    c.add_argument("--key", default="G4",
+                   help="a grade of the records: one of the harness (G4, A_clean, ...) or one read by hand and "
+                        "added to runs.jsonl as true or false (the flags of presence are not grades)")
     c.add_argument("--a", default="skill", choices=ARMS)
     c.add_argument("--b", default="none", choices=ARMS)
     c.add_argument("--alpha", type=float, default=0.05)
