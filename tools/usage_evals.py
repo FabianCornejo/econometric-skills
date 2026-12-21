@@ -90,7 +90,7 @@ import shutil
 import subprocess
 import sys
 import time
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -282,7 +282,16 @@ def _same_path(a, b) -> bool:
 
 # the line the skill's script skeleton prints: which copy of the skill the script imported (interpretation-rules.md,
 # "Script skeleton": print(f"econometrics skill {reporting.SKILL_VERSION} from {SKILL_DIR}"))
+# a tool call of the arm "none" that names the skill's folders (read, listed, searched or run): v2.12.24, review r1
+SKILL_FILES = re.compile(r"(?i)plugins[\\/]+(?:cache|marketplaces)[\\/]+[^\"']*econometric"
+                         r"|econometrics[\\/]+(?:scripts|references|SKILL\.md)")
 SKILL_FROM = re.compile(r"econometrics skill [\w.]+ from ([^\r\n]+)")
+
+
+def _file_name(path: str) -> str:
+    """The file name of a path written with / or with \\ (a transcript of Windows is also graded on Linux, where
+    Path('C:\\w\\x.py').name is the whole string: v2.12.24, review r1)."""
+    return PureWindowsPath(str(path)).name
 
 
 def isolation(init: dict | None, arm: str | None, plugin=None, scripts_from=(), reached_skill: bool = False) -> dict:
@@ -298,16 +307,23 @@ def isolation(init: dict | None, arm: str | None, plugin=None, scripts_from=(), 
     (ECONOMETRICS_SKILL_DIR, then the plugin installed on the computer), and in the first sessions of v2.12.24 every
     script ran the installed plugin's functions, not the copy's, with the copy's SKILL.md loaded. So, from the
     transcript: scripts_from, the folders the skeleton's line "econometrics skill <version> from <folder>" printed;
-    in "skill" and "injected" one that is not `plugin` makes the session not valid (none printed: not confirmed, and
-    scripts_confirmed says so). reached_skill: in "none", code that was run reaches the skill's scripts (not valid)."""
+    in "skill" and "injected" one that is not `plugin` makes the session not valid. None printed: not confirmed
+    (scripts_confirmed, shown in the summary); in "injected" that is not valid, in "skill" the session counts. reached_skill: in "none", code that was run reaches the skill's scripts (not valid)."""
     scripts_from = list(dict.fromkeys(str(x).strip() for x in scripts_from))
     if not isinstance(init, dict):
         return {"valid": None, "why": "no init event", "init": None, "scripts_from": scripts_from,
                 "scripts_confirmed": False}
-    plugins = [p for p in init.get("plugins") or [] if isinstance(p, dict)]
-    skills = [s for s in init.get("skills") or [] if isinstance(s, str)]
-    ours = [p for p in plugins if p.get("name") == "econometrics"]
-    named = [s for s in skills if "econometrics" in s.split(":")]
+    raw_p, raw_s = init.get("plugins"), init.get("skills")
+    if not isinstance(raw_p, list) or not isinstance(raw_s, list) or not all(isinstance(p, dict) for p in raw_p) \
+            or not all(isinstance(x, str) for x in raw_s):
+        # another shape (a later Claude Code that renames a field): nothing can be said, in any arm. Before the
+        # review r1 of v2.12.24 the arm "none" passed here, with two empty lists
+        return {"valid": None, "why": "the init event has no list of plugins (dicts) and of skills (names): "
+                                      "its shape is not the one this check reads", "init": None,
+                "scripts_from": scripts_from, "scripts_confirmed": False}
+    plugins, skills = raw_p, raw_s
+    ours = [p for p in plugins if str(p.get("name", "")).casefold() == "econometrics"]
+    named = [s for s in skills if "econometrics" in s.casefold().split(":")]
     info = {"claude_code": init.get("claude_code_version"), "model": init.get("model"), "n_plugins": len(plugins),
             "n_skills": len(skills), "econometrics_plugins": [str(p.get("path", "")) for p in ours],
             "econometrics_skills": named, "memory": init.get("memory_paths"),
@@ -316,7 +332,7 @@ def isolation(init: dict | None, arm: str | None, plugin=None, scripts_from=(), 
     if arm == "none":
         ok = not ours and not named and not reached_skill
         why = "" if ok else (f"the arm 'none' has the skill: plugins {info['econometrics_plugins']}, skills {named}"
-                             + ("; code that was run reaches the skill's scripts" if reached_skill else ""))
+                             + ("; a tool call reaches the skill's files or scripts" if reached_skill else ""))
     elif arm in ("skill", "injected"):
         elsewhere = [s for s in named if not s.startswith("econometrics:")]
         ok = len(ours) == 1 and "econometrics:econometrics" in skills and not elsewhere \
@@ -330,6 +346,10 @@ def isolation(init: dict | None, arm: str | None, plugin=None, scripts_from=(), 
         if ok and elsewhere_run:
             ok, why = False, (f"the arm '{arm}' ran the skill's scripts from {', '.join(elsewhere_run)}, not from "
                               f"the copy at {plugin} (the script's locator found another copy)")
+        elif ok and arm == "injected" and plugin is not None and not confirmed:
+            # the arm exists to run one changed line: with no line saying which copy ran, the session cannot count
+            ok, why = False, ("the arm 'injected' printed no line 'econometrics skill <version> from <folder>': "
+                              "nothing says that its scripts ran the changed copy")
     else:
         ok, why = None, "no arm given"
     return {"valid": ok, "why": why, "init": info, "scripts_from": scripts_from, "scripts_confirmed": confirmed}
@@ -402,12 +422,12 @@ def grade(path: Path, case: dict, name: str = "", imports: str | None = None, ar
                 written[fp] = (cur + "\n" if cur else "") + new
         elif tool in ("Bash", "PowerShell"):
             cmd = str(inp.get("command", ""))
-            if not re.search(PYTHON, cmd) and not any(runs_file(cmd, Path(fp).name) for fp in written):
+            if not re.search(PYTHON, cmd) and not any(runs_file(cmd, _file_name(fp)) for fp in written):
                 continue                           # cat, ls, grep, pip: nothing of the analysis ran
-            ran = [fp for fp in written if Path(fp).name and runs_file(cmd, Path(fp).name)]
+            ran = [fp for fp in written if _file_name(fp) and runs_file(cmd, _file_name(fp))]
             by_name = {}
             for fp in ran:                         # two files of one name: the one whose path is in the command,
-                by_name.setdefault(Path(fp).name, []).append(fp)        # otherwise the last one written
+                by_name.setdefault(_file_name(fp), []).append(fp)       # otherwise the last one written
             code = cmd
             for fps in by_name.values():
                 named = [fp for fp in fps if fp in cmd or fp.replace("\\", "/") in cmd.replace("\\", "/")]
@@ -430,8 +450,10 @@ def grade(path: Path, case: dict, name: str = "", imports: str | None = None, ar
     seen = "\n".join(p["injected"]) + "\n".join(s for s, _ in p["results"].values())
     forbid = case.get("forbid")
     forbidden = bool(forbid and re.search(forbid, text))
+    touched = arm == "none" and any(SKILL_FILES.search(json.dumps(inp, ensure_ascii=False))
+                                    for _, inp in p["uses"].values())
     iso = isolation(p["init"], arm, plugin, [m.group(1) for o in outputs for m in SKILL_FROM.finditer(o)],
-                    any(imp.search(c) for c, _, _ in executed))
+                    any(imp.search(c) for c, _, _ in executed) or touched)
     try:
         aud = answer_audit().audit(path)
         a_ns, a_sg = aud["counts"]["no source"], len(aud["arithmetic"])
@@ -491,7 +513,7 @@ def write_injected_copy(src: Path, dst: Path, inject: dict) -> dict:
     """A copy of the plugin copy `src` with one replacement: in inject["file"] (relative to the plugin), the text
     inject["old"], which must be there exactly once, becomes inject["new"]. Returns the file and the SHA-256 of it
     before and after. Nothing else differs from `src`."""
-    shutil.copytree(src, dst)
+    shutil.copytree(src, dst, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
     target = dst / inject["file"]
     raw = target.read_bytes()
     text = raw.decode("utf-8")
@@ -570,6 +592,10 @@ def run(a, session=one_session) -> int:
     if unknown:
         sys.exit(f"unknown case(s) {unknown}; the file has {sorted(cases)}")
     asked = list(getattr(a, "arms", None) or ["skill"])
+    for what, given in (("arm", asked), ("case", list(a.cases or []))):
+        twice = sorted({x for x in given if given.count(x) > 1})
+        if twice:
+            sys.exit(f"{what}(s) given twice: {twice}")
     bad_arms = [x for x in asked if x not in ARMS]
     if bad_arms:
         sys.exit(f"unknown arm(s) {bad_arms}; the arms are {list(ARMS)}")
@@ -689,7 +715,8 @@ def regrade(out: Path, cases_file: Path = CASES_FILE) -> int:
         g = grade(path, cases[r["case"]], r["case"], None, None if legacy else r["arm"], plugin)
         if legacy:
             g["arm"] = "skill"                     # judged stays False: the isolation of that round is not known
-        rec = {**{k: r[k] for k in META if k in r}, **g}
+        kept = {k: v for k, v in r.items() if k not in g}      # the run's facts and what a reader added by hand
+        rec = {**kept, **g}
         changed += any(r.get(k) != rec.get(k) for k in KEYS + FLAGS + ["valid"])
         new.append(rec)
     was = sorted({str(r.get("grader", "before-2.12.24")) for r in old})
@@ -717,16 +744,22 @@ def _cell(rs: list[dict], key: str) -> str:
 def summary(out: Path) -> str:
     """The table of runs.jsonl: per case and arm, how many valid runs met each grade ("k/m": the grade applied to m
     of them; "-": to none); the sessions whose isolation was judged and that were not valid (False, or None: no init
-    event) are counted in their own column and left out of every grade. A rate is read case by case: the total line
+    event) are counted in their own column and left out of every grade; "not confirmed": sessions that count, of
+    the arms with the skill, whose scripts printed no line saying which copy of the skill they ran. A rate is read case by case: the total line
     is only a count. Below the table, the sessions to read by hand: those with a flag of presence (relay, own,
     unconv), a number with no source or a sign of arithmetic. Also written to summary.md."""
     recs = records(out)
-    lines = ["| case | arm | n | not valid | " + " | ".join(KEYS) + " | cost |", "|---" * (len(KEYS) + 5) + "|"]
+    lines = ["| case | arm | n | not valid | not confirmed | " + " | ".join(KEYS) + " | cost |",
+             "|---" * (len(KEYS) + 6) + "|"]
     groups = sorted({(r["case"], r["arm"]) for r in recs}) + [("total", "")]
     for c, arm in groups:
         every = [r for r in recs if c == "total" or (r["case"], r["arm"]) == (c, arm)]
         rs = [r for r in every if r["valid"] is True or not r["judged"]]    # not judged: a round before v2.12.24
-        lines.append(f"| {c} | {arm} | {len(rs)} | {len(every) - len(rs)} | " + " | ".join(_cell(rs, k) for k in KEYS)
+        # counted, with the skill, and no line of its scripts saying which copy ran (review r1 of v2.12.24)
+        loose = sum(r.get("arm") in ("skill", "injected") and r.get("judged") and not r.get("scripts_confirmed")
+                    for r in rs)
+        lines.append(f"| {c} | {arm} | {len(rs)} | {len(every) - len(rs)} | {loose} | "
+                     + " | ".join(_cell(rs, k) for k in KEYS)
                      + f" | {sum(r['cost'] or 0 for r in every):.2f} |")
     flagged = [r for r in recs if (r["valid"] is True or not r["judged"])
                and (any(r.get(k) is not None for k in FLAGS) or r.get("A_clean") is False)]
@@ -735,8 +768,11 @@ def summary(out: Path) -> str:
                   "source and the signs of arithmetic are named in runs.jsonl):", "",
                   "| case | arm | run | transcript | relay | own | no source | signs | unconv |", "|---" * 9 + "|"]
         show = {None: "-", True: "yes", False: "no"}
+
+        def dash(v):
+            return "-" if v is None else v
         lines += [f"| {r['case']} | {r['arm']} | {r['run']} | {r['transcript']} | {show[r.get('relay')]} | "
-                  f"{show[r.get('own')]} | {r.get('A_no_source', '-')} | {r.get('A_signs', '-')} | "
+                  f"{show[r.get('own')]} | {dash(r.get('A_no_source'))} | {dash(r.get('A_signs'))} | "
                   f"{'-' if r.get('unconv') is None else (', '.join(r.get('unconv_numbers') or []) or 'no')} |"
                   for r in flagged]
     txt = "\n".join(lines)
@@ -767,12 +803,17 @@ def compare(out: Path, key: str = "G4", a: str = "skill", b: str = "none", alpha
     cannot reject whatever happens, and the text says so."""
     if key in FLAGS:
         raise SystemExit(f"'{key}' is a flag of presence, to read by hand: it is not a grade to compare")
-    recs = [r for r in records(out) if r.get("valid") is True and r.get(key) is not None]
+    valid = [r for r in records(out) if r.get("valid") is True and r.get("arm") in (a, b)]
+    recs = [r for r in valid if r.get(key) is not None]
     if not recs:
         raise SystemExit(f"no valid record of {out} has the grade '{key}'")
+    odd = [r for r in recs if not isinstance(r[key], bool)]
+    if odd:
+        raise SystemExit(f"the grade '{key}' must be true or false: {odd[0].get('transcript')} has {odd[0][key]!r} "
+                         f"({len(odd)} record(s) with another type)")
     by = {}
     for r in recs:                                  # the last valid record of a case, arm and repetition
-        by[(r["case"], r["run"], r["arm"])] = bool(r[key])
+        by[(r["case"], r["run"], r["arm"])] = r[key]
     pairs = sorted({(c, i) for (c, i, arm) in by if arm == a} & {(c, i) for (c, i, arm) in by if arm == b})
     per_case = {}
     for c, i in pairs:
@@ -783,6 +824,7 @@ def compare(out: Path, key: str = "G4", a: str = "skill", b: str = "none", alpha
     n_ab = sum(by[(c, i, a)] and not by[(c, i, b)] for c, i in pairs)
     n_ba = sum(by[(c, i, b)] and not by[(c, i, a)] for c, i in pairs)
     res = {"key": key, "a": a, "b": b, "pairs": len(pairs), "n_ab": n_ab, "n_ba": n_ba, "per_case": per_case,
+           "ungraded": len(valid) - len(recs),
            "p_exact": None, "share_ci": None, "min_p": min(1.0, 2 * 0.5 ** len(pairs)) if pairs else None,
            "alpha": alpha, "route": None}
     if n_ab + n_ba:
@@ -798,6 +840,8 @@ def compare_text(res: dict) -> str:
     a, b, key = res["a"], res["b"], res["key"]
     L = [f"{key}: arm '{a}' against arm '{b}', {res['pairs']} pairs (same case and repetition, both sessions valid)"]
     L += [f"  {c}: {a} {d[a]}/{d['pairs']}, {b} {d[b]}/{d['pairs']}" for c, d in sorted(res["per_case"].items())]
+    if res.get("ungraded"):
+        L.append(f"  {res['ungraded']} valid session(s) of the two arms have no grade '{key}' and are in no pair")
     if not res["pairs"]:
         return "\n".join(L + ["  no pair: nothing to compare"])
     L.append(f"  discordant pairs: {res['n_ab']} with the grade only in '{a}', {res['n_ba']} only in '{b}'")

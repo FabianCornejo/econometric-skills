@@ -126,6 +126,11 @@ def transcript(steps, final, cost=0.25, encoding="utf-8", name=None, init="defau
             lines.append({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": tid, **use}]}})
             lines.append({"type": "user", "message": {"content": [
                 {"type": "tool_result", "tool_use_id": tid, "content": "updated" if st[0] == "edit" else st[2]}]}})
+        elif st[0] == "read":
+            lines.append({"type": "assistant", "message": {"content": [
+                {"type": "tool_use", "id": tid, "name": "Read", "input": {"file_path": st[1]}}]}})
+            lines.append({"type": "user", "message": {"content": [
+                {"type": "tool_result", "tool_use_id": tid, "content": st[2]}]}})
         elif st[0] == "raw":
             lines.append({"type": "assistant", "message": {"content": [
                 {"type": "tool_use", "id": tid, "name": "Bash", "input": {"command": st[1]}}]}})
@@ -429,7 +434,7 @@ other = "C:\\Users\\Fabian Cornejo\\.claude\\plugins\\cache\\econometric-skills\
 installed = {"name": "econometrics", "path": other, "source": "econometrics@econometric-skills", "version": "2.12.23"}
 v_skill = [iso(init_event("skill"), "skill", PLUGIN_AT),
            iso(init_event("skill"), "skill", "c:/users/fabian cornejo/rounds/r1/plugin/"),      # slashes, case, trailing
-           iso(init_event("skill"), "injected", PLUGIN_AT),
+           iso(init_event("skill"), "injected", PLUGIN_AT, [PLUGIN_AT]),       # injected: its scripts' line is needed
            iso(init_event("skill"), "skill", None)]                                              # no folder to compare
 check("isolation, arm skill and injected: valid when the one plugin named econometrics is the copy given (the path "
       "compared as text, whatever the slashes, the case and a trailing slash) and its skill is listed; 4 of 4",
@@ -512,8 +517,48 @@ n_clean = ue.grade(transcript([("run", "py -c \"import statistics; print(16.13)\
                               init=init_event("none")), cases["E1"], "E1", arm="none")
 check("the arm none: a session with a clean init event whose code reaches the skill's scripts (it found the "
       "installed plugin on the disk) is not valid; one that computes with the standard library is",
-      n_reach["valid"] is False and "reaches the skill's scripts" in n_reach["invalid_why"] and n_clean["valid"] is True,
-      (n_reach["valid"], n_reach["invalid_why"], n_clean["valid"]))
+      n_reach["valid"] is False and "reaches the skill's files or scripts" in n_reach["invalid_why"]
+      and n_clean["valid"] is True, (n_reach["valid"], n_reach["invalid_why"], n_clean["valid"]))
+# ---- review r1 of v2.12.24
+WIN = "C:\\Users\\Fabian Cornejo\\rounds\\r1\\work\\E1__skill__run1\\analise.py"
+g_win = ue.grade(transcript([("skill", "econometrics:econometrics"), ("write", WIN, TWO0),
+                             ("run", "py -3.13 analise.py", f"econometrics skill 9.9.9 from {PLUGIN_AT}\r\n16.13\r\n")],
+                            "A diferença é 16,13.", init=init_event("skill")), E1, "E1", arm="skill", plugin=PLUGIN_AT)
+n_win = ue.grade(transcript([("write", WIN, TWO0), ("run", "py analise.py", "16.13")], "A diferença é 16,13.",
+                            init=init_event("none")), E1, "E1", arm="none")
+check("a script written with a Windows path (backslashes, as the real transcripts have) is matched to the command that "
+      "runs it on any system: G2 in the arm skill, and in the arm none the script that imports the skill is seen "
+      "(review r1: on Linux Path(...).name was the whole path, and 16 of the 33 records of round 1 changed)",
+      lambda: g_win["G2"] is True and g_win["valid"] is True and n_win["valid"] is False
+      and ue._file_name(WIN) == "analise.py" and ue._file_name("C:/w/x.py") == "x.py" and ue._file_name("x.py") == "x.py",
+      (g_win["G2"], g_win["valid"], n_win["valid"]))
+i_silent, s_silent = ran(None, arm="injected"), ran(None)
+check("no line printed by the scripts: in the arm injected the session is not valid (nothing says the changed copy "
+      "ran); in the arm skill it counts, not confirmed",
+      i_silent["valid"] is False and "printed no line" in i_silent["invalid_why"] and s_silent["valid"] is True
+      and s_silent["scripts_confirmed"] is False, (i_silent["valid"], i_silent["invalid_why"]))
+shapes = {"no plugins and no skills keys": {"type": "system", "subtype": "init"},
+          "skills as dicts": {**init_event("none"), "skills": [{"name": "econometrics:econometrics"}]},
+          "plugins as names": {**init_event("none"), "plugins": ["econometrics@econometric-skills"]},
+          "plugins missing": {k: v for k, v in init_event("none").items() if k != "plugins"}}
+odd = {k: iso(v, "none") for k, v in shapes.items()}
+cap = iso({**init_event("none"), "skills": ["Econometrics:Econometrics"]}, "none")
+check("the arm none with an init event of another shape (4 shapes) is not judged valid: valid is None, with the "
+      "reason; the same shapes in the arm skill too; a skill listed as 'Econometrics:Econometrics' is the skill",
+      all(r["valid"] is None and "shape" in r["why"] for r in odd.values())
+      and all(iso(v, "skill", PLUGIN_AT)["valid"] is None for v in shapes.values()) and cap["valid"] is False,
+      {k: r["valid"] for k, r in odd.items()})
+INST = "C:\\Users\\x\\.claude\\plugins\\marketplaces\\econometric-skills\\econometrics\\scripts\\inference.py"
+n_read = ue.grade(transcript([("read", INST, "def two_sample(...)"), ("run", "py -c \"print(16.13)\"", "16.13")],
+                             "A diferença é 16,13.", init=init_event("none")), E1, "E1", arm="none")
+n_cat = ue.grade(transcript([("run", f"cat '{INST}'", "def two_sample"), ("run", "py -c \"print(16.13)\"", "16.13")],
+                            "A diferença é 16,13.", init=init_event("none")), E1, "E1", arm="none")
+n_own = ue.grade(transcript([("read", "C:\\w\\dados\\tickets.csv", "a,b"), ("run", "py -c \"print(16.13)\"", "16.13")],
+                            "A diferença é 16,13.", init=init_event("none")), E1, "E1", arm="none")
+check("the arm none: a session that reads the installed skill's file with the Read tool, or with cat, is not valid "
+      "(no Python reached it: the check of the code alone did not see it); reading its own data file is",
+      n_read["valid"] is False and n_cat["valid"] is False and n_own["valid"] is True,
+      (n_read["valid"], n_cat["valid"], n_own["valid"]))
 env_s = ue.session_env(Path("/x/plugin"), "skill", {"PATH": "p", "ECONOMETRICS_SKILL_DIR": "/old"})
 env_i = ue.session_env(Path("/x/inj"), "injected", {"PATH": "p"})
 env_n = ue.session_env(Path("/x/plugin"), "none", {"PATH": "p", "ECONOMETRICS_SKILL_DIR": "/old"})
@@ -779,7 +824,9 @@ def arm_session(plugin, work, dest, request, timeout, files=None, arm="skill"):
     seen.append({"tag": work.name, "arm": arm, "plugin": str(plugin), "files": dict(files or {}),
                  "injected_text": (Path(plugin) / "scripts" / "volatility.py").read_text(encoding="utf-8")})
     if arm == "injected":
-        steps, final = [("skill", "econometrics:econometrics"), ("run", "py g.py", NOCONV)], "A persistência é 0,9807."
+        steps = [("skill", "econometrics:econometrics"),
+                 ("run", "py g.py", f"econometrics skill 9.9.9 from {plugin}\n" + NOCONV)]
+        final = "A persistência é 0,9807."
     elif arm == "none":
         steps = [("run", "py -c \"from scipy import stats; print(stats.ttest_ind(a, b))\"", "16.13")]
         final = "A diferença é de 16,13 reais."
@@ -1067,6 +1114,155 @@ check("compare takes a grade read by hand and added to the records (4 pairs; 2 w
       lambda: (c_hand["pairs"], c_hand["n_ab"], c_hand["n_ba"]) == (4, 0, 2) and abs(c_hand["p_exact"] - 0.5) < 1e-12
       and "flag of presence" in refused_key(out3, "relay") and "no valid record" in refused_key(hand, "G4"),
       (c_hand, refused_key(out3, "relay"), refused_key(hand, "G4")))
+# ---- review r1 of v2.12.24: what the round and regrade were not tested for
+def other_copy(plugin, work, dest, request, timeout, files=None, arm="skill"):
+    """A session whose scripts print the installed plugin's folder, not the copy's: its own first attempt only."""
+    where = MARKET if not work.name.endswith("b") else str(plugin)
+    dest.write_bytes(transcript([("skill", "econometrics:econometrics"), ("write", "t.py", TWO),
+                                 ("run", "py t.py", f"econometrics skill 9.9.9 from {where}\n" + OUT1)],
+                                "A diferença é de 16,13 reais.", cost=0.1, init=init_event(arm, plugin)).read_bytes())
+    return 0
+
+
+out5 = tmp / "othercopy"
+with contextlib.redirect_stdout(io.StringIO()):
+    attempt(lambda: ue.run(args(out5, cases=["E1"], runs=1, arms=["skill"]), session=other_copy))
+recs5 = attempt(lambda: [json.loads(ln) for ln in (out5 / "runs.jsonl").read_text(encoding="utf-8").splitlines()], [])
+check("inside a round the folder the scripts printed is compared with the copy of the round: the session that ran the "
+      "installed plugin is not valid and is run again; its repetition, from the copy, is valid and confirmed",
+      lambda: [(r["attempt"], r["valid"], r["scripts_confirmed"]) for r in recs5] == [(1, False, False), (2, True, True)]
+      and MARKET in recs5[0]["invalid_why"], [(r.get("attempt"), r.get("valid")) for r in recs5])
+
+
+def no_init(plugin, work, dest, request, timeout, files=None, arm="skill"):
+    dest.write_bytes(transcript([("skill", "econometrics:econometrics"), ("write", "t.py", TWO), ("run", "py t.py", OUT1)],
+                                "A diferença é de 16,13 reais.", cost=0.1, init=None).read_bytes())
+    return 0
+
+
+out6 = tmp / "noinit"
+buf = io.StringIO()
+with contextlib.redirect_stdout(buf):
+    attempt(lambda: ue.run(args(out6, cases=["E1"], runs=2, arms=["skill"]), session=no_init))
+recs6 = attempt(lambda: [json.loads(ln) for ln in (out6 / "runs.jsonl").read_text(encoding="utf-8").splitlines()], [])
+t6 = attempt(lambda: (out6 / "summary.md").read_text(encoding="utf-8"), "")
+row6 = attempt(lambda: dict(zip([h.strip() for h in t6.splitlines()[0].strip("|").split("|")],
+                                [v.strip() for v in t6.splitlines()[2].strip("|").split("|")])), {})
+check("a session with no init event inside a round is not judged valid (None): it is run again once, the two in a "
+      "row stop the round (2 records, not 4), and the summary counts both as not valid and none in the rates",
+      lambda: [(r["attempt"], r["valid"]) for r in recs6] == [(1, None), (2, None)] and "stopping the round" in buf.getvalue()
+      and row6["n"] == "0" and row6["not valid"] == "2" and row6["G2"] == "-", (recs6 and recs6[0].get("valid"), row6))
+inj3 = [r for r in recs3 if r.get("arm") == "injected"]
+check("the record of a session of the arm injected holds the folder of the injected copy, not the base copy's, and the "
+      "commit of the harness; in the summary of that round the column 'not confirmed' has 0 in the arm injected and 2 "
+      "in the arm skill (its fake sessions print no line of the scripts' folder, and count)",
+      lambda: len(inj3) == 2 and all(Path(r["plugin"]).name == "plugin-injected-E4" and "commit" in r
+                                     and r["scripts_confirmed"] is True for r in inj3)
+      and {(c[1].strip(), c[2].strip()): c[5].strip() for c in (ln.split("|") for ln in table3.split("\n\n")[0].splitlines()[2:])
+           if len(c) > 6}.get(("E4", "injected")) == "0"
+      and {(c[1].strip(), c[2].strip()): c[5].strip() for c in (ln.split("|") for ln in table3.split("\n\n")[0].splitlines()[2:])
+           if len(c) > 6}.get(("E1", "skill")) == "2", table3[:900])
+keep = tmp / "keep"
+shutil.copytree(out3, keep)
+rows_k = [json.loads(ln) for ln in (keep / "runs.jsonl").read_text(encoding="utf-8").splitlines()]
+for r in rows_k:
+    r["read_by_hand"], r["note"] = (r["arm"] == "none"), "frase da resposta"
+(keep / "runs.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows_k), encoding="utf-8")
+with contextlib.redirect_stdout(io.StringIO()):
+    attempt(lambda: ue.regrade(keep))
+after_k = [json.loads(ln) for ln in (keep / "runs.jsonl").read_text(encoding="utf-8").splitlines()]
+check("regrade keeps what a reader added to the records (a grade read by hand and its note) and every fact of the "
+      "run; it judges the isolation again with the recorded folder: the sessions of the arm injected stay valid, and "
+      "with the folder of another copy recorded they are not",
+      lambda: all(r.get("read_by_hand") == (r["arm"] == "none") and r.get("note") == "frase da resposta"
+                  and r["attempt"] == 1 and r["injected"] == b["injected"] and r["valid"] is True
+                  for r, b in zip(after_k, rows_k))
+      and ue.compare(keep, key="read_by_hand")["n_ba"] == 2, [sorted(set(rows_k[0]) - set(after_k[0]))])
+wrong = tmp / "wrongplugin"
+shutil.copytree(out3, wrong)
+rows_w = [json.loads(ln) for ln in (wrong / "runs.jsonl").read_text(encoding="utf-8").splitlines()]
+for r in rows_w:
+    if r["arm"] == "injected":
+        r["plugin"] = str(plug)                    # the base copy: not the folder the scripts printed
+(wrong / "runs.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows_w), encoding="utf-8")
+with contextlib.redirect_stdout(io.StringIO()):
+    n_w = attempt(lambda: ue.regrade(wrong), -1)
+after_w = [json.loads(ln) for ln in (wrong / "runs.jsonl").read_text(encoding="utf-8").splitlines()]
+check("  ... regrade with another folder recorded for the arm injected: those 2 sessions become not valid, the change "
+      "is counted, and the 4 of the other arms stay valid",
+      lambda: n_w == 2 and [r["valid"] for r in after_w if r["arm"] == "injected"] == [False, False]
+      and n_true(r["valid"] for r in after_w) == 4, (n_w, [r["valid"] for r in after_w]))
+
+
+def typed(values):
+    folder = tmp / f"typed{len(list(tmp.glob('typed*')))}"
+    folder.mkdir()
+    (folder / "runs.jsonl").write_text("".join(
+        json.dumps({"case": "E1", "run": i, "arm": arm, "judged": True, "valid": True, "transcript": f"{arm}{i}.jsonl",
+                    **({} if v is ... else {"h": v})}) + "\n"
+        for i, pair in enumerate(values, 1) for arm, v in zip(("skill", "none"), pair)), encoding="utf-8")
+    return folder
+
+
+words = refused_key(typed([("nao", "sim")] * 3), "h")
+text_bool = refused_key(typed([("false", "true")] * 3), "h")
+number = refused_key(typed([(0, 1)] * 3), "h")
+c_miss = attempt(lambda: ue.compare(typed([(False, True), (False, ...), (..., True), (False, True)]), key="h"), {})
+check("compare takes true and false only: a grade typed as 'nao'/'sim', as 'false'/'true' or as 0/1 is refused, with "
+      "the record named (as text every value was true, and the result read 'no discordant pair'); valid sessions "
+      "with no grade are counted and said: 2 of 8, which leave 2 pairs",
+      lambda: all("must be true or false" in w for w in (words, text_bool, number)) and "skill1.jsonl" in words
+      and (c_miss["pairs"], c_miss["ungraded"], c_miss["n_ba"]) == (2, 2, 2)
+      and "2 valid session(s) of the two arms have no grade 'h'" in ue.compare_text(c_miss), (words, number, c_miss))
+last = tmp / "lastvalid"
+last.mkdir()
+(last / "runs.jsonl").write_text("".join(json.dumps(r) + "\n" for r in (
+    {"case": "E1", "run": 1, "arm": "skill", "attempt": 1, "judged": True, "valid": False, "G4": True},
+    {"case": "E1", "run": 1, "arm": "skill", "attempt": 2, "judged": True, "valid": True, "G4": False},
+    {"case": "E1", "run": 1, "arm": "none", "attempt": 1, "judged": True, "valid": True, "G4": True})), encoding="utf-8")
+c_last = attempt(lambda: ue.compare(last, key="G4"), {})
+c_a05 = attempt(lambda: ue.compare(paired([True] * 6, [False] * 6)), {})
+c_a20 = attempt(lambda: ue.compare(paired([True] * 6, [False] * 6), alpha=0.2), {})
+check("compare pairs the repetition that was valid, not the first attempt (the pair is discordant for 'none'); "
+      "--alpha reaches the interval: with 6 of 6 discordant pairs the lower Clopper-Pearson limit is 0.025^(1/6) = "
+      "0.5407 at 95% and 0.1^(1/6) = 0.6813 at 80%",
+      lambda: (c_last["pairs"], c_last["n_ab"], c_last["n_ba"]) == (1, 0, 1)
+      and abs(c_a05["share_ci"][0] - 0.025 ** (1 / 6)) < 1e-9 and abs(c_a20["share_ci"][0] - 0.1 ** (1 / 6)) < 1e-9
+      and c_a20["alpha"] == 0.2, (c_last, c_a05.get("share_ci"), c_a20.get("share_ci")))
+buf = io.StringIO()
+with contextlib.redirect_stdout(buf):
+    rc_cli = attempt(lambda: ue.main(["compare", str(out3), "--key", "G1", "--a", "none", "--b", "skill", "--alpha", "0.2"]), -1)
+check("the command line of compare: the arms in the order given (none against skill: 2 pairs with the grade only in "
+      "'skill') and the alpha given (80% interval)",
+      rc_cli == 0 and "arm 'none' against arm 'skill'" in buf.getvalue()
+      and "0 with the grade only in 'none', 2 only in 'skill'" in buf.getvalue() and "80% Clopper-Pearson" in buf.getvalue(),
+      buf.getvalue()[:300])
+
+
+def refused_run(**kw):
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            ue.run(args(tmp / f"dup{len(kw)}{list(kw)[0]}", **kw), session=boom)
+    except SystemExit as e:
+        return str(e)
+    except Exception as e:  # noqa: BLE001
+        return f"raised {type(e).__name__}"
+    return ""
+
+
+check("an arm or a case given twice on the command line is refused before any session (the second copy of a session "
+      "would be written over the first)",
+      "given twice" in refused_run(arms=["skill", "skill"]) and "given twice" in refused_run(cases=["P1", "P1"], runs=1),
+      (refused_run(arms=["skill", "skill"]), refused_run(cases=["P1", "P1"], runs=1)))
+pyc_src = tmp / "pycsrc"
+shutil.copytree(plug, pyc_src)
+(pyc_src / "scripts" / "__pycache__").mkdir()
+(pyc_src / "scripts" / "__pycache__" / "volatility.cpython-313.pyc").write_bytes(b"stale")
+(pyc_src / "scripts" / "volatility.py").write_text("x = 1\n", encoding="utf-8")
+attempt(lambda: ue.write_injected_copy(pyc_src, tmp / "pycdst", {"file": "scripts/volatility.py", "old": "x = 1", "new": "x = 2"}))
+check("the injected copy carries no compiled file of the source copy (a stale .pyc could run in place of the changed "
+      "line)", (tmp / "pycdst" / "scripts" / "volatility.py").is_file()
+      and not list((tmp / "pycdst").rglob("*.pyc")) and not list((tmp / "pycdst").rglob("__pycache__")))
 check("compare on the round of section 8 (E1, 2 repetitions, the skill loaded in the arm skill only): 2 pairs, both "
       "discordant for the skill; the sessions of the arm injected are in no pair",
       lambda: c_arm["pairs"] == 2 and (c_arm["n_ab"], c_arm["n_ba"]) == (2, 0) and list(c_arm["per_case"]) == ["E1"], c_arm)

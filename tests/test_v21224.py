@@ -63,15 +63,19 @@ check("version 2.12.24 or later in reporting.py and the marketplace; the v2.12.2
       (reporting.SKILL_VERSION, mk["version"]))
 _cw = ("in 35 of 35 sessions", "missed 1 of 6", "37 of 38", "imported the installed plugin",
        "33 sessions, all 33 valid", "0 of 9", "2 of 15 sessions with the skill and 13 of 15 without it",
-       "11 discordant pairs, all of them with the computation only in the arm without the plugin",
-       "p = 0.0009766", "15 of 15 in both arms", "0 of 3", "0.25")
+       "5 or 6 of 15 sessions with the skill (one is doubtful) against 14 of 15 without it",
+       "9 or 8 discordant pairs, all of them with the computation only in the arm without the plugin",
+       "p = 0.003906 or 0.007813", "11 discordant pairs and p = 0.0009766", "15 of 15 in both arms",
+       "0 of 3 sessions with the skill", "0 of 3 answers with the skill said", "0.25")
 check("the CHANGELOG entry has each measured number once: the graders on the old transcripts, the defect of the "
       "harness the first paid sessions showed, the round and its two decision rules, and what was read by hand",
       missing(flat(entry), _cw) == [], missing(flat(entry), _cw))
-check("the entry says what the release does not show: the reading by hand is not blind to the arm, one case alone "
-      "cannot show a difference, nothing of the skill's functions or rules changed, and what the auditor layer gets "
-      "wrong",
-      missing(flat(entry), ("not blind to the arm", "No function of the skill and no rule of `SKILL.md` changed",
+check("the entry says what the release does not show: the readings by hand are not blind to the arm, one case alone "
+      "cannot show a difference, the count over the flagged numbers alone is biased between arms, nothing of the "
+      "skill's functions or rules changed, and the auditor layer is a pointer",
+      missing(flat(entry), ("not blind to the arm", "a case alone cannot give a p-value below 0.25",
+                            "That count is biased between arms",
+                            "No function of the skill and no rule of `SKILL.md` changed",
                             "is a pointer, not a verdict")) == [], flat(entry)[:200])
 _ev, _rd = flat(read("evals/README.md")), flat(read("README.md"))
 check("evals/README.md has the protocol: the three arms, what makes a session valid, the grades and how far each "
@@ -86,10 +90,20 @@ check("evals/README.md has the protocol: the three arms, what makes a session va
       and missing(_rd, ("Since v2.12.24 a round has arms (`--arms skill none injected`)",
                         "The protocol and what the graders cannot see are in `evals/README.md`")) == [],
       (missing(_ev, ("It is a pointer, not a verdict",)), _rd.count("Since v2.12.24")))
+def refuses(key):
+    try:
+        ue.compare(ROOT / "tests", key=key)
+    except SystemExit as e:
+        return "flag of presence" in str(e)
+    except Exception:  # noqa: BLE001
+        return False
+    return False
+
+
 check("the code agrees with the protocol: three arms; relay, own and unconv are flags and none of them is a rate; "
-      "compare refuses a flag as a grade",
+      "compare refuses each of the three as a grade",
       lambda: ue.ARMS == ("skill", "none", "injected") and ue.FLAGS == ["relay", "own", "unconv"]
-      and not set(ue.FLAGS) & set(ue.KEYS) and ue.GRADER == "2.12.24")
+      and not set(ue.FLAGS) & set(ue.KEYS) and ue.GRADER == "2.12.24" and all(refuses(k) for k in ue.FLAGS))
 cases = ue.load_cases(ROOT / "tools" / "usage_cases.json")
 check("the cases of the round: E1 to E4 and P1 to P3; E4 runs only in the arm injected, and its change is one line of "
       "scripts/volatility.py that occurs exactly once there; every other case runs with and without the plugin",
@@ -101,10 +115,10 @@ check("the cases of the round: E1 to E4 and P1 to P3; E4 runs only in the arm in
 gen = subprocess.run([sys.executable, str(ROOT / "tools" / "usage_data" / "make_usage_data.py"), "--check"],
                      capture_output=True, text=True)
 check("the data of the cases: the four files are the ones the generator writes from its seeds (--check), and each "
-      "case's SHA-256 is the file's",
+      "case's SHA-256 is the one of its file on disk, with line ends as LF (computed here, not by the harness)",
       lambda: gen.returncode == 0
-      and all(hashlib.sha256(raw).hexdigest() == d["sha256"]
-              for c in cases.values() for d, raw in zip(c.get("data", []), ue.data_bytes(c).values()))
+      and all(hashlib.sha256((ROOT / "tools" / d["source"]).read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+              == d["sha256"] for c in cases.values() for d in c.get("data", []))
       and sum(len(c.get("data", [])) for c in cases.values()) == 4, gen.stdout[-300:] + gen.stderr[-300:])
 _m = re.search(r"\*\*Checks:\*\* (\d+) in (\d+) files", entry)
 _rc = re.search(r"\*\*(\d+) checks\*\* in `tests/`", read("README.md"))
