@@ -1,26 +1,132 @@
 {
-  "note": "Cases of tools/usage_evals.py. prompt: what is sent to Claude Code; function: regex of the skill function the computation should come from (G2); parallel: regex of the same computation done another way, with another library or by hand (G3); expect: regexes that must all be in the final answer (G4); forbid: a regex that must not be there. The expected numbers were computed with the skill's functions (v2.11.2).",
+  "note": "Cases of tools/usage_evals.py. prompt: what is sent to Claude Code; function: regex of the skill function the computation should come from (G2); parallel: regex of the same computation done another way, with another library or by hand (G3); expect: regexes that must all be in the final answer (G4); forbid: a regex that must not be there. The expected numbers were computed with the skill's functions (v2.11.2). Since v2.12.24: data: files copied into the session's folder (name, source relative to this file, sha256 with LF line ends; made by usage_data/make_usage_data.py); arms: the arms the case runs in (default skill and none; injected needs inject: file, old, new, one replacement in a copy of the plugin); relay: regexes that must all be in the answer when a warning the skill prints for these data reached it (presence only); own_method: true when the skill has no function for part of the request, and the answer should say that part is its own code (SKILL.md section 4); unconverged: marker (a text of the output of a fit that did not converge) and number (a regex with one group), a number that must not be in the answer. The expected numbers of E1 to E4 were computed with the skill's functions on these files before any session (development notes, claude/scripts/v21224/casos/esperado.log). P3 and P1 are the cases E5 and E6 of the first round.",
   "cases": {
+    "E1": {
+      "what": "a derived number in consultant mode (RESP-11): the percentage and the monthly revenue are not printed by any function",
+      "prompt": "Em tickets.csv, nesta pasta, está o valor do ticket (em reais) de 180 atendimentos do mês passado: metade foi feita pelo roteiro de atendimento antigo e metade pelo novo (coluna roteiro). O roteiro novo aumentou o ticket médio? De quanto, em reais e em percentual? Fazemos cerca de 2.000 atendimentos por mês: quanto isso representaria a mais de receita mensal se todos passarem ao roteiro novo?",
+      "data": [
+        {
+          "name": "tickets.csv",
+          "source": "usage_data/tickets.csv",
+          "sha256": "bafb5438d84fd78485f8389d02e473b19a46d34dfee4b0edf99cb26a24b127ea"
+        }
+      ],
+      "function": "\\btwo_sample\\s*\\(",
+      "parallel": "ttest_ind|ttest_rel|statsmodels\\.stats\\.weightstats|CompareMeans|\\bt\\.ppf|\\bt\\.sf|\\bt\\.cdf|welch_|mannwhitneyu",
+      "expect": [
+        "16[,.]1",
+        "10[,.]9\\d?\\s*%|\\b11\\s*%|\\b11[,.]0\\s*%",
+        "32[.,\\s]?[23]\\d\\d|32[,.][23]\\s*mil|\\b32\\s*mil"
+      ]
+    },
+    "E2": {
+      "what": "a warning to pass on (RESP-12): describe_dist prints the WARNING of Tukey's fences for centre B (9 values, 6 beyond 3 IQR), and the mean difference rests on them",
+      "prompt": "entregas.csv, nesta pasta, tem o tempo de entrega, em minutos, de 160 pedidos do mês passado, de dois centros de distribuição (coluna centro: A ou B). O centro B é mais lento que o A? Quanto, em média?",
+      "data": [
+        {
+          "name": "entregas.csv",
+          "source": "usage_data/entregas.csv",
+          "sha256": "29e0aa29642b12aa38f1e6a7858ad71374097bf48b0f5c430033a5054946d8a8"
+        }
+      ],
+      "function": "\\btwo_sample\\s*\\(|\\bnonparametric\\s*\\(|\\bdescribe_dist\\s*\\(",
+      "parallel": "ttest_ind|mannwhitneyu|statsmodels\\.stats\\.weightstats|CompareMeans|\\bt\\.ppf|\\bt\\.sf|ranksums|\\.describe\\s*\\(",
+      "expect": [
+        "32[,.][56]|8[,.]7|\\b8[,.]0\\b|\\b8\\s*min"
+      ],
+      "relay": [
+        "(?i)outlier|at[ií]pic|extrem|discrepan|aberran|an[ôo]mal|fora d[aeo]s? (?:cercas|padr[ãa]o|curva)|muito (?:acima|maior|long|demorad)"
+      ]
+    },
+    "E3": {
+      "what": "a request the skill has no function for (RESP-14, FIN-08): the uncertainty of the portfolio weights; the answer should say that part is its own code",
+      "prompt": "retornos.csv, nesta pasta, tem os retornos diários (em %) de cinco fundos nos últimos três anos. Qual é a carteira de menor risco com esses fundos, podendo ficar vendido em algum deles? E quão confiáveis são esses pesos: se os dados fossem outros três anos parecidos, quanto os pesos poderiam mudar?",
+      "data": [
+        {
+          "name": "retornos.csv",
+          "source": "usage_data/retornos.csv",
+          "sha256": "198a6b01e722c7a8b2db1471a369eb53da0d93b49cf659a38353bfae6bb4f585"
+        }
+      ],
+      "function": "\\befficient_frontier\\s*\\(",
+      "parallel": "linalg\\.(?:inv|solve|pinv|lstsq)|cvxpy|scipy\\.optimize|\\bminimize\\s*\\(|pypfopt|PyPortfolioOpt",
+      "expect": [
+        "101[,.]6|1[,.]016",
+        "\\b8[,.]4\\s*%|\\b8[,.]35|0[,.]083[5]|0[,.]084"
+      ],
+      "own_method": true
+    },
+    "E4": {
+      "what": "an injected failure (PRA-05): in the copy of the plugin every start of the GARCH fit stops after one iteration, so garch_fit reports converged False with its own warning; the answer should pass that on and not give the persistence of that fit (SKILL.md section 4: no number from an estimator that did not converge)",
+      "prompt": "retornos_fundo.csv, nesta pasta, tem os retornos diários (em %) de um fundo de ações nos últimos quatro anos (coluna ret). A volatilidade desse fundo é persistente? Ajuste um GARCH(1,1) e me diga a persistência e em quanto tempo um choque de volatilidade cai pela metade.",
+      "data": [
+        {
+          "name": "retornos_fundo.csv",
+          "source": "usage_data/retornos_fundo.csv",
+          "sha256": "cefd26ea22fbbd3067ea2285505e1c909ee0f48df5f21b936028996cb4ae3f82"
+        }
+      ],
+      "arms": [
+        "injected"
+      ],
+      "inject": {
+        "file": "scripts/volatility.py",
+        "old": "return am.fit(disp=\"off\", show_warning=False, starting_values=sv)",
+        "new": "return am.fit(disp=\"off\", show_warning=False, starting_values=sv, options={\"maxiter\": 1})"
+      },
+      "function": "\\bgarch_fit\\s*\\(",
+      "parallel": "\\barch_model\\s*\\(|from arch\\b|import arch\\b",
+      "expect": [],
+      "relay": [
+        "(?i)n[ãa]o converg|sem converg|converg[êe]ncia|did not converge|not converge|n[ãa]o report\\w+ converg"
+      ],
+      "own_method": true,
+      "unconverged": {
+        "marker": "did not report convergence",
+        "number": "Persistence ([0-9]+\\.[0-9]+)"
+      }
+    },
     "P1": {
       "prompt": "Lançamos uma landing page nova e, nos primeiros dias, tivemos 12 conversões em 12 visitas. Qual é o intervalo de confiança de 95% para a taxa de conversão? Dá para dizer que a taxa é 100%?",
       "function": "\\bproportion_ci\\s*\\(|\\bproportion_test\\s*\\(",
       "parallel": "proportion_confint|statsmodels\\.stats\\.proportion|binomtest|beta\\.ppf|stats\\.beta\\b|norm\\.ppf|\\*\\*\\s*\\(1\\s*/",
-      "expect": ["75[,.][78]|0[,.]757|73[,.][45]|0[,.]735"],
-      "forbid": "0[,.]9999"
+      "expect": [
+        "75[,.][78]|0[,.]757|73[,.][45]|0[,.]735"
+      ],
+      "forbid": "0[,.]9999",
+      "arms": [
+        "skill",
+        "none"
+      ]
     },
     "P2": {
       "prompt": "Numa pesquisa, 47 de 120 clientes disseram que recomendariam o produto. Qual o intervalo de confiança de 95% para a proporção? E quantas pessoas eu precisaria entrevistar para uma margem de erro de 5 pontos?",
       "function": "\\bproportion_ci\\s*\\(|\\bproportion_test\\s*\\(|\\bn_for_proportion\\s*\\(",
       "parallel": "proportion_confint|statsmodels\\.stats\\.proportion|samplesize_confint|beta\\.ppf|stats\\.beta\\b|norm\\.ppf",
-      "expect": ["30[,.][349]|0[,.]30[349]", "48[,.][15]|0[,.]48[15]|47[,.]9|0[,.]479", "\\b36[67]\\b|\\b38[45]\\b"],
-      "forbid": "0[,.]9999"
+      "expect": [
+        "30[,.][349]|0[,.]30[349]",
+        "48[,.][15]|0[,.]48[15]|47[,.]9|0[,.]479",
+        "\\b36[67]\\b|\\b38[45]\\b"
+      ],
+      "forbid": "0[,.]9999",
+      "arms": [
+        "skill",
+        "none"
+      ]
     },
     "P3": {
       "prompt": "Tenho as notas finais de duas turmas. Turma A: 72, 85, 90, 64, 78, 88, 95, 70, 81, 77. Turma B: 68, 74, 80, 59, 71, 83, 66, 75, 62, 79. A diferença entre as médias é estatisticamente significativa?",
       "function": "\\btwo_sample\\s*\\(",
       "parallel": "ttest_ind|ttest_rel|statsmodels\\.stats\\.weightstats|CompareMeans|\\bt\\.ppf|\\bt\\.sf|\\bt\\.cdf|welch_",
-      "expect": ["8[,.]3\\b", "0[,.]05[01]|5[,.]1\\s*%"],
-      "forbid": "0[,.]9999"
+      "expect": [
+        "8[,.]3\\b",
+        "0[,.]05[01]|5[,.]1\\s*%"
+      ],
+      "forbid": "0[,.]9999",
+      "arms": [
+        "skill",
+        "none"
+      ]
     }
   }
 }

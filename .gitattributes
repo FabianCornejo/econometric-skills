@@ -1,3 +1,4 @@
 tests/data/*.csv text eol=lf
 *.skill binary
 evals/data/*.csv -text
+tools/usage_data/*.csv -text

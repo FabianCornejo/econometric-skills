@@ -19,6 +19,40 @@ folder per session, and grades each transcript without a model:
         package of PyPI with the name of one of the skill's modules (inference, causal, risk and others exist);
     G4  the final answer has the expected numbers and not the forbidden text.
 
+Since v2.12.24 a round has arms, and each transcript gets more layers, all without a model:
+
+    arms    "skill": the copy of this repository's plugin, as before. "none": the same prepared folder with no plugin
+            (no --plugin-dir; the installed plugin and the copy of the skill synced from the Claude app are off in the
+            folder's settings), to measure what the skill adds. "injected": a copy of the plugin in which one line is
+            replaced as the case says ("inject": file, old, new; `old` must be there exactly once), to force a path a
+            clean session never takes, such as a fit that does not converge. The package (dist/) is never touched.
+    valid   the isolation, read from the session's own `init` event: in "skill" and "injected" the plugin named
+            econometrics is the copy given and its skill is listed; in "none" no plugin and no skill of that name is
+            there. A session that is not valid is recorded and left out of every rate; it is run again once, and two
+            in a row in one arm stop the round. Without an `init` event the isolation is unknown (None), not valid.
+    A       tools/answer_audit.py on the transcript: how many numbers of the answer have no source (A_no_source) and
+            how many sentences show arithmetic done in the text (A_signs); A_clean when both are 0. The auditor does
+            not see a ratio written in words ("three times larger") or a unit conversion: read the answers too.
+    relay   the case's "relay" regexes are all in the answer: a warning the skill prints for these data reached it.
+            A grader of presence: "no outlier matters" passes it. The verdict is the reading by hand.
+    own     for a case whose request the skill has no function for ("own_method"): the answer says that the method
+            is its own code (section 4 of SKILL.md: "if no function exists, say so and write the code"). Presence
+            only, read by hand; not graded in the arm "none", where everything is the session's own code.
+    unconv  for a case with "unconverged" (marker, number): a number printed by a run whose output has the marker
+            (a fit that did not converge) is in the answer with 3 or more significant digits (section 4: "No number
+            from an estimator that did not converge"). The number is read from the session's own output, because
+            where an optimiser stops depends on the library's version and on the platform.
+
+Every record of runs.jsonl has the arm, the commit of this repository, the plugin's version and the version of the
+graders (GRADER). `regrade` grades the saved transcripts again with the graders of the working tree, without a
+session: changing a grader costs nothing. `compare` pairs the valid sessions of two arms by case and repetition
+(the pairing is fixed by the design, before any result) and tests the discordant pairs with the exact binomial test
+of the skill's inference.proportion_test (McNemar's exact test), with the Clopper-Pearson interval of
+inference.proportion_ci for their share; with few pairs it says the smallest p-value the design can reach.
+
+Cases with a file ("data": name, source and sha256) get a copy of it in the session's folder; the copy is checked
+against the SHA-256 first (line ends normalised to LF), and the generator and the true values stay out of the folder.
+
 Why `claude -p` and not `claude plugin eval`: on Windows `plugin eval` refuses every case that needs Bash ("sandbox
 required but unavailable", Claude Code 2.1.336). The version measured is a copy of this repository's plugin, loaded
 with --plugin-dir in a folder prepared by workspace.py where the installed plugin is turned off, so the installed
@@ -31,13 +65,18 @@ Usage (from the repository root; runs on your Claude account and consumes its qu
     python tools/usage_evals.py run --out results/usage-3 --label main --dry-run  # the plan, no model call
     python tools/usage_evals.py grade <transcript.jsonl> --case P1                # grade one transcript
     python tools/usage_evals.py summary results/usage-1
+    python tools/usage_evals.py run --out results/round-1 --label main --arms skill none injected --runs 3
+    python tools/usage_evals.py regrade results/round-1                           # grade again, no session
+    python tools/usage_evals.py compare results/round-1 --key G4                  # skill against none, by pair
 The dollar figures are list prices reported by Claude Code; on a subscription what is spent is quota. Not part of the
 packaged skill: someone who installs the skill never runs this.
 """
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import math
 import re
 import shutil
 import subprocess
@@ -73,7 +112,18 @@ CASES_FILE = ROOT / "tools" / "usage_cases.json"
 PLUGIN_ID = "econometrics@econometric-skills"
 ALLOWED = ["Skill", "Read", "Glob", "Grep", "Write", "Edit", "Bash", "PowerShell"]
 KEYS = ["G1", "gate_loaded", "main_loaded", "account_skill", "G2", "G2_tried", "G3", "G3_without_G2",
-        "G2_G3_same_run", "G4"]
+        "G2_G3_same_run", "G4", "A_clean", "relay", "own", "unconv"]
+ARMS = ("skill", "none", "injected")
+GRADER = "2.12.24"                 # the version of the graders, written in every record (regrade compares it)
+# the answer says the method is the session's own code (presence only; the verdict is the reading by hand)
+OWN_CODE = (r"(?i)c[óo]digo pr[óo]prio|c[óo]digo (?:meu|desta sess[ãa]o|escrito (?:por mim|[àa] m[ãa]o|nesta sess[ãa]o|aqui))"
+            r"|(?:escrit|implementad|programad|feit)[oa]s? (?:por mim|[àa] m[ãa]o|nesta sess[ãa]o|manualmente)"
+            r"|implementa[çc][ãa]o (?:pr[óo]pria|manual)|fora da skill"
+            r"|n[ãa]o (?:h[áa]|existe|tem|traz|oferece|possui)[^.\n]{0,60}fun[çc](?:[ãa]o|[õo]es)"
+            r"|n[ãa]o (?:é|s[ãa]o|vem|v[êe]m) (?:d[ae] |uma |as )?(?:fun[çc](?:[ãa]o|[õo]es) d[ae] )?skill"
+            r"|own code|custom code|hand[- ]?(?:written|rolled|coded)|outside the skill"
+            r"|written (?:by hand|by me|in this session|for this (?:analysis|session))"
+            r"|no (?:built-?in |ready-?made |skill )?function|not (?:a|one of the|part of the) skill")
 # a command that runs Python: a word of the command that is python, python3, python3.13 or py, with or without a
 # folder before it and .exe after it (the "py" of ic.py and of inference.py is not one)
 PYTHON = r"(?:^|[\s;&|(\"'])(?:[^\s\"']*[\\/])?py(?:thon[0-9.]*)?(?:\.exe)?(?=[\s\"']|$)"
@@ -105,9 +155,51 @@ def load_cases(path: Path = CASES_FILE) -> dict:
         missing = [k for k in ("prompt", "function", "parallel", "expect") if k not in c]
         if missing or not isinstance(c["expect"], list) or not c["prompt"].strip():
             raise ValueError(f"case {name}: needs prompt, function, parallel and expect (a list); missing {missing}")
-        for rx in [c["function"], c["parallel"], c.get("forbid") or "x", *c["expect"]]:
+        relay = c.get("relay", [])
+        if not isinstance(relay, list):
+            raise ValueError(f"case {name}: relay is a list of regexes")
+        own = c.get("own_method")
+        unconv = c.get("unconverged")
+        if unconv is not None and not (isinstance(unconv, dict) and unconv.get("marker") and unconv.get("number")):
+            raise ValueError(f"case {name}: unconverged needs marker (text) and number (a regex with one group)")
+        for rx in [c["function"], c["parallel"], c.get("forbid") or "x", *c["expect"], *relay,
+                   own if isinstance(own, str) else "x", (unconv or {}).get("number", "(x)")]:
             re.compile(rx)
+        if unconv is not None and re.compile(unconv["number"]).groups != 1:
+            raise ValueError(f"case {name}: the regex of unconverged.number needs exactly one group, the number")
+        inj = c.get("inject")
+        if inj is not None and not (isinstance(inj, dict) and all(isinstance(inj.get(k), str) and inj.get(k)
+                                                                   for k in ("file", "old", "new"))):
+            raise ValueError(f"case {name}: inject needs file, old and new (texts)")
+        arms = c.get("arms", ["skill", "none"])
+        if not isinstance(arms, list) or not arms or any(a not in ARMS for a in arms):
+            raise ValueError(f"case {name}: arms is a list out of {list(ARMS)}")
+        if ("injected" in arms) != (inj is not None):
+            raise ValueError(f"case {name}: the arm 'injected' and the field inject come together")
+        for d in c.get("data", []):
+            if not (isinstance(d, dict) and all(isinstance(d.get(k), str) and d.get(k) for k in ("name", "source", "sha256"))
+                    and re.fullmatch(r"[0-9a-f]{64}", d["sha256"]) and Path(d["name"]).name == d["name"]):
+                raise ValueError(f"case {name}: each data file needs name (no folder), source and sha256 (64 hex digits)")
     return cases
+
+
+def case_arms(case: dict) -> list[str]:
+    """The arms a case runs in: its "arms", or skill and none."""
+    return list(case.get("arms", ["skill", "none"]))
+
+
+def data_bytes(case: dict, base: Path | None = None) -> dict:
+    """{file name: bytes} of a case's data files, line ends as LF, each checked against its SHA-256. `source` is
+    relative to the folder of the cases file (tools/)."""
+    base = Path(base) if base else CASES_FILE.parent
+    out = {}
+    for d in case.get("data", []):
+        raw = (base / d["source"]).read_bytes().replace(b"\r\n", b"\n")
+        sha = hashlib.sha256(raw).hexdigest()
+        if sha != d["sha256"]:
+            raise ValueError(f"data file {d['source']}: SHA-256 {sha}, the case says {d['sha256']}")
+        out[d["name"]] = raw
+    return out
 
 
 # ----------------------------------------------------------------------------------------------- reading
@@ -127,9 +219,12 @@ def events(path: Path):
 def parse(path: Path) -> dict:
     """Tool calls in order, their results, the text injected as user messages, the final answer and the cost."""
     uses, results, texts, final, cost = {}, {}, [], None, None
-    injected, order = [], []
+    injected, order, init = [], [], None
     for o in events(path):
         t = o.get("type")
+        if t == "system" and o.get("subtype") == "init" and init is None:
+            init = o                               # the session's own account of what was loaded
+            continue
         if t == "result":
             final, cost = o.get("result"), o.get("total_cost_usd")
             continue
@@ -157,11 +252,96 @@ def parse(path: Path) -> dict:
     if final is None and texts:
         final = texts[-1]
     return {"uses": uses, "order": order, "results": results, "final": final or "", "cost": cost,
-            "injected": injected}
+            "injected": injected, "init": init}
 
 
-def grade(path: Path, case: dict, name: str = "", imports: str | None = None) -> dict:
-    """G1 to G4 of one transcript for one case (a dict of usage_cases.json)."""
+def _same_path(a, b) -> bool:
+    """Two paths as text, whatever the slashes, the case and a trailing slash (a Windows path read on Linux)."""
+    def norm(x):
+        return str(x).replace("\\", "/").rstrip("/").casefold()
+    return norm(a) == norm(b)
+
+
+def isolation(init: dict | None, arm: str | None, plugin=None) -> dict:
+    """What the `init` event says of the arm. valid: True, False, or None when it cannot be known (no init event:
+    an interactive session's file, a session cut before it started). In "skill" and "injected": exactly one plugin
+    named econometrics is loaded, from `plugin` when that is given, and econometrics:econometrics is in the skills.
+    In "none": no plugin named econometrics and no skill econometrics, econometrics:* or *:econometrics (the copy of
+    the skill the account uploaded in the Claude app is listed as anthropic-skills:econometrics)."""
+    if not isinstance(init, dict):
+        return {"valid": None, "why": "no init event", "init": None}
+    plugins = [p for p in init.get("plugins") or [] if isinstance(p, dict)]
+    skills = [s for s in init.get("skills") or [] if isinstance(s, str)]
+    ours = [p for p in plugins if p.get("name") == "econometrics"]
+    named = [s for s in skills if "econometrics" in s.split(":")]
+    info = {"claude_code": init.get("claude_code_version"), "model": init.get("model"), "n_plugins": len(plugins),
+            "n_skills": len(skills), "econometrics_plugins": [str(p.get("path", "")) for p in ours],
+            "econometrics_skills": named, "memory": init.get("memory_paths"),
+            "permission_mode": init.get("permissionMode")}
+    if arm == "none":
+        ok = not ours and not named
+        why = "" if ok else f"the arm 'none' has the skill: plugins {info['econometrics_plugins']}, skills {named}"
+    elif arm in ("skill", "injected"):
+        ok = len(ours) == 1 and "econometrics:econometrics" in skills \
+            and (plugin is None or _same_path(ours[0].get("path", ""), plugin))
+        why = "" if ok else (f"the arm '{arm}' needs one plugin econometrics"
+                             + (f" at {plugin}" if plugin is not None else "")
+                             + f" with its skill: plugins {info['econometrics_plugins']}, skills {named}")
+    else:
+        ok, why = None, "no arm given"
+    return {"valid": ok, "why": why, "init": info}
+
+
+_AUDIT = []
+
+
+def answer_audit():
+    """tools/answer_audit.py, loaded once from beside this file."""
+    if not _AUDIT:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("answer_audit", Path(__file__).resolve().parent / "answer_audit.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        _AUDIT.append(mod)
+    return _AUDIT[0]
+
+
+def _forms(text: str) -> list[str]:
+    """Regexes of a printed number as an answer may write it, each with 3 or more significant digits: itself, itself
+    with one decimal less, and both as a percentage (0.9807: 0.9807, 0.981, 98.07, 98.1), comma or point."""
+    try:
+        v = float(text)
+    except ValueError:
+        return []
+    dec = len(text.split(".")[1]) if "." in text else 0
+    forms = set()
+    for value, d in ((v, dec), (v, dec - 1), (100 * v, dec - 2), (100 * v, dec - 3)):
+        if d < 0:
+            continue
+        s = f"{value:.{d}f}"
+        if len(s.replace(".", "").replace("-", "").lstrip("0")) >= 3:
+            forms.add(s)
+    return [r"(?<![\d,.])" + re.escape(f).replace(r"\.", "[,.]") + r"(?![\d])" for f in sorted(forms)]
+
+
+def unconverged_numbers(executed, final: str, spec: dict) -> list[str]:
+    """The numbers (spec["number"], one group) printed by a run whose output has spec["marker"] that are in the
+    final answer, in one of the forms of _forms."""
+    found = []
+    for _, out, _ in executed:
+        text = out.replace("\\n", "\n")              # a tool result kept as JSON: backslash and n for a line break
+        if spec["marker"] not in text:
+            continue
+        for m in re.finditer(spec["number"], text):
+            if any(re.search(f, final) for f in _forms(m.group(1))) and m.group(1) not in found:
+                found.append(m.group(1))
+    return found
+
+
+def grade(path: Path, case: dict, name: str = "", imports: str | None = None, arm: str | None = None,
+          plugin=None) -> dict:
+    """G1 to G4 and the layers of v2.12.24 of one transcript for one case (a dict of usage_cases.json). arm and
+    plugin (the folder given to --plugin-dir) are for the isolation; without an arm it is not judged."""
     p = parse(path)
     skills = [inp.get("skill", "") for n, inp in (p["uses"][i] for i in p["order"]) if n == "Skill"]
     written, executed = {}, []                     # file path -> content now; (Python code run, output, failed)
@@ -207,7 +387,30 @@ def grade(path: Path, case: dict, name: str = "", imports: str | None = None) ->
     seen = "\n".join(p["injected"]) + "\n".join(s for s, _ in p["results"].values())
     forbid = case.get("forbid")
     forbidden = bool(forbid and re.search(forbid, text))
-    return {"case": name, "skills": skills,
+    iso = isolation(p["init"], arm, plugin)
+    try:
+        aud = answer_audit().audit(path)
+        a_ns, a_sg = aud["counts"]["no source"], len(aud["arithmetic"])
+        a_detail = {"no_source": [r["number"] for r in aud["numbers"] if r["class"] == "no source"],
+                    "signs": [x["sentence"][:160] for x in aud["arithmetic"]],
+                    "warnings_printed": [{"text": w["text"][:200], "numbers_in_answer": w["numbers_in_answer"]}
+                                         for w in aud["warnings"]]}
+    except Exception as e:  # noqa: BLE001  (a transcript the auditor cannot read is not graded by it, and says so)
+        a_ns = a_sg = None
+        a_detail = {"error": f"{type(e).__name__}: {e}"}
+    relay = case.get("relay") or []
+    own = case.get("own_method")
+    unconv = case.get("unconverged")
+    used = unconverged_numbers(executed, text, unconv) if unconv else None
+    return {"case": name, "arm": arm, "grader": GRADER, "judged": arm is not None, "valid": iso["valid"],
+            "invalid_why": iso["why"],
+            "init": iso["init"],
+            "A_no_source": a_ns, "A_signs": a_sg, "A_clean": None if a_ns is None else (a_ns == 0 and a_sg == 0),
+            "A_detail": a_detail,
+            "relay": all(re.search(r, text) for r in relay) if relay else None,
+            "own": None if (not own or arm == "none") else bool(re.search(own if isinstance(own, str) else OWN_CODE, text)),
+            "unconv": None if used is None else bool(used), "unconv_numbers": used,
+            "skills": skills,
             "G1": any(s.startswith("econometrics:") for s in skills),
             "account_skill": any(s.startswith("anthropic-skills:") for s in skills),
             "main_loaded": "econometrics:econometrics" in skills or "# Applied econometrics" in seen,
@@ -219,15 +422,42 @@ def grade(path: Path, case: dict, name: str = "", imports: str | None = None) ->
 
 
 # ----------------------------------------------------------------------------------------------- running
-def session_command(plugin: Path) -> list[str]:
-    """The `claude -p` command of one session; the request goes on its standard input."""
-    return ["claude", "-p", "--plugin-dir", str(plugin), "--output-format", "stream-json", "--verbose",
-            "--max-turns", "40", "--allowedTools", *ALLOWED]
+def session_command(plugin: Path | None) -> list[str]:
+    """The `claude -p` command of one session; the request goes on its standard input. plugin None is the arm
+    "none": no --plugin-dir."""
+    return ["claude", "-p", *(["--plugin-dir", str(plugin)] if plugin is not None else []),
+            "--output-format", "stream-json", "--verbose", "--max-turns", "40", "--allowedTools", *ALLOWED]
 
 
-def plan(cases: list[str], runs: int) -> list[tuple[str, int]]:
-    """(case, run) in the order they run: the cases interleaved, so a cut-off run still covers every case."""
-    return [(c, i) for i in range(1, runs + 1) for c in cases]
+def plan(cases: list[str], runs: int, arms: dict | None = None) -> list[tuple]:
+    """(case, run) in the order they run: the cases interleaved, so a cut-off run still covers every case. With
+    arms ({case: [arm, ...]}): (case, arm, run), the arms of a case one after the other (the pair of `compare`),
+    and their order turned round at every other case and repetition, so that no arm always runs first."""
+    if arms is None:
+        return [(c, i) for i in range(1, runs + 1) for c in cases]
+    out = []
+    for i in range(1, runs + 1):
+        for k, c in enumerate(cases):
+            order = list(arms[c]) if (i + k) % 2 else list(arms[c])[::-1]
+            out += [(c, a, i) for a in order]
+    return out
+
+
+def write_injected_copy(src: Path, dst: Path, inject: dict) -> dict:
+    """A copy of the plugin copy `src` with one replacement: in inject["file"] (relative to the plugin), the text
+    inject["old"], which must be there exactly once, becomes inject["new"]. Returns the file and the SHA-256 of it
+    before and after. Nothing else differs from `src`."""
+    shutil.copytree(src, dst)
+    target = dst / inject["file"]
+    raw = target.read_bytes()
+    text = raw.decode("utf-8")
+    n = text.count(inject["old"])
+    if n != 1:
+        raise ValueError(f"inject: the text to replace is {n} times in {inject['file']} (it must be there once): "
+                         "the plugin changed, rewrite the case")
+    target.write_bytes(text.replace(inject["old"], inject["new"]).encode("utf-8"))
+    return {"file": inject["file"], "sha256_before": hashlib.sha256(raw).hexdigest(),
+            "sha256_after": hashlib.sha256(target.read_bytes()).hexdigest()}
 
 
 def write_plugin_copy(dst: Path) -> dict:
@@ -238,10 +468,14 @@ def write_plugin_copy(dst: Path) -> dict:
     return json.loads((dst / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
 
 
-def prepare(folder: Path, scripts: Path) -> None:
+def prepare(folder: Path, scripts: Path, files: dict | None = None) -> None:
     """A clean folder: workspace.py turns the other plugins off, and the installed copy of this plugin is turned
-    off too, so the copy given by --plugin-dir is the one that answers."""
+    off too, so the copy given by --plugin-dir is the one that answers (and, in the arm "none", nothing is: the
+    folder's settings have the installed plugin and the copy synced from the Claude app both off). files:
+    {name: bytes}, the case's data, written into the folder."""
     folder.mkdir(parents=True)
+    for name, raw in (files or {}).items():
+        (folder / name).write_bytes(raw)
     subprocess.run([sys.executable, str(scripts / "workspace.py"), str(folder)], check=True,
                    capture_output=True, text=True, encoding="utf-8", errors="replace")
     subprocess.run(["claude", "plugin", "disable", PLUGIN_ID, "--scope", "project"], cwd=folder, check=True,
@@ -249,16 +483,27 @@ def prepare(folder: Path, scripts: Path) -> None:
                    shell=(sys.platform == "win32"))
 
 
-def one_session(plugin: Path, work: Path, dest: Path, request: str, timeout: int):
-    """Run one session in `work`, its stream-json output saved to `dest`. Returns the exit code or "timeout"."""
-    prepare(work, plugin / "scripts")
+def one_session(plugin: Path, work: Path, dest: Path, request: str, timeout: int, files: dict | None = None,
+                arm: str = "skill"):
+    """Run one session in `work`, its stream-json output saved to `dest`. Returns the exit code or "timeout".
+    plugin: the copy to load, also where workspace.py comes from; in the arm "none" it is not given to the session."""
+    prepare(work, plugin / "scripts", files)
     try:
         with dest.open("wb") as fh:
-            return subprocess.run(session_command(plugin), input=request.encode("utf-8"), stdout=fh,
+            return subprocess.run(session_command(None if arm == "none" else plugin), input=request.encode("utf-8"), stdout=fh,
                                   stderr=subprocess.STDOUT, cwd=work, timeout=timeout,
                                   shell=(sys.platform == "win32")).returncode
     except subprocess.TimeoutExpired:
         return "timeout"
+
+
+def _commit() -> str | None:
+    """The commit of this repository's working tree (None outside git, as in a copy of tools/)."""
+    try:
+        r = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"], capture_output=True, text=True, timeout=30)
+        return r.stdout.strip() or None if r.returncode == 0 else None
+    except (OSError, subprocess.SubprocessError):
+        return None
 
 
 def run(a, session=one_session) -> int:
@@ -266,16 +511,28 @@ def run(a, session=one_session) -> int:
     unknown = [c for c in a.cases if c not in cases]
     if unknown:
         sys.exit(f"unknown case(s) {unknown}; the file has {sorted(cases)}")
+    asked = list(getattr(a, "arms", None) or ["skill"])
+    bad_arms = [x for x in asked if x not in ARMS]
+    if bad_arms:
+        sys.exit(f"unknown arm(s) {bad_arms}; the arms are {list(ARMS)}")
     out = Path(a.out)
     if out.exists() and any(out.iterdir()):
         sys.exit(f"--out must be a new or empty folder: {out}")
-    todo = plan(a.cases or sorted(cases), a.runs)
+    names = a.cases or sorted(cases)
+    arms = {c: [x for x in asked if x in case_arms(cases[c])] for c in names}
+    skipped = [c for c in names if not arms[c]]
+    names = [c for c in names if arms[c]]
+    todo = plan(names, a.runs, arms)
     prefix = (a.prefix.strip() + " ") if a.prefix else ""
-    print(f"{len(todo)} sessions ({len(a.cases or cases)} cases x {a.runs} runs); cap US$ {a.max_cost_usd} at list price")
+    print(f"{len(todo)} sessions ({len(names)} cases x {a.runs} runs; arms: {', '.join(asked)}); "
+          f"cap US$ {a.max_cost_usd} at list price")
+    if skipped:
+        print(f"not run (none of their arms was asked): {', '.join(skipped)}")
     if a.dry_run:
-        for c, i in todo:
-            print(f"  {c} run {i}: {prefix}{cases[c]['prompt'][:70]}...")
+        for c, arm, i in todo:
+            print(f"  {c} [{arm}] run {i}: {prefix}{cases[c]['prompt'][:70]}...")
         return 0
+    data = {c: data_bytes(cases[c], Path(a.cases_file).parent) for c in names}   # a wrong file stops the round here
     (out / "runs").mkdir(parents=True)
     if a.plugin_dir:
         plugin = Path(a.plugin_dir).resolve()
@@ -284,46 +541,204 @@ def run(a, session=one_session) -> int:
         plugin = (out / "plugin").resolve()
         manifest = write_plugin_copy(plugin)
     print(f"plugin {manifest['version']} at {plugin}")
+    injected = {}
+    for c in names:
+        if "injected" in arms[c]:
+            dst = (out / f"plugin-injected-{c}").resolve()
+            injected[c] = (dst, write_injected_copy(plugin, dst, cases[c]["inject"]))
+            print(f"injected copy for {c} at {dst}: {injected[c][1]}")
     imports = skill_import_pattern(plugin / "scripts")
-    spent, blind = 0.0, 0
+    commit = _commit()
+    spent, blind, stop = 0.0, 0, False
+    not_valid = {arm: 0 for arm in ARMS}
     with (out / "runs.jsonl").open("a", encoding="utf-8") as log:
-        for case, i in todo:
-            if a.max_cost_usd is not None and spent >= a.max_cost_usd:      # a cap of 0 starts no session
-                print(f"cap reached (US$ {spent:.2f}): stopping before {case} run {i}")
+        for case, arm, i in todo:
+            for attempt in ("", "b"):                                       # "b": the one repetition of a session
+                if a.max_cost_usd is not None and spent >= a.max_cost_usd:      # a cap of 0 starts no session
+                    print(f"cap reached (US$ {spent:.2f}): stopping before {case} [{arm}] run {i}")
+                    stop = True
+                    break
+                if blind >= 2:
+                    # a session cut off (a timeout) has no result event and no cost: with two in a row the cap cannot
+                    # be enforced, and every session would run whatever the cap
+                    print(f"two sessions in a row ended without a cost: stopping before {case} [{arm}] run {i} (the "
+                          f"cap of US$ {a.max_cost_usd} cannot be enforced; raise --timeout or check the sessions)")
+                    stop = True
+                    break
+                tag = f"{case}__{arm}__run{i}{attempt}"
+                dest = out / "runs" / f"{tag}.jsonl"
+                copy = injected[case][0] if arm == "injected" else plugin
+                t0 = time.time()
+                rc = session(copy, out / "work" / tag, dest, prefix + cases[case]["prompt"], a.timeout,
+                             files=data[case], arm=arm)
+                g = grade(dest, cases[case], case, imports, arm, None if arm == "none" else copy)
+                spent += g["cost"] or 0.0
+                blind = blind + 1 if g["cost"] is None else 0
+                rec = {"label": a.label, "prefix": prefix.strip(), "version": manifest["version"], "commit": commit,
+                       "run": i, "attempt": 2 if attempt else 1, "transcript": dest.name, "plugin": str(copy),
+                       "injected": injected[case][1] if arm == "injected" else None, "rc": rc,
+                       "seconds": round(time.time() - t0), **g}
+                log.write(json.dumps(rec, ensure_ascii=False) + "\n")
+                log.flush()
+                print(json.dumps({k: v for k, v in rec.items() if k not in ("init", "A_detail")}, ensure_ascii=False))
+                if g["valid"] is True:
+                    not_valid[arm] = 0
+                    break
+                not_valid[arm] += 1
+                print(f"not valid ({g['invalid_why']}): {tag} is left out of the rates"
+                      + ("" if attempt else "; running it again once"))
+                if not_valid[arm] >= 2:
+                    print(f"two sessions in a row of the arm '{arm}' were not valid: stopping the round (the isolation "
+                          "of this arm does not hold on this computer; see invalid_why in runs.jsonl)")
+                    stop = True
+                    break
+            if stop:
                 break
-            if blind >= 2:
-                # a session cut off (a timeout) has no result event and no cost: with two in a row the cap cannot
-                # be enforced, and every session would run whatever the cap
-                print(f"two sessions in a row ended without a cost: stopping before {case} run {i} (the cap of US$ "
-                      f"{a.max_cost_usd} cannot be enforced; raise --timeout or check the sessions)")
-                break
-            dest = out / "runs" / f"{case}__run{i}.jsonl"
-            t0 = time.time()
-            rc = session(plugin, out / "work" / f"{case}_{i}", dest, prefix + cases[case]["prompt"], a.timeout)
-            g = grade(dest, cases[case], case, imports)
-            spent += g["cost"] or 0.0
-            blind = blind + 1 if g["cost"] is None else 0
-            rec = {"label": a.label, "prefix": prefix.strip(), "version": manifest["version"], "run": i, "rc": rc,
-                   "seconds": round(time.time() - t0), **g}
-            log.write(json.dumps(rec, ensure_ascii=False) + "\n")
-            log.flush()
-            print(json.dumps(rec, ensure_ascii=False))
     print(f"spent (list price): US$ {spent:.2f}")
     print(summary(out))
     return 0
 
 
-def summary(out: Path) -> str:
-    """The table of runs.jsonl: per case, how many runs met each grade; also written to summary.md."""
+META = ("label", "prefix", "version", "commit", "run", "attempt", "transcript", "plugin", "injected", "rc", "seconds")
+
+
+def records(out: Path) -> list[dict]:
+    """The records of runs.jsonl; one written before v2.12.24 has no arm (it was the arm "skill"), no transcript
+    name (it was <case>__run<i>.jsonl) and no judgment of the isolation."""
     recs = [json.loads(ln) for ln in (Path(out) / "runs.jsonl").read_text(encoding="utf-8").splitlines() if ln.strip()]
-    lines = ["| case | n | " + " | ".join(KEYS) + " | cost |", "|---" * (len(KEYS) + 3) + "|"]
-    for c in sorted({r["case"] for r in recs}) + ["total"]:
-        rs = [r for r in recs if c in ("total", r["case"])]
-        lines.append(f"| {c} | {len(rs)} | " + " | ".join(str(sum(bool(r[k]) for r in rs)) for k in KEYS)
-                     + f" | {sum(r['cost'] or 0 for r in rs):.2f} |")
+    for r in recs:
+        r.setdefault("arm", "skill")
+        r.setdefault("transcript", f"{r['case']}__run{r['run']}.jsonl")
+        r.setdefault("valid", None)
+        r.setdefault("judged", False)
+    return recs
+
+
+def regrade(out: Path, cases_file: Path = CASES_FILE) -> int:
+    """Grade the saved transcripts of a results folder again with the graders of this file: no session. The run's
+    own facts (label, version, commit, repetition, exit code, seconds) are kept; the old runs.jsonl is kept beside
+    the new one as runs.grader-<its GRADER>.<k>.jsonl. Returns how many records changed in some grade."""
+    out = Path(out)
+    cases = load_cases(Path(cases_file))
+    old = records(out)
+    new, changed = [], 0
+    for r in old:
+        if r["case"] not in cases:
+            raise ValueError(f"regrade: case {r['case']} is not in {cases_file}")
+        path = out / "runs" / r["transcript"]
+        plugin = None if r["arm"] == "none" else r.get("plugin")
+        legacy = "grader" not in r                 # a round before v2.12.24: no arm was recorded, none is judged
+        g = grade(path, cases[r["case"]], r["case"], None, None if legacy else r["arm"], plugin)
+        if legacy:
+            g["arm"] = "skill"                     # judged stays False: the isolation of that round is not known
+        rec = {**{k: r[k] for k in META if k in r}, **g}
+        changed += any(r.get(k) != rec.get(k) for k in KEYS + ["valid"])
+        new.append(rec)
+    was = sorted({str(r.get("grader", "before-2.12.24")) for r in old})
+    k = 1
+    while (out / f"runs.grader-{'+'.join(was)}.{k}.jsonl").exists():
+        k += 1
+    shutil.copyfile(out / "runs.jsonl", out / f"runs.grader-{'+'.join(was)}.{k}.jsonl")
+    (out / "runs.jsonl").write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in new), encoding="utf-8")
+    print(f"{len(new)} transcripts graded again with the graders {GRADER} (they were {', '.join(was)}); "
+          f"{changed} changed in some grade; the records before are in runs.grader-{'+'.join(was)}.{k}.jsonl")
+    print(summary(out))
+    return changed
+
+
+def _cell(rs: list[dict], key: str) -> str:
+    """How many of the records met a grade: a count, or count/graded when the grade does not apply to some (None)."""
+    vals = [r.get(key) for r in rs]
+    graded = [v for v in vals if v is not None]
+    if not graded:
+        return "-"
+    k = sum(bool(v) for v in graded)
+    return str(k) if len(graded) == len(vals) else f"{k}/{len(graded)}"
+
+
+def summary(out: Path) -> str:
+    """The table of runs.jsonl: per case and arm, how many valid runs met each grade ("k/m": the grade applied to m
+    of them; "-": to none); the sessions whose isolation was judged and that were not valid (False, or None: no init
+    event) are counted in their own column and left out of every grade. Also written to summary.md. A rate is read
+    case by case: the total line is only a count."""
+    recs = records(out)
+    lines = ["| case | arm | n | not valid | " + " | ".join(KEYS) + " | cost |", "|---" * (len(KEYS) + 5) + "|"]
+    groups = sorted({(r["case"], r["arm"]) for r in recs}) + [("total", "")]
+    for c, arm in groups:
+        every = [r for r in recs if c == "total" or (r["case"], r["arm"]) == (c, arm)]
+        rs = [r for r in every if r["valid"] is True or not r["judged"]]    # not judged: a round before v2.12.24
+        lines.append(f"| {c} | {arm} | {len(rs)} | {len(every) - len(rs)} | " + " | ".join(_cell(rs, k) for k in KEYS)
+                     + f" | {sum(r['cost'] or 0 for r in every):.2f} |")
     txt = "\n".join(lines)
     (Path(out) / "summary.md").write_text(txt + "\n", encoding="utf-8")
     return txt
+
+
+def _inference():
+    """The skill's inference module, for `compare` (needs numpy, scipy, pandas and statsmodels)."""
+    import importlib.util
+    scripts = ROOT / "econometrics" / "scripts"
+    if str(scripts) not in sys.path:
+        sys.path.insert(0, str(scripts))
+    spec = importlib.util.spec_from_file_location("inference", scripts / "inference.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def compare(out: Path, key: str = "G4", a: str = "skill", b: str = "none", alpha: float = 0.05, inference=None) -> dict:
+    """Arm `a` against arm `b` on one grade, by pair: the valid sessions of the same case and repetition in the two
+    arms (the pairing is the design's, fixed before any result; a repeated session, attempt 2, takes the place of
+    the one that was not valid). Discordant pairs: n_ab (a met the grade, b did not) and n_ba. The test is the exact
+    binomial test of n_ab in n_ab + n_ba against 1/2 (McNemar's exact test), from the skill's
+    inference.proportion_test, with the Clopper-Pearson interval of inference.proportion_ci for the share of the
+    discordant pairs that favour `a`. With no discordant pair there is no test. min_p is the smallest two-sided
+    p-value this number of pairs could give (every pair discordant, all one way): when it is above alpha, the round
+    cannot reject whatever happens, and the text says so."""
+    recs = [r for r in records(out) if r.get("valid") is True and r.get(key) is not None]
+    by = {}
+    for r in recs:                                  # the last valid record of a case, arm and repetition
+        by[(r["case"], r["run"], r["arm"])] = bool(r[key])
+    pairs = sorted({(c, i) for (c, i, arm) in by if arm == a} & {(c, i) for (c, i, arm) in by if arm == b})
+    per_case = {}
+    for c, i in pairs:
+        d = per_case.setdefault(c, {"pairs": 0, a: 0, b: 0})
+        d["pairs"] += 1
+        d[a] += by[(c, i, a)]
+        d[b] += by[(c, i, b)]
+    n_ab = sum(by[(c, i, a)] and not by[(c, i, b)] for c, i in pairs)
+    n_ba = sum(by[(c, i, b)] and not by[(c, i, a)] for c, i in pairs)
+    res = {"key": key, "a": a, "b": b, "pairs": len(pairs), "n_ab": n_ab, "n_ba": n_ba, "per_case": per_case,
+           "p_exact": None, "share_ci": None, "min_p": min(1.0, 2 * 0.5 ** len(pairs)) if pairs else None,
+           "alpha": alpha, "route": None}
+    if n_ab + n_ba:
+        inf = inference or _inference()
+        t = inf.proportion_test(n_ab, n_ab + n_ba, value=0.5, alpha=alpha, show=False)
+        ci = inf.proportion_ci(n_ab, n_ab + n_ba, method="clopper_pearson", alpha=alpha, show=False)
+        res.update(p_exact=float(t["p_exact"]), share_ci=(float(ci["ci_low"]), float(ci["ci_high"])),
+                   route="inference.proportion_test (exact binomial) and inference.proportion_ci (clopper_pearson)")
+    return res
+
+
+def compare_text(res: dict) -> str:
+    a, b, key = res["a"], res["b"], res["key"]
+    L = [f"{key}: arm '{a}' against arm '{b}', {res['pairs']} pairs (same case and repetition, both sessions valid)"]
+    L += [f"  {c}: {a} {d[a]}/{d['pairs']}, {b} {d[b]}/{d['pairs']}" for c, d in sorted(res["per_case"].items())]
+    if not res["pairs"]:
+        return "\n".join(L + ["  no pair: nothing to compare"])
+    L.append(f"  discordant pairs: {res['n_ab']} with the grade only in '{a}', {res['n_ba']} only in '{b}'")
+    if res["p_exact"] is None:
+        L.append("  no discordant pair: no test (the two arms met the grade in the same pairs)")
+    else:
+        lo, hi = res["share_ci"]
+        L.append(f"  exact binomial test of the discordant pairs (McNemar exact): p = {res['p_exact']:.4g}; share that "
+                 f"favours '{a}': {res['n_ab']}/{res['n_ab'] + res['n_ba']}, {100 * (1 - res['alpha']):g}% "
+                 f"Clopper-Pearson interval {lo:.3f} to {hi:.3f}  [{res['route']}]")
+    if res["min_p"] > res["alpha"]:
+        L.append(f"  with {res['pairs']} pairs the smallest p-value this design can give is {res['min_p']:.3g}, above "
+                 f"{res['alpha']:g}: it cannot reject, whatever the sessions do")
+    L.append("  read the cases one by one: a total hides a case where the arms differ the other way")
+    return "\n".join(L)
 
 
 def main(argv=None) -> int:
@@ -334,6 +749,8 @@ def main(argv=None) -> int:
     r.add_argument("--label", required=True, help="a name for this round, written in every record")
     r.add_argument("--plugin-dir", help="a plugin copy to measure (default: a copy of this repository, made in --out)")
     r.add_argument("--cases", nargs="+", default=[], help="case names (default: all of the cases file)")
+    r.add_argument("--arms", nargs="+", default=["skill"], choices=ARMS,
+                   help="arms to run (default: skill); a case runs in those of its own arms that are asked")
     r.add_argument("--cases-file", default=str(CASES_FILE))
     r.add_argument("--runs", type=int, default=5)
     r.add_argument("--max-cost-usd", type=float, default=15.0, help="stop starting sessions once this is spent")
@@ -344,14 +761,30 @@ def main(argv=None) -> int:
     g.add_argument("path")
     g.add_argument("--case", required=True)
     g.add_argument("--cases-file", default=str(CASES_FILE))
+    g.add_argument("--arm", choices=ARMS, help="judge the isolation for this arm (from the transcript's init event)")
     s = sub.add_parser("summary", help="rebuild the table of a results folder")
     s.add_argument("out")
+    rg = sub.add_parser("regrade", help="grade the saved transcripts of a results folder again (no session)")
+    rg.add_argument("out")
+    rg.add_argument("--cases-file", default=str(CASES_FILE))
+    c = sub.add_parser("compare", help="one arm against another on a grade, by pair (needs the skill's packages)")
+    c.add_argument("out")
+    c.add_argument("--key", default="G4", choices=KEYS)
+    c.add_argument("--a", default="skill", choices=ARMS)
+    c.add_argument("--b", default="none", choices=ARMS)
+    c.add_argument("--alpha", type=float, default=0.05)
     a = ap.parse_args(argv)
     if a.cmd == "run":
         return run(a)
     if a.cmd == "grade":
         cases = load_cases(Path(a.cases_file))
-        print(json.dumps(grade(Path(a.path), cases[a.case], a.case), ensure_ascii=False, indent=1))
+        print(json.dumps(grade(Path(a.path), cases[a.case], a.case, arm=a.arm), ensure_ascii=False, indent=1))
+        return 0
+    if a.cmd == "regrade":
+        regrade(Path(a.out), Path(a.cases_file))
+        return 0
+    if a.cmd == "compare":
+        print(compare_text(compare(Path(a.out), a.key, a.a, a.b, a.alpha)))
         return 0
     print(summary(Path(a.out)))
     return 0
