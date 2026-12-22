@@ -162,16 +162,28 @@ check("'the manifest is asked of the delivery': a script with the manifest and a
       "and the module alone gives 'no_run_manifest'",
       lambda: (reporting.deliverable_check([script(END), script("def f():\n    return 1\n")], show=False)["passed"]
                and codes("def f():\n    return 1\n") == ["no_run_manifest"]))
+_UNSEEN = ('import reporting\ngetattr(reporting, "run_manifest")(simulated=True)\n',
+           "import functools, reporting\nfunctools.partial(reporting.run_manifest, simulated=True)()\n",
+           "import reporting\nf, g = reporting.run_manifest, 1\nf(simulated=True)\n",
+           "import reporting\nf: object = reporting.run_manifest\nf(simulated=True)\n")
 _NB = TMP / "a.ipynb"
 _NB.write_text('{"cells": [], "metadata": {}, "nbformat": 4, "nbformat_minor": 5}', encoding="utf-8")
 check("the limits the docstring and the entry state hold as stated: the study card is not read (a manifest that names "
       "a card that does not exist passes), a path built in pieces is not seen, a call under a condition that never "
-      "holds counts, a notebook and a folder are refused, each for its own reason",
+      "holds or inside a function that is never called counts, four calls the syntax tree does not show are not "
+      "seen (getattr, partial, unpacking, an annotated assignment), /home/claude inside a longer path is not taken "
+      "for the sandbox folder, a notebook and a folder are refused, each for its own reason",
       lambda: (codes('import reporting\nreporting.run_manifest(simulated=True, study_card="nao_existe.json")\n') == []
                and codes('import os\nD = os.path.join("/home", "claude", "a.csv")\n' + END) == []
                and codes("import reporting\nif False:\n    reporting.run_manifest()\n") == []
                and "study card" in reporting.deliverable_check.__doc__ and "A path built in pieces" in entry
-               and "a call under a condition that never holds counts as a call" in entry
+               and "a call under a condition that never holds, or inside a function that is never called, counts as a call" in entry
+               and codes("import reporting\ndef end():\n    reporting.run_manifest(simulated=True)\n") == []
+               and [codes(s_) for s_ in _UNSEEN] == [["no_run_manifest"]] * 4
+               and missing(flat(reporting.deliverable_check.__doc__), ("through getattr or functools.partial", "(unpacking, an annotated assignment)",
+                                                                      "inside a function that is never called")) == []
+               and "a call through `getattr` or `functools.partial`, or by a name bound by unpacking or by an annotated assignment" in entry
+               and codes('D = "/data/home/claude/x.csv"\n' + END) == [] and "`/home/claude` after a letter, a digit or a dot" in entry
                and _refused(_NB, "reads .py scripts only") and _NB.is_file() and _refused(TMP, "is a folder")))
 
 
@@ -220,12 +232,12 @@ val = read("VALIDATION.md")
 check("VALIDATION.md has the row of reporting.deliverable_check at level B, and the README names the function",
       lambda: (len(re.findall(r"^\| `reporting\.deliverable_check` \| B \|", val, re.M)) == 1
                and "`reporting.deliverable_check` (v2.12.26)" in read("README.md")))
-check("the entry gives the mutants and the pairs as counted: 21 pairs for paths and 17 for calls in "
+check("the entry gives the mutants and the pairs as counted: 23 pairs for paths and 17 for calls in "
       "tests/test_reporting.py (the lengths of its two tables, read by AST)",
       lambda: ({n.targets[0].id: len(n.value.elts) for n in ast.parse(read("tests/test_reporting.py")).body
                 if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") in ("_FORB", "_MAN")}
-               == {"_FORB": 21, "_MAN": 17} and "21 for paths" in ef and "17 for calls" in ef
-               and "109 mutants of the new code, 109 caught with a FAIL line" in ef))
+               == {"_FORB": 23, "_MAN": 17} and "23 for paths" in ef and "17 for calls" in ef
+               and "112 mutants of the new code, 112 caught with a FAIL line" in ef))
 
 # ---- counts and package
 _m = re.search(r"\*\*Checks:\*\* (\d+) in (\d+) files", entry)
