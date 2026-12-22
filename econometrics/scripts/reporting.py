@@ -906,8 +906,10 @@ def _script_source(path: Path):
     raw = path.read_bytes()
     loose = raw.decode("utf-8", errors="replace")
     py = f"Python {sys.version_info[0]}.{sys.version_info[1]}"
+    enc = None
     try:      # the declaration is looked for in the first two lines, with any of the three line ends
         enc = tokenize.detect_encoding(io.BytesIO(raw.replace(b"\r\n", b"\n").replace(b"\r", b"\n")).readline)[0]
+        text = raw.decode(enc)
     except SyntaxError as e:
         try:  # detect_encoding stops at a byte that is not UTF-8 in those two lines: say the byte, as below
             raw.decode("utf-8-sig")
@@ -915,14 +917,13 @@ def _script_source(path: Path):
             return (loose, None, f"has a byte that is not valid utf-8 on line {_line_at(e2.object, e2.start)}",
                     _FIX_BYTES)
         return loose, None, f"does not compile under {py} (SyntaxError: {e.msg})", _FIX_CODE
-    try:
-        text = raw.decode(enc)
     except UnicodeDecodeError as e:           # e.object is what was decoded: with a BOM, the bytes after it
-        return (loose, None, f"has a byte that is not valid {'utf-8' if enc == 'utf-8-sig' else enc} on line "
+        return (loose, None, f"has a byte that is not valid {'utf-8' if enc in (None, 'utf-8-sig') else enc} on line "
                 f"{_line_at(e.object, e.start)}", _FIX_BYTES)
     except (LookupError, UnicodeError):       # a declared codec that is not a text encoding: rot13, hex, undefined
-        return (loose, None, f"does not compile under {py} (it declares the encoding {enc}, which is not a text "
-                "encoding)", _FIX_CODE)
+        m = re.search(rb"coding[:=][ \t]*([-\w.]+)", raw[:400])      # (raised by detect_encoding itself in Python 3.14)
+        return (loose, None, f"does not compile under {py} (it declares the encoding "
+                f"{m.group(1).decode('ascii', 'replace') if m else '?'}, which is not a text encoding)", _FIX_CODE)
     if "\x00" in text:
         return text, None, f"has a null byte on line {_line_at(text, text.index(chr(0)))}", _FIX_BYTES
     with warnings.catch_warnings():           # a SyntaxWarning of the script (an invalid escape) is not a finding here
