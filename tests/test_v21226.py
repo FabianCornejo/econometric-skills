@@ -185,16 +185,22 @@ check("'comments included': a listed path in a comment is found; 'never runs the
       lambda: (codes("# saved in /home/claude/a.csv\n" + END) == ["forbidden_path"]
                and codes("import sys\nsys.exit(3)\n" + END) == [] and "comments included" in DOC
                and "without running them" in DOC, codes("# saved in /home/claude/a.csv\n" + END)))
-check("which paths count, as the entry says: not after a letter, a digit, a dot or ~ (four scripts pass), not a longer "
-      "name (three pass), and at the end of a sentence it does",
+check("which paths count, as the entry says: not after a letter, a digit, a dot, ~ or a closing brace (one script for "
+      "each passes, six in all), not a longer name (four pass, one of them /tmp/claude-notes), and at the end of a "
+      "sentence it does, as does /tmp/claude-0",
       lambda: ([codes(s + END) for s in ('D = "/data/home/claude/x"\n', 'U = "https://x.org/home/claude/x"\n',
-                                         'D = "./tmp/claude/x"\n', 'D = "~/tmp/claude-test/x"\n', 'D = "/home/claudia/x"\n',
-                                         'D = "/tmp/claude.csv"\n', 'D = "/mnt/user-data.bak/x"\n')] == [[]] * 7
+                                         'V = "http://127.0.0.1/home/claude/x"\n', 'D = "./tmp/claude/x"\n',
+                                         'D = "~/tmp/claude-test/x"\n', 'b = "."\nD = f"{b}/mnt/user-data/x"\n',
+                                         'D = "/home/claudia/x"\n', 'D = "/tmp/claude.csv"\n', 'D = "/mnt/user-data.bak/x"\n',
+                                         'D = "/tmp/claude-notes/x"\n')] == [[]] * 10
                and codes("# saved in /home/claude.\n" + END) == ["forbidden_path"]
-               and missing(ef, ("after a letter, a digit, a dot or `~` it does not", "`/data/home/claude`", "`./tmp/claude`",
-                                "`~/tmp/claude-test`", "`/tmp/claude.csv`", "`/mnt/user-data.bak`",
+               and codes('D = "/tmp/claude-0/x"\n' + END) == ["forbidden_path"]
+               and missing(ef, ("after a letter, a digit, a dot, `~` or the closing brace of an interpolated piece it does not",
+                                "`/data/home/claude`", "`./tmp/claude`", "`~/tmp/claude-test`", "`/tmp/claude.csv`",
+                                "`/mnt/user-data.bak`", "after `/tmp/claude` only a hyphen and a number count",
                                 "at the end of a string, of a line or of a sentence it does")) == [],
-               missing(ef, ("after a letter, a digit, a dot or `~` it does not", "`/tmp/claude.csv`"))))
+               missing(ef, ("after a letter, a digit, a dot, `~` or the closing brace of an interpolated piece it does not",
+                            "after `/tmp/claude` only a hyphen and a number count"))))
 check("a path joined at run time is not seen and a path written whole inside an f-string is, as the docstring and the "
       "entry say",
       lambda: (codes('import os\nD = os.path.join("/home", "claude", "a.csv")\n' + END) == []
@@ -216,12 +222,47 @@ check("the rule of the manifest as the three texts state it: a script and the mo
                and missing(ef, ("The manifest is asked of each script, unless another script of the call imports it",
                                 "neither does a second script with no call that nobody imports, though the first has the manifest")) == [],
                (codes(_main, _mod), codes(_mod), codes(_main, _mod, _side))))
+_SCOPE = ("it gives the finding for any script of the call without the call, a teaching example included. ",
+          "and gives the finding for any script of the call without the call, a teaching example included. ")
 check("the scope of the rule is said and not decided: the three texts say the function cannot tell a script that "
-      "produces numbers for a report, and none says the item does not apply to some kind of script",
-      lambda: ("The function cannot tell which script that is" in DOC and "The function cannot tell which script that is" in sf
-               and "the function cannot tell which script that is" in ef
-               and not [t for t in (DOC, sf, ef) if "does not apply to" in t or "it does not apply" in t.replace("\"does not apply\"", "")],
-               [("does not apply" in t) for t in (DOC, sf, ef)]))
+      "produces numbers for a report, in one sentence that ends at the teaching example (the docstring and the "
+      "reference in the same words), and none says that the item does not apply to some kind of script, that it is "
+      "not asked of one, or that the reader decides",
+      lambda: ("The function cannot tell which script that is: " + _SCOPE[0] + "A script that another one imports" in DOC
+               and "The function cannot tell which script that is: " + _SCOPE[0] + "Nor does it read" in sf
+               and "the function cannot tell which script that is, " + _SCOPE[1] + "A script that another one imports" in ef
+               and not [t for t in (DOC, sf, ef) if re.search(r"does not apply to|it does not apply|is not asked of a|"
+                                                               r"not required (?:of|for)|the reader (?:says|decides)",
+                                                               t.replace("\"does not apply\"", ""))],
+               [bool(re.search(r"does not apply|the reader", t)) for t in (DOC, sf, ef)]))
+_wmod = script("import reporting\ndef fecha():\n    return reporting.run_manifest(simulated=True)\n", "comum.py")
+_wa = script("import comum\ncomum.fecha()\n", "estimar.py")
+_cyc = [script("import volta_b\nprint(1.5)\n", "volta_a.py"), script("import volta_a\nprint(2.5)\n", "volta_b.py")]
+_wnum = [script("import conf_num\n" + END, "principal_num.py"), script("print(1.5)\n", "conf_num.py")]
+check("the limits of the rule of the manifest are in the three texts, each with the behaviour it states: a call made "
+      "through a function of the imported module is not seen (the script gets the finding); an imported script is "
+      "not asked, also when it prints numbers; scripts that import each other pass; with a script that was not "
+      "parsed the call is asked of no script",
+      lambda: (codes(_wa, _wmod) == ["no_run_manifest"] and codes(*_wnum) == [] and codes(_wnum[1]) == ["no_run_manifest"]
+               and codes(*_cyc) == [] and codes(_cyc[0]) == ["no_run_manifest"]
+               and codes(_side, script("def f(:\n", "quebra.py")) == ["script_not_parsed"]
+               and missing(DOC, ("a function of a module the script imports that makes the call",
+                                 "is taken for a module and is not asked for the call: also when it prints numbers of its own, "
+                                 "when the import is written where it never runs",
+                                 "Scripts that import each other in a circle pass with no call in any",
+                                 "the call is then asked of no script of the call")) == []
+               and missing(ef, ("a function of a module the script imports that makes the call",
+                                "is taken for a module and is not asked for the call: also when it prints numbers of its own, "
+                                "when the import is written where it never runs",
+                                "Scripts that import each other in a circle pass with no call in any",
+                                "the call is asked of no script of the call")) == []
+               and missing(sf, ("A call made through a function of a module the script imports is not seen in the script",
+                                "is taken for a module and is not asked for the call: also when it prints numbers of its own, "
+                                "when the import is written where it never runs",
+                                "Scripts that import each other in a circle pass with no call in any",
+                                "the call is asked of no script")) == [],
+               (codes(_wa, _wmod), codes(*_cyc), missing(DOC, ("a function of a module the script imports that makes the call",)),
+                missing(ef, ("the call is asked of no script of the call",)), missing(sf, ("the call is asked of no script",)))))
 check("what the function does not read, as the docstring says: the study card (a manifest that names a card that does "
       "not exist passes) and the place and the arguments of the call (run_manifest() as the first statement passes)",
       lambda: (codes('import reporting\nreporting.run_manifest(simulated=True, study_card="nao_existe.json")\n') == []
@@ -232,7 +273,8 @@ check("what the function does not read, as the docstring says: the study card (a
 check("what the texts say of the calls is stated once in each: whose function it is cannot be told, a call that never "
       "runs counts, and a call made in another way is not seen (the scripts are in the table of tests/test_reporting.py)",
       lambda: (missing(DOC, ("whose function it is cannot be told", "A call made in another way is not seen (getattr, "
-                             "functools.partial, a name bound by unpacking, by an annotated assignment or from another name)",
+                             "functools.partial, a name bound by unpacking, by an annotated assignment or from another name, "
+                             "a function of a module the script imports that makes the call)",
                              "and the finding is then a false alarm")) == []
                and missing(ef, ("The function cannot tell whose function the name is", "A call made in another way is not seen, "
                                 "and the finding is then a false alarm")) == [],
@@ -264,15 +306,16 @@ check("'PASSED' covers the two items read and no more: the printed line says wha
 
 # ---- the codes: the ones the entry names are the ones in the source, function by function
 def _finding_calls(path, func=None):
-    """The calls to _finding in a source file (in one function of it, when named), each as (line, the code= value or None)."""
+    """The calls to _finding in a source file (in one function of it, when named), each as (line, the code or None): the
+    code is the keyword code= or a fourth positional argument ("?" when it is not a literal)."""
     tree = ast.parse(Path(path).read_text(encoding="utf-8"))
     nodes = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == func] if func else [tree]
     out = []
     for top in nodes:
         for n in ast.walk(top):
             if isinstance(n, ast.Call) and (getattr(n.func, "id", None) == "_finding" or getattr(n.func, "attr", None) == "_finding"):
-                kw = [k for k in n.keywords if k.arg == "code"]
-                out.append((n.lineno, kw[0].value.value if kw and isinstance(kw[0].value, ast.Constant) else ("?" if kw else None)))
+                kw = [k.value for k in n.keywords if k.arg == "code"] + list(n.args[3:4])
+                out.append((n.lineno, kw[0].value if kw and isinstance(kw[0], ast.Constant) else ("?" if kw else None)))
     return out
 
 
@@ -296,8 +339,8 @@ check("the entry names, function by function, the codes that are in the source o
 _others = [p for p in sorted((ROOT / "econometrics" / "scripts").glob("*.py")) if p.name != "reporting.py"]
 _calls = {p.name: _finding_calls(p) for p in _others}
 check("the functions of the other modules pass no code yet (the entry says so): every call to _finding outside "
-      "reporting.py, read by the syntax tree, has no code= (more than 100 calls are read); this check goes when the "
-      "first module is revised",
+      "reporting.py, read by the syntax tree, has no code, by keyword or as a fourth argument (more than 100 calls "
+      "are read); this check goes when the first module is revised",
       lambda: ("The other functions' findings get a code when their module is revised." in entry
                and sum(len(v) for v in _calls.values()) > 100
                and [(n, ln) for n, v in _calls.items() for ln, c in v if c is not None] == [],
@@ -307,13 +350,18 @@ check("the functions of the other modules pass no code yet (the entry says so): 
 # ---- the examples named in the entry, VALIDATION.md and the README
 _ex = sorted(q for q in (ROOT / "examples").glob("*.py") if not q.name.startswith("_"))
 _helpers = sorted(q for q in (ROOT / "examples").glob("*.py") if q.name.startswith("_"))
-_exm = [q.name for q in _ex if "no_run_manifest" in codes(q, *_helpers)]
+
+
+def _examples():
+    exm = [q.name for q in _ex if "no_run_manifest" in codes(q, *_helpers)]       # computed here: a call that raises is a FAIL
+    return (f"Of the {len(_ex)} example scripts of this repository, each passed with the helper module it imports, "
+            f"{len(exm)} have no call to `run_manifest` and get the finding" in ef and len(_helpers) == 1
+            and 0 < len(exm) < len(_ex), (len(_ex), len(exm), [q.name for q in _helpers]))
+
+
 check("the entry's sentence on the repository's example scripts has the numbers the function gives today: how many "
       "examples there are (the helper module is not one) and in how many the finding comes when each is passed with "
-      "the helper it imports",
-      lambda: (f"Of the {len(_ex)} example scripts of this repository, each passed with the helper module it imports, "
-               f"{len(_exm)} have no call to `run_manifest` and get the finding" in ef and len(_helpers) == 1
-               and 0 < len(_exm) < len(_ex), (len(_ex), len(_exm), [q.name for q in _helpers])))
+      "the helper it imports", _examples)
 val = read("VALIDATION.md")
 check("VALIDATION.md has the row of reporting.deliverable_check at level B, and the README names the function",
       lambda: (len(re.findall(r"^\| `reporting\.deliverable_check` \| B \|", val, re.M)) == 1

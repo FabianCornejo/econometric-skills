@@ -29,6 +29,7 @@ deliverable_check(scripts)               reads the scripts of a delivery (it doe
 from __future__ import annotations
 
 import ast
+import codecs
 import hashlib
 import io
 import unicodedata
@@ -866,7 +867,7 @@ def run_manifest(data: dict | pd.DataFrame | None = None, files: list | None = N
 # (in a Claude cloud session: /mnt/user-data, /mnt/skills, /mnt/project, /mnt/attach, /home/claude, /root/.claude,
 # /tmp/claude-0; in saved Claude Code transcripts: the scratchpad on Windows) or is the one section 4 of SKILL.md
 # names; none comes from memory, and the list does not hold every sandbox path.
-_LEFT = r"(?<![\w.~])"           # not after a letter, a digit, a dot or ~: a longer path, a URL, ./x and ~/x are not it
+_LEFT = r"(?<![\w.~}])"          # not after a letter, a digit, a dot, ~ or }: a longer path, a URL, ./x, ~/x, {base}/x
 _RIGHT = r"(?![\w-]|\.\w)"       # the name ends here: "/home/claude." closing a sentence is it, "/home/claude.bak" is not
 _FORBIDDEN_PATHS = (
     ("the versioned plugin cache folder",
@@ -875,7 +876,7 @@ _FORBIDDEN_PATHS = (
      re.compile(_LEFT + r"/mnt/(?:user-data|skills|project|attach)" + _RIGHT
                 + "|" + _LEFT + r"/home/claude" + _RIGHT
                 + "|" + _LEFT + r"/root/\.claude" + _RIGHT
-                + "|" + _LEFT + r"/tmp/claude(?:-\w[\w-]*)?" + _RIGHT
+                + "|" + _LEFT + r"/tmp/claude(?:-\d+)?" + _RIGHT
                 + r"|(?i:AppData[\\/]+Local[\\/]+Temp[\\/]+claude)(?=[\\/])")),
 )
 _FORBIDDEN_LISTED = ("/mnt/user-data, /mnt/skills, /mnt/project, /mnt/attach, /home/claude, /root/.claude, "
@@ -890,42 +891,69 @@ def _line_at(text, pos: int) -> int:
     return text.count(lf, 0, pos) + text.count(cr, 0, pos) - text.count(crlf, 0, pos) + 1
 
 
-_FIX_BYTES = "save the script as UTF-8, or in the encoding it declares, without that byte, and check it again"
+_FIX_BYTES = ("save the script as UTF-8 without that byte, with no encoding declaration that says otherwise, and "
+              "check it again")
 _FIX_CODE = "correct the script so that it compiles, run it, and check it again"
+
+
+def _utf8_or(enc) -> str:
+    """"utf-8" for no declaration, a BOM or any spelling of UTF-8 (utf8, U8, cp65001); otherwise the declared name."""
+    try:
+        return "utf-8" if enc is None or codecs.lookup(enc).name in ("utf-8", "utf-8-sig") else enc
+    except LookupError:
+        return enc
+
+
+def _declared(raw: bytes) -> str:
+    """The encoding a source file declares in its first two lines, as written there ("" when it declares none)."""
+    m = re.search(rb"coding[:=][ \t]*([-\w.]+)", b"\n".join(re.split(rb"\r\n|\r|\n", raw, maxsplit=2)[:2]))
+    return m.group(1).decode("ascii", "replace") if m else ""
+
+
+def _short(text, n: int = 240) -> str:
+    """A text no longer than n characters: its head and its tail around "..." when it is longer."""
+    text = str(text)
+    return text if len(text) <= n else text[:n // 2] + "..." + text[-(n // 3):]
 
 
 def _script_source(path: Path):
     """(text, syntax tree or None, why there is no tree, what to do about it) of a .py file.
 
-    The text is decoded strictly in the encoding the file declares (UTF-8 with no declaration; a BOM means UTF-8). A
-    byte outside it, or a null byte, is reported as that, with its line, and the file is not parsed; nothing is said
-    then about whether it compiles, because that depends on the Python version (3.14 refuses to run a file with a
-    byte outside its encoding; 3.10 to 3.13 run it when the byte is in a comment and the file has a BOM or declares
-    utf-8; 3.10 runs a file with a null byte). Otherwise the text is compiled, never run, which is the interpreter's
-    own answer, and then parsed. The text is returned either way, so that a path can still be searched."""
+    A null byte is looked for first. Then the text is decoded strictly in the encoding the file declares (UTF-8 with
+    no declaration; a BOM means UTF-8). A null byte, or a byte outside the encoding, is reported as that, with its
+    line, and the file is not parsed; nothing is said then about whether it compiles, because that depends on the
+    Python version (3.14 refuses to run a file with a byte outside its encoding; 3.10 to 3.13 run it when the byte
+    is in a comment and the file has a BOM or declares utf-8; 3.10 runs a file with a null byte). Otherwise the text
+    is compiled, never run, and then parsed. Compiling is the interpreter's own answer, but for code within a few
+    levels of the compiler's nesting limit (this function is called from deeper than a script is) and for a declared
+    encoding that is not ASCII compatible (cp037), which the interpreter reads in another way. The text is returned
+    either way, so that a path can still be searched."""
     raw = path.read_bytes()
     loose = raw.decode("utf-8", errors="replace")
     py = f"Python {sys.version_info[0]}.{sys.version_info[1]}"
-    enc = None
+    if b"\x00" in raw:                        # before the declaration is read: Python 3.14 stops there with other words
+        return loose, None, f"has a null byte on line {_line_at(raw, raw.index(0))}", _FIX_BYTES
+    enc, named = None, _declared(raw)
     try:      # the declaration is looked for in the first two lines, with any of the three line ends
         enc = tokenize.detect_encoding(io.BytesIO(raw.replace(b"\r\n", b"\n").replace(b"\r", b"\n")).readline)[0]
         text = raw.decode(enc)
     except SyntaxError as e:
-        try:  # detect_encoding stops at a byte that is not UTF-8 in those two lines: say the byte, as below
-            raw.decode("utf-8-sig")
-        except UnicodeDecodeError as e2:
-            return (loose, None, f"has a byte that is not valid utf-8 on line {_line_at(e2.object, e2.start)}",
-                    _FIX_BYTES)
+        if not (e.msg or "").startswith(("unknown encoding", "encoding problem")):      # not about the declaration:
+            try:  # detect_encoding stopped at a byte that is not UTF-8 in those two lines: say the byte, as below
+                raw.decode("utf-8-sig")
+            except UnicodeDecodeError as e2:
+                return (loose, None, f"has a byte that is not valid utf-8 on line {_line_at(e2.object, e2.start)}",
+                        _FIX_BYTES)
+            if named:                         # Python 3.14 decodes those lines in the declared codec, and it failed
+                return (loose, None, f"does not compile under {py} (it declares the encoding {named}, which could not "
+                        "decode it)", _FIX_CODE)
         return loose, None, f"does not compile under {py} (SyntaxError: {e.msg})", _FIX_CODE
     except UnicodeDecodeError as e:           # e.object is what was decoded: with a BOM, the bytes after it
-        return (loose, None, f"has a byte that is not valid {'utf-8' if enc in (None, 'utf-8-sig') else enc} on line "
-                f"{_line_at(e.object, e.start)}", _FIX_BYTES)
-    except (LookupError, UnicodeError):       # a declared codec that is not a text encoding: rot13, hex, undefined
-        m = re.search(rb"coding[:=][ \t]*([-\w.]+)", raw[:400])      # (raised by detect_encoding itself in Python 3.14)
-        return (loose, None, f"does not compile under {py} (it declares the encoding "
-                f"{m.group(1).decode('ascii', 'replace') if m else '?'}, which is not a text encoding)", _FIX_CODE)
-    if "\x00" in text:
-        return text, None, f"has a null byte on line {_line_at(text, text.index(chr(0)))}", _FIX_BYTES
+        return (loose, None, f"has a byte that is not valid {_utf8_or(enc)} on line {_line_at(e.object, e.start)}",
+                _FIX_BYTES)
+    except (LookupError, UnicodeError) as e:  # a declared codec that is not for text (rot13, hex) or decodes nothing
+        return (loose, None, f"does not compile under {py} (it declares the encoding {named or '?'}, which "
+                + ("is not a text encoding)" if isinstance(e, LookupError) else "could not decode it)"), _FIX_CODE)
     with warnings.catch_warnings():           # a SyntaxWarning of the script (an invalid escape) is not a finding here
         warnings.simplefilter("ignore")
         try:
@@ -938,6 +966,8 @@ def _script_source(path: Path):
                     "compiler goes)", _FIX_CODE)
         except MemoryError:
             return text, None, f"does not compile under {py} (MemoryError: the compiler ran out of memory on it)", _FIX_CODE
+        except ValueError as e:               # a lone surrogate in the decoded text (a declared unicode_escape, utf-7)
+            return text, None, f"does not compile under {py} ({type(e).__name__}: {_short(str(e), 160)})", _FIX_CODE
         try:
             return text, ast.parse(text, filename=str(path)), None, None
         except (RecursionError, MemoryError, SyntaxError, ValueError) as e:      # it compiled, yet no tree here
@@ -1005,18 +1035,20 @@ def deliverable_check(scripts, show: bool = True) -> dict:
       "scripts"   list of dicts with keys ["script", "parsed", "forbidden_paths", "run_manifest_calls",
                   "imported_by"], one per script: "forbidden_paths" a list of dicts with keys ["line", "kind",
                   "text"]; "run_manifest_calls" a count, None when the script was not parsed; "imported_by" the
-                  names of the scripts of the call that import it
+                  names of the scripts of the call that import it, None when a script of the call was not parsed
+                  (the call is then asked of no script)
       "used"      dict, keys ["scripts", "python", "skill_version"]
       "warnings"  list of dicts with keys ["level", "message", "action", "code"], level "warning"; the codes are
                   "forbidden_path", "no_run_manifest" (one finding per script) and "script_not_parsed"
 
     The rules. (1) is for every delivered script (SKILL.md, section 4, "Deliver code"). (2) is written for a script
-    that produces numbers for a report (section 4: "Scripts behind a report end with reporting.run_manifest";
-    references/interpretation-rules.md, "Deliverables carry a run manifest"). The function cannot tell which script
-    that is: it gives the finding for any script of the call without the call, a teaching example included, and the
-    reader says whether the rule applies to it. A script that another one imports is taken for a module: it is not
-    asked for the call, even when it also prints numbers of its own, and two scripts that import each other pass
-    with no call in either.
+    that produces numbers for a report (section 4; references/interpretation-rules.md, "Deliverables carry a run
+    manifest"). The function cannot tell which script that is: it gives the finding for any script of the call
+    without the call, a teaching example included. A script that another one imports is taken for a module and is
+    not asked for the call: also when it prints numbers of its own, when the import is written where it never runs,
+    and when the name is that of a module the other script finds elsewhere (a delivered inference.py beside `import
+    inference`, which Python finds in the skill). Scripts that import each other in a circle pass with no call in
+    any.
 
     What it does not read: the study card (run_manifest reports a card that is missing or was changed, when the
     script passes study_card=), the numbers, the warnings, the answer, and where in the script the call is or what
@@ -1026,15 +1058,17 @@ def deliverable_check(scripts, show: bool = True) -> dict:
     X.run_manifest(...) on any object, or n(...) when n was imported as run_manifest or bound to X.run_manifest by
     one assignment: whose function it is cannot be told, and a call inside a function that is never called, or
     under a condition that never holds, counts. A call made in another way is not seen (getattr,
-    functools.partial, a name bound by unpacking, by an annotated assignment or from another name), and the finding
-    is then a false alarm. An import is read by its dotted name: `import m` and `from m import x` name the script
-    m.py of the call, in any folder (which folders the interpreter would search is not known here); `import p.m` and
-    `from p import m` name m.py in a folder p, and the __init__.py of that folder, so `import scipy.stats` does not
-    make a delivered stats.py a module. importlib.import_module("m") is not seen. A script that was not
-    parsed (it does not compile, or it has a byte outside its declared encoding or a null byte) is
-    "script_not_parsed", and the call is then looked for in no script of the call. A folder is refused: the
-    function does not guess which of its files are the delivery. What was measured, and on which scripts, is in
-    references/interpretation-rules.md (v2.12.26)."""
+    functools.partial, a name bound by unpacking, by an annotated assignment or from another name, a function of
+    a module the script imports that makes the call), and the finding is then a false alarm. An import is read by
+    its dotted name: `import m` and `from m import x` name the script m.py of the call, in any folder (which folders
+    the interpreter would search is not known here); `import p.m` and `from p import m` name m.py in a folder p, and
+    the __init__.py of that folder, so `import scipy.stats` does not make a delivered stats.py a module. Names are
+    compared as written: the case counts and a link is not followed. importlib.import_module("m") and
+    __import__("m") are not seen, so "no import of it was found" says what was read, not that there is none. Two
+    scripts of one file name are named by the path as given. A script that was not parsed (it does not compile, or
+    it has a byte outside its declared encoding or a null byte) is "script_not_parsed", and the call is then asked
+    of no script of the call. A folder is refused: the function does not guess which of its files are the
+    delivery. What was measured, and on which scripts, is in references/interpretation-rules.md (v2.12.26)."""
     if isinstance(scripts, (str, os.PathLike)):
         scripts = [scripts]
     try:
@@ -1047,16 +1081,18 @@ def deliverable_check(scripts, show: bool = True) -> dict:
     for q in paths:
         try:
             if q.is_dir():
-                raise ValueError(f"{q} is a folder: name the script(s) of the delivery (a folder may hold other "
-                                 "scripts, and this function does not guess which ones are delivered)")
+                raise ValueError(f"{_short(q)} is a folder: name the script(s) of the delivery (a folder may hold "
+                                 "other scripts, and this function does not guess which ones are delivered)")
             if q.suffix.lower() != ".py":
-                raise ValueError(f"{q.name}: deliverable_check reads .py scripts only")
+                raise ValueError(f"{_short(q.name)}: deliverable_check reads .py scripts only")
             if not q.is_file():
-                raise ValueError(f"{q} not found")
+                raise ValueError(f"{_short(q)} not found")
             sources.append(_script_source(q))
         except OSError as e:                  # no permission to read it, a name the system refuses
-            raise ValueError(f"{q.name[:80]} could not be read ({type(e).__name__}: {e.strerror or e})") from None
-    names = [q.name for q in paths]
+            raise ValueError(f"{_short(q.name, 120)} could not be read "
+                             f"({type(e).__name__}: {e.strerror or e})") from None
+    names = [q.name for q in paths]           # two scripts of one file name are told apart by the path as given
+    names = [n if names.count(n) == 1 else _short(q) for n, q in zip(names, paths)]
     rows, warns = [], []
     for q, name, (text, tree, why, fix) in zip(paths, names, sources):
         hits = [{"line": _line_at(text, m.start()), "kind": kind, "text": m.group(0)}
@@ -1064,7 +1100,7 @@ def deliverable_check(scripts, show: bool = True) -> dict:
         hits.sort(key=lambda h: h["line"])
         rows.append({"script": str(q), "parsed": tree is not None, "forbidden_paths": hits,
                      "run_manifest_calls": None if tree is None else _calls_to(tree, "run_manifest"),
-                     "imported_by": []})
+                     "imported_by": None})
         if hits:
             shown = "; ".join(f"line {h['line']}, {h['kind']} ({h['text']})" for h in hits[:5])
             more = f"; and {len(hits) - 5} more" if len(hits) > 5 else ""
@@ -1077,14 +1113,17 @@ def deliverable_check(scripts, show: bool = True) -> dict:
                 code="forbidden_path"))
         if tree is None:
             warns.append(_finding("warning", f"{name} {why}, so its calls were not read", fix, code="script_not_parsed"))
-    if all(r["parsed"] for r in rows):        # with a script not parsed its imports are unknown: the call is not asked
+    asked = all(r["parsed"] for r in rows)    # with a script not parsed its imports are unknown: the call is not asked
+    if asked:
         imports = [_imported_modules(tree) for _, tree, _, _ in sources]
+        files = [os.path.abspath(q) for q in paths]
         for k, (q, name, r) in enumerate(zip(paths, names, rows)):
-            r["imported_by"] = [names[j] for j in range(len(paths)) if j != k and _is_imported(q, imports[j])]
+            r["imported_by"] = [names[j] for j in range(len(paths))      # by another file: not by itself, and not by
+                                if files[j] != files[k] and _is_imported(q, imports[j])]      # the same file given twice
             if not r["run_manifest_calls"] and not r["imported_by"]:
                 warns.append(_finding(
                     "warning", f"no call to run_manifest was found in {name}"
-                    + (", and no other script of this call imports it" if len(paths) > 1 else ""),
+                    + (", and no import of it was found in the other scripts of this call" if len(paths) > 1 else ""),
                     "if the script produces numbers for a report, end it with reporting.run_manifest, with the data "
                     "file in files= (or simulated=True) and the study card in study_card= (SKILL.md, section 4); a "
                     "module that only holds functions needs none when the script that imports it is in the same "
@@ -1098,13 +1137,16 @@ def deliverable_check(scripts, show: bool = True) -> dict:
         for name, r in zip(names, rows):
             n = r["run_manifest_calls"]
             print(f"  {name}: "
-                  + (f"{len(r['forbidden_paths'])} of the listed paths" if r["forbidden_paths"]
+                  + (f"a listed path in {len(r['forbidden_paths'])} place(s)" if r["forbidden_paths"]
                      else "none of the listed paths")
                   + ("; not parsed" if n is None else f"; {n} call(s) to run_manifest")
-                  + (f"; imported by {', '.join(r['imported_by'])}" if r["imported_by"] else ""))
+                  + (f"; imported by {', '.join(r['imported_by'])}" + ("" if n else ", so not asked for the call")
+                     if r["imported_by"] else ""))
         print("  " + ("PASSED" if out["passed"] else f"FAILED: {len(warns)} finding(s)")
-              + " on the two items read (the listed paths; a call to run_manifest in each script that no other imports)."
-              " Not read: the study card, the numbers, the answer")
+              + (" on the two items read (the listed paths; a call to run_manifest in each script that no other "
+                 "imports)." if asked else " on the listed paths; the call to run_manifest was asked of no script, "
+                 "because one was not parsed.")
+              + " Not read: the study card, the numbers, the answer")
         _print_findings(warns)
     return out
 

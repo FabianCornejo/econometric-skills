@@ -385,7 +385,12 @@ _dcr = {}
 for case, arg in ((" (passes)", _dcd / "ok.py"), (" (two findings)", _dcd / "bad.py"),
                   (" (a script that does not compile)", [_dcd / "ok.py", _dcd / "broken.py"]),
                   (" (a script and the module it imports)", [_dcd / "main.py", _dcd / "helper.py"])):
-    _dcr[case] = dc = rp.deliverable_check(arg, show=False)
+    try:
+        _dcr[case] = dc = rp.deliverable_check(arg, show=False)
+    except Exception as e_:                    # a call that raises is a FAIL line here, not the end of this file
+        check(f"deliverable_check{case}: the call returns", False, f"{type(e_).__name__}: {e_}")
+        _dcr[case] = {"passed": None, "scripts": [], "used": {}, "warnings": []}
+        continue
     keys_check("deliverable_check", blk, dc, case)
     sub_check("deliverable_check", ent, "used", dc["used"].keys())
 check("deliverable_check: a path found has the keys the block gives for \"forbidden_paths\"; \"run_manifest_calls\" is "
@@ -396,12 +401,16 @@ check("deliverable_check: a path found has the keys the block gives for \"forbid
       and [bool(d_["warnings"]) for d_ in _dcr.values()] == [False, True, True, False],
       {k_: (d_["passed"], d_["scripts"]) for k_, d_ in _dcr.items()})
 check("deliverable_check: \"imported_by\" is, as the block says, the names of the scripts of the call that import the "
-      "script: the module has the name of the script that imports it, and every other row has an empty list",
+      "script, and None when a script of the call was not parsed: the module has the name of the script that imports "
+      "it, the two rows of the call with a script that does not compile have None, and every other row has an empty "
+      "list",
       [r_.get("imported_by") for r_ in _dcr[" (a script and the module it imports)"]["scripts"]] == [[], ["main.py"]]
-      and all(r_.get("imported_by") == [] for k_, d_ in _dcr.items() if "module" not in k_ for r_ in d_["scripts"])
-      and "the names of the scripts of the call that import it" in " ".join(ent["scripts"].split()),
-      [r_.get("imported_by") for d_ in _dcr.values() for r_ in d_["scripts"]])
-check("deliverable_check: the three codes the block names are the ones the three cases give, and every finding is a "
+      and [r_.get("imported_by", "no key") for r_ in _dcr[" (a script that does not compile)"]["scripts"]] == [None, None]
+      and [r_.get("imported_by") for k_ in (" (passes)", " (two findings)") for r_ in _dcr[k_]["scripts"]] == [[], []]
+      and ("the names of the scripts of the call that import it, None when a script of the call was not parsed"
+           in " ".join(ent["scripts"].split())),
+      [r_.get("imported_by", "no key") for d_ in _dcr.values() for r_ in d_["scripts"]])
+check("deliverable_check: the three codes the block names are the ones the four cases give, and every finding is a "
       "warning, as the block says",
       {w_.get("code") for d_ in _dcr.values() for w_ in d_["warnings"]}
       == {"forbidden_path", "no_run_manifest", "script_not_parsed"}
