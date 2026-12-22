@@ -22,8 +22,9 @@ run_manifest(data, files, seed, ...)     data and file hashes, package and skill
                                          card's hash: what another person needs to reproduce a number (JSON-ready dict)
 cross_check(estimates, se, ...)          the same quantity computed by independent routes: agreement table
                                          and a warning when they differ by more than tol_se standard errors
-deliverable_check(scripts)               reads a script about to be delivered (it does not run it): a sandbox path or
-                                         the versioned plugin-cache folder in its text, and no call to run_manifest
+deliverable_check(scripts)               reads the scripts of a delivery (it does not run them): a listed sandbox path
+                                         or the versioned plugin-cache folder in the text, and a call to run_manifest
+                                         in each script that no other script of the delivery imports
 """
 from __future__ import annotations
 
@@ -859,17 +860,27 @@ def run_manifest(data: dict | pd.DataFrame | None = None, files: list | None = N
 
 
 # ---------------------------------------------------------------------------------------------------------------
-# v2.12.26: reading a script about to be delivered. Two rules of delivery that can be read from the file with no
-# judgment: no sandbox path and no versioned plugin-cache folder in a delivered script, comments included, and a
-# call to run_manifest. Each path below is one that was seen (a Claude cloud session, the Claude Code scratchpad on
-# Windows) or is the one section 4 of SKILL.md names; none comes from memory.
+# v2.12.26: reading the scripts of a delivery. Two rules that can be read from a file with no judgment: none of the
+# listed sandbox paths and no versioned plugin-cache folder in a delivered script, comments included, and a call to
+# run_manifest in each script that no other script of the delivery imports. Each path below is one that was seen
+# (in a Claude cloud session: /mnt/user-data, /mnt/skills, /mnt/project, /mnt/attach, /home/claude, /root/.claude,
+# /tmp/claude-0; in saved Claude Code transcripts: the scratchpad on Windows) or is the one section 4 of SKILL.md
+# names; none comes from memory, and the list does not hold every sandbox path.
+_LEFT = r"(?<![\w.~])"           # not after a letter, a digit, a dot or ~: a longer path, a URL, ./x and ~/x are not it
+_RIGHT = r"(?![\w-]|\.\w)"       # the name ends here: "/home/claude." closing a sentence is it, "/home/claude.bak" is not
 _FORBIDDEN_PATHS = (
     ("the versioned plugin cache folder",
-     re.compile(r"plugins[\\/]+cache[\\/]+[^\\/\s\"']+[\\/]+econometrics[\\/]+\d[\w.]*")),
+     re.compile(r"(?i:plugins[\\/]+cache[\\/]+[^\\/\s\"']+[\\/]+econometrics)[\\/]+\d[\w.]*")),
     ("a Claude sandbox path",
-     re.compile(r"/mnt/(?:user-data|skills|project|attach)(?![\w-])|(?<![\w.])/home/claude(?![\w.-])|/tmp/claude(?![A-Za-z])[\w.-]*"
-                r"|(?i:AppData[\\/]+Local[\\/]+Temp[\\/]+claude)(?=[\\/])")),
+     re.compile(_LEFT + r"/mnt/(?:user-data|skills|project|attach)" + _RIGHT
+                + "|" + _LEFT + r"/home/claude" + _RIGHT
+                + "|" + _LEFT + r"/root/\.claude" + _RIGHT
+                + "|" + _LEFT + r"/tmp/claude(?:-\w[\w-]*)?" + _RIGHT
+                + r"|(?i:AppData[\\/]+Local[\\/]+Temp[\\/]+claude)(?=[\\/])")),
 )
+_FORBIDDEN_LISTED = ("/mnt/user-data, /mnt/skills, /mnt/project, /mnt/attach, /home/claude, /root/.claude, "
+                     "/tmp/claude[-N], AppData\\Local\\Temp\\claude\\, "
+                     "plugins/cache/<marketplace>/econometrics/<version>")
 
 
 def _line_at(text, pos: int) -> int:
@@ -879,42 +890,65 @@ def _line_at(text, pos: int) -> int:
     return text.count(lf, 0, pos) + text.count(cr, 0, pos) - text.count(crlf, 0, pos) + 1
 
 
+_FIX_BYTES = "save the script as UTF-8, or in the encoding it declares, without that byte, and check it again"
+_FIX_CODE = "correct the script so that it compiles, run it, and check it again"
+
+
 def _script_source(path: Path):
-    """(text, syntax tree or None, why it does not compile or None) of a .py file, read as Python reads a file it is
-    asked to run: in the encoding declared in it (UTF-8 without one), and refused when a byte is outside that
-    encoding, also in a comment. The tree is then compiled and never run, because the parser leaves some errors to
-    the compiler ('return' outside a function). The text is returned either way, so that a path can still be
-    searched."""
+    """(text, syntax tree or None, why there is no tree, what to do about it) of a .py file.
+
+    The text is decoded strictly in the encoding the file declares (UTF-8 with no declaration; a BOM means UTF-8). A
+    byte outside it, or a null byte, is reported as that, with its line, and the file is not parsed; nothing is said
+    then about whether it compiles, because that depends on the Python version (3.14 refuses to run a file with a
+    byte outside its encoding; 3.10 to 3.13 run it when the byte is in a comment and the file has a BOM or declares
+    utf-8; 3.10 runs a file with a null byte). Otherwise the text is compiled, never run, which is the interpreter's
+    own answer, and then parsed. The text is returned either way, so that a path can still be searched."""
     raw = path.read_bytes()
     loose = raw.decode("utf-8", errors="replace")
-    try:
-        # the declaration is looked for in the first two lines, with any of the three line ends
+    py = f"Python {sys.version_info[0]}.{sys.version_info[1]}"
+    try:      # the declaration is looked for in the first two lines, with any of the three line ends
         enc = tokenize.detect_encoding(io.BytesIO(raw.replace(b"\r\n", b"\n").replace(b"\r", b"\n")).readline)[0]
-        text = raw.decode(enc)
-    except SyntaxError as e:               # a wrong or unknown encoding declaration, or bad bytes in the first two lines
-        return loose, None, f"SyntaxError: {e.msg}"
-    except UnicodeDecodeError as e:
-        return loose, None, (f"a byte that is not valid {enc}, line {_line_at(raw, e.start)}, and no other encoding is "
-                             "declared")
-    try:
-        with warnings.catch_warnings():    # a SyntaxWarning of the script (an invalid escape) is not a finding here
-            warnings.simplefilter("ignore")
-            tree = ast.parse(text, filename=str(path))
-            compile(tree, str(path), "exec", dont_inherit=True)
-        return text, tree, None
     except SyntaxError as e:
-        return text, None, f"SyntaxError: {e.msg}" + (f", line {e.lineno}" if e.lineno else "")
-    except ValueError as e:                # a null byte, in the Python versions that do not call it a SyntaxError
-        return text, None, f"ValueError: {e}"
-    except (RecursionError, MemoryError) as e:    # an expression nested deeper than the compiler goes
-        return text, None, f"{type(e).__name__}: the code is nested deeper than the compiler goes"
+        try:  # detect_encoding stops at a byte that is not UTF-8 in those two lines: say the byte, as below
+            raw.decode("utf-8-sig")
+        except UnicodeDecodeError as e2:
+            return (loose, None, f"has a byte that is not valid utf-8 on line {_line_at(e2.object, e2.start)}",
+                    _FIX_BYTES)
+        return loose, None, f"does not compile under {py} (SyntaxError: {e.msg})", _FIX_CODE
+    try:
+        text = raw.decode(enc)
+    except UnicodeDecodeError as e:           # e.object is what was decoded: with a BOM, the bytes after it
+        return (loose, None, f"has a byte that is not valid {'utf-8' if enc == 'utf-8-sig' else enc} on line "
+                f"{_line_at(e.object, e.start)}", _FIX_BYTES)
+    except (LookupError, UnicodeError):       # a declared codec that is not a text encoding: rot13, hex, undefined
+        return (loose, None, f"does not compile under {py} (it declares the encoding {enc}, which is not a text "
+                "encoding)", _FIX_CODE)
+    if "\x00" in text:
+        return text, None, f"has a null byte on line {_line_at(text, text.index(chr(0)))}", _FIX_BYTES
+    with warnings.catch_warnings():           # a SyntaxWarning of the script (an invalid escape) is not a finding here
+        warnings.simplefilter("ignore")
+        try:
+            compile(text, str(path), "exec", dont_inherit=True)       # the text, as the interpreter does; nothing runs
+        except SyntaxError as e:              # IndentationError and TabError are SyntaxErrors: the class is named
+            return (text, None, f"does not compile under {py} ({type(e).__name__}: {e.msg}"
+                    + (f", line {e.lineno}" if e.lineno else "") + ")", _FIX_CODE)
+        except RecursionError:
+            return (text, None, f"does not compile under {py} (RecursionError: the code is nested deeper than the "
+                    "compiler goes)", _FIX_CODE)
+        except MemoryError:
+            return text, None, f"does not compile under {py} (MemoryError: the compiler ran out of memory on it)", _FIX_CODE
+        try:
+            return text, ast.parse(text, filename=str(path)), None, None
+        except (RecursionError, MemoryError, SyntaxError, ValueError) as e:      # it compiled, yet no tree here
+            return (text, None, f"compiles under {py}, but its syntax tree could not be built here ({type(e).__name__})",
+                    "read the script for the call to run_manifest, which this check could not do")
 
 
 def _calls_to(tree, name: str) -> int:
-    """Calls to `name` in the code: X.name(...) on any object, or name(...) when the name was imported (from reporting or
-    from a module that passes it on, also under another name; `from reporting import *` too) or bound to X.name by a
-    plain assignment. A comment or a string is not a call, and neither is a function of that name defined in the
-    script itself."""
+    """Calls the syntax tree shows under `name`: X.name(...) on any object, or n(...) when n was imported as `name`
+    (from any module, also under another name; `from reporting import *` too) or bound to X.name by one assignment.
+    A comment or a string is not a call. Whose function it is cannot be told, and a call made in another way
+    (getattr, functools.partial, a name bound by unpacking or from another name) is not seen."""
     bound = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.ImportFrom):
@@ -930,34 +964,60 @@ def _calls_to(tree, name: str) -> int:
                     or (isinstance(node.func, ast.Name) and node.func.id in bound)))
 
 
+def _imported_modules(tree) -> set:
+    """Names of the modules the code's import statements name: every part of `import a.b` and of `from a.b import x`;
+    for a relative import with no module (`from . import m`), the names imported."""
+    names = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for a in node.names:
+                names.update(a.name.split("."))
+        elif isinstance(node, ast.ImportFrom):
+            names.update((node.module or "").split("."))
+            if node.level and not node.module:
+                names.update(a.name for a in node.names)
+    return names - {"", "*"}
+
+
 def deliverable_check(scripts, show: bool = True) -> dict:
-    """Read a script about to be delivered and report two things that can be read from the file with no judgment
-    (v2.12.26): a sandbox path or the versioned plugin-cache folder anywhere in its text, comments included, and no
-    call to `run_manifest`. The script is read, never run. `scripts` is one path or the list of the scripts of one
-    delivery (a script and the module it imports): the manifest is asked of the delivery, the paths of each file.
+    """Read the script(s) of one delivery, without running them, for two rules that can be read from a file with no
+    judgment (v2.12.26). (1) None of the listed paths anywhere in the text, comments included: the sandbox paths
+    /mnt/user-data, /mnt/skills, /mnt/project, /mnt/attach, /home/claude, /root/.claude and /tmp/claude[-N], the
+    Claude Code scratchpad AppData\\Local\\Temp\\claude\\, and the versioned plugin-cache folder
+    plugins/cache/<marketplace>/econometrics/<version>. It is a list, not every sandbox path. (2) A call to
+    `run_manifest` in each script, except a script that another script of the same call imports (a module).
+    `scripts` is one path or the list of the scripts of one delivery.
 
     Returns a dict (v2.12.26: keys exact):
-      "passed"    bool, True when there is no finding
-      "scripts"   list of dicts with keys ["script", "parsed", "forbidden_paths", "run_manifest_calls"], one per
-                  script: "forbidden_paths" a list of dicts with keys ["line", "kind", "text"];
-                  "run_manifest_calls" a count, None when the script did not compile
+      "passed"    bool, True when none of the three findings below was produced; it covers nothing else
+      "scripts"   list of dicts with keys ["script", "parsed", "forbidden_paths", "run_manifest_calls",
+                  "imported_by"], one per script: "forbidden_paths" a list of dicts with keys ["line", "kind",
+                  "text"]; "run_manifest_calls" a count, None when the script was not parsed; "imported_by" the
+                  names of the scripts of the call that import it
       "used"      dict, keys ["scripts", "python", "skill_version"]
       "warnings"  list of dicts with keys ["level", "message", "action", "code"], level "warning"; the codes are
-                  "forbidden_path", "no_run_manifest" and "script_not_parsed"
+                  "forbidden_path", "no_run_manifest" (one finding per script) and "script_not_parsed"
 
-    For which scripts: the first item is the rule for every delivered script (SKILL.md, section 4, "Deliver code");
-    the second is the rule for a script that produces numbers for a report (references/interpretation-rules.md,
-    "Deliverables carry a run manifest"), so on an example written to teach a method it does not apply.
+    The rules. (1) is for every delivered script (SKILL.md, section 4, "Deliver code"). (2) is written for a script
+    that produces numbers for a report (section 4: "Scripts behind a report end with reporting.run_manifest";
+    references/interpretation-rules.md, "Deliverables carry a run manifest"). The function cannot tell which script
+    that is: it gives the finding for any script of the call without the call, a teaching example included, and the
+    reader says whether the rule applies to it.
 
-    What it does not read: the study card (run_manifest(study_card=) reports a card that is missing or was changed),
-    the numbers, the warnings and the answer. A path built in pieces (os.path.join, an f-string) is not text and is
-    not seen. A call counts where it is written: inside a function that is never called, or under a condition that
-    never holds, it still counts. A call the syntax tree does not show as one is not seen, and the finding is then a
-    false alarm: through getattr or functools.partial, or by a name bound in another way than an import or a plain
-    assignment (unpacking, an annotated assignment). A name brought by `from module import *` counts only from
-    reporting. With a script that does not compile the manifest is not looked for
-    ("script_not_parsed" is the finding; the script is compiled to see it, which runs nothing). A folder is refused: the function does not guess which of its files are
-    the delivery. What was measured, and on which scripts, is in references/interpretation-rules.md (v2.12.26)."""
+    What it does not read: the study card (run_manifest reports a card that is missing or was changed, when the
+    script passes study_card=), the numbers, the warnings, the answer, and where in the script the call is or what
+    its arguments are (`reporting.run_manifest()` as the first statement counts). A path joined at run time
+    (os.path.join, a piece interpolated in an f-string) is not text and is not seen; a real folder of a listed name
+    on the user's machine (a user named claude, a mount at /mnt/project) is taken for the sandbox. A call is
+    X.run_manifest(...) on any object, or n(...) when n was imported as run_manifest or bound to X.run_manifest by
+    one assignment: whose function it is cannot be told, and a call inside a function that is never called, or
+    under a condition that never holds, counts. A call made in another way is not seen (getattr,
+    functools.partial, a name bound by unpacking, by an annotated assignment or from another name), and the finding
+    is then a false alarm. An import is seen when written as `import m` or `from m import x`. A script that was not
+    parsed (it does not compile, or it has a byte outside its declared encoding or a null byte) is
+    "script_not_parsed", and the call is then looked for in no script of the call. A folder is refused: the
+    function does not guess which of its files are the delivery. What was measured, and on which scripts, is in
+    references/interpretation-rules.md (v2.12.26)."""
     if isinstance(scripts, (str, os.PathLike)):
         scripts = [scripts]
     try:
@@ -966,56 +1026,68 @@ def deliverable_check(scripts, show: bool = True) -> dict:
         raise ValueError("scripts must be the path of a .py file or a list of such paths") from None
     if not paths:
         raise ValueError("scripts is empty: name the script(s) of the delivery")
+    sources = []
     for q in paths:
-        if q.is_dir():
-            raise ValueError(f"{q} is a folder: name the script(s) of the delivery (a folder may hold other scripts, "
-                             "and this function does not guess which ones are delivered)")
-        if q.suffix.lower() != ".py":
-            raise ValueError(f"{q.name}: deliverable_check reads .py scripts only")
-        if not q.is_file():
-            raise ValueError(f"{q} not found")
+        try:
+            if q.is_dir():
+                raise ValueError(f"{q} is a folder: name the script(s) of the delivery (a folder may hold other "
+                                 "scripts, and this function does not guess which ones are delivered)")
+            if q.suffix.lower() != ".py":
+                raise ValueError(f"{q.name}: deliverable_check reads .py scripts only")
+            if not q.is_file():
+                raise ValueError(f"{q} not found")
+            sources.append(_script_source(q))
+        except OSError as e:                  # no permission to read it, a name the system refuses
+            raise ValueError(f"{q.name[:80]} could not be read ({type(e).__name__}: {e.strerror or e})") from None
+    names = [q.name.encode("utf-8", "replace").decode("utf-8") for q in paths]     # a name any console can print
     rows, warns = [], []
-    for q in paths:
-        text, tree, err = _script_source(q)
+    for q, name, (text, tree, why, fix) in zip(paths, names, sources):
         hits = [{"line": _line_at(text, m.start()), "kind": kind, "text": m.group(0)}
                 for kind, rx in _FORBIDDEN_PATHS for m in rx.finditer(text)]
         hits.sort(key=lambda h: h["line"])
         rows.append({"script": str(q), "parsed": tree is not None, "forbidden_paths": hits,
-                     "run_manifest_calls": None if tree is None else _calls_to(tree, "run_manifest")})
+                     "run_manifest_calls": None if tree is None else _calls_to(tree, "run_manifest"),
+                     "imported_by": []})
         if hits:
             shown = "; ".join(f"line {h['line']}, {h['kind']} ({h['text']})" for h in hits[:5])
             more = f"; and {len(hits) - 5} more" if len(hits) > 5 else ""
             warns.append(_finding(
-                "warning", f"{q.name} names a path that a delivered script must not carry: {shown}{more}",
-                "take it out of the script, comments included, and run the script again: the locator block of "
-                "references/interpretation-rules.md (\"Script skeleton\") finds the skill on any machine, and in your "
-                "own environment ECONOMETRICS_SKILL_DIR names the skill folder", code="forbidden_path"))
+                "warning", f"{name} names a path that a delivered script must not carry: {shown}{more}",
+                "take it out of the script, comments included (SKILL.md, section 4, \"Deliver code\"): a data or "
+                "output file is named by a path that exists where the user runs the script, and the skill is found "
+                "by the locator block of references/interpretation-rules.md (\"Script skeleton\"); in your own "
+                "environment ECONOMETRICS_SKILL_DIR names the skill folder. Then check the script again",
+                code="forbidden_path"))
         if tree is None:
-            warns.append(_finding(
-                "warning", f"{q.name} does not compile under Python {sys.version_info[0]}.{sys.version_info[1]} ({err}), "
-                "so its calls were not read", "correct the script and run it before delivering it; then check it again",
-                code="script_not_parsed"))
-    if all(r["parsed"] for r in rows) and not any(r["run_manifest_calls"] for r in rows):
-        names = ", ".join(q.name for q in paths)
-        what = f"{names} does not call" if len(paths) == 1 else f"none of the {len(paths)} scripts ({names}) calls"
-        warns.append(_finding(
-            "warning", f"{what} reporting.run_manifest",
-            "end the script that produces the numbers with reporting.run_manifest, the data file in files= (or "
-            "simulated=True) and the study card in study_card= when there is one; a module that only holds functions "
-            "needs none: pass it in the same call as the script that imports it", code="no_run_manifest"))
+            warns.append(_finding("warning", f"{name} {why}, so its calls were not read", fix, code="script_not_parsed"))
+    if all(r["parsed"] for r in rows):        # with a script not parsed its imports are unknown: the call is not asked
+        imports = [_imported_modules(tree) for _, tree, _, _ in sources]
+        for k, (q, name, r) in enumerate(zip(paths, names, rows)):
+            r["imported_by"] = [names[j] for j in range(len(paths)) if j != k and q.stem in imports[j]]
+            if not r["run_manifest_calls"] and not r["imported_by"]:
+                warns.append(_finding(
+                    "warning", f"no call to run_manifest was found in {name}"
+                    + (", and no other script of this call imports it" if len(paths) > 1 else ""),
+                    "if the script produces numbers for a report, end it with reporting.run_manifest, with the data "
+                    "file in files= (or simulated=True) and the study card in study_card= (SKILL.md, section 4); a "
+                    "module that only holds functions needs none when the script that imports it is in the same "
+                    "call", code="no_run_manifest"))
     out = {"passed": not warns, "scripts": rows,
            "used": {"scripts": [str(q) for q in paths], "python": sys.version.split()[0], "skill_version": SKILL_VERSION},
            "warnings": warns}
     if show:
         print(f"\nDeliverable check (skill {SKILL_VERSION}): {len(rows)} script(s) read, none run")
-        for r in rows:
+        print(f"  paths looked for: {_FORBIDDEN_LISTED}")
+        for name, r in zip(names, rows):
             n = r["run_manifest_calls"]
-            print(f"  {Path(r['script']).name}: "
-                  + (f"{len(r['forbidden_paths'])} sandbox or versioned-cache path(s)" if r["forbidden_paths"]
-                     else "no sandbox or versioned-cache path")
-                  + ("; did not compile" if n is None else f"; {n} call(s) to run_manifest"))
+            print(f"  {name}: "
+                  + (f"{len(r['forbidden_paths'])} of the listed paths" if r["forbidden_paths"]
+                     else "none of the listed paths")
+                  + ("; not parsed" if n is None else f"; {n} call(s) to run_manifest")
+                  + (f"; imported by {', '.join(r['imported_by'])}" if r["imported_by"] else ""))
         print("  " + ("PASSED" if out["passed"] else f"FAILED: {len(warns)} finding(s)")
-              + " (two items only: the study card, the numbers and the answer are not read)")
+              + " on the two items read (the listed paths; a call to run_manifest in each script that no other imports)."
+              " Not read: the study card, the numbers, the answer")
         _print_findings(warns)
     return out
 
