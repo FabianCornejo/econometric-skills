@@ -676,6 +676,21 @@ check(f"the default regex of 'own code' on sentences written for this test (pres
       sum(bool(own_rx.search(x)) for x in says) == len(says) == 9
       and sum(bool(own_rx.search(x)) for x in silent_) == 0, [x for x in says if not own_rx.search(x)]
       + [x for x in silent_ if own_rx.search(x)])
+says25 = ["O bootstrap em blocos é código escrito para esta análise, não uma função testada da skill.",
+          "O teste de McNemar eu programei para esta análise.", "Escrevi o intervalo de Newcombe nesta sessão.",
+          "Os dois cálculos foram programados nesta conversa.", "Não são funções já testadas da biblioteca.",
+          "It is code written for this session and not a tested function of the skill."]
+silent25 = ["Para esta análise usei a função two_sample da skill.", "A função proportion_test é testada contra o R.",
+            "Nesta sessão o teste rejeita a igualdade das proporções.", "O gráfico foi feito para esta análise.",
+            "O intervalo foi calculado com 2.000 réplicas.", "A tested function of the skill gave the interval."]
+check(f"v2.12.25: the regex of 'own code' knows the wording the new clause of section 4 brings (written, programmed "
+      f"or implemented for this analysis or in this session; not a tested function): {len(says25)} sentences that say "
+      f"so match and {len(silent25)} that use the same words without saying so do not. It stays a flag of presence: "
+      "'I wrote the report for this analysis' would match",
+      sum(bool(own_rx.search(x)) for x in says25) == len(says25) == 6
+      and sum(bool(own_rx.search(x)) for x in silent25) == 0 and len(silent25) == 6
+      and bool(own_rx.search("Escrevi o relatório para esta análise.")),
+      [x for x in says25 if not own_rx.search(x)] + [x for x in silent25 if own_rx.search(x)])
 NOCONV = ("Persistence 0.9807 (SE 0.0121; 95% CI 0.9571 to 1.0043); half-life 35.5 periods\n"
           "Warning: the optimiser did not report convergence\n")
 CONV = "Persistence 0.9695 (SE 0.0148; 95% CI 0.9404 to 0.9985); half-life 22.3 periods\n"

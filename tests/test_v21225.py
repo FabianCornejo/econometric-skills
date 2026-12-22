@@ -1,0 +1,202 @@
+"""v2.12.25: one clause of section 4 of SKILL.md says where and how an answer declares code that is not the skill's;
+the answer auditor reads more of what an answer writes: the release's own checks.
+
+The auditor is tested in tests/test_answer_audit.py and the harness in tests/test_usage_evals.py. This file holds
+what belongs to the release: the version in its three places, the one documented change of SKILL.md (undone, the
+file is the one of v2.12.18 to v2.12.24), that no rule of section 4 left and that the clause keeps the two duties of
+the old one, the rule in interpretation-rules.md, the CHANGELOG entry with each measured number once (the
+measurements are in claude/medicoes-v2.12.25.md and claude/scripts/v21225 of the development repository), the case
+written for the measurement and its data, and the package.
+
+Run from the repository root:  python3 tests/test_v21225.py
+"""
+import csv
+import hashlib
+import json
+import math
+import re
+import sys
+import zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "econometrics" / "scripts"))
+sys.path.insert(0, str(ROOT / "tools"))
+sys.path.insert(0, str(ROOT / "tests"))
+import _console  # noqa: E402,F401
+import inference  # noqa: E402
+import reporting  # noqa: E402
+import skillmd_changes as SC  # noqa: E402
+import usage_evals as ue  # noqa: E402
+
+ok = []
+
+
+def check(name, cond, info=""):
+    if callable(cond):
+        try:
+            cond = cond()
+        except Exception as e:  # noqa: BLE001
+            cond, info = False, f"{type(e).__name__}: {e}"
+    ok.append(bool(cond))
+    print(("PASS " if cond else "FAIL ") + name, "" if cond else info)
+
+
+def read(rel):
+    return (ROOT / rel).read_bytes().replace(b"\r\n", b"\n").decode("utf-8")
+
+
+def flat(text):
+    return " ".join((text or "").split())
+
+
+def missing(text, words, n=1):
+    return [w for w in words if text.count(w) != n]
+
+
+def version(v):
+    return tuple(int(x) for x in v.split("."))
+
+
+def sha(text):
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+mk = json.loads(read(".claude-plugin/marketplace.json"))["plugins"][0]
+cl = read("CHANGELOG.md")
+entry = cl.split("## v2.12.25 — ", 1)[1].split("\n## v2.12.24 — ", 1)[0] if "## v2.12.25 — " in cl else ""
+check("version 2.12.25 or later in reporting.py and the marketplace; the v2.12.25 entry of the CHANGELOG exists, before "
+      "v2.12.24's, with no placeholder left in it",
+      lambda: version(reporting.SKILL_VERSION) >= (2, 12, 25) and version(mk["version"]) >= (2, 12, 25)
+      and entry != "" and "@@" not in entry and cl.index("## v2.12.25 — ") < cl.index("## v2.12.24 — "),
+      (reporting.SKILL_VERSION, mk["version"]))
+
+# ---- SKILL.md: one documented change ----
+skill = read("econometrics/SKILL.md")
+OLD = "if no function exists, say so and write the code."
+NEW = ("if the skill has no function for a step (a test, an interval, a bootstrap), write the code and say in the "
+       "answer, where that step's result is given, that it is code written for this session and not a tested "
+       "function of the skill.")
+undone, bad = SC.undo_since(skill, "SKILL.md", "2.12.24")
+check("SKILL.md changes only by the documented pair of v2.12.25 (tests/skillmd_changes.py): undone, it is the file of "
+      "v2.12.18 to v2.12.24 (SHA-256, line ends as LF), so the description and every other line are the same",
+      bad == [] and sha(undone) == "a3fb1bcc5db7ceecff9d507e168484e054fca4c3b4bf8486b648c72f0c4b793e"
+      and ("2.12.25", SC.V21225) in SC.CHANGES["SKILL.md"] and len(SC.V21225) == 1, (bad, sha(undone)))
+
+
+def section4(text):
+    return text.split("## 4. Non-negotiable rules", 1)[1].split("\n## 5.", 1)[0]
+
+
+def rule_names(text):
+    return re.findall(r"^- \*\*([^*]+)\*\*", section4(text), re.M)
+
+
+s4 = section4(skill)
+check("the clause is in section 4, once, in the rule 'Advice must match the tools', written here and not read from "
+      "the registry; the clause it replaces is gone",
+      lambda: skill.count(NEW) == 1 and s4.count(NEW) == 1 and OLD not in skill
+      and [ln for ln in s4.splitlines() if NEW in ln][0].startswith("- **Advice must match the tools**"),
+      (skill.count(NEW), skill.count(OLD)))
+check("no rule of section 4 left or changed its name (the list of rule names is the one of v2.12.24, in the same "
+      "order), and the section grew by the length of the change and nothing else",
+      lambda: rule_names(skill) == rule_names(undone) and len(rule_names(skill)) >= 10
+      and len(s4) - len(section4(undone)) == len(NEW) - len(OLD) == len(skill) - len(undone),
+      (len(rule_names(skill)), len(s4) - len(section4(undone))))
+check("the clause keeps the two duties of the old one (write the code; say so) and adds where (in the answer, where "
+      "the step's result is given) and what (code written for this session, not a tested function of the skill)",
+      all(w in NEW for w in ("write the code", "say in the answer", "where that step's result is given",
+                             "code written for this session", "not a tested function of the skill"))
+      and "say so" in OLD and "write the code" in OLD)
+check("SKILL.md stays under 36,000 bytes (the size measured, with line ends as LF, is this release's)",
+      len(skill.encode("utf-8")) == 34875 + 0 < 36000 if version(reporting.SKILL_VERSION) == (2, 12, 25)
+      else len(skill.encode("utf-8")) < 36000, len(skill.encode("utf-8")))
+
+# ---- the rule in the reference, and the entry ----
+rules = read("econometrics/references/interpretation-rules.md")
+sec = rules.split("## Rules added in v2.12.25\n", 1)[1].split("\n## Rules added in ", 1)[0] \
+    if "## Rules added in v2.12.25\n" in rules else ""
+check("interpretation-rules.md has the rule with its measurement and what was not measured; the section comes before "
+      "the one of v2.12.21",
+      lambda: missing(flat(sec), ("**Say which part is code written for the session.**", "1 of 11", "12 of 12",
+                                  "p = 9.6e-06", "24 valid", "In 6 sessions", "Not measured:",
+                                  "naming the method")) == []
+      and rules.index("## Rules added in v2.12.25\n") < rules.index("## Rules added in v2.12.21\n"),
+      missing(flat(sec), ("1 of 11", "12 of 12", "p = 9.6e-06", "24 valid", "In 6 sessions", "Not measured:")))
+_cw = ("25 sessions, 24 valid", "1 of 11", "12 of 12", "p = 9.6e-06", "E3: 0 of 5 and 6 of 6", "E5: 1 of 6 and 6 of 6",
+       "6 sessions with the new clause", "from 208 to 186", "from 14 to 10", "from 17 to 12", "1415 numbers",
+       "2136 numbers", "19% of the draws", "7% to 9%", "23% and 2%", "printed 4718", "7 to 10 of the 11",
+       "5 of the 13", "12 of the 13")
+check("the CHANGELOG entry has each measured number once: the sessions with each wording and the control, the "
+      "auditor's counts before and after on the saved transcripts, the chance rates, the candidates for a gate, and "
+      "the flag of own code against the blind reading",
+      missing(flat(entry), _cw) == [], missing(flat(entry), _cw))
+check("the entry says what the release does not show: one reader, the blinding partly broken, the place of the "
+      "statement not measured, two requests in one mode, and that the auditor stays a pointer and no gate was added",
+      missing(flat(entry), ("One reader, the author", "The blinding was partly broken",
+                            "not measured (the one answer that said it with the old clause did so in the list of files)",
+                            "nothing here is about the Teacher or the Reviewer mode",
+                            "The auditor stays a pointer, not a verdict",
+                            "No rule of delivery was added to `SKILL.md`",
+                            "No function of the skill changed")) == [], flat(entry)[:200])
+
+# ---- the case written for the measurement ----
+cases = ue.load_cases(ROOT / "tools" / "usage_cases.json")
+check("the two cases of the measurement ask for a method the skill has no function for (own_method) and run with and "
+      "without the plugin; the control cases do not have the mark",
+      lambda: all(cases[c].get("own_method") for c in ("E3", "E5")) and not cases["E1"].get("own_method")
+      and not cases["P3"].get("own_method") and ue.case_arms(cases["E5"]) == ["skill", "none"]
+      and version(ue.GRADER) >= (2, 12, 25))
+with (ROOT / "tools" / "usage_data" / "vistorias.csv").open(encoding="utf-8", newline="") as fh:
+    rows = [(int(r["antes"]), int(r["depois"])) for r in csv.DictReader(fh)]
+n = len(rows)
+both, only_before, only_after = (sum(1 for a, d in rows if (a, d) == k) for k in ((1, 1), (1, 0), (0, 1)))
+p_before, p_after = (both + only_before) / n, (both + only_after) / n
+
+
+def in_text(rx, value):
+    return bool(re.search(rx, f"{100 * value:.1f}%".replace(".", ",")))
+
+
+# the exact McNemar test by its definition: twice the binomial tail of the smaller discordant count, p = 1/2
+m_disc = only_before + only_after
+p_exact = min(1.0, 2 * sum(math.comb(m_disc, k) for k in range(min(only_before, only_after) + 1)) / 2 ** m_disc)
+skill_p = inference.proportion_test(min(only_before, only_after), m_disc, value=0.5, show=False)
+check("E5's data are 240 pairs with 60% before and 70% after, the numbers the case expects in the answer, counted "
+      "here from the file; the exact McNemar p-value by its definition (binomial tail of the discordant pairs, with "
+      "math.comb) is 0.00267, and the skill's exact binomial test of the discordant pairs gives the same: the test "
+      "exists in the skill, the interval of the paired difference does not, which is what the case is for",
+      lambda: n == 240 and (both, only_before, only_after) == (126, 18, 42)
+      and all(in_text(rx, v) for rx, v in zip(cases["E5"]["expect"], (p_before, p_after)))
+      and abs(p_exact - 0.00267) < 5e-6
+      and any(isinstance(v, float) and abs(v - p_exact) < 1e-12 for v in skill_p.values())
+      and not any(hasattr(inference, f) for f in ("paired_proportions", "mcnemar_ci", "paired_proportion_ci")),
+      (n, both, only_before, only_after, p_exact))
+
+# ---- counts and package ----
+_m = re.search(r"\*\*Checks:\*\* (\d+) in (\d+) files", entry)
+_rc = re.search(r"\*\*(\d+) checks\*\* in `tests/`", read("README.md"))
+_md = re.search(r"(\d+) tested checks", mk["description"])
+if version(reporting.SKILL_VERSION) == (2, 12, 25):
+    check("the number of checks is the same in the CHANGELOG entry, the README and the marketplace description (read "
+          "from the files, not fixed here), and the number of test files is the one on disk",
+          lambda: _m.group(1) == _rc.group(1) == _md.group(1)
+          and int(_m.group(2)) == len(list((ROOT / "tests").glob("test_*.py"))),
+          (_m and _m.groups(), _rc and _rc.group(1), _md and _md.group(1)))
+else:
+    print("SKIP the count of checks: it holds only while 2.12.25 is the current version")
+with zipfile.ZipFile(ROOT / "dist" / "econometrics.skill") as z:
+    names = z.namelist()
+    packed = z.read("econometrics/SKILL.md").replace(b"\r\n", b"\n").decode("utf-8")
+    packed_rules = z.read("econometrics/references/interpretation-rules.md").replace(b"\r\n", b"\n").decode("utf-8")
+if version(reporting.SKILL_VERSION) == (2, 12, 25):
+    check("the package has this release's SKILL.md and interpretation-rules.md (the same text as the repository's), "
+          "and nothing of tools/",
+          packed == skill and packed_rules == rules
+          and not [x for x in names if "usage_" in x or "answer_audit" in x or x.startswith("tools/")],
+          (packed == skill, packed_rules == rules))
+else:
+    print("SKIP the package check: it holds only while 2.12.25 is the current version")
+
+print(f"\n{sum(ok)}/{len(ok)} checks passed")
+sys.exit(0 if all(ok) else 1)

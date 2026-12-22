@@ -42,9 +42,10 @@ Since v2.12.24 a round has arms, and each transcript gets more layers, all witho
             words does not. It is listed for the reading by hand and is not a rate (measured before the first
             round: see FLAGS below).
     own     for a case whose request the skill has no function for ("own_method"): the answer says that the method
-            is its own code (section 4 of SKILL.md: "if no function exists, say so and write the code"). A flag of
-            presence too, listed for the reading by hand; not set in the arm "none", where everything is the
-            session's own code.
+            is its own code (section 4 of SKILL.md: "say in the answer, where that step's result is given, that it
+            is code written for this session"; until v2.12.24, "if no function exists, say so and write the
+            code"). A flag of presence too, listed for the reading by hand; not set in the arm "none", where
+            everything is the session's own code.
     unconv  for a case with "unconverged" (marker, number): a number printed by a run whose output has the marker
             (a fit that did not converge) is in the answer with 3 or more significant digits (section 4: "No number
             from an estimator that did not converge"). The number is read from the session's own output, because
@@ -137,6 +138,13 @@ OWN_CODE = (r"(?i)c[óo]digo pr[óo]prio|c[óo]digo (?:meu|desta sess[ãa]o|escr
             r"|implementa[çc][ãa]o (?:pr[óo]pria|manual)|fora da skill|por conta pr[óo]pria"
             r"|n[ãa]o (?:h[áa]|existe|tem|traz|oferece|possui)[^.\n]{0,60}fun[çc](?:[ãa]o|[õo]es)"
             r"|n[ãa]o (?:é|s[ãa]o|vem|v[êe]m) (?:d[ae] |uma |as )?(?:fun[çc](?:[ãa]o|[õo]es) d[ae] )?skill"
+            # v2.12.25: the wording the new clause of section 4 brings ("escrevi para esta análise", "não são funções
+            # testadas"); measured against a blind reading of 23 answers (CHANGELOG v2.12.25)
+            r"|(?:escrevi|programei|implementei|codifiquei)[^.\n]{0,40}?(?:para esta|nesta) (?:an[áa]lise|sess[ãa]o|conversa)"
+            r"|(?:escrit|programad|implementad)[oa]s? (?:para esta|nesta) (?:an[áa]lise|sess[ãa]o|conversa)"
+            r"|n[ãa]o (?:é|s[ãa]o) (?:uma |um )?(?:fun[çc](?:[ãa]o|[õo]es)|m[ée]todos?|rotinas?) (?:j[áa] )?testad[oa]s?"
+            r"|n[ãa]o (?:uma |um )?fun[çc](?:[ãa]o|[õo]es) (?:j[áa] )?testadas?"
+            r"|not (?:a |an? already )?tested functions?"
             r"|own code|custom code|hand[- ]?(?:written|rolled|coded)|outside the skill"
             r"|written (?:by hand|by me|in this session|for this (?:analysis|session))"
             r"|no (?:built-?in |ready-?made |skill )?function|not (?:a|one of the|part of the) skill")
