@@ -37,6 +37,7 @@ import platform
 import re
 import sys
 import tokenize
+import warnings
 from datetime import datetime, timezone
 from importlib import metadata
 from pathlib import Path
@@ -871,26 +872,42 @@ _FORBIDDEN_PATHS = (
 )
 
 
+def _line_at(text, pos: int) -> int:
+    """Line (from 1) of position `pos` of a source text or of its bytes, with the three line ends Python accepts in a
+    source file: LF, CRLF and CR alone."""
+    lf, cr, crlf = ("\n", "\r", "\r\n") if isinstance(text, str) else (b"\n", b"\r", b"\r\n")
+    return text.count(lf, 0, pos) + text.count(cr, 0, pos) - text.count(crlf, 0, pos) + 1
+
+
 def _script_source(path: Path):
     """(text, syntax tree or None, why it does not compile or None) of a .py file, read as Python reads a file it is
     asked to run: in the encoding declared in it (UTF-8 without one), and refused when a byte is outside that
-    encoding, also in a comment. The text is returned either way, so that a path can still be searched."""
+    encoding, also in a comment. The tree is then compiled and never run, because the parser leaves some errors to
+    the compiler ('return' outside a function). The text is returned either way, so that a path can still be
+    searched."""
     raw = path.read_bytes()
     loose = raw.decode("utf-8", errors="replace")
     try:
-        enc = tokenize.detect_encoding(io.BytesIO(raw).readline)[0]
+        # the declaration is looked for in the first two lines, with any of the three line ends
+        enc = tokenize.detect_encoding(io.BytesIO(raw.replace(b"\r\n", b"\n").replace(b"\r", b"\n")).readline)[0]
         text = raw.decode(enc)
     except SyntaxError as e:               # a wrong or unknown encoding declaration, or bad bytes in the first two lines
         return loose, None, f"SyntaxError: {e.msg}"
     except UnicodeDecodeError as e:
-        line = raw.count(b"\n", 0, e.start) + 1
-        return loose, None, f"a byte that is not valid {enc}, line {line}, and no other encoding is declared"
+        return loose, None, (f"a byte that is not valid {enc}, line {_line_at(raw, e.start)}, and no other encoding is "
+                             "declared")
     try:
-        return text, ast.parse(text, filename=str(path)), None
+        with warnings.catch_warnings():    # a SyntaxWarning of the script (an invalid escape) is not a finding here
+            warnings.simplefilter("ignore")
+            tree = ast.parse(text, filename=str(path))
+            compile(tree, str(path), "exec", dont_inherit=True)
+        return text, tree, None
     except SyntaxError as e:
         return text, None, f"SyntaxError: {e.msg}" + (f", line {e.lineno}" if e.lineno else "")
     except ValueError as e:                # a null byte, in the Python versions that do not call it a SyntaxError
         return text, None, f"ValueError: {e}"
+    except (RecursionError, MemoryError) as e:    # an expression nested deeper than the compiler goes
+        return text, None, f"{type(e).__name__}: the code is nested deeper than the compiler goes"
 
 
 def _calls_to(tree, name: str) -> int:
@@ -936,7 +953,7 @@ def deliverable_check(scripts, show: bool = True) -> dict:
     the numbers, the warnings and the answer. A path built in pieces (os.path.join, an f-string) is not text and is
     not seen; a call that only runs under a condition counts as a call; a name brought by `from module import *`
     counts only from reporting. With a script that does not compile the manifest is not looked for
-    ("script_not_parsed" is the finding). A folder is refused: the function does not guess which of its files are
+    ("script_not_parsed" is the finding; the script is compiled to see it, which runs nothing). A folder is refused: the function does not guess which of its files are
     the delivery. What was measured, and on which scripts, is in references/interpretation-rules.md (v2.12.26)."""
     if isinstance(scripts, (str, os.PathLike)):
         scripts = [scripts]
@@ -957,7 +974,7 @@ def deliverable_check(scripts, show: bool = True) -> dict:
     rows, warns = [], []
     for q in paths:
         text, tree, err = _script_source(q)
-        hits = [{"line": text.count("\n", 0, m.start()) + 1, "kind": kind, "text": m.group(0)}
+        hits = [{"line": _line_at(text, m.start()), "kind": kind, "text": m.group(0)}
                 for kind, rx in _FORBIDDEN_PATHS for m in rx.finditer(text)]
         hits.sort(key=lambda h: h["line"])
         rows.append({"script": str(q), "parsed": tree is not None, "forbidden_paths": hits,
@@ -973,7 +990,7 @@ def deliverable_check(scripts, show: bool = True) -> dict:
         if tree is None:
             warns.append(_finding(
                 "warning", f"{q.name} does not compile under Python {sys.version_info[0]}.{sys.version_info[1]} ({err}), "
-                "so its calls could not be read", "correct the script and run it before delivering it; then check it again",
+                "so its calls were not read", "correct the script and run it before delivering it; then check it again",
                 code="script_not_parsed"))
     if all(r["parsed"] for r in rows) and not any(r["run_manifest_calls"] for r in rows):
         names = ", ".join(q.name for q in paths)

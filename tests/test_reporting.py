@@ -1193,6 +1193,111 @@ def _runs26():
 _good26 = _w26(_TAIL, "entrega.py")
 check("v2.12.26 deliverable_check: the interpreter itself refuses to run the cp1252 file with no declaration that the "
      "function calls 'script_not_parsed' (another route: the file is run by the Python of this test)", *_r26(_runs26))
+# ---- the errors the parser leaves to the compiler, code nested too deep, line ends, warnings of the script
+_COMPILE26 = [  # (what, a script the interpreter refuses, the line of its error, its twin that compiles)
+    ("'return' outside a function", "x = 1\nreturn x\n", 2, "def f(x):\n    return x\n"),
+    ("'break' outside a loop", "break\n", 1, "for i in range(2):\n    break\n"),
+    ("the same argument twice", "def f(a, a):\n    pass\n", 1, "def f(a, b):\n    pass\n"),
+    ("'nonlocal' at module level", "y = 1\n\nnonlocal x\n", 3,
+     "def f():\n    x = 1\n    def g():\n        nonlocal x\n    return g\n"),
+    ("a __future__ import after a statement", "x = 1\nfrom __future__ import annotations\n", 2,
+     "from __future__ import annotations\nx = 1\n"),
+]
+
+
+def _compiles26(q, words=False):
+    """The interpreter's own answer, by another route: `compile` of the file's bytes in a new process (nothing runs).
+    With words=True: (it compiles, the last line of what the process wrote to stderr)."""
+    import subprocess
+    pr = subprocess.run([sys.executable, "-W", "ignore", "-c",
+                         "import sys; compile(open(sys.argv[1], 'rb').read(), sys.argv[1], 'exec')", str(q)],
+                        capture_output=True)
+    last = (pr.stderr.decode("utf-8", "replace").strip().splitlines() or [""])[-1]
+    return (pr.returncode == 0, last) if words else pr.returncode == 0
+
+
+def _compiler26():
+    bad = []
+    for what, src, line, twin in _COMPILE26:
+        q, q2 = _w26(src + _TAIL), _w26(twin + _TAIL)
+        r, r2 = _dc26(q), _dc26(q2)
+        m = r["warnings"][0]["message"] if r["warnings"] else ""
+        runs, said = _compiles26(q, words=True)          # "SyntaxError: <the compiler's words>"
+        if not (_codes26(r) == ["script_not_parsed"] and r["scripts"][0]["run_manifest_calls"] is None
+                and runs is False and said.startswith("SyntaxError: ") and len(said) > 20
+                and m == f"{q.name} does not compile under {_PY} ({said}, line {line}), so its calls were not read"
+                and r2["passed"] and r2["scripts"][0]["run_manifest_calls"] == 1 and _compiles26(q2) is True):
+            bad.append((what, m, said, _codes26(r2)))
+    return bad == [], bad
+
+
+check("v2.12.26 deliverable_check: an error the parser accepts and the compiler refuses is 'script_not_parsed', in "
+     "five scripts, with the words the interpreter of this test gives for the same file (another route: compile of "
+     "the bytes in a new process) and the line written here; the twin of each compiles and passes", *_r26(_compiler26))
+
+
+def _verdict26():
+    """Scripts whose answer depends on the Python version: the function must give the interpreter's, whichever it is."""
+    cases = {"a sum of 200,000 terms (deeper than the compiler goes)": "x = " + "+".join(["1"] * 200000) + "\n",
+             "an attribute chain of 100,000 names": "x = a" + ".b" * 100000 + "\n",
+             "an assignment expression in an annotation": "x: (y := 1) = 2\n",
+             "150 nested lists": "x = " + "[" * 150 + "]" * 150 + "\n",
+             "500 nested parentheses": "x = " + "(" * 500 + "1" + ")" * 500 + "\n"}
+    out = {}
+    for what, src in cases.items():
+        q = _w26(src + _TAIL)
+        r = _dc26(q)                                    # an exception here is a FAIL line (_r26)
+        out[what] = (_compiles26(q), r["scripts"][0]["parsed"], _codes26(r))
+    return (all(c == p and codes == ([] if c else ["script_not_parsed"]) for c, p, codes in out.values())
+            and len({c for c, _, _ in out.values()}) == 2, out)
+
+
+check("v2.12.26 deliverable_check: code nested deeper than the compiler goes is 'script_not_parsed' and not an "
+     "exception of the function; in five scripts whose answer may change with the Python version the function gives "
+     "the interpreter's answer, and both answers occur", *_r26(_verdict26))
+
+
+def _lineends26():
+    tail = _TAIL.encode("utf-8")
+    cr = _w26(None, raw=b"a = 1\rD = '/home/claude/x.csv'\r" + tail.replace(b"\n", b"\r"))
+    crlf = _w26(None, raw=b"a = 1\r\nD = '/home/claude/x.csv'\r\n" + tail.replace(b"\n", b"\r\n"))
+    mixed = _w26(None, raw=b"a = 1\r\nb = 2\rc = 3\nD = '/home/claude/x.csv'\n" + tail)
+    lf = _w26(None, raw=b"a = 1\nD = '/home/claude/x.csv'\n" + tail)
+    byte = _w26(None, raw=b"a = 1\rb = 2\r# m\xe9dia\r" + tail.replace(b"\n", b"\r"))
+    r = [_dc26(q) for q in (cr, crlf, mixed, lf)]
+    rb = _dc26(byte)
+    return ([x["scripts"][0]["forbidden_paths"][0]["line"] for x in r] == [2, 2, 4, 2]
+            and [x["scripts"][0]["run_manifest_calls"] for x in r] == [1, 1, 1, 1]
+            and [_codes26(x) for x in r] == [["forbidden_path"]] * 4 and all(_compiles26(q) for q in (cr, crlf, mixed, lf))
+            and _codes26(rb) == ["script_not_parsed"] and "utf-8, line 3, and" in rb["warnings"][0]["message"],
+            ([x["scripts"][0]["forbidden_paths"] for x in r], rb["warnings"]))
+
+
+check("v2.12.26 deliverable_check counts lines as Python does: a path on the second line is on line 2 with line ends "
+     "CR alone, CRLF and LF, and on line 4 after one of each (the interpreter compiles the four files); a cp1252 "
+     "byte on the third line of a file with CR alone is on line 3", *_r26(_lineends26))
+
+
+def _quiet26():
+    import warnings
+    q = _w26('import re\nP = re.compile("\\d+")\n' + _TAIL)                 # "\d" in a plain string: a SyntaxWarning
+    twin = _w26('import re\nP = re.compile(r"\\d+")\n' + _TAIL)
+    with warnings.catch_warnings(record=True) as seen:
+        warnings.simplefilter("always")
+        r1, r2 = _dc26(q), _dc26(twin)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")                                          # as under python -W error
+        r3 = _dc26(q)
+    with warnings.catch_warnings(record=True) as own:
+        warnings.simplefilter("always")
+        compile(q.read_text(encoding="utf-8"), str(q), "exec")                  # the reference: the script does warn
+    return (r1["passed"] and r2["passed"] and r3["passed"] and len(seen) == 0
+            and [w.category.__name__ for w in own] == ["SyntaxWarning"], (_codes26(r1), _codes26(r3), [str(w.message) for w in seen]))
+
+
+check("v2.12.26 deliverable_check: a warning of the script is not a finding and is not let out: a script with an "
+     "invalid escape passes, with no warning raised, also with warnings turned into errors (compiling it here does "
+     "give one SyntaxWarning: the reference)", *_r26(_quiet26))
 for _lab, _arg in (("a folder", _d26), ("a notebook", _d26 / "a.ipynb"), ("a text file", _d26 / "a.txt"),
                    ("a script that does not exist", _d26 / "nao_existe.py"), ("an empty list", []), ("a number", 3),
                    ("a list with a folder in it", [_good26, _d26])):
