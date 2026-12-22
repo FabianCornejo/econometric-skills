@@ -1082,7 +1082,7 @@ _FORB = [
     ("the link form of the Claude app (sandbox:/mnt/...)", 'L = "sandbox:/mnt/user-data/outputs/a.csv"\n',
      [(1, _SAND, "/mnt/user-data")]),
     ("twins on the left of /mnt and /tmp: a longer path, a relative path, a folder under ~, two URLs",
-     'A = "/media/disk/mnt/project/a.csv"\nB = "./tmp/claude/dados.csv"\nC = "~/tmp/claude-test/x"\n'
+     'A = "/media/disk/mnt/project/a.csv"\nB = "./tmp/claude/dados.csv"\nC = "~/tmp/claude-test/x"\nE = "~/tmp/claude/y"\n'
      'D = "/home/fabian/tmp/claude/dados.csv"\nU = "https://x.org/mnt/skills/a"\nV = "https://x.org/tmp/claude-notes"\n', []),
     ("twins on the right: a file claude.csv in /tmp, /tmp/claude_x, /tmp/claude2024, a file /tmp/claude-notes.txt, "
      "/mnt/user-data.bak",
@@ -1411,8 +1411,12 @@ def _enc26():
             (b"D = '/home/claude/x'\ny = 2\x00\n", "has a null byte on line 2", ["forbidden_path"], _FIXB26),
         "a file saved as UTF-16 with no BOM (every other byte is null)":
             ("x = 1\n".encode("utf-16-le"), "has a null byte on line 1", [], _FIXB26),
-        "such a byte after a sandbox path, in the first two lines (the path is still found)":
+        "such a byte on line 2, after a line of code with a sandbox path (the path is still found)":
             (b"D = '/home/claude/x'\n# m\xe9dia\n", "has a byte that is not valid utf-8 on line 2", ["forbidden_path"], _FIXB26),
+        "such a byte on line 2, after a comment with a sandbox path: the declaration is still looked for there (the path "
+        "is still found)":
+            (b"# em /home/claude/x\n# m\xe9dia\nx = 1\n", "has a byte that is not valid utf-8 on line 2",
+             ["forbidden_path"], _FIXB26),
         "such a byte after a sandbox path, after the first two lines (the path is still found)":
             (b"D = '/home/claude/x'\ny = 2\n# m\xe9dia\n", "has a byte that is not valid utf-8 on line 3",
              ["forbidden_path"], _FIXB26),
@@ -1453,7 +1457,7 @@ def _enc26():
 
 check("v2.12.26 deliverable_check decodes the file strictly in its declared encoding: UTF-8 with a BOM and cp1252 with "
      "its declaration are read (a path on the second line is found); a byte outside the encoding or a null byte is "
-     "said as that, with its line, in thirteen files, and the words do not say 'does not compile', which depends on "
+     "said as that, with its line, in fourteen files, and the words do not say 'does not compile', which depends on "
      "the Python version; an unknown encoding (also next to such a byte), a codec that is not text and a text that "
      "decodes to a lone surrogate do not compile; each file gets the action of its kind, and a path is found either "
      "way", *_r26(_enc26))
