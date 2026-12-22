@@ -1039,7 +1039,7 @@ def deliverable_check(scripts, show: bool = True) -> dict:
             sources.append(_script_source(q))
         except OSError as e:                  # no permission to read it, a name the system refuses
             raise ValueError(f"{q.name[:80]} could not be read ({type(e).__name__}: {e.strerror or e})") from None
-    names = [q.name.encode("utf-8", "replace").decode("utf-8") for q in paths]     # a name any console can print
+    names = [q.name for q in paths]
     rows, warns = [], []
     for q, name, (text, tree, why, fix) in zip(paths, names, sources):
         hits = [{"line": _line_at(text, m.start()), "kind": kind, "text": m.group(0)}

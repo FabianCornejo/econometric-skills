@@ -379,9 +379,12 @@ _dcd = Path(tempfile.mkdtemp())
 (_dcd / "ok.py").write_text("import reporting\nreporting.run_manifest(simulated=True)\n", encoding="utf-8")
 (_dcd / "bad.py").write_text('D = "/home/claude/x.csv"\n', encoding="utf-8")
 (_dcd / "broken.py").write_text("def f(:\n", encoding="utf-8")
+(_dcd / "main.py").write_text("import helper\nimport reporting\nreporting.run_manifest(simulated=True)\n", encoding="utf-8")
+(_dcd / "helper.py").write_text("def f():\n    return 1\n", encoding="utf-8")
 _dcr = {}
 for case, arg in ((" (passes)", _dcd / "ok.py"), (" (two findings)", _dcd / "bad.py"),
-                  (" (a script that does not compile)", [_dcd / "ok.py", _dcd / "broken.py"])):
+                  (" (a script that does not compile)", [_dcd / "ok.py", _dcd / "broken.py"]),
+                  (" (a script and the module it imports)", [_dcd / "main.py", _dcd / "helper.py"])):
     _dcr[case] = dc = rp.deliverable_check(arg, show=False)
     keys_check("deliverable_check", blk, dc, case)
     sub_check("deliverable_check", ent, "used", dc["used"].keys())
@@ -389,9 +392,15 @@ check("deliverable_check: a path found has the keys the block gives for \"forbid
       "None exactly for the script that did not compile; \"passed\" is True exactly with no finding",
       [list(h_) for r_ in _dcr[" (two findings)"]["scripts"] for h_ in r_["forbidden_paths"]] == [lists(ent["scripts"], "keys")[1]]
       and [r_["run_manifest_calls"] for r_ in _dcr[" (a script that does not compile)"]["scripts"]] == [1, None]
-      and [d_["passed"] for d_ in _dcr.values()] == [True, False, False]
-      and [bool(d_["warnings"]) for d_ in _dcr.values()] == [False, True, True],
+      and [d_["passed"] for d_ in _dcr.values()] == [True, False, False, True]
+      and [bool(d_["warnings"]) for d_ in _dcr.values()] == [False, True, True, False],
       {k_: (d_["passed"], d_["scripts"]) for k_, d_ in _dcr.items()})
+check("deliverable_check: \"imported_by\" is, as the block says, the names of the scripts of the call that import the "
+      "script: the module has the name of the script that imports it, and every other row has an empty list",
+      [r_["imported_by"] for r_ in _dcr[" (a script and the module it imports)"]["scripts"]] == [[], ["main.py"]]
+      and all(r_["imported_by"] == [] for k_, d_ in _dcr.items() if "module" not in k_ for r_ in d_["scripts"])
+      and "the names of the scripts of the call that import it" in " ".join(ent["scripts"].split()),
+      [r_["imported_by"] for d_ in _dcr.values() for r_ in d_["scripts"]])
 check("deliverable_check: the three codes the block names are the ones the three cases give, and every finding is a "
       "warning, as the block says",
       {w_.get("code") for d_ in _dcr.values() for w_ in d_["warnings"]}

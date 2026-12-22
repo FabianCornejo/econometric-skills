@@ -1066,8 +1066,10 @@ _FORB = [
      [(1, _CACHE, "plugins\\\\cache\\\\econometric-skills\\\\econometrics\\\\2.12.25")]),
     ("the Claude folder under the home of a cloud session, where the skill is there",
      'S = "/root/.claude/skills/synced/abc_def/econometrics/scripts"\n', [(1, _SAND, "/root/.claude")]),
-    ("its twins: another file of a root user, the same folder written with ~, a longer path, a longer name",
-     'D = "/root/dados.csv"\nS = "~/.claude/skills"\nT = "/backup/root/.claude/x"\nU = "/root/.claudette/x"\n', []),
+    ("its twins: another file of a root user, the same folder written with ~, a longer path, a longer name, a "
+     "folder whose name has another character where the dot is",
+     'D = "/root/dados.csv"\nS = "~/.claude/skills"\nT = "/backup/root/.claude/x"\nU = "/root/.claudette/x"\n'
+     'V = "/root/xclaude/y"\n', []),
     ("the link form of the Claude app (sandbox:/mnt/...)", 'L = "sandbox:/mnt/user-data/outputs/a.csv"\n',
      [(1, _SAND, "/mnt/user-data")]),
     ("twins on the left of /mnt and /tmp: a longer path, a relative path, a folder under ~, two URLs",
@@ -1147,6 +1149,7 @@ _MAN = [
     ("twin: a function of that name defined in the script", "def run_manifest():\n    pass\nrun_manifest()\n", 0),
     ("twin: the name brought by * from another module", "from pecas import *\nrun_manifest()\n", 0),
     ("twin: run_manifest_old is another name", "import reporting\nreporting.run_manifest_old()\n", 0),
+    ("twin: a name bound to run_manifest_old by an assignment", "import reporting\nf = reporting.run_manifest_old\nf()\n", 0),
     # stated in the docstring: whose function it is cannot be told, and the place of the call is not read
     ("a method of that name on another object (counted: whose function it is cannot be told)",
      "class A:\n    def run_manifest(self):\n        pass\nA().run_manifest()\n", 1),
@@ -1399,20 +1402,44 @@ def _lineends26():
     crlf = _w26(None, raw=b"a = 1\r\nD = '/home/claude/x.csv'\r\n" + tail.replace(b"\n", b"\r\n"))
     mixed = _w26(None, raw=b"a = 1\r\nb = 2\rc = 3\nD = '/home/claude/x.csv'\n" + tail)
     lf = _w26(None, raw=b"a = 1\nD = '/home/claude/x.csv'\n" + tail)
+    ff = _w26(None, raw=b"a = 1\n\x0cD = '/home/claude/x.csv'\n" + tail)             # a form feed is not a line end
     byte = _w26(None, raw=b"a = 1\rb = 2\r# m\xe9dia\r" + tail.replace(b"\n", b"\r"))
-    r = [_dc26(q) for q in (cr, crlf, mixed, lf)]
+    r = [_dc26(q) for q in (cr, crlf, mixed, lf, ff)]
     rb = _dc26(byte)
-    return ([x["scripts"][0]["forbidden_paths"][0]["line"] for x in r] == [2, 2, 4, 2]
-            and [x["scripts"][0]["run_manifest_calls"] for x in r] == [1, 1, 1, 1]
-            and [_codes26(x) for x in r] == [["forbidden_path"]] * 4 and all(_compiles26(q) for q in (cr, crlf, mixed, lf))
+    return ([x["scripts"][0]["forbidden_paths"][0]["line"] for x in r] == [2, 2, 4, 2, 2]
+            and [x["scripts"][0]["run_manifest_calls"] for x in r] == [1, 1, 1, 1, 1]
+            and [_codes26(x) for x in r] == [["forbidden_path"]] * 5 and all(_compiles26(q) for q in (cr, crlf, mixed, lf, ff))
             and _codes26(rb) == ["script_not_parsed"]
             and rb["warnings"][0]["message"] == f"{byte.name} has a byte that is not valid utf-8 on line 3, so its calls were not read",
             ([x["scripts"][0]["forbidden_paths"] for x in r], rb["warnings"]))
 
 
 check("v2.12.26 deliverable_check counts lines as Python does: a path on the second line is on line 2 with line ends "
-     "CR alone, CRLF and LF, and on line 4 after one of each (the interpreter compiles the four files); a cp1252 "
-     "byte on the third line of a file with CR alone is on line 3", *_r26(_lineends26))
+     "CR alone, CRLF and LF, and after a form feed, which is not a line end; on line 4 after one of each (the "
+     "interpreter compiles the five files); a cp1252 byte on the third line of a file with CR alone is on line 3",
+     *_r26(_lineends26))
+
+
+def _crdecl26():
+    """Where an encoding declaration counts in a file whose lines end with CR alone: on the first two lines, counted
+    with CR, as the interpreter does when it runs the file (tried on 3.10.20, 3.11.18, 3.12.3, 3.13.18 and 3.14.6;
+    compile() of the bytes reads such a file as one line and differs)."""
+    import subprocess
+    run = lambda q: subprocess.run([sys.executable, str(q)], capture_output=True)                 # noqa: E731
+    second = _w26(None, raw=b"\r# coding: cp1252\rD = '/home/claude/m\xe9dia.csv'\rx = 1\r")      # blank line, then declared
+    third = _w26(None, raw=b"# a\r# b\r# coding: cp1252\r# m\xe9dia\rx = 1\r")                    # declared too late
+    r2, r3, p2, p3 = _dc26(second), _dc26(third), run(second), run(third)
+    return (r2["scripts"][0]["parsed"] is True and [h["line"] for h in r2["scripts"][0]["forbidden_paths"]] == [3]
+            and p2.returncode == 0
+            and r3["warnings"][0]["message"] == f"{third.name} has a byte that is not valid utf-8 on line 4, so its calls were not read"
+            and p3.returncode != 0 and b"Non-UTF-8 code" in p3.stderr,
+            (_codes26(r2), r2["scripts"][0]["forbidden_paths"], p2.returncode, r3["warnings"], p3.returncode, p3.stderr[-120:]))
+
+
+check("v2.12.26 deliverable_check reads an encoding declaration where the interpreter does when it runs the file, also "
+     "with line ends CR alone: on the second line after a blank one it is used (the file is parsed, a path on the "
+     "third line is found, and the interpreter of this test runs the file); on the third line it is too late (the "
+     "byte is said, on line 4, and the interpreter refuses to run the file)", *_r26(_crdecl26))
 
 
 def _quiet26():
@@ -1444,6 +1471,28 @@ check("v2.12.26 deliverable_check: the refusal of a folder says why (it does not
      "the one of a notebook says what it reads",
      *_r26(lambda: ("does not guess which ones are delivered" in raises(rp.deliverable_check, _d26)
               and "reads .py scripts only" in raises(rp.deliverable_check, _d26 / "a.ipynb"))))
+def _oserror26():
+    """A file the system does not let the function read: the refusal is the function's own ValueError. The first case
+    is a name of 5,000 characters; the second is a script whose read is made to fail here (Path.read_bytes replaced
+    for the call), because a file without read permission cannot be made in the same way on every system."""
+    long = raises(rp.deliverable_check, "a" * 5000 + ".py", show=False)
+    q = _w26(_TAIL, "semleitura.py")
+    old = Path.read_bytes
+
+    def denied(self):
+        raise PermissionError(13, "Permission denied")
+    try:
+        Path.read_bytes = denied
+        msg = raises(rp.deliverable_check, q, show=False)
+    finally:
+        Path.read_bytes = old
+    return (bool(long) and msg == "semleitura.py could not be read (PermissionError: Permission denied)"
+            and _dc26(q)["passed"], (long, msg))
+
+
+check("v2.12.26 deliverable_check: a file the system does not let it read is refused with the function's ValueError, "
+     "which names the file and the system's error (a name of 5,000 characters; a script whose read fails with "
+     "PermissionError)", *_r26(_oserror26))
 check("v2.12.26 deliverable_check accepts a script whose extension is written .PY",
      *_r26(lambda: rp.deliverable_check(_w26(_TAIL, "MAIUSC.PY"), show=False)["passed"] is True))
 check("v2.12.26 deliverable_check accepts a text path, a Path, a list and a tuple, and gives the same result",
