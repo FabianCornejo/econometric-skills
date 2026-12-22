@@ -11,6 +11,7 @@ Run from the repository root:  python3 tests/test_v21220.py
 """
 import hashlib
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -106,8 +107,10 @@ _vr = [r for r in read("VALIDATION.md").splitlines() if r.startswith("| `estimat
 check("VALIDATION.md: one row for sim_bootstrap at level A, with the closed form and the measured coverage",
       len(_vr) == 1 and _vr[0].split(" | ")[1] == "A" and "closed form computed in the test" in _vr[0]
       and "0.894 (n = 1000) and 0.910 (n = 2000) against 0.841 and 0.868 asymptotic" in _vr[0], _vr)
-check("README: 316 public functions in the validation diary",
-      "one row per public function (316)" in read("README.md"), "")
+_nf = re.search(r"one row per public function \((\d+)\)", read("README.md"))
+check("README: 316 public functions or more in the validation diary (316 with sim_bootstrap; later releases add rows, "
+      "and tests/test_v267.py holds the number to that of VALIDATION.md)",
+      _nf is not None and int(_nf.group(1)) >= 316, _nf and _nf.group(0))
 _sk = hashlib.sha256(read("econometrics/SKILL.md").replace("\r\n", "\n").encode("utf-8")).hexdigest()
 if tuple(int(v) for v in reporting.SKILL_VERSION.split(".")) == (2, 12, 20):
     check("SKILL.md is the file of v2.12.18 and v2.12.19 (SHA-256 with line ends normalized): no routing round",
