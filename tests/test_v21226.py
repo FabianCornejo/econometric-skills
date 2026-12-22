@@ -75,11 +75,11 @@ def codes(text):
     return [w["code"] for w in reporting.deliverable_check(script(text), show=False)["warnings"]]
 
 
-def _refused(arg):
+def _refused(arg, why):
     try:
         reporting.deliverable_check(arg, show=False)
-    except ValueError:
-        return True
+    except ValueError as e:
+        return why in str(e)
     return False
 
 
@@ -166,13 +166,13 @@ _NB = TMP / "a.ipynb"
 _NB.write_text('{"cells": [], "metadata": {}, "nbformat": 4, "nbformat_minor": 5}', encoding="utf-8")
 check("the limits the docstring and the entry state hold as stated: the study card is not read (a manifest that names "
       "a card that does not exist passes), a path built in pieces is not seen, a call under a condition that never "
-      "holds counts, a notebook and a folder are refused",
+      "holds counts, a notebook and a folder are refused, each for its own reason",
       lambda: (codes('import reporting\nreporting.run_manifest(simulated=True, study_card="nao_existe.json")\n') == []
                and codes('import os\nD = os.path.join("/home", "claude", "a.csv")\n' + END) == []
                and codes("import reporting\nif False:\n    reporting.run_manifest()\n") == []
                and "study card" in reporting.deliverable_check.__doc__ and "A path built in pieces" in entry
                and "a call under a condition that never holds counts as a call" in entry
-               and _refused(_NB) and _NB.is_file() and _refused(TMP)))
+               and _refused(_NB, "reads .py scripts only") and _NB.is_file() and _refused(TMP, "is a folder")))
 
 
 check("'PASSED' says two things and no more: the printed line names what is not read, as the section says",
