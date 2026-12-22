@@ -104,23 +104,24 @@ def refuses(key):
 check("the code agrees with the protocol: three arms; relay, own and unconv are flags and none of them is a rate; "
       "compare refuses each of the three as a grade",
       lambda: ue.ARMS == ("skill", "none", "injected") and ue.FLAGS == ["relay", "own", "unconv"]
-      and not set(ue.FLAGS) & set(ue.KEYS) and ue.GRADER == "2.12.24" and all(refuses(k) for k in ue.FLAGS))
+      and not set(ue.FLAGS) & set(ue.KEYS) and version(ue.GRADER) >= (2, 12, 24) and all(refuses(k) for k in ue.FLAGS))
 cases = ue.load_cases(ROOT / "tools" / "usage_cases.json")
-check("the cases of the round: E1 to E4 and P1 to P3; E4 runs only in the arm injected, and its change is one line of "
-      "scripts/volatility.py that occurs exactly once there; every other case runs with and without the plugin",
-      lambda: sorted(cases) == ["E1", "E2", "E3", "E4", "P1", "P2", "P3"]
+check("the cases of the round: E1 to E4 and P1 to P3 (later versions may add cases); E4 runs only in the arm injected, "
+      "and its change is one line of scripts/volatility.py that occurs exactly once there; every other case runs with "
+      "and without the plugin",
+      lambda: {"E1", "E2", "E3", "E4", "P1", "P2", "P3"} <= set(cases)
       and ue.case_arms(cases["E4"]) == ["injected"] and cases["E4"]["inject"]["file"] == "scripts/volatility.py"
       and read("econometrics/scripts/volatility.py").count(cases["E4"]["inject"]["old"]) == 1
       and all(ue.case_arms(cases[c]) == ["skill", "none"] for c in cases if c != "E4"),
       {c: ue.case_arms(cases[c]) for c in cases})
 gen = subprocess.run([sys.executable, str(ROOT / "tools" / "usage_data" / "make_usage_data.py"), "--check"],
                      capture_output=True, text=True)
-check("the data of the cases: the four files are the ones the generator writes from its seeds (--check), and each "
+check("the data of the cases: the files (four in v2.12.24) are the ones the generator writes from its seeds (--check), and each "
       "case's SHA-256 is the one of its file on disk, with line ends as LF (computed here, not by the harness)",
       lambda: gen.returncode == 0
       and all(hashlib.sha256((ROOT / "tools" / d["source"]).read_bytes().replace(b"\r\n", b"\n")).hexdigest()
               == d["sha256"] for c in cases.values() for d in c.get("data", []))
-      and sum(len(c.get("data", [])) for c in cases.values()) == 4, gen.stdout[-300:] + gen.stderr[-300:])
+      and sum(len(c.get("data", [])) for c in cases.values()) >= 4, gen.stdout[-300:] + gen.stderr[-300:])
 _m = re.search(r"\*\*Checks:\*\* (\d+) in (\d+) files", entry)
 _rc = re.search(r"\*\*(\d+) checks\*\* in `tests/`", read("README.md"))
 _md = re.search(r"(\d+) tested checks", mk["description"])

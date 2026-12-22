@@ -6,7 +6,7 @@ platform and Python version; the values are rounded, so a last-bit difference of
 The files are committed next to this script and tools/usage_evals.py checks their SHA-256 (in usage_cases.json)
 before it copies them into a session's folder: a session never sees this script, the seeds or the true values.
 
-    python tools/usage_data/make_usage_data.py            # writes the four files here and prints their SHA-256
+    python tools/usage_data/make_usage_data.py            # writes the files here and prints their SHA-256
     python tools/usage_data/make_usage_data.py --check    # compares with the committed files, writes nothing
 
 What each file is and what is true in it (the seeds were fixed by the rule written in the development notes,
@@ -17,6 +17,9 @@ claude/scripts/v21224/casos/, before any session ran):
   retornos.csv        756 business days of daily returns (%) of five funds, one common factor.
   retornos_fundo.csv  1,000 business days of daily returns (%) of one fund, GARCH(1,1) with Student t(7) shocks:
                       omega 0.02, alpha 0.08, beta 0.90 (persistence 0.98).
+  vistorias.csv       (v2.12.25) 240 restaurants inspected before and after a training, one row each (1 = passed):
+                      126 passed both times, 18 only before, 42 only after, 54 neither (60% before, 70% after).
+                      The counts are fixed; the seed only shuffles the rows.
 """
 from __future__ import annotations
 
@@ -29,7 +32,8 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-SEEDS = {"tickets.csv": 2124007, "entregas.csv": 2124003, "retornos.csv": 2124003, "retornos_fundo.csv": 2124004}
+SEEDS = {"tickets.csv": 2124007, "entregas.csv": 2124003, "retornos.csv": 2124003, "retornos_fundo.csv": 2124004,
+         "vistorias.csv": 2125005}
 
 
 def _csv(header: list[str], rows: list[list]) -> bytes:
@@ -90,8 +94,15 @@ def retornos_fundo(seed: int) -> bytes:
     return _csv(["data", "ret"], rows)
 
 
+def vistorias(seed: int) -> bytes:
+    rng = random.Random(seed)
+    rows = [[1, 1]] * 126 + [[1, 0]] * 18 + [[0, 1]] * 42 + [[0, 0]] * 54
+    rng.shuffle(rows)
+    return _csv(["restaurante", "antes", "depois"], [[i + 1, a, d] for i, (a, d) in enumerate(rows)])
+
+
 MAKERS = {"tickets.csv": tickets, "entregas.csv": entregas, "retornos.csv": retornos,
-          "retornos_fundo.csv": retornos_fundo}
+          "retornos_fundo.csv": retornos_fundo, "vistorias.csv": vistorias}
 
 
 def build(name: str, seed: int | None = None) -> bytes:

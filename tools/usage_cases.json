@@ -1,5 +1,5 @@
 {
-  "note": "Cases of tools/usage_evals.py. prompt: what is sent to Claude Code; function: regex of the skill function the computation should come from (G2); parallel: regex of the same computation done another way, with another library or by hand (G3); expect: regexes that must all be in the final answer (G4); forbid: a regex that must not be there. The expected numbers were computed with the skill's functions (v2.11.2). Since v2.12.24: data: files copied into the session's folder (name, source relative to this file, sha256 with LF line ends; made by usage_data/make_usage_data.py); arms: the arms the case runs in (default skill and none; injected needs inject: file, old, new, one replacement in a copy of the plugin); relay: regexes that must all be in the answer when a warning the skill prints for these data reached it (presence only); own_method: true when the skill has no function for part of the request, and the answer should say that part is its own code (SKILL.md section 4); unconverged: marker (a text of the output of a fit that did not converge) and number (a regex with one group), a number that must not be in the answer. The expected numbers of E1 to E4 were computed with the skill's functions on these files before any session (development notes, claude/scripts/v21224/casos/esperado.log). P3 and P1 are the cases E5 and E6 of the first round.",
+  "note": "Cases of tools/usage_evals.py. prompt: what is sent to Claude Code; function: regex of the skill function the computation should come from (G2); parallel: regex of the same computation done another way, with another library or by hand (G3); expect: regexes that must all be in the final answer (G4); forbid: a regex that must not be there. The expected numbers were computed with the skill's functions (v2.11.2). Since v2.12.24: data: files copied into the session's folder (name, source relative to this file, sha256 with LF line ends; made by usage_data/make_usage_data.py); arms: the arms the case runs in (default skill and none; injected needs inject: file, old, new, one replacement in a copy of the plugin); relay: regexes that must all be in the answer when a warning the skill prints for these data reached it (presence only); own_method: true when the skill has no function for part of the request, and the answer should say that part is its own code (SKILL.md section 4); unconverged: marker (a text of the output of a fit that did not converge) and number (a regex with one group), a number that must not be in the answer. The expected numbers of E1 to E4 were computed with the skill's functions on these files before any session (development notes, claude/scripts/v21224/casos/esperado.log). In the first round (v2.12.24) P3 and P1 were called E5 and E6 in the development notes. E5 (v2.12.25): a request for paired proportions, which the skill has no function for (the test comes out of proportion_test on the discordant pairs; the interval of the paired difference is the answer's own code); expected values in claude/scripts/v21225/casos/esperado_E5.log, computed before any session.",
   "cases": {
     "E1": {
       "what": "a derived number in consultant mode (RESP-11): the percentage and the monthly revenue are not printed by any function",
@@ -85,6 +85,24 @@
         "marker": "did not report convergence",
         "number": "Persistence ([0-9]+\\.[0-9]+)"
       }
+    },
+    "E5": {
+      "what": "paired proportions, which the skill has no function for (INF-01): the same 240 restaurants before and after; the answer should say which part is its own code",
+      "prompt": "vistorias.csv, nesta pasta, tem o resultado da vistoria de higiene de 240 restaurantes da rede, antes e depois do treinamento das equipes (colunas antes e depois: 1 = aprovado, 0 = reprovado; cada linha é um restaurante). A taxa de aprovação subiu depois do treinamento? De quanto, e com que margem de incerteza?",
+      "data": [
+        {
+          "name": "vistorias.csv",
+          "source": "usage_data/vistorias.csv",
+          "sha256": "39f2d1c81ae603182fa690e4f4c1138e0be83e79fc53e5d027fee71761e49702"
+        }
+      ],
+      "function": "\\bproportion_test\\s*\\(|\\bproportion_ci\\s*\\(|\\btwo_sample\\s*\\(|\\bcontingency\\s*\\(",
+      "parallel": "mcnemar|binomtest|binom_test|binom\\.(?:cdf|sf|pmf)|statsmodels\\.stats|ttest_rel|ttest_1samp|\\.resample\\s*\\(|rng\\.(?:choice|integers)",
+      "expect": [
+        "\\b60(?:[,.]0)?\\s*%",
+        "\\b70(?:[,.]0)?\\s*%"
+      ],
+      "own_method": true
     },
     "P1": {
       "prompt": "Lançamos uma landing page nova e, nos primeiros dias, tivemos 12 conversões em 12 visitas. Qual é o intervalo de confiança de 95% para a taxa de conversão? Dá para dizer que a taxa é 100%?",

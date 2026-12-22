@@ -151,9 +151,9 @@ def transcript(steps, final, cost=0.25, encoding="utf-8", name=None, init="defau
 
 # ----------------------------------------------------------------------------------- 1. the cases file
 cases = ue.load_cases()
-check("the cases file loads: E1 to E4 (v2.12.24) and P1 to P3, each with a prompt, the regexes and a list of "
-      "expected numbers (until v2.12.23 this check expected P1 to P3 only)",
-      sorted(cases) == ["E1", "E2", "E3", "E4", "P1", "P2", "P3"]
+check("the cases file loads: E1 to E4 (v2.12.24), E5 (v2.12.25) and P1 to P3, each with a prompt, the regexes and a "
+      "list of expected numbers (until v2.12.23 this check expected P1 to P3 only; until v2.12.24, no E5)",
+      sorted(cases) == ["E1", "E2", "E3", "E4", "E5", "P1", "P2", "P3"]
       and all(c["prompt"] and isinstance(c["expect"], list) for c in cases.values()))
 for label, broken in (("no prompt", {"function": "a", "parallel": "b", "expect": ["c"]}),
                       ("expect not a list", {"prompt": "p", "function": "a", "parallel": "b", "expect": "c"}),
@@ -735,8 +735,9 @@ check("a data file checked out with CRLF line ends is the same file (normalised 
       "changed digit is refused, with both hashes in the message", crlf_ok and refused and b"128.24" in good_raw)
 r_check = subprocess.run([sys.executable, str(TOOLS / "usage_data" / "make_usage_data.py"), "--check"],
                          capture_output=True, text=True)
-check("the generator gives the four committed files again (usage_data/make_usage_data.py --check, standard library): "
-      "exit 0 and 4 lines 'same'", r_check.returncode == 0 and r_check.stdout.count("same  ") == 4
+check("the generator gives the committed files again (usage_data/make_usage_data.py --check, standard library): "
+      "exit 0 and one line 'same' for each .csv on disk (four until v2.12.24)", r_check.returncode == 0
+      and r_check.stdout.count("same  ") == len(list((TOOLS / "usage_data").glob("*.csv"))) >= 5
       and "DIFFERENT" not in r_check.stdout, r_check.stdout + r_check.stderr[-300:])
 base_case = {"prompt": "p", "function": "a", "parallel": "b", "expect": ["c"]}
 bad_cases = {
