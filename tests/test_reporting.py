@@ -938,6 +938,8 @@ _c26("v2.12.26 _finding: without a code the dict has the three keys of every ear
 for _bad in ("Card", "a__b", "_a", "a_", "1a", "a b", "a-b", "", 3, ["a"]):
     _c26(f"v2.12.26 _finding refuses the code {_bad!r} (lower case, digits and single underscores, starting with a letter)",
          lambda b=_bad: bool(raises(rp._finding, "notice", "m", "a", code=b)))
+_c26("v2.12.26 _finding refuses a code that is not text, even when its text form looks like a code",
+     lambda: bool(raises(rp._finding, "notice", "m", "a", code=type("C", (), {"__str__": lambda self: "abc"})())))
 _c26("v2.12.26 _finding accepts 'a', 'a1' and 'no_run_manifest'",
      lambda: [rp._finding("notice", "m", "a", code=c)["code"] for c in ("a", "a1", "no_run_manifest")]
      == ["a", "a1", "no_run_manifest"])
@@ -1056,10 +1058,15 @@ _FORB = [
     ("the versioned cache folder of a marketplace of another name",
      'S = "~/.claude/plugins/cache/minha-copia/econometrics/2.0.0"\n',
      [(1, _CACHE, "plugins/cache/minha-copia/econometrics/2.0.0")]),
-    ("its twins: the marketplace folder the skeleton uses, the rule quoted with <version>, another plugin's cache",
+    ("the versioned cache folder with doubled backslashes",
+     'S = "C:\\\\Users\\\\x\\\\.claude\\\\plugins\\\\cache\\\\econometric-skills\\\\econometrics\\\\2.12.25"\n',
+     [(1, _CACHE, "plugins\\\\cache\\\\econometric-skills\\\\econometrics\\\\2.12.25")]),
+    ("its twins: the marketplace folder the skeleton uses (also with a version written after it), the rule quoted "
+     "with <version>, another plugin's cache",
      'S = "~/.claude/plugins/marketplaces/econometric-skills/econometrics"\n'
      "# never plugins/cache/econometric-skills/econometrics/<version>/ in a script\n"
-     'T = "~/.claude/plugins/cache/outro/outroplugin/1.0"\n', []),
+     'T = "~/.claude/plugins/cache/outro/outroplugin/1.0"\n'
+     'U = "~/.claude/plugins/marketplaces/econometric-skills/econometrics/2.12.25"\n', []),
     ("two kinds in one file with Windows line ends: lines counted, and the findings in line order (the sandbox path "
      "comes first in the file)",
      'A = 1\r\nD = "/home/claude/d.csv"\r\nB = 2\r\nS = "x/plugins/cache/econometric-skills/econometrics/2.1/scripts"\r\n',
@@ -1083,6 +1090,10 @@ def _six26():
 
 _c26("v2.12.26 deliverable_check, path: six in one script are one finding that shows five and says 'and 1 more'; the "
      "result keeps the six", _six26)
+_c26("v2.12.26 deliverable_check, path: the message names the file (not its folder), the line, the kind and the text found",
+     lambda: (_dc26(_w26('x = 1\nD = "/mnt/skills/a"\n' + _TAIL, "nomeado.py"))["warnings"][0]["message"]
+              == "nomeado.py names a path that a delivered script must not carry: line 2, a Claude sandbox path "
+                 "(/mnt/skills)"))
 
 # ---- a call to run_manifest: pairs
 _MAN = [
@@ -1223,7 +1234,7 @@ _c26("v2.12.26 deliverable_check: the keys of the result, of each script's row, 
 def _show26():
     r, out = quiet(rp.deliverable_check, _good26)
     bad = _w26('x = 1\n# em /home/claude/x\n', "ruim.py")
-    _, out2 = quiet(rp.deliverable_check, [bad, _w26("def f(:\n", "naocompila.py")])
+    _, out2 = quiet(rp.deliverable_check, [bad, _w26("def f(:\n# /tmp/claude-0/x\n", "naocompila.py")])
     _, out3 = quiet(rp.deliverable_check, _good26, show=False)
     want = (f"\nDeliverable check (skill {rp.SKILL_VERSION}): 1 script(s) read, none run\n"
             "  entrega.py: no sandbox or versioned-cache path; 1 call(s) to run_manifest\n"
@@ -1231,15 +1242,16 @@ def _show26():
     return (out == want and out3 == ""
             and "2 script(s) read, none run" in out2
             and "  ruim.py: 1 sandbox or versioned-cache path(s); 0 call(s) to run_manifest\n" in out2
-            and "  naocompila.py: no sandbox or versioned-cache path; did not compile\n" in out2
-            and "  FAILED: 2 finding(s) (two items only:" in out2
-            and out2.count("  WARNING: ") == 2 and out2.count("    action: ") == 2
+            and "  naocompila.py: 1 sandbox or versioned-cache path(s); did not compile\n" in out2
+            and "  FAILED: 3 finding(s) (two items only:" in out2
+            and out2.count("  WARNING: ") == 3 and out2.count("    action: ") == 3 and out2.count("    code: ") == 3
             and "    code: forbidden_path\n" in out2 and "    code: script_not_parsed\n" in out2
             and "PASSED" not in out2, (out, out2, out3))
 
 
 _c26("v2.12.26 deliverable_check show: the exact lines of a delivery that passes; with findings, one line per script, "
-     "FAILED with the count, and each finding with WARNING, action and code; nothing with show=False", _show26)
+     "FAILED with the count of findings (3 in 2 scripts), and each finding with WARNING, action and code; nothing with "
+     "show=False", _show26)
 
 
 def _notrun26():
