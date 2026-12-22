@@ -825,8 +825,9 @@ _sec = _t2.split("-- thresholds (", 1)[1].split("\n-- ", 1)[0] if "-- thresholds
 check("v2.12.25 (r2) the report's section of thresholds has the count of the class in its header, one row for each "
       "threshold with the sentence around it, and no other number: with 37,25 (no source), p < 0,01 and > 10% in the "
       "answer, the section says 2, has the two rows with their context and not 37,25 (the first version of this "
-      "check had one number and passed without context)",
-      lambda: _a2["counts"]["threshold"] == 2 and _sec.startswith("2): ")
+      "check had one number and passed without context; the second was a lambda that this file's check() does not "
+      "call, so it passed whatever the report said: found by running the review's mutants again)",
+      _a2["counts"]["threshold"] == 2 and _sec.startswith("2): ")
       and len([ln for ln in _sec.splitlines()[1:] if ln.strip()]) == 2
       and any("0,01" in ln and "significativo" in ln for ln in _sec.splitlines()[1:])
       and any("10%" in ln and "dos casos" in ln for ln in _sec.splitlines()[1:])
