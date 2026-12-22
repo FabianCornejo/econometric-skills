@@ -151,11 +151,14 @@ TOLD = ("which first had to reproduce its own log of 20 December on its 35 sessi
         "which the author read as scratch files left in the folder",
         "both gave numbers to the answer and both were listed as delivered",
         "The user then chose the rule the review proposed, which is the one released",
+        "By the letter of the rule written before the result, a folder could have been read",
+        "The author took the scripts by name all the same",
         "of its 3 alarms one was false, a Reviewer's re-analysis",
         "was wrong in that one delivery; the user kept the decision for this release")
 check("the entry tells the measurement as it went: the detector that reproduced its own log, the reading of two side "
-      "checks that was wrong and what showed it, who chose the rule released, the study card left out with its count, "
-      "and the reason given for no sentence in SKILL.md, wrong in one delivery",
+      "checks that was wrong and what showed it, who chose the rule released, that taking the scripts by name was the "
+      "author's choice and not what the rule written before asked, the study card left out with its count, and the "
+      "reason given for no sentence in SKILL.md, wrong in one delivery",
       lambda: (missing(ef, TOLD) == [], missing(ef, TOLD)))
 
 # ---- the list of paths: the same nine in the function, its docstring, the section and the entry; each one found
