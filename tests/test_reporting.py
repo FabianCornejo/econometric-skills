@@ -1459,12 +1459,13 @@ def _quiet26():
         warnings.simplefilter("always")
         compile(q.read_text(encoding="utf-8"), str(q), "exec")                  # the reference: the script does warn
     return (r1["passed"] and r2["passed"] and r3["passed"] and len(seen) == 0
-            and [w.category.__name__ for w in own] == ["SyntaxWarning"], (_codes26(r1), _codes26(r3), [str(w.message) for w in seen]))
+            and [w.category.__name__ for w in own] in (["SyntaxWarning"], ["DeprecationWarning"]),
+            (_codes26(r1), _codes26(r3), [str(w.message) for w in seen], [w.category.__name__ for w in own]))
 
 
 check("v2.12.26 deliverable_check: a warning of the script is not a finding and is not let out: a script with an "
      "invalid escape passes, with no warning raised, also with warnings turned into errors (compiling it here does "
-     "give one SyntaxWarning: the reference)", *_r26(_quiet26))
+     "give one warning, the reference: a SyntaxWarning from Python 3.12 on, a DeprecationWarning before)", *_r26(_quiet26))
 for _lab, _arg in (("a folder", _d26), ("a notebook", _d26 / "a.ipynb"), ("a text file", _d26 / "a.txt"),
                    ("a script that does not exist", _d26 / "nao_existe.py"), ("an empty list", []), ("a number", 3),
                    ("a list with a folder in it", [_good26, _d26])):
