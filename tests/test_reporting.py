@@ -1182,6 +1182,7 @@ def _delivery26():
     mod = _w26("import reporting\ndef f():\n    return 1\n", "pecas.py")
     side = _w26("import numpy as np\nprint(np.mean([1.0, 2.0]))\n", "conferencia.py")   # a second script with a number
     both, alone, three, two = _dc26(main, mod), _dc26(mod), _dc26(main, mod, side), _dc26(mod, side)
+    own = _dc26(_w26("import sozinho\nx = 1\n", "sozinho.py"), main)        # a script that names itself in an import
     return (both["passed"] and [r["run_manifest_calls"] for r in both["scripts"]] == [1, 0]
             and [r["imported_by"] for r in both["scripts"]] == [[], ["principal.py"]]
             and _codes26(alone) == ["no_run_manifest"]
@@ -1191,13 +1192,15 @@ def _delivery26():
                                                     "script of this call imports it")
             and [r["imported_by"] for r in three["scripts"]] == [[], ["principal.py"], []]
             and _codes26(two) == ["no_run_manifest", "no_run_manifest"]
-            and [w["message"].split(" found in ")[1].split(",")[0] for w in two["warnings"]] == ["pecas.py", "conferencia.py"],
-            (_codes26(both), alone["warnings"], three["warnings"], _codes26(two)))
+            and [w["message"].split(" found in ")[1].split(",")[0] for w in two["warnings"]] == ["pecas.py", "conferencia.py"]
+            and _codes26(own) == ["no_run_manifest"] and own["scripts"][0]["imported_by"] == [],
+            (_codes26(both), alone["warnings"], three["warnings"], _codes26(two), _codes26(own)))
 
 
 check("v2.12.26 deliverable_check, manifest: it is asked of each script that no other script of the call imports. A "
      "script and the module it imports pass together; the module alone does not; a second script with no call that "
-     "nobody imports is the finding, though the first script has the manifest; two scripts without it are two findings",
+     "nobody imports is the finding, though the first script has the manifest; two scripts without it are two "
+     "findings; a script is not its own importer",
      *_r26(_delivery26))
 
 _IMP = [  # (how the script with the manifest names the module pecas.py of the same call, is it seen as an import)
@@ -1467,10 +1470,11 @@ for _lab, _arg in (("a folder", _d26), ("a notebook", _d26 / "a.ipynb"), ("a tex
                    ("a list with a folder in it", [_good26, _d26])):
     check(f"v2.12.26 deliverable_check refuses {_lab} with a ValueError of the function",
          *_r26(lambda a=_arg: bool(raises(rp.deliverable_check, a, show=False))))
-check("v2.12.26 deliverable_check: the refusal of a folder says why (it does not guess which files are delivered), and "
-     "the one of a notebook says what it reads",
+check("v2.12.26 deliverable_check: the refusal of a folder says why (it does not guess which files are delivered), "
+     "the one of a notebook says what it reads, and the one of a script that does not exist says it was not found",
      *_r26(lambda: ("does not guess which ones are delivered" in raises(rp.deliverable_check, _d26)
-              and "reads .py scripts only" in raises(rp.deliverable_check, _d26 / "a.ipynb"))))
+              and "reads .py scripts only" in raises(rp.deliverable_check, _d26 / "a.ipynb")
+              and raises(rp.deliverable_check, _d26 / "nao_existe.py").endswith("nao_existe.py not found"))))
 def _oserror26():
     """A file the system does not let the function read: the refusal is the function's own ValueError. The first case
     is a name of 5,000 characters; the second is a script whose read is made to fail here (Path.read_bytes replaced
