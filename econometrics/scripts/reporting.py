@@ -1014,7 +1014,9 @@ def deliverable_check(scripts, show: bool = True) -> dict:
     that produces numbers for a report (section 4: "Scripts behind a report end with reporting.run_manifest";
     references/interpretation-rules.md, "Deliverables carry a run manifest"). The function cannot tell which script
     that is: it gives the finding for any script of the call without the call, a teaching example included, and the
-    reader says whether the rule applies to it.
+    reader says whether the rule applies to it. A script that another one imports is taken for a module: it is not
+    asked for the call, even when it also prints numbers of its own, and two scripts that import each other pass
+    with no call in either.
 
     What it does not read: the study card (run_manifest reports a card that is missing or was changed, when the
     script passes study_card=), the numbers, the warnings, the answer, and where in the script the call is or what

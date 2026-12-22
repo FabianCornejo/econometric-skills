@@ -1258,6 +1258,23 @@ for _lab, _src, _where, _seen in _IMP:
          *_r26(_one))
 
 
+def _implimits26():
+    main = _w26("import conferencia\n" + _TAIL, "principal.py")
+    side = _w26("import numpy as np\nprint(np.mean([1.0, 2.0]))\n", "conferencia.py")
+    a, b = _w26("import ciclo_b\nprint(1.5)\n", "ciclo_a.py"), _w26("import ciclo_a\nprint(2.5)\n", "ciclo_b.py")
+    r, c = _dc26(main, side), _dc26(a, b)
+    return (r["passed"] and r["scripts"][1]["imported_by"] == ["principal.py"] and r["scripts"][1]["run_manifest_calls"] == 0
+            and c["passed"] and [x["imported_by"] for x in c["scripts"]] == [["ciclo_b.py"], ["ciclo_a.py"]]
+            and [x["run_manifest_calls"] for x in c["scripts"]] == [0, 0]
+            and _codes26(_dc26(a)) == ["no_run_manifest"],
+            (r["scripts"], _codes26(r), c["scripts"], _codes26(c)))
+
+
+check("v2.12.26 deliverable_check, manifest, stated in the docstring: a script that another one imports is taken for a "
+     "module also when it prints numbers of its own, and two scripts that import each other pass with no call in "
+     "either (each alone gets the finding)", *_r26(_implimits26))
+
+
 def _relimp26():
     main, mod = _w26("import pacote.pecas\n" + _TAIL), _mod26("pacote/pecas.py")
     here = _os.getcwd()
