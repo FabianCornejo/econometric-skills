@@ -156,7 +156,14 @@ _cw = ("25 sessions, 24 valid", "1 of 11", "12 of 12", "p = 9.6e-06", "E3: 0 of 
        "5 of the 13", "12 of the 13", "it agreed with the author on all 24", "p = 0.0033",
        "7 of the 12 answers with the new clause (5 by a strict reading)", "7 steps", "5 of them declared",
        "5 were clean before and 13 are now", "it flags 2, where it flagged 4", "185 and 90 draws",
-       "34% of matches by chance", "p = 0.57", "97 mutants")
+       "34% of matches by chance", "p = 0.57", "97 mutants",
+       # numbers the review's mutants changed without a check failing (rerun after r1)
+       "none of the 10 that did not", "still none of the 10", "the 4 that say it and neither of the 2",
+       "on the 68 saved transcripts", "10% to 12% and 0% before", "(3 of 11) flagged 2 of the 5",
+       # the routing round
+       "100% of the runs of the 36 statistical cases", "and of the 5 of the crowded one",
+       "no false trigger in the 5 and 1 unrelated requests", "88 runs, all with a readable trace",
+       "In 10 of the 88 answers", "Two runs per case cannot see a drop in one case alone")
 check("the CHANGELOG entry has each measured number once: the sessions with each wording and the control, the "
       "auditor's counts before and after on the saved transcripts, the chance rates, the candidates for a gate, and "
       "the flag of own code against the blind reading",
