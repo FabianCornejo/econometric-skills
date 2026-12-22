@@ -24,9 +24,22 @@ What it reports:
        read          only in a file or a search result the session read;
        constant      a fixed quantile (1.96, 1.645, 2.576, 1.282, 0.6745);
        year          a whole number from 1900 to 2100;
+       threshold     a conventional level right after <, >, ≤ or ≥ (0.1, 0.05, 0.01, 0.005, 0.001 and smaller
+                     powers of ten; also as percentages): "p < 0,001" for a printed p-value of 3e-07 (v2.12.25);
        no source     none of the above: read these first.
      Significant digits do not count trailing zeros (1,00 and 100% have 1, 2.400 has 2): a round number is no rarer
      than its short form. Whole numbers below 10 without a percent sign are not classed (counts, lags, list items).
+     Since v2.12.25: a whole number of 2 or more significant digits that ends in zeros is a rounding at its last
+     digit that is not zero (32.300 is the rounding of a printed 32,269; 51.000 of 50,982; 100 and 2.000, with one
+     significant digit, are compared as written); "mil", "milhão/milhões", "bilhão/bilhões", "thousand", "million"
+     and "billion" after a number give it a second reading (32,3 mil is 32.3, for a script that prints in
+     thousands, and 32300 to the nearest hundred); a unit after a slash does not hide the number before it
+     (R$ 32,269/mês; 3/12 and 50/50 are still not numbers); and in the printed outputs two numbers a single space
+     apart whose second starts with three digits ("90 164.13", a row of a table) count as the two numbers and as
+     the one a thousands separator would make. Measured on 35 validation transcripts (v2.7.1 to v2.12.21) with the
+     replacement of digits described above, two seeds: a whole number ending in zeros was by chance the rounding
+     of a printed value in 19% of cases with 2 significant digits and 7% to 9% with 3 (10% to 12% and 0% when
+     compared as written, as before); over all numbers the rates moved by at most 1 point.
      A number followed by "pp", "p.p." or "pontos percentuais" is a percentage. Model orders (GARCH(1,1)) and ISO
      dates are not numbers; IC(0,21, 0,43) and exp(8,46) are. Documents the session wrote (.md, .txt, .html, .rst,
      .tex, by Write or Edit, or as literal text by cat <<, echo, tee or Set-Content) are not a source: a sum worked
@@ -34,7 +47,10 @@ What it reports:
      Rscript, node) is code, an input, even when it sends its output to a .txt.
   2. sentences with a sign of arithmetic done in the text: "≈", "~=" or "=" with an operator (×, /, ^), a power in
      superscript or a square root in the 30 characters before it ("0,99⁴⁰⁰ ≈ 1,8%", "1 − 3/12 = 75%"; not
-     "p ≈ 9×10⁻¹²"), "N vez(es)" / "N times" with a decimal N ("1,74 vez"), and "N,Nx maior/menor/mais/menos"; unless
+     "p ≈ 9×10⁻¹²"; since v2.12.25 a currency sign or bold marks between the operator and the number do not hide
+     it: "2.000 × R$ 16,13 ≈ **R$ 32.300**"), "N vez(es)" / "N times" with a decimal N ("1,74 vez"; not a count
+     of thousands, "2.000 vezes" or "10,000 times", unless a comparison follows: "1.475 vezes maior"), and
+     "N,Nx maior/menor/mais/menos"; unless
      the number they give is printed (the same value or a rounding, 3 or more significant digits) or is in a file the
      session read as it is. Each says whether a printed value rounds to it. A sum, a difference or a function
      ("100 + 150 = 250", "exp(8,46) ≈ 4.700") is not a sign: its number shows up as "no source" when nothing printed it;
@@ -101,6 +117,8 @@ SUP = "⁰¹²³⁴⁵⁶⁷⁸⁹"
 _SUPMAP = str.maketrans(SUP + "⁻⁺", "0123456789-+")
 _SPACES = "\u00a0\u202f\u2009 "
 _PP = re.compile(r"\s?(?:pontos percentuais|percentage points)\b")
+# v2.12.25: a word after the number that scales it (R$ 32,3 mil); milh... before mil
+_SCALE = re.compile(r"\s?(?:(milh(?:ão|ões)|million)|(bilh(?:ão|ões)|billion)|(mil|thousand))(?![\wÀ-ÿ])", re.I)
 _DOC = r"\.(?:md|txt|html?|rst|tex)\b"                    # documents the agent writes: not a source of numbers
 _WRITES_TO = r"(?:>>?|\btee(?:\s+-a)?|\b(?:Out-File|Set-Content|Add-Content)\b[^|;&\n]*?)\s*['\"]?"
 _DOC_REDIRECT = re.compile(_WRITES_TO + r"[^\s'\"|;&>]*" + _DOC, re.I)
@@ -114,13 +132,14 @@ _COMMAND_ARGS = re.compile(r"<command-args>(.*?)</command-args>", re.S)
 # A number as written in an answer or an output: sign; digits with "." or "," (decimal or thousands) or groups of three
 # separated by a space (also a no-break or thin space); an exponent (e-07, × 10⁻⁶, ×10^-6); a percent sign or pp; a
 # trailing x (a ratio). It does not start inside a word, a version (2.12.10), a date (02/01/2018) or a time (11:41), and
-# does not end before a letter or digit. Model orders (GARCH(1,1)) and ISO dates (2026-12-14) are masked first.
+# does not end before a letter or digit; a unit after a slash is not part of it (R$ 32,269/mês; v2.12.25), a digit after
+# a slash is (3/12, 50/50: not numbers). Model orders (GARCH(1,1)) and ISO dates (2026-12-14) are masked first.
 NUM = re.compile(
     r"(?<![\w.,/\d])(?<!\d:)(?P<sign>[-−+]?)"
     r"(?P<mant>\d{1,3}(?:[" + _SPACES + r"]\d{3})+(?:[.,]\d+)?(?![.,]?\d)|\d+(?:[.,]\d+)*)"
     r"(?P<exp>\s?[eE][-+−]?\d+|\s?[×x·]\s?10(?:\^[-−+]?\d+|[⁻⁺]?[" + SUP + r"]+))?"
     r"(?P<pct>\s?%)?(?P<pp>\s?(?:pp|p\.p\.)(?![\w]))?(?P<times>[x×](?![\w]))?"
-    r"(?![A-Za-zÀ-ÿ\d_/]|[.,]\d|:\d)")
+    r"(?![A-Za-zÀ-ÿ\d_]|/\s?\d|[.,]\d|:\d)")
 _MASK = re.compile(r"[A-Za-z]\(\d+(?:\s?,\s?\d+)+\)|\b\d{4}-\d{2}-\d{2}\b")
 _DECIMAL_COMMA = re.compile(r"\d,\d{2}")                   # IC(0,21, 0,43) and exp(8,46) are numbers, not an order
 
@@ -172,13 +191,34 @@ def parse_number(m: re.Match) -> dict | None:
     if abs(e) > 300:
         return None                                        # 1×10^400: not a double
     neg = m.group("sign") in ("-", "−")
+    pct = bool(m.group("pct") or m.group("pp")) or bool(_PP.match(m.string, m.end()))
+    sc = None if (exp or pct) else _SCALE.match(m.string, m.end())
+    factor = (1e6 if sc.group(1) else 1e9 if sc.group(2) else 1e3) if sc else 1.0
     out = []
     for s, d in reads:
         v = float(s) * 10.0 ** e
-        out.append((-v if neg else v, 0.5 * 10.0 ** (e - d)))
-    pct = bool(m.group("pct") or m.group("pp")) or bool(_PP.match(m.string, m.end()))
+        half = 0.5 * 10.0 ** (e - d)
+        zeros = len(s) - len(s.rstrip("0")) if d == 0 and not exp else 0
+        if zeros and _sig(s) >= ZEROS_FROM:    # 32300: a rounding at the hundreds; 100 and 2000 are compared as written
+            half = 0.5 * 10.0 ** zeros
+        out.append((-v if neg else v, half))
+        if sc:                                 # R$ 32,3 mil: 32300 to the hundred, or 32.3 printed in thousands
+            out.append(((-v if neg else v) * factor, half * factor))
     return {"text": m.group(0).strip(), "readings": out, "sig": min(_sig(s) for s, _ in reads), "pct": pct,
-            "integer": all(h >= 0.5 for _, h in out), "start": m.start(), "end": m.end()}
+            "integer": all(h >= 0.5 for _, h in out), "start": m.start(), "end": m.end(),
+            "pieces": _pieces(m) if not sc else []}
+
+
+def _pieces(m: re.Match) -> list[str]:
+    """The parts of a number written with single plain spaces as thousands separators ("90 164.13" -> "90",
+    "164.13"): in a printed table they are more often two numbers than one (v2.12.25). A no-break or thin space
+    is a separator someone chose: not split."""
+    mant = m.group("mant")
+    if " " not in mant or re.search("[\u00a0\u202f\u2009]", mant):
+        return []
+    parts = mant.split(" ")
+    tail = m.group(0)[m.group(0).index(mant) + len(mant):] if not m.group("times") else ""
+    return parts[:-1] + [parts[-1] + tail]
 
 
 def numbers(text: str) -> list[dict]:
@@ -295,10 +335,11 @@ class Pool:
         vals = []
         for t in texts:
             for n in numbers(t):
-                for v, _ in n["readings"]:
-                    vals.append(abs(v))
-                    if n["pct"] and with_pct_scaling:
-                        vals.append(abs(v) / 100)       # 4,0% printed is also 0.04
+                for k in [n] + [x for piece in n["pieces"] for x in numbers(piece)]:
+                    for v, _ in k["readings"]:
+                        vals.append(abs(v))
+                        if k["pct"] and with_pct_scaling:
+                            vals.append(abs(v) / 100)       # 4,0% printed is also 0.04
         self.v = sorted(vals)
 
     def near(self, x: float, tol: float) -> bool:
@@ -332,10 +373,24 @@ def strong_print(n: dict, printed: Pool) -> str | None:
     return None
 
 
-def classify(n: dict, printed: Pool, inputs: Pool, read: Pool) -> str:
+_BOUND = re.compile(r"(?:<=?|>=?|≤|≥)\s*(?:\*\*|__)?\s*$")
+ZEROS_FROM = 2                     # significant digits from which final zeros of a whole number are a rounding
+_LEVELS = tuple(10.0 ** -k for k in range(1, 13)) + (0.05, 0.005)
+
+
+def is_threshold(n: dict, before: str) -> bool:
+    """A conventional level right after a comparison sign: "p < 0,001", "(p > 0,05)", "p < 1%" (v2.12.25). before: the characters just before the number (audit gives 8)."""
+    if not _BOUND.search(before):
+        return False
+    return any(abs(v - c) <= 1e-9 * c for v, _ in _targets(n) for c in _LEVELS)
+
+
+def classify(n: dict, printed: Pool, inputs: Pool, read: Pool, before: str = "") -> str:
     strong = strong_print(n, printed)
     if strong:
         return strong
+    if is_threshold(n, before):
+        return "threshold"
     if n["sig"] >= 3 and _exact(n, inputs):
         return "input"
     if _rounded(n, printed):
@@ -351,15 +406,19 @@ def classify(n: dict, printed: Pool, inputs: Pool, read: Pool) -> str:
     return "no source"
 
 
-ORDER = ["no source", "weak match", "read", "input", "constant", "year", "rounded", "printed"]
+ORDER = ["no source", "weak match", "read", "input", "threshold", "constant", "year", "rounded", "printed"]
 
 # ----------------------------------------------------------------------------------------------- signs of arithmetic
 _SENT = re.compile(r"(?<=[.;!?])\s+(?=[A-ZÀ-Ý*(\"'“-])|\n+")
 _APPROX = re.compile(r"≈|~=|(?<![<>!=])=(?!=)")
-_OPERATOR = re.compile(r"[\d)][" + SUP + r"]+|√|[\d)]\s*[×/^]\s*[\d(√]")
+_MARK = r"(?:\*\*|__)?"                                  # bold marks around a number (v2.12.25)
+_OPERATOR = re.compile(r"[\d)][" + SUP + r"]+|√|[\d)]" + _MARK + r"\s*[×/^]\s*" + _MARK
+                       + r"\s*(?:R\$|US\$|\$|€|£)?\s*[\d(√]")
 _SCI = re.compile(r"\d\s?[×x·]\s?10(?:\^|[⁻⁺" + SUP + r"])")
-_TIMES = re.compile(r"(?<![\w.,])(\d+[.,]\d+)(?:\s*(?:vez(?:es)?|times)\b|\s?[x×]\s+(?:maior|menor|mais|menos|larger|"
-                    r"smaller|higher|lower|bigger|greater)\b)")
+_TIMES = re.compile(r"(?<![\w.,])(\d+[.,]\d+)(?:\s*(?P<count>vez(?:es)?|times)\b|\s?[x×]\s+(?:maior|menor|mais|menos|"
+                    r"larger|smaller|higher|lower|bigger|greater)\b)")
+_COMPARES = re.compile(r"\s+(?:(?:o|a|as|tão)\s+)?(?:maior|menor|mais|menos|superior|inferior|larger|smaller|higher|"
+                       r"lower|bigger|greater|more|less|as)\b", re.I)
 
 
 def arithmetic_signs(final: str, printed: Pool, read: Pool | None = None) -> list[dict]:
@@ -384,6 +443,8 @@ def arithmetic_signs(final: str, printed: Pool, read: Pool | None = None) -> lis
                             "rounds_a_printed_value": _rounded(given[0], printed), "sentence": s[:300]})
         for m in _TIMES.finditer(s):
             n = numbers(m.group(1))
+            if n and m.group("count") and len(n[0]["readings"]) > 1 and not _COMPARES.match(s, m.end()):
+                continue                               # "2.000 vezes", "10,000 times": a count of repetitions
             if n and not given_as_is(n[0]):
                 out.append({"kind": "times", "number": n[0]["text"], "rounds_a_printed_value": _rounded(n[0], printed),
                             "sentence": s[:300]})
@@ -474,7 +535,7 @@ def audit(path, all_text: bool = False) -> dict:
     for n in numbers(final):
         if n["integer"] and not n["pct"] and all(abs(v) < 10 for v, _ in n["readings"]):
             continue
-        cls = classify(n, printed, inputs, read)
+        cls = classify(n, printed, inputs, read, final[max(0, n["start"] - 8):n["start"]])
         row = {"number": n["text"], "class": cls, "sig": n["sig"],
                "context": final[max(0, n["start"] - 70):n["end"] + 40].replace("\n", " ")}
         if cls == "weak match":
