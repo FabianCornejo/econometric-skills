@@ -394,13 +394,13 @@ check("deliverable_check: a path found has the keys the block gives for \"forbid
       {k_: (d_["passed"], d_["scripts"]) for k_, d_ in _dcr.items()})
 check("deliverable_check: the three codes the block names are the ones the three cases give, and every finding is a "
       "warning, as the block says",
-      {w_["code"] for d_ in _dcr.values() for w_ in d_["warnings"]}
+      {w_.get("code") for d_ in _dcr.values() for w_ in d_["warnings"]}
       == {"forbidden_path", "no_run_manifest", "script_not_parsed"}
       == set(re.findall(r'"([a-z_]+)"', ent["warnings"].split("the codes are", 1)[1]))
       and {w_["level"] for d_ in _dcr.values() for w_ in d_["warnings"]} == {"warning"} and 'level "warning"' in ent["warnings"])
 check("study_card and run_manifest: the findings checked above carry a code (the fourth key the blocks give since "
       "v2.12.26), a text in lower case with underscores",
-      all(re.fullmatch(r"[a-z][a-z0-9_]*", w_["code"]) for w_ in sc["warnings"] + mf["warnings"] + mf1["warnings"])
+      all(re.fullmatch(r"[a-z][a-z0-9_]*", w_.get("code") or "") for w_ in sc["warnings"] + mf["warnings"] + mf1["warnings"])
       and len(sc["warnings"] + mf["warnings"] + mf1["warnings"]) >= 3,
       [w_.get("code") for w_ in sc["warnings"] + mf["warnings"] + mf1["warnings"]])
 
