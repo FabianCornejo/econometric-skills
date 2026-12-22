@@ -371,6 +371,39 @@ for case, kw in ((" (two routes, se)", dict(estimates={"a": 1.0, "b": 1.1}, se=0
               np.isnan(cc["spread"]) and cc["agree"] is None and cc["note"] == ""
               and "NaN with one route" in ent["spread"] and "None when nothing was checked" in ent["agree"])
 
+# v2.12.26: deliverable_check (a script that passes, one with two findings, a delivery with a script that does not
+# compile), and the fourth key of the findings of study_card and run_manifest (checked above on the real lists)
+blk = head_check("deliverable_check", rp.deliverable_check)
+ent = ent_of("deliverable_check", blk)
+_dcd = Path(tempfile.mkdtemp())
+(_dcd / "ok.py").write_text("import reporting\nreporting.run_manifest(simulated=True)\n", encoding="utf-8")
+(_dcd / "bad.py").write_text('D = "/home/claude/x.csv"\n', encoding="utf-8")
+(_dcd / "broken.py").write_text("def f(:\n", encoding="utf-8")
+_dcr = {}
+for case, arg in ((" (passes)", _dcd / "ok.py"), (" (two findings)", _dcd / "bad.py"),
+                  (" (a script that does not compile)", [_dcd / "ok.py", _dcd / "broken.py"])):
+    _dcr[case] = dc = rp.deliverable_check(arg, show=False)
+    keys_check("deliverable_check", blk, dc, case)
+    sub_check("deliverable_check", ent, "used", dc["used"].keys())
+check("deliverable_check: a path found has the keys the block gives for \"forbidden_paths\"; \"run_manifest_calls\" is "
+      "None exactly for the script that did not compile; \"passed\" is True exactly with no finding",
+      lists(ent["scripts"], "keys")[1] == list(_dcr[" (two findings)"]["scripts"][0]["forbidden_paths"][0])
+      and [r_["run_manifest_calls"] for r_ in _dcr[" (a script that does not compile)"]["scripts"]] == [1, None]
+      and [d_["passed"] for d_ in _dcr.values()] == [True, False, False]
+      and [bool(d_["warnings"]) for d_ in _dcr.values()] == [False, True, True],
+      {k_: (d_["passed"], d_["scripts"]) for k_, d_ in _dcr.items()})
+check("deliverable_check: the three codes the block names are the ones the three cases give, and every finding is a "
+      "warning, as the block says",
+      {w_["code"] for d_ in _dcr.values() for w_ in d_["warnings"]}
+      == {"forbidden_path", "no_run_manifest", "script_not_parsed"}
+      == set(re.findall(r'"([a-z_]+)"', ent["warnings"].split("the codes are", 1)[1]))
+      and {w_["level"] for d_ in _dcr.values() for w_ in d_["warnings"]} == {"warning"} and 'level "warning"' in ent["warnings"])
+check("study_card and run_manifest: the findings checked above carry a code (the fourth key the blocks give since "
+      "v2.12.26), a text in lower case with underscores",
+      all(re.fullmatch(r"[a-z][a-z0-9_]*", w_["code"]) for w_ in sc["warnings"] + mf["warnings"] + mf1["warnings"])
+      and len(sc["warnings"] + mf["warnings"] + mf1["warnings"]) >= 3,
+      [w_.get("code") for w_ in sc["warnings"] + mf["warnings"] + mf1["warnings"]])
+
 # ============================================================ 4. inference and data_prep
 blk = head_check("describe_dist", inf.describe_dist)
 ent = ent_of("describe_dist", blk)

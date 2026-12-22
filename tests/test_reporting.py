@@ -893,17 +893,14 @@ import ast as _ast  # noqa: E402
 import os as _os  # noqa: E402
 
 
-def _c26(name, f):
-    """check() of a function: an exception is a FAIL line, not a crash of the file (a crash is not a caught mutant)."""
+def _r26(f):
+    """(result, detail) of a condition written as a function, for check(name, *_r26(f)): an exception is a FAIL line,
+    not a crash of the file (a crash is not a caught mutant)."""
     try:
         r = f()
     except Exception as e:  # noqa: BLE001
-        check(name, False, f"{type(e).__name__}: {e}")
-        return
-    if isinstance(r, tuple):
-        check(name, r[0], r[1])
-    else:
-        check(name, r)
+        return False, f"{type(e).__name__}: {e}"
+    return (bool(r[0]), r[1]) if isinstance(r, tuple) else (bool(r), "")
 
 
 _d26 = Path(tempfile.mkdtemp()) / "pasta com espaco"     # a folder with a space in its name, as on the user's machine
@@ -930,24 +927,24 @@ _TAIL = "import reporting\nreporting.run_manifest(simulated=True)\n"
 _SAND, _CACHE = "a Claude sandbox path", "the versioned plugin cache folder"
 
 # ---- the code of a finding
-_c26("v2.12.26 _finding: without a code the dict has the three keys of every earlier version, in order; with one, "
+check("v2.12.26 _finding: without a code the dict has the three keys of every earlier version, in order; with one, "
      "'code' is the fourth",
-     lambda: (list(rp._finding("notice", "m", "a")) == ["level", "message", "action"]
+     *_r26(lambda: (list(rp._finding("notice", "m", "a")) == ["level", "message", "action"]
               and list(rp._finding("warning", "m", "a", code="card_missing")) == ["level", "message", "action", "code"]
-              and rp._finding("warning", "m", "a", code="card_missing")["code"] == "card_missing"))
+              and rp._finding("warning", "m", "a", code="card_missing")["code"] == "card_missing")))
 for _bad in ("Card", "a__b", "_a", "a_", "1a", "a b", "a-b", "", 3, ["a"]):
-    _c26(f"v2.12.26 _finding refuses the code {_bad!r} (lower case, digits and single underscores, starting with a letter)",
-         lambda b=_bad: bool(raises(rp._finding, "notice", "m", "a", code=b)))
-_c26("v2.12.26 _finding refuses a code that is not text, even when its text form looks like a code",
-     lambda: bool(raises(rp._finding, "notice", "m", "a", code=type("C", (), {"__str__": lambda self: "abc"})())))
-_c26("v2.12.26 _finding accepts 'a', 'a1' and 'no_run_manifest'",
-     lambda: [rp._finding("notice", "m", "a", code=c)["code"] for c in ("a", "a1", "no_run_manifest")]
-     == ["a", "a1", "no_run_manifest"])
-_c26("v2.12.26 _print_findings: the code is a third line, and the two lines of earlier versions are unchanged; a "
+    check(f"v2.12.26 _finding refuses the code {_bad!r} (lower case, digits and single underscores, starting with a letter)",
+         *_r26(lambda b=_bad: bool(raises(rp._finding, "notice", "m", "a", code=b))))
+check("v2.12.26 _finding refuses a code that is not text, even when its text form looks like a code",
+     *_r26(lambda: bool(raises(rp._finding, "notice", "m", "a", code=type("C", (), {"__str__": lambda self: "abc"})()))))
+check("v2.12.26 _finding accepts 'a', 'a1' and 'no_run_manifest'",
+     *_r26(lambda: [rp._finding("notice", "m", "a", code=c)["code"] for c in ("a", "a1", "no_run_manifest")]
+     == ["a", "a1", "no_run_manifest"]))
+check("v2.12.26 _print_findings: the code is a third line, and the two lines of earlier versions are unchanged; a "
      "finding without a code and a plain string print as before",
-     lambda: (quiet(rp._print_findings, [rp._finding("notice", "m1", "a1", code="k1"), rp._finding("warning", "m2", "a2"),
+     *_r26(lambda: (quiet(rp._print_findings, [rp._finding("notice", "m1", "a1", code="k1"), rp._finding("warning", "m2", "a2"),
                                          "old"])[1]
-              == "  NOTICE: m1\n    action: a1\n    code: k1\n  WARNING: m2\n    action: a2\n  WARNING: old\n"))
+              == "  NOTICE: m1\n    action: a1\n    code: k1\n  WARNING: m2\n    action: a2\n  WARNING: old\n")))
 
 # ---- the codes of study_card and run_manifest: each finding produced, each with its code
 _t26 = Path(tempfile.mkdtemp())
@@ -986,8 +983,8 @@ def _rm_codes():
 
 
 _sc26, _rm26 = {}, {}
-_c26("v2.12.26: the cases that produce each finding of study_card and run_manifest run", lambda: (
-    _sc26.update(_sc_codes()) or _rm26.update(_rm_codes()) or (len(_sc26) == 3 and len(_rm26) == 7)))
+check("v2.12.26: the cases that produce each finding of study_card and run_manifest run", *_r26(lambda: (
+    _sc26.update(_sc_codes()) or _rm26.update(_rm_codes()) or (len(_sc26) == 3 and len(_rm26) == 7))))
 _want_sc = {"nonstandard": ["card_nonstandard_fields"], "amend_same": ["card_amend_without_change"],
             "by_hand": ["card_changed_by_hand"]}
 _want_rm = {"missing": ["card_missing"], "folder": ["card_missing"], "unreadable": ["card_unreadable"],
@@ -995,10 +992,10 @@ _want_rm = {"missing": ["card_missing"], "folder": ["card_missing"], "unreadable
             "by_hand": ["card_changed_by_hand"], "file_missing": ["file_missing"], "no_source": ["no_source_file"]}
 for _fn, _got, _want in (("study_card", _sc26, _want_sc), ("run_manifest", _rm26, _want_rm)):
     for _case, _w in _want.items():
-        _c26(f"v2.12.26 {_fn}, {_case}: code(s) {_w}, each finding with the four keys in order",
-             lambda g=_got, c=_case, w=_w: ([x.get("code") for x in g[c]] == w
+        check(f"v2.12.26 {_fn}, {_case}: code(s) {_w}, each finding with the four keys in order",
+             *_r26(lambda g=_got, c=_case, w=_w: ([x.get("code") for x in g[c]] == w
                                             and all(list(x) == ["level", "message", "action", "code"] for x in g[c]),
-                                            g.get(c)))
+                                            g.get(c))))
 
 
 def _finding_calls(func):
@@ -1016,11 +1013,11 @@ for _fn, _n, _set in (("study_card", 3, {"card_nonstandard_fields", "card_change
                                            "card_hand_edit_before_amendment", "card_amended", "file_missing",
                                            "no_source_file"}),
                       ("deliverable_check", 3, {"forbidden_path", "no_run_manifest", "script_not_parsed"})):
-    _c26(f"v2.12.26 {_fn}: every finding in the source has a code, the codes are the ones its docstring names, and each "
+    check(f"v2.12.26 {_fn}: every finding in the source has a code, the codes are the ones its docstring names, and each "
          "was produced above or below (a code is part of the result: renaming one fails here)",
-         lambda f=_fn, n=_n, st=_set: (_finding_calls(f)[0] == len(_finding_calls(f)[1]) >= n
+         *_r26(lambda f=_fn, n=_n, st=_set: (_finding_calls(f)[0] == len(_finding_calls(f)[1]) >= n
                                        and set(_finding_calls(f)[1]) == st
-                                       and all(f'"{c}"' in getattr(rp, f).__doc__ for c in st), _finding_calls(f)))
+                                       and all(f'"{c}"' in getattr(rp, f).__doc__ for c in st), _finding_calls(f))))
 
 # ---- a sandbox path or the versioned cache folder: pairs
 _FORB = [
@@ -1078,7 +1075,7 @@ for _lab, _src, _exp in _FORB:
         got = [(h["line"], h["kind"], h["text"]) for h in r["scripts"][0]["forbidden_paths"]]
         return (got == exp and r["passed"] == (not exp) and _codes26(r) == (["forbidden_path"] if exp else [])
                 and r["scripts"][0]["run_manifest_calls"] == 1, (got, _codes26(r)))
-    _c26(f"v2.12.26 deliverable_check, path: {_lab}", _one)
+    check(f"v2.12.26 deliverable_check, path: {_lab}", *_r26(_one))
 
 
 def _six26():
@@ -1088,12 +1085,12 @@ def _six26():
             and m.count("/home/claude") == 5 and m.endswith("; and 1 more") and "line 5," in m and "line 6," not in m, m)
 
 
-_c26("v2.12.26 deliverable_check, path: six in one script are one finding that shows five and says 'and 1 more'; the "
-     "result keeps the six", _six26)
-_c26("v2.12.26 deliverable_check, path: the message names the file (not its folder), the line, the kind and the text found",
-     lambda: (_dc26(_w26('x = 1\nD = "/mnt/skills/a"\n' + _TAIL, "nomeado.py"))["warnings"][0]["message"]
+check("v2.12.26 deliverable_check, path: six in one script are one finding that shows five and says 'and 1 more'; the "
+     "result keeps the six", *_r26(_six26))
+check("v2.12.26 deliverable_check, path: the message names the file (not its folder), the line, the kind and the text found",
+     *_r26(lambda: (_dc26(_w26('x = 1\nD = "/mnt/skills/a"\n' + _TAIL, "nomeado.py"))["warnings"][0]["message"]
               == "nomeado.py names a path that a delivered script must not carry: line 2, a Claude sandbox path "
-                 "(/mnt/skills)"))
+                 "(/mnt/skills)")))
 
 # ---- a call to run_manifest: pairs
 _MAN = [
@@ -1121,7 +1118,7 @@ for _lab, _src, _n in _MAN:
         return (r["scripts"][0]["run_manifest_calls"] == n and r["passed"] == (n > 0)
                 and _codes26(r) == ([] if n else ["no_run_manifest"]) and r["scripts"][0]["forbidden_paths"] == [],
                 (r["scripts"][0], _codes26(r)))
-    _c26(f"v2.12.26 deliverable_check, manifest: {_lab} ({_n} call(s))", _one)
+    check(f"v2.12.26 deliverable_check, manifest: {_lab} ({_n} call(s))", *_r26(_one))
 
 
 def _delivery26():
@@ -1137,8 +1134,8 @@ def _delivery26():
             (_codes26(both), alone["warnings"], none["warnings"]))
 
 
-_c26("v2.12.26 deliverable_check, manifest: it is asked of the delivery (a script and the module it imports pass "
-     "together; the module alone does not; two scripts without it are one finding that names both)", _delivery26)
+check("v2.12.26 deliverable_check, manifest: it is asked of the delivery (a script and the module it imports pass "
+     "together; the module alone does not; two scripts without it are one finding that names both)", *_r26(_delivery26))
 
 # ---- a script that does not compile; encodings
 _PY = f"Python {sys.version_info[0]}.{sys.version_info[1]}"
@@ -1157,10 +1154,10 @@ def _broken26():
             (r1["warnings"], _codes26(r2), _codes26(r3)))
 
 
-_c26("v2.12.26 deliverable_check: a script that does not compile is 'script_not_parsed', with the Python version and the "
-     "line; the manifest is then not looked for, with a script that lacks it or with one that has it", _broken26)
-_c26("v2.12.26 deliverable_check: a path is still found in a script that does not compile (the text is read either way)",
-     lambda: (_codes26(_dc26(_w26('D = "/home/claude/x"\ndef f(:\n'))) == ["forbidden_path", "script_not_parsed"]))
+check("v2.12.26 deliverable_check: a script that does not compile is 'script_not_parsed', with the Python version and the "
+     "line; the manifest is then not looked for, with a script that lacks it or with one that has it", *_r26(_broken26))
+check("v2.12.26 deliverable_check: a path is still found in a script that does not compile (the text is read either way)",
+     *_r26(lambda: (_codes26(_dc26(_w26('D = "/home/claude/x"\ndef f(:\n'))) == ["forbidden_path", "script_not_parsed"])))
 
 
 def _enc26():
@@ -1178,10 +1175,10 @@ def _enc26():
             [_codes26(x) for x in r])
 
 
-_c26("v2.12.26 deliverable_check reads the file as Python does when it runs one: UTF-8 with a BOM compiles; a cp1252 "
+check("v2.12.26 deliverable_check reads the file as Python does when it runs one: UTF-8 with a BOM compiles; a cp1252 "
      "byte with no declaration does not, even in a comment on the third line; with the declaration it does, and a "
      "path on the second line is found; an unknown encoding or a null byte is 'script_not_parsed', and the path is "
-     "still found", _enc26)
+     "still found", *_r26(_enc26))
 
 
 def _runs26():
@@ -1194,25 +1191,25 @@ def _runs26():
 
 # ---- what it accepts and refuses; keys; what show prints; it never runs the script
 _good26 = _w26(_TAIL, "entrega.py")
-_c26("v2.12.26 deliverable_check: the interpreter itself refuses to run the cp1252 file with no declaration that the "
-     "function calls 'script_not_parsed' (another route: the file is run by the Python of this test)", _runs26)
+check("v2.12.26 deliverable_check: the interpreter itself refuses to run the cp1252 file with no declaration that the "
+     "function calls 'script_not_parsed' (another route: the file is run by the Python of this test)", *_r26(_runs26))
 for _lab, _arg in (("a folder", _d26), ("a notebook", _d26 / "a.ipynb"), ("a text file", _d26 / "a.txt"),
                    ("a script that does not exist", _d26 / "nao_existe.py"), ("an empty list", []), ("a number", 3),
                    ("a list with a folder in it", [_good26, _d26])):
-    _c26(f"v2.12.26 deliverable_check refuses {_lab} with a ValueError of the function",
-         lambda a=_arg: bool(raises(rp.deliverable_check, a, show=False)))
-_c26("v2.12.26 deliverable_check: the refusal of a folder says why (it does not guess which files are delivered), and "
+    check(f"v2.12.26 deliverable_check refuses {_lab} with a ValueError of the function",
+         *_r26(lambda a=_arg: bool(raises(rp.deliverable_check, a, show=False))))
+check("v2.12.26 deliverable_check: the refusal of a folder says why (it does not guess which files are delivered), and "
      "the one of a notebook says what it reads",
-     lambda: ("does not guess which ones are delivered" in raises(rp.deliverable_check, _d26)
-              and "reads .py scripts only" in raises(rp.deliverable_check, _d26 / "a.ipynb")))
-_c26("v2.12.26 deliverable_check accepts a script whose extension is written .PY",
-     lambda: rp.deliverable_check(_w26(_TAIL, "MAIUSC.PY"), show=False)["passed"] is True)
-_c26("v2.12.26 deliverable_check accepts a text path, a Path, a list and a tuple, and gives the same result",
-     lambda: (rp.deliverable_check(str(_good26), show=False)["scripts"]
+     *_r26(lambda: ("does not guess which ones are delivered" in raises(rp.deliverable_check, _d26)
+              and "reads .py scripts only" in raises(rp.deliverable_check, _d26 / "a.ipynb"))))
+check("v2.12.26 deliverable_check accepts a script whose extension is written .PY",
+     *_r26(lambda: rp.deliverable_check(_w26(_TAIL, "MAIUSC.PY"), show=False)["passed"] is True))
+check("v2.12.26 deliverable_check accepts a text path, a Path, a list and a tuple, and gives the same result",
+     *_r26(lambda: (rp.deliverable_check(str(_good26), show=False)["scripts"]
               == rp.deliverable_check(_good26, show=False)["scripts"]
               == rp.deliverable_check([_good26], show=False)["scripts"]
               == rp.deliverable_check((_good26,), show=False)["scripts"]
-              and rp.deliverable_check(str(_good26), show=False)["passed"] is True))
+              and rp.deliverable_check(str(_good26), show=False)["passed"] is True)))
 
 
 def _keys26():
@@ -1227,8 +1224,8 @@ def _keys26():
             and _codes26(r) == ["forbidden_path", "no_run_manifest"] and r["passed"] is False, r)
 
 
-_c26("v2.12.26 deliverable_check: the keys of the result, of each script's row, of a path and of `used` are the "
-     "documented ones, in order; every finding is a warning with a code; the path with a space is kept as given", _keys26)
+check("v2.12.26 deliverable_check: the keys of the result, of each script's row, of a path and of `used` are the "
+     "documented ones, in order; every finding is a warning with a code; the path with a space is kept as given", *_r26(_keys26))
 
 
 def _show26():
@@ -1249,9 +1246,9 @@ def _show26():
             and "PASSED" not in out2, (out, out2, out3))
 
 
-_c26("v2.12.26 deliverable_check show: the exact lines of a delivery that passes; with findings, one line per script, "
+check("v2.12.26 deliverable_check show: the exact lines of a delivery that passes; with findings, one line per script, "
      "FAILED with the count of findings (3 in 2 scripts), and each finding with WARNING, action and code; nothing with "
-     "show=False", _show26)
+     "show=False", *_r26(_show26))
 
 
 def _notrun26():
@@ -1261,8 +1258,8 @@ def _notrun26():
     return (r["passed"] and not marker.exists(), marker.exists())
 
 
-_c26("v2.12.26 deliverable_check reads the script and does not run it (a script that would write a file and exit)",
-     _notrun26)
+check("v2.12.26 deliverable_check reads the script and does not run it (a script that would write a file and exit)",
+     *_r26(_notrun26))
 
 
 def _actions26():
@@ -1286,8 +1283,8 @@ def _actions26():
             and acts["script_not_parsed"].startswith("correct the script"), (acts, _codes26(r1)))
 
 
-_c26("v2.12.26 deliverable_check: each action, followed to the letter, removes its finding and no other (the path "
-     "taken out, the manifest added at the end, the syntax corrected)", _actions26)
+check("v2.12.26 deliverable_check: each action, followed to the letter, removes its finding and no other (the path "
+     "taken out, the manifest added at the end, the syntax corrected)", *_r26(_actions26))
 
 
 def _skeleton26():
@@ -1300,8 +1297,8 @@ def _skeleton26():
             and ended["passed"], (_codes26(alone), _codes26(ended)))
 
 
-_c26("v2.12.26 deliverable_check agrees with the script skeleton of interpretation-rules.md: the locator block has no "
-     "path it refuses, and with run_manifest at the end it passes (alone it lacks only the manifest)", _skeleton26)
+check("v2.12.26 deliverable_check agrees with the script skeleton of interpretation-rules.md: the locator block has no "
+     "path it refuses, and with run_manifest at the end it passes (alone it lacks only the manifest)", *_r26(_skeleton26))
 
 
 def _examples26():
@@ -1311,12 +1308,12 @@ def _examples26():
             [(Path(r["script"]).name, r["forbidden_paths"]) for r in rows if r["forbidden_paths"] or not r["parsed"]])
 
 
-_c26("v2.12.26 deliverable_check on the repository's own examples: each compiles and none names a sandbox or "
-     "versioned-cache path", _examples26)
-_c26("v2.12.26: deliverable_check is listed in the module's docstring, and no other function of the module gained a "
+check("v2.12.26 deliverable_check on the repository's own examples: each compiles and none names a sandbox or "
+     "versioned-cache path", *_r26(_examples26))
+check("v2.12.26: deliverable_check is listed in the module's docstring, and no other function of the module gained a "
      "code (cross_check's findings keep the three keys: the code enters by module, when each is revised)",
-     lambda: ("deliverable_check(scripts)" in rp.__doc__
-              and list(rp.cross_check({"a": 1.0}, se=0.2, show=False)["warnings"][0]) == ["level", "message", "action"]))
+     *_r26(lambda: ("deliverable_check(scripts)" in rp.__doc__
+              and list(rp.cross_check({"a": 1.0}, se=0.2, show=False)["warnings"][0]) == ["level", "message", "action"])))
 
 print(f"\n{sum(results)}/{len(results)} checks passed")
 sys.exit(0 if all(results) else 1)

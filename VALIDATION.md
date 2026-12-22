@@ -30,7 +30,7 @@ For the level-A rows whose reference is outside the Python scientific stack the 
 
 ## Summary
 
-316 public functions: level A 153, level B 148, level C 9, level D 6.
+317 public functions: level A 153, level B 149, level C 9, level D 6.
 
 | module | A | B | C | D |
 |---|---|---|---|---|
@@ -51,7 +51,7 @@ For the level-A rows whose reference is outside the Python scientific stack the 
 | `linear_models` | 1 | 11 | 0 | 0 |
 | `multivariate` | 4 | 4 | 0 | 0 |
 | `regimes` | 4 | 3 | 1 | 0 |
-| `reporting` | 3 | 4 | 0 | 0 |
+| `reporting` | 3 | 5 | 0 | 0 |
 | `risk` | 9 | 9 | 0 | 0 |
 | `segments` | 1 | 3 | 1 | 0 |
 | `sequential` | 7 | 0 | 0 | 0 |
@@ -356,9 +356,10 @@ For the level-A rows whose reference is outside the Python scientific stack the 
 | `reporting.regression_table` | A | stars by strict p < 0.01, 0.05, 0.1 with p on each side of each level; scientific notation below 10^−digits and from 1e6, with values on each side of 1e6; exponentiate: exp(b) and exp(b)·se; OLS in numpy | exact (formatted text) | not measured (closed form in the test) | test_reporting.py: v2.12.10: regression_table stars; test_reporting.py: v2.12.10: regression_table format at the boundaries; test_reporting.py: v2.12.10: regression_table with exponentiate; test_causal_text_survival.py: regression table layout; test_reporting.py: v2.12.10 (review r1 S3-3): a coefficient of exactly 0; test_reporting.py: v2.12.12: se note, OLS nonrobust; test_reporting.py: v2.12.12: se note, two columns of different types: one entry per column; test_reporting.py: v2.12.12: se note, coef/se/p DataFrame from elsewhere | v2.12.10 (C → A); v2.12.12: the note on the SEs comes from what each result records (it said "Robust" whatever the SEs) |
 | `reporting.export_table` | B | table exported and read back | equal after rounding to 6 decimals | — | test_setup_env.py: with openpyxl: a table exported to .xlsx reads back unchanged |  |
 | `reporting.rescale_hint` | A | the rule written in the test: absolute coef below 1e-3 or above 1e4, k = round(−log10 of it); effect_of_1sd = coef × SD(x) | 1e-12 relative | not measured (closed form in the test) | test_reporting.py: v2.12.10: rescale_hint flags; test_reporting.py: v2.12.10: rescale_hint: … | v2.12.10 (D → A): the docstring said the rule was on coef × SD(x); corrected |
-| `reporting.run_manifest` | B | same and changed data; a study card changed by hand | exact hashes; fields written | — | test_did_covariates.py: manifest; test_reporting.py: run_manifest: study card hash; test_reporting.py: run_manifest: a card changed by hand | `study_card=` and the `files=` notice since v2.7.0 |
-| `reporting.study_card` | B | known truth: a card written, re-run, amended, edited by hand and unreadable; sha256 recomputed in the test from the bytes on disk with the documented recipe | exact | — | test_reporting.py: study_card: file written, stored hash equal to the hash recomputed from disk; test_reporting.py: study_card: re-running with the same fields | v2.7.0 |
+| `reporting.run_manifest` | B | same and changed data; a study card changed by hand | exact hashes; fields written | — | test_did_covariates.py: manifest; test_reporting.py: run_manifest: study card hash; test_reporting.py: run_manifest: a card changed by hand | `study_card=` and the `files=` notice since v2.7.0; a `code` in each finding since v2.12.26 |
+| `reporting.study_card` | B | known truth: a card written, re-run, amended, edited by hand and unreadable; sha256 recomputed in the test from the bytes on disk with the documented recipe | exact | — | test_reporting.py: study_card: file written, stored hash equal to the hash recomputed from disk; test_reporting.py: study_card: re-running with the same fields | v2.7.0; a `code` in each finding since v2.12.26 |
 | `reporting.cross_check` | B | constructed estimates and SEs | exact verdicts | — | test_v2461.py: cross_check; test_reporting.py: v2.12.17 cross_check | v2.12.17: `warnings` are findings (level, message, action) |
+| `reporting.deliverable_check` | B | known truth: minimal pairs, each a script with the violation planted and its twin without it (a sandbox path or the versioned cache folder in a string or a comment, with slashes and backslashes; `run_manifest` called, imported, renamed, or only in a comment); for a file the function says does not compile, the interpreter itself, asked to run it | exact (line, kind and text found; codes) | — | test_reporting.py: v2.12.26 deliverable_check, path; test_reporting.py: v2.12.26 deliverable_check, manifest; test_reporting.py: v2.12.26 deliverable_check: the interpreter itself | v2.12.26. Also compared, outside the tests, with a detector that reads the session's transcript, on 41 saved scripts (development repository, `claude/medicoes-v2.12.26.md`) |
 
 ## `risk`
 
