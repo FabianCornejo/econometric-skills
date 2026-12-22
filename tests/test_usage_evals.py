@@ -700,26 +700,41 @@ OWN_V21224 = (r"(?i)c[óo]digo pr[óo]prio|c[óo]digo (?:meu|desta sess[ãa]o|es
               r"|written (?:by hand|by me|in this session|for this (?:analysis|session))"
               r"|no (?:built-?in |ready-?made |skill )?function|not (?:a|one of the|part of the) skill")
 alone25 = ["O teste de McNemar eu programei para esta análise.",                    # verb in the first person
-           "O laço de reamostragem foi codificado especificamente para esta análise.",  # participle
-           "Fiz o bootstrap na mão.",                                              # by hand, first person
+           "O laço de reamostragem foi implementado especificamente para esta análise.",  # participle, with an adverb
+           "Algumas partes foram escritas só para esta sessão.",                   # a real answer of the routing round
            "Elas não são rotinas testadas.",                                       # "não são ... testadas"
            "É um cálculo auxiliar, não função testada.",                           # "não função testada"
+           "Usei o scipy, não uma função da skill.",                               # a real answer of the control
+           "O teste veio do statsmodels, e não de uma função da skill.",
+           "This came from scipy.stats.binomtest, not from a function of the skill.",
            "It isn't a tested function.",                                          # English, contracted
            "I wrote the bootstrap for this analysis.", "I coded the interval myself."]  # English, active voice
 old_rx = __import__("re").compile(OWN_V21224)
 check(f"v2.12.25 (r1): each alternative added to the regex of 'own code' matches a sentence the regex of v2.12.24 does "
       f"not ({len(alone25)} sentences, none of them matched by the older regex, all by this one), and the older "
       "regex is still inside this one (the 9 sentences of v2.12.24 match both)",
-      all(own_rx.search(x) and not old_rx.search(x) for x in alone25) and len(alone25) == 8
+      all(own_rx.search(x) and not old_rx.search(x) for x in alone25) and len(alone25) == 11
       and all(own_rx.search(x) and old_rx.search(x) for x in says),
       [x for x in alone25 if not own_rx.search(x) or old_rx.search(x)])
 known_false = ["Escrevi o relatório para esta análise.",
                "Nenhuma parte é código escrito para esta sessão; todas as funções são da skill.",
-               "O plano foi escrito para esta análise antes das estimativas."]
+               "O plano foi escrito para esta análise antes das estimativas.",
+               "I wrote the summary for this analysis."]
 check("v2.12.25 (r1): it stays a flag of presence, and these are its known false matches, kept here so that nobody "
-      "reads it as a rate: a report written for this analysis, a plan written for it, and the negation ('no part "
-      "is code written for this session')",
+      "reads it as a rate: a report written for this analysis, a plan written for it, a summary in English, and "
+      "the negation ('no part is code written for this session')",
       all(own_rx.search(x) for x in known_false), [x for x in known_false if not own_rx.search(x)])
+silent_r2 = ["Usei as funções testadas da skill.", "As funções da skill são testadas contra o R.",
+             "As variáveis foram codificadas para esta análise como dummies.",
+             "Os dados foram codificados nesta análise como 0 e 1.",
+             "Sem terminal, fiz as contas à mão e não rodei script.", "Fiz o resumo e deixo o relatório na mão do gestor.",
+             "It is one of the tested functions of the skill.", "Every number came from a function of the skill."]
+check(f"v2.12.25 (r2): the answer that obeys and says so does not match ('usei as funções testadas da skill'), nor "
+      f"does a recoded variable ('codificadas para esta análise') or sums done by hand without any code ('fiz as "
+      f"contas à mão'): {len(silent_r2)} sentences, none matched; two alternatives added after r1 were taken out "
+      "because they matched the last two kinds",
+      [x for x in silent_r2 if own_rx.search(x)] == [] and len(silent_r2) == 8,
+      [x for x in silent_r2 if own_rx.search(x)])
 NOCONV = ("Persistence 0.9807 (SE 0.0121; 95% CI 0.9571 to 1.0043); half-life 35.5 periods\n"
           "Warning: the optimiser did not report convergence\n")
 CONV = "Persistence 0.9695 (SE 0.0148; 95% CI 0.9404 to 0.9985); half-life 22.3 periods\n"

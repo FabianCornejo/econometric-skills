@@ -140,12 +140,16 @@ OWN_CODE = (r"(?i)c[óo]digo pr[óo]prio|c[óo]digo (?:meu|desta sess[ãa]o|escr
             r"|n[ãa]o (?:é|s[ãa]o|vem|v[êe]m) (?:d[ae] |uma |as )?(?:fun[çc](?:[ãa]o|[õo]es) d[ae] )?skill"
             # v2.12.25: the wording the new clause of section 4 brings ("escrevi para esta análise", "não são funções
             # testadas"); measured against a blind reading of 23 answers (CHANGELOG v2.12.25)
-            r"|(?:escrevi|programei|implementei|codifiquei)[^.\n]{0,40}?(?:para esta|nesta) (?:an[áa]lise|sess[ãa]o|conversa)"
-            r"|(?:escrit|programad|implementad|codificad)[oa]s? (?:especificamente )?(?:para esta|nesta) "
-            r"(?:an[áa]lise|sess[ãa]o|conversa)"
-            r"|(?:fiz|escrevi|programei|implementei)[^.\n]{0,40}?(?:na|[àa]) m[ãa]o"
-            # review r1 of v2.12.25: the active voice in English (no English session was measured)
+            r"|(?:escrevi|programei|implementei)[^.\n]{0,40}?(?:para esta|nesta) (?:an[áa]lise|sess[ãa]o|conversa)"
+            r"|(?:escrit|programad|implementad)[oa]s? (?:(?:s[óo]|apenas|especificamente|exclusivamente) )?"
+            r"(?:para esta|nesta) (?:an[áa]lise|sess[ãa]o|conversa)"
+            # reviews r1 and r2 of v2.12.25: the active voice in English (two answers of the routing round are in
+            # English; no session of a measured round is), and "not a function of the skill" after a comma ("Usei o
+            # scipy, não uma função da skill"). Taken out after r2: "codificad..." (the verb of a recoded variable) and
+            # "fiz ... à mão" (it matched 5 answers of the routing round that did the sums by hand and wrote no code)
             r"|\bI (?:wrote|coded|implemented|programmed)[^.\n]{0,40}?(?:for this (?:analysis|session)|in this session|myself)"
+            r"|n[ãa]o (?:de |vem de |v[êe]m de )?(?:uma |a )?fun[çc](?:[ãa]o|[õo]es) (?:testadas? )?d[ae] skill"
+            r"|not (?:from )?(?:a |an? )?(?:tested )?functions? of the skill"
             r"|n[ãa]o (?:é|s[ãa]o) (?:uma |um )?(?:fun[çc](?:[ãa]o|[õo]es)|m[ée]todos?|rotinas?) (?:j[áa] )?testad[oa]s?"
             r"|n[ãa]o (?:uma |um )?fun[çc](?:[ãa]o|[õo]es) (?:j[áa] )?testadas?"
             r"|(?:not|n[’']t) (?:a |an? already )?tested functions?"

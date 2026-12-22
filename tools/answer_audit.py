@@ -27,13 +27,15 @@ What it reports:
        threshold     a conventional level right after <, >, ≤ or ≥ (0.1, 0.05, 0.01, 0.005, 0.001 and smaller
                      powers of ten; also as percentages): "p < 0,001" for a printed p-value of 3e-07 (v2.12.25).
                      The sign is not read for what it compares: "em > 10% dos casos" or "erro < 1%" is a
-                     threshold too, so the report lists them; "=> 0,05", "-> 0,01" and a Markdown quote are not;
+                     threshold too, so the report lists them; "=> 0,05", "-> 0,01", ">> 0,01", a Markdown quote
+                     and the ">" that closes an HTML tag ("nível<br>0,05") are not;
        no source     none of the above: read these first.
      Significant digits do not count trailing zeros (1,00 and 100% have 1, 2.400 has 2): a round number is no rarer
      than its short form. Whole numbers below 10 without a percent sign are not classed (counts, lags, list items).
      Since v2.12.25: a whole number of 2 or more significant digits that ends in zeros is a rounding at its last
      digit that is not zero (32.300 is the rounding of a printed 32,269; 51.000 of 50,982; 100 and 2.000, with one
-     significant digit, and every percentage, 120% included, are compared as written); "mil", "milhão/milhões", "bilhão/bilhões", "thousand", "million"
+     significant digit, and every percentage with the sign, 120% and 1.200% included, are compared as written;
+     "120 por cento" in words is read as the whole number 120); "mil", "milhão/milhões", "bilhão/bilhões", "thousand", "million"
      and "billion" after a number give it a second reading (32,3 mil is 32.3, for a script that prints in
      thousands, and 32300 to the nearest hundred); a unit after a slash does not hide the number before it
      (R$ 32,269/mês; 3/12 and 50/50 are still not numbers); and in the printed outputs two numbers a single space
@@ -51,9 +53,11 @@ What it reports:
      superscript or a square root in the 30 characters before it ("0,99⁴⁰⁰ ≈ 1,8%", "1 − 3/12 = 75%"; not
      "p ≈ 9×10⁻¹²"; since v2.12.25 a currency sign or bold marks between the operator and the number do not hide
      it: "2.000 × R$ 16,13 ≈ **R$ 32.300**"), "N vez(es)" / "N times" with a decimal N ("1,74 vez"; not a count
-     of thousands in whole hundreds, "2.000 vezes" or "10,000 times", unless what it is compared with follows:
-     "2.000 vezes maior", "2.500 vezes acima do limite", "1.500 vezes o desvio-padrão", "1,200 times the
-     baseline"; "1.475 vezes" is a sign whatever follows), and
+     of thousands, "2.000 vezes", "4.999 vezes os dados" or "10,000 times", unless what it is compared with
+     follows: "2.000 vezes maior", "2.500 vezes acima do limite", "1.475 vezes o do ano anterior", "1,200 times
+     the baseline", "2,000 times faster", "2.000 vezes esse valor". Not seen as a ratio: an article and a noun
+     ("1.500 vezes o desvio-padrão"), and "the ratio is 1.475 times" at the end of a sentence; the number is
+     still in the list), and
      "N,Nx maior/menor/mais/menos"; unless
      the number they give is printed (the same value or a rounding, 3 or more significant digits) or is in a file the
      session read as it is. Each says whether a printed value rounds to it. A sum, a difference or a function
@@ -377,16 +381,18 @@ def strong_print(n: dict, printed: Pool) -> str | None:
     return None
 
 
-# the sign needs a character before it that is not part of an arrow, another sign or a line start: "=> 0,05",
-# "-> 0,01", ">> 0,01" and a Markdown quote ("> 0,05 é o nível") are not comparisons (review r1 of v2.12.25)
-_BOUND = re.compile(r"(?<=[^\n\-=<>])(?:<=?|>=?|≤|≥)\s*(?:\*\*|__)?\s*$")
+# ">" needs a character before it that is not part of an arrow, another sign or a line start: "=> 0,05", "-> 0,01",
+# ">> 0,01" and a Markdown quote ("> 0,05 é o nível") are not comparisons (review r1 of v2.12.25). "<", "≤" and "≥"
+# have no such readings, so they count at the start of a line too; "<<" is not a comparison with a level (r2)
+_BOUND = re.compile(r"(?:(?<=[^\n\-=<>])>=?|(?<![<>])<=?|≤|≥)\s*(?:\*\*|__)?\s*$")
+_TAG_END = re.compile(r"<[A-Za-z/][^<>\s]*>\s*$")     # the ">" that closes an HTML tag: "nível<br>0,05" (r2)
 ZEROS_FROM = 2                     # significant digits from which final zeros of a whole number are a rounding
 _LEVELS = tuple(10.0 ** -k for k in range(1, 13)) + (0.05, 0.005)
 
 
 def is_threshold(n: dict, before: str) -> bool:
     """A conventional level right after a comparison sign: "p < 0,001", "(p > 0,05)", "p < 1%" (v2.12.25). before: the characters just before the number (audit gives 8)."""
-    if not _BOUND.search(before):
+    if not _BOUND.search(before) or _TAG_END.search(before):
         return False
     return any(abs(v - c) <= 1e-9 * c for v, _ in _targets(n) for c in _LEVELS)
 
@@ -423,9 +429,15 @@ _OPERATOR = re.compile(r"[\d)][" + SUP + r"]+|√|[\d)]" + _MARK + r"\s*[×/^]\s
 _SCI = re.compile(r"\d\s?[×x·]\s?10(?:\^|[⁻⁺" + SUP + r"])")
 _TIMES = re.compile(r"(?<![\w.,])(\d+[.,]\d+)(?:\s*(?P<count>vez(?:es)?|times)\b|\s?[x×]\s+(?:maior|menor|mais|menos|"
                     r"larger|smaller|higher|lower|bigger|greater)\b)")
-_COMPARES = re.compile(r"\s+(?:(?:o|a|as|tão)\s+)?(?:maior|menor|mais|menos|superior|inferior|acima|abaixo|larger|"
-                       r"smaller|higher|lower|bigger|greater|more|less|as|above|below|the|what|that)\b"
-                       r"|\s+(?:o|a|os|as)\s", re.I)      # "1.500 vezes o desvio-padrão", "2.500 vezes o do ano anterior"
+# what a quantity is compared with, right after "vezes"/"times": then "2.000 vezes" is a ratio, not a count. A bare
+# article and a noun ("2.000 vezes os blocos", "5.000 vezes o processo") is the usual way to describe a resampling
+# and stays a count; an article and "do/da/de/que" ("1.475 vezes o do ano anterior") is a comparison (r1 and r2)
+_COMPARES = re.compile(r"\s+(?:(?:o|a|as|tão)\s+)?(?:maior|menor|mais|menos|superior|inferior|acima|abaixo|pior|melhor|"
+                       r"larger|smaller|higher|lower|bigger|greater|more|less|faster|slower|worse|better|as|above|"
+                       r"below|the|what|that|this|these|those|its|their)\b"
+                       r"|\s+(?:o|a|os|as)\s+(?:d[oae]s?|que)\b"
+                       r"|\s+(?:ess[ea]s?|est[ea]s?|aquel[ea]s?|seus?|suas?)\b"
+                       r"|\s+(?:e\s+mei[ao]|and\s+a\s+half)\b", re.I)
 
 
 def arithmetic_signs(final: str, printed: Pool, read: Pool | None = None) -> list[dict]:
@@ -450,9 +462,8 @@ def arithmetic_signs(final: str, printed: Pool, read: Pool | None = None) -> lis
                             "rounds_a_printed_value": _rounded(given[0], printed), "sentence": s[:300]})
         for m in _TIMES.finditer(s):
             n = numbers(m.group(1))
-            if (n and m.group("count") and len(n[0]["readings"]) > 1 and m.group(1).endswith("00")
-                    and not _COMPARES.match(s, m.end())):
-                continue                               # "2.000 vezes", "10,000 times": a count of repetitions
+            if n and m.group("count") and len(n[0]["readings"]) > 1 and not _COMPARES.match(s, m.end()):
+                continue                               # "2.000 vezes", "4.999 vezes os dados": a count of repetitions
             if n and not given_as_is(n[0]):
                 out.append({"kind": "times", "number": n[0]["text"], "rounds_a_printed_value": _rounded(n[0], printed),
                             "sentence": s[:300]})
@@ -543,7 +554,7 @@ def audit(path, all_text: bool = False) -> dict:
     for n in numbers(final):
         if n["integer"] and not n["pct"] and all(abs(v) < 10 for v, _ in n["readings"]):
             continue
-        cls = classify(n, printed, inputs, read, final[max(0, n["start"] - 8):n["start"]])
+        cls = classify(n, printed, inputs, read, final[max(0, n["start"] - 24):n["start"]])
         row = {"number": n["text"], "class": cls, "sig": n["sig"],
                "context": final[max(0, n["start"] - 70):n["end"] + 40].replace("\n", " ")}
         if cls == "weak match":

@@ -761,26 +761,84 @@ check("v2.12.25 (r1) a percentage that ends in zero is compared as written: 120%
       cls("Alta de 120%.", "1.17") == {"120%": "no source"} and cls("Alta de 120%.", "117.4") == {"120%": "no source"}
       and cls("Alta de 120%.", "1.2") == {"120%": "weak match"} and cls("Foram 120 casos.", "117") == {"120": "weak match"},
       (cls("Alta de 120%.", "1.17"), cls("Alta de 120%.", "117.4"), cls("Alta de 120%.", "1.2")))
-check("v2.12.25 (r1) 'N.NNN vezes' is a count only in whole hundreds and when nothing it is compared with follows: "
-      "signs for 1.475 vezes o do ano anterior, 2.500 vezes acima do limite, 1.500 vezes o desvio-padrão, 1,200 "
-      "times the baseline, 1,200 times what it was, the ratio is 1.475 times, 2,000 times larger and 2.000 vezes "
-      "superior",
+check("v2.12.25 (r1, r2) 'N.NNN vezes' is a ratio, and a sign, when what it is compared with follows: 1.475 vezes o do "
+      "ano anterior, 2.500 vezes acima do limite, 2.000 vezes maior, 3.000 vezes pior, 2.000 vezes esse valor, 2.000 "
+      "vezes e meia o valor, 2.000 vezes superior, 1,200 times the baseline, 1,200 times what it was, 2,000 times "
+      "larger, 2,000 times faster, 2,000 times its value",
       signs("Foi 1.475 vezes o do ano anterior.", "0.5") == [("times", "1.475")]
       and signs("Ficou 2.500 vezes acima do limite.", "0.5") == [("times", "2.500")]
-      and signs("São 1.500 vezes o desvio-padrão.", "0.5") == [("times", "1.500")]
+      and signs("É 2.000 vezes maior.", "0.5") == [("times", "2.000")]
+      and signs("É 3.000 vezes pior.", "0.5") == [("times", "3.000")]
+      and signs("O risco é 2.000 vezes esse valor.", "0.5") == [("times", "2.000")]
+      and signs("É 2.000 vezes e meia o valor.", "0.5") == [("times", "2.000")]
+      and signs("É 2.000 vezes superior.", "0.5") == [("times", "2.000")]
       and signs("It is 1,200 times the baseline.", "0.5") == [("times", "1,200")]
       and signs("It is 1,200 times what it was.", "0.5") == [("times", "1,200")]
-      and signs("The ratio is 1.475 times.", "0.5") == [("times", "1.475")]
       and signs("It is 2,000 times larger.", "0.5") == [("times", "2,000")]
-      and signs("É 2.000 vezes superior.", "0.5") == [("times", "2.000")],
-      (signs("Foi 1.475 vezes o do ano anterior.", "0.5"), signs("São 1.500 vezes o desvio-padrão.", "0.5"),
-       signs("The ratio is 1.475 times.", "0.5")))
-check("v2.12.25 (r1) still a count: 2.500 vezes at the end of a sentence, 10,000 times with replacement, 2.000 vezes "
-      "com reposição; the price of the rule, on the side of a false alarm: 'Sorteei 2.000 vezes os blocos' is a sign",
-      signs("Reamostrei 2.500 vezes.", "0.5") == [] and signs("I drew 10,000 times with replacement.", "0.5") == []
-      and signs("Sorteei 2.000 vezes com reposição.", "0.5") == []
-      and signs("Sorteei 2.000 vezes os blocos.", "0.5") == [("times", "2.000")],
-      (signs("Reamostrei 2.500 vezes.", "0.5"), signs("Sorteei 2.000 vezes os blocos.", "0.5")))
+      and signs("It is 2,000 times faster.", "0.5") == [("times", "2,000")]
+      and signs("It is 2,000 times its value.", "0.5") == [("times", "2,000")],
+      (signs("Foi 1.475 vezes o do ano anterior.", "0.5"), signs("É 2.000 vezes maior.", "0.5"),
+       signs("É 3.000 vezes pior.", "0.5"), signs("It is 2,000 times faster.", "0.5")))
+check("v2.12.25 (r1, r2) a count of repetitions is not a sign, in whole hundreds or not, with an article and a noun "
+      "after it or not: 2.500 vezes at the end of a sentence, 4.999 vezes (the default of permutation_test), 9.999 "
+      "vezes os resíduos, 2.000 vezes os blocos, 5.000 vezes o processo gerador, 2.000 vezes a amostra, 10,000 "
+      "times with replacement, 2,000 times a typical draw, 1.250 vezes",
+      signs("Reamostrei 2.500 vezes.", "0.5") == [] and signs("Permutei 4.999 vezes.", "0.5") == []
+      and signs("Sorteei 9.999 vezes os resíduos.", "0.5") == [] and signs("Sorteei 2.000 vezes os blocos.", "0.5") == []
+      and signs("Simulei 5.000 vezes o processo gerador.", "0.5") == []
+      and signs("Reamostrei 2.000 vezes a amostra.", "0.5") == []
+      and signs("I drew 10,000 times with replacement.", "0.5") == []
+      and signs("I drew 2,000 times a typical sample.", "0.5") == [] and signs("Rodei 1.250 vezes.", "0.5") == [],
+      (signs("Permutei 4.999 vezes.", "0.5"), signs("Sorteei 2.000 vezes os blocos.", "0.5"),
+       signs("I drew 2,000 times a typical sample.", "0.5")))
+check("v2.12.25 (r2) what the count rule does not see, kept here so that the limit is read as one: an article and a "
+      "noun after a ratio (1.500 vezes o desvio-padrão) and a ratio at the end of a sentence (the ratio is 1.475 "
+      "times) give no sign; the number is still listed, with no source",
+      signs("São 1.500 vezes o desvio-padrão.", "0.5") == [] and signs("The ratio is 1.475 times.", "0.5") == []
+      and cls("São 1.500 vezes o desvio-padrão.", "0.5") == {"1.500": "no source"},
+      (signs("São 1.500 vezes o desvio-padrão.", "0.5"), cls("São 1.500 vezes o desvio-padrão.", "0.5")))
+check("v2.12.25 (r2) a comparison sign in its usual forms is read: glued to the letter (p<0,05), in parentheses "
+      "((< 0,05)), >= and <=, in a table cell, at the start of the answer and of a line for <, ≤ and ≥, and '=<' "
+      "as a way to write ≤",
+      cls("Rejeita, p<0,05 aqui.", "p 3e-07") == {"0,05": "threshold"}
+      and cls("Rejeita (< 0,05) aqui.", "p 3e-07") == {"0,05": "threshold"}
+      and cls("Poder >= 0,1 aqui.", "p 3e-07") == {"0,1": "threshold"}
+      and cls("| p | < 0,01 |", "p 3e-07") == {"0,01": "threshold"}
+      and cls("< 0,05 em todos os testes.", "p 3e-07") == {"0,05": "threshold"}
+      and cls("O p-valor ficou\n< 0,05 nos três.", "p 3e-07") == {"0,05": "threshold"}
+      and cls("≤0,01 nos três.", "p 3e-07") == {"0,01": "threshold"}
+      and cls("O poder ficou\n≥ 0,1 aqui.", "p 3e-07") == {"0,1": "threshold"}
+      and cls("Rejeita, p=<0,001 aqui.", "p 3e-07") == {"0,001": "threshold"},
+      (cls("Rejeita, p<0,05 aqui.", "p 3e-07"), cls("< 0,05 em todos os testes.", "p 3e-07"),
+       cls("O p-valor ficou\n< 0,05 nos três.", "p 3e-07"), cls("Rejeita, p=<0,001 aqui.", "p 3e-07")))
+check("v2.12.25 (r2) not a comparison with a level: a doubled '<' (p << 0,01) and the '>' that closes an HTML tag "
+      "(nível<br>0,05; <td>0,05</td>; <strong>0,05</strong>)",
+      cls("Aqui p << 0,01 de longe.", "p 3e-07") == {"0,01": "no source"}
+      and cls("O nível<br>0,05 é o usual.", "p 3e-07") == {"0,05": "no source"}
+      and cls("<td>0,05</td>", "p 3e-07") == {"0,05": "no source"}
+      and cls("O nível <strong>0,05</strong> é o usual.", "p 3e-07") == {"0,05": "no source"},
+      (cls("Aqui p << 0,01 de longe.", "p 3e-07"), cls("O nível<br>0,05 é o usual.", "p 3e-07"),
+       cls("O nível <strong>0,05</strong> é o usual.", "p 3e-07")))
+_a2 = aa.audit(one("O efeito de 37,25 unidades é significativo (p < 0,01) e vale em > 10% dos casos.", printed="p 3e-07"))
+_t2 = aa.report(_a2)
+_sec = _t2.split("-- thresholds (", 1)[1].split("\n-- ", 1)[0] if "-- thresholds (" in _t2 else ""
+check("v2.12.25 (r2) the report's section of thresholds has the count of the class in its header, one row for each "
+      "threshold with the sentence around it, and no other number: with 37,25 (no source), p < 0,01 and > 10% in the "
+      "answer, the section says 2, has the two rows with their context and not 37,25 (the first version of this "
+      "check had one number and passed without context)",
+      lambda: _a2["counts"]["threshold"] == 2 and _sec.startswith("2): ")
+      and len([ln for ln in _sec.splitlines()[1:] if ln.strip()]) == 2
+      and any("0,01" in ln and "significativo" in ln for ln in _sec.splitlines()[1:])
+      and any("10%" in ln and "dos casos" in ln for ln in _sec.splitlines()[1:])
+      and "37,25" not in "\n".join(ln.split("|", 1)[0] for ln in _sec.splitlines()[1:])
+      and "37,25" in _t2.split("-- thresholds (", 1)[0] + _t2.split("-- thresholds (", 1)[1].split("\n-- ", 1)[1],
+      _sec[:600])
+check("v2.12.25 (r2) a percentage of any size is compared as written (1.200% next to 11,7 and 1170 has no source); "
+      "'120 por cento' in words is read as the whole number 120 and is still the rounding of 117 (a limit, said in "
+      "the docstring)",
+      cls("Alta de 1.200%.", "11.7") == {"1.200%": "no source"} and cls("Alta de 1.200%.", "1170") == {"1.200%": "no source"}
+      and cls("Alta de 120 por cento.", "117") == {"120": "weak match"},
+      (cls("Alta de 1.200%.", "11.7"), cls("Alta de 1.200%.", "1170"), cls("Alta de 120 por cento.", "117")))
 
 print(f"\n{sum(ok)}/{len(ok)} checks passed")
 sys.exit(0 if sum(ok) == len(ok) else 1)
