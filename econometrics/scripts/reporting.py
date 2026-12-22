@@ -867,7 +867,7 @@ _FORBIDDEN_PATHS = (
     ("the versioned plugin cache folder",
      re.compile(r"plugins[\\/]+cache[\\/]+[^\\/\s\"']+[\\/]+econometrics[\\/]+\d[\w.]*")),
     ("a Claude sandbox path",
-     re.compile(r"/mnt/(?:user-data|skills|project|attach)(?![\w-])|/home/claude(?![\w.-])|/tmp/claude(?![A-Za-z])[\w.-]*"
+     re.compile(r"/mnt/(?:user-data|skills|project|attach)(?![\w-])|(?<![\w.])/home/claude(?![\w.-])|/tmp/claude(?![A-Za-z])[\w.-]*"
                 r"|(?i:AppData[\\/]+Local[\\/]+Temp[\\/]+claude)(?=[\\/])")),
 )
 
@@ -951,8 +951,11 @@ def deliverable_check(scripts, show: bool = True) -> dict:
 
     What it does not read: the study card (run_manifest(study_card=) reports a card that is missing or was changed),
     the numbers, the warnings and the answer. A path built in pieces (os.path.join, an f-string) is not text and is
-    not seen; a call that only runs under a condition counts as a call; a name brought by `from module import *`
-    counts only from reporting. With a script that does not compile the manifest is not looked for
+    not seen. A call counts where it is written: inside a function that is never called, or under a condition that
+    never holds, it still counts. A call the syntax tree does not show as one is not seen, and the finding is then a
+    false alarm: through getattr or functools.partial, or by a name bound in another way than an import or a plain
+    assignment (unpacking, an annotated assignment). A name brought by `from module import *` counts only from
+    reporting. With a script that does not compile the manifest is not looked for
     ("script_not_parsed" is the finding; the script is compiled to see it, which runs nothing). A folder is refused: the function does not guess which of its files are
     the delivery. What was measured, and on which scripts, is in references/interpretation-rules.md (v2.12.26)."""
     if isinstance(scripts, (str, os.PathLike)):

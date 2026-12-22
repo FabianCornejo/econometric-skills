@@ -1024,6 +1024,12 @@ _FORB = [
     ("a sandbox home folder in a string", 'D = "/home/claude/dados.csv"\n', [(1, _SAND, "/home/claude")]),
     ("its twins: other users' homes (a longer name, a dot, a hyphen after claude)",
      'D = "/home/claudia/dados.csv"\nE = "/home/claude.bak/x"\nF = "/home/claudette/x"\nG = "/home/claude-old/x"\n', []),
+    ("the home folder after file://, and after a space in a comment",
+     'U = "file:///home/claude/x.csv"\n# saved in /home/claude/x.csv\n', [(1, _SAND, "/home/claude"), (2, _SAND, "/home/claude")]),
+    ("its twins: a longer path, two URLs and a relative path that only contain /home/claude (a letter, a digit or a "
+     "dot before it)",
+     'D = "/data/home/claude/x.csv"\nU = "https://example.com/home/claude/x"\nV = "http://127.0.0.1/home/claude/x"\n'
+     'W = "./home/claude/x"\n', []),
     ("the uploads folder in a comment, on the second line", "x = 1\n# saved in /mnt/user-data/outputs/a.csv\n",
      [(2, _SAND, "/mnt/user-data")]),
     ("its twins: /mnt/user-database, /mnt/user-data-old, /mnt/data and /mnt/projects",
