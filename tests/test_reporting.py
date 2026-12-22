@@ -1234,6 +1234,7 @@ _IMP = [  # (how the script with the manifest names a module, where that module 
     ("twin: import pacote, an __init__.py in a folder of another name", "import pacote\n", "outro/__init__.py", False),
     ("twin: import scipy.stats, a delivered stats.py", "import scipy.stats\n", "stats.py", False),
     ("twin: from scipy import stats, a delivered stats.py", "from scipy import stats\n", "stats.py", False),
+    ("twin: from scipy.stats import norm, a delivered stats.py", "from scipy.stats import norm\n", "stats.py", False),
     ("twin: import statsmodels.api as sm, a delivered api.py", "import statsmodels.api as sm\n", "api.py", False),
     ("twin: importlib.import_module with the name in a string (not seen)",
      'import importlib\nm = importlib.import_module("pecas")\n', "pecas.py", False),
