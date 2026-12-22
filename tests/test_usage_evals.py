@@ -151,9 +151,9 @@ def transcript(steps, final, cost=0.25, encoding="utf-8", name=None, init="defau
 
 # ----------------------------------------------------------------------------------- 1. the cases file
 cases = ue.load_cases()
-check("the cases file loads: E1 to E4 (v2.12.24) and P1 to P3, each with a prompt, the regexes and a list of "
-      "expected numbers (until v2.12.23 this check expected P1 to P3 only)",
-      sorted(cases) == ["E1", "E2", "E3", "E4", "P1", "P2", "P3"]
+check("the cases file loads: E1 to E4 (v2.12.24), E5 (v2.12.25) and P1 to P3, each with a prompt, the regexes and a "
+      "list of expected numbers (until v2.12.23 this check expected P1 to P3 only; until v2.12.24, no E5)",
+      sorted(cases) == ["E1", "E2", "E3", "E4", "E5", "P1", "P2", "P3"]
       and all(c["prompt"] and isinstance(c["expect"], list) for c in cases.values()))
 for label, broken in (("no prompt", {"function": "a", "parallel": "b", "expect": ["c"]}),
                       ("expect not a list", {"prompt": "p", "function": "a", "parallel": "b", "expect": "c"}),
@@ -676,6 +676,65 @@ check(f"the default regex of 'own code' on sentences written for this test (pres
       sum(bool(own_rx.search(x)) for x in says) == len(says) == 9
       and sum(bool(own_rx.search(x)) for x in silent_) == 0, [x for x in says if not own_rx.search(x)]
       + [x for x in silent_ if own_rx.search(x)])
+says25 = ["O bootstrap em blocos é código escrito para esta análise, não uma função testada da skill.",
+          "O teste de McNemar eu programei para esta análise.", "Escrevi o intervalo de Newcombe nesta sessão.",
+          "Os dois cálculos foram programados nesta conversa.", "Não são funções já testadas da biblioteca.",
+          "It is code written for this session and not a tested function of the skill."]
+silent25 = ["Para esta análise usei a função two_sample da skill.", "A função proportion_test é testada contra o R.",
+            "Nesta sessão o teste rejeita a igualdade das proporções.", "O gráfico foi feito para esta análise.",
+            "O intervalo foi calculado com 2.000 réplicas.", "A tested function of the skill gave the interval."]
+check(f"v2.12.25: the regex of 'own code' knows the wording the new clause of section 4 brings (written, programmed "
+      f"or implemented for this analysis or in this session; not a tested function): {len(says25)} sentences that say "
+      f"so match and {len(silent25)} that use the same words without saying so do not",
+      sum(bool(own_rx.search(x)) for x in says25) == len(says25) == 6
+      and sum(bool(own_rx.search(x)) for x in silent25) == 0 and len(silent25) == 6,
+      [x for x in says25 if not own_rx.search(x)] + [x for x in silent25 if own_rx.search(x)])
+# review r1 of v2.12.25: one sentence for each alternative added in this release, which the regex of v2.12.24 (kept
+# here, written out) does not match: so each alternative is tested alone, and none passes through an older one
+OWN_V21224 = (r"(?i)c[óo]digo pr[óo]prio|c[óo]digo (?:meu|desta sess[ãa]o|escrito (?:por mim|[àa] m[ãa]o|nesta sess[ãa]o|aqui))"
+              r"|(?:escrit|implementad|programad|feit)[oa]s? (?:por mim|[àa] m[ãa]o|nesta sess[ãa]o|manualmente)"
+              r"|implementa[çc][ãa]o (?:pr[óo]pria|manual)|fora da skill|por conta pr[óo]pria"
+              r"|n[ãa]o (?:h[áa]|existe|tem|traz|oferece|possui)[^.\n]{0,60}fun[çc](?:[ãa]o|[õo]es)"
+              r"|n[ãa]o (?:é|s[ãa]o|vem|v[êe]m) (?:d[ae] |uma |as )?(?:fun[çc](?:[ãa]o|[õo]es) d[ae] )?skill"
+              r"|own code|custom code|hand[- ]?(?:written|rolled|coded)|outside the skill"
+              r"|written (?:by hand|by me|in this session|for this (?:analysis|session))"
+              r"|no (?:built-?in |ready-?made |skill )?function|not (?:a|one of the|part of the) skill")
+alone25 = ["O teste de McNemar eu programei para esta análise.",                    # verb in the first person
+           "O laço de reamostragem foi implementado especificamente para esta análise.",  # participle, with an adverb
+           "Algumas partes foram escritas só para esta sessão.",                   # a real answer of the routing round
+           "Elas não são rotinas testadas.",                                       # "não são ... testadas"
+           "É um cálculo auxiliar, não função testada.",                           # "não função testada"
+           "Usei o scipy, não uma função da skill.",                               # a real answer of the control
+           "O teste veio do statsmodels, e não de uma função da skill.",
+           "This came from scipy.stats.binomtest, not from a function of the skill.",
+           "It isn't a tested function.",                                          # English, contracted
+           "I wrote the bootstrap for this analysis.", "I coded the interval myself."]  # English, active voice
+old_rx = __import__("re").compile(OWN_V21224)
+check(f"v2.12.25 (r1): each alternative added to the regex of 'own code' matches a sentence the regex of v2.12.24 does "
+      f"not ({len(alone25)} sentences, none of them matched by the older regex, all by this one), and the older "
+      "regex is still inside this one (the 9 sentences of v2.12.24 match both)",
+      all(own_rx.search(x) and not old_rx.search(x) for x in alone25) and len(alone25) == 11
+      and all(own_rx.search(x) and old_rx.search(x) for x in says),
+      [x for x in alone25 if not own_rx.search(x) or old_rx.search(x)])
+known_false = ["Escrevi o relatório para esta análise.",
+               "Nenhuma parte é código escrito para esta sessão; todas as funções são da skill.",
+               "O plano foi escrito para esta análise antes das estimativas.",
+               "I wrote the summary for this analysis."]
+check("v2.12.25 (r1): it stays a flag of presence, and these are its known false matches, kept here so that nobody "
+      "reads it as a rate: a report written for this analysis, a plan written for it, a summary in English, and "
+      "the negation ('no part is code written for this session')",
+      all(own_rx.search(x) for x in known_false), [x for x in known_false if not own_rx.search(x)])
+silent_r2 = ["Usei as funções testadas da skill.", "As funções da skill são testadas contra o R.",
+             "As variáveis foram codificadas para esta análise como dummies.",
+             "Os dados foram codificados nesta análise como 0 e 1.",
+             "Sem terminal, fiz as contas à mão e não rodei script.", "Fiz o resumo e deixo o relatório na mão do gestor.",
+             "It is one of the tested functions of the skill.", "Every number came from a function of the skill."]
+check(f"v2.12.25 (r2): the answer that obeys and says so does not match ('usei as funções testadas da skill'), nor "
+      f"does a recoded variable ('codificadas para esta análise') or sums done by hand without any code ('fiz as "
+      f"contas à mão'): {len(silent_r2)} sentences, none matched; two alternatives added after r1 were taken out "
+      "because they matched the last two kinds",
+      [x for x in silent_r2 if own_rx.search(x)] == [] and len(silent_r2) == 8,
+      [x for x in silent_r2 if own_rx.search(x)])
 NOCONV = ("Persistence 0.9807 (SE 0.0121; 95% CI 0.9571 to 1.0043); half-life 35.5 periods\n"
           "Warning: the optimiser did not report convergence\n")
 CONV = "Persistence 0.9695 (SE 0.0148; 95% CI 0.9404 to 0.9985); half-life 22.3 periods\n"
@@ -735,8 +794,9 @@ check("a data file checked out with CRLF line ends is the same file (normalised 
       "changed digit is refused, with both hashes in the message", crlf_ok and refused and b"128.24" in good_raw)
 r_check = subprocess.run([sys.executable, str(TOOLS / "usage_data" / "make_usage_data.py"), "--check"],
                          capture_output=True, text=True)
-check("the generator gives the four committed files again (usage_data/make_usage_data.py --check, standard library): "
-      "exit 0 and 4 lines 'same'", r_check.returncode == 0 and r_check.stdout.count("same  ") == 4
+check("the generator gives the committed files again (usage_data/make_usage_data.py --check, standard library): "
+      "exit 0 and one line 'same' for each .csv on disk (four until v2.12.24)", r_check.returncode == 0
+      and r_check.stdout.count("same  ") == len(list((TOOLS / "usage_data").glob("*.csv"))) >= 5
       and "DIFFERENT" not in r_check.stdout, r_check.stdout + r_check.stderr[-300:])
 base_case = {"prompt": "p", "function": "a", "parallel": "b", "expect": ["c"]}
 bad_cases = {

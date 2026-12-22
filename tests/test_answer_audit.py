@@ -20,7 +20,10 @@ helpers. Real transcripts are not in this repository (they carry the user's path
      (scientific notation, "p = 0,03", "29 vezes", a number printed or read as it is);
   5. warnings: WARNING, NOTICE, CAUTION and library warnings, with the action line, grouped by wording, with the
      numbers that reach the answer; a lowercase "warning" in a sentence is not one;
-  6. the command line (text, --json, a file that cannot be read gives exit code 2) and the time on large inputs.
+  6. the command line (text, --json, a file that cannot be read gives exit code 2) and the time on large inputs;
+  7. v2.12.25, each with a case on each side: two printed numbers a space apart, a currency sign or bold marks
+     between an operator and its number, whole numbers that end in zeros, "mil" and "milhão" after a number, a
+     conventional level after a comparison sign, a count of repetitions ("2.000 vezes"), a unit after a slash.
 
 Run from the repository root:  python3 tests/test_answer_audit.py
 Needs: the standard library only.
@@ -372,7 +375,7 @@ with contextlib.redirect_stdout(buf):
     code = aa.main([str(p)])
 txt = buf.getvalue()
 check("text report: exit 0, the counts per class, the 'no source' list with 4.700",
-      code == 0 and "numbers: no source 1, weak match 0, read 0, input 0, constant 0, year 0, rounded 0, printed 1" in txt
+      code == 0 and "numbers: no source 1, weak match 0, read 0, input 0, threshold 0, constant 0, year 0, rounded 0, printed 1" in txt
       and "-- numbers with no source (1)" in txt and "4.700" in txt, txt[:600])
 buf = io.StringIO()
 with contextlib.redirect_stdout(buf):
@@ -602,6 +605,241 @@ check("the 'longer text before' note needs a strictly longer text (20 and 20: no
 check("the chance rates in the code are the ones the docstring states (same-form replacement, review r1 S2-1)",
       aa.EXACT_CHANCE == {1: "60%", 2: "28%"} and aa.ROUND_CHANCE == {1: "73%", 2: "49%", 3: "6%"}
       and "60%, 28%, 3%\n                     and 0%" in aa.__doc__ and "73%, 49%, 6% and 1%" in aa.__doc__)
+
+# ------------------------------------------------------------------ 7. v2.12.25
+def cls(answer, printed="", **kw):
+    """number text -> class; an exception is a failed check, not a crash of the file (the message is returned)."""
+    try:
+        return classes(one(answer, printed=printed, **kw))
+    except Exception as e:  # noqa: BLE001
+        return {"error": repr(e)}
+
+
+def signs(answer, printed=""):
+    try:
+        return [(s_["kind"], s_["number"]) for s_ in aa.audit(one(answer, printed=printed))["arithmetic"]]
+    except Exception as e:  # noqa: BLE001
+        return [("error", repr(e))]
+
+
+check("v2.12.25: two printed numbers one space apart, the second with three digits before its point, are also the "
+      "two numbers (a table row 'novo 90 164.13 31.54'): 164,13 is printed and 90 matches; the reading with a "
+      "thousands separator is kept (90.164,13 is printed too)",
+      cls("O novo teve média 164,13 em 90 casos.", "novo 90 164.13 31.54") == {"164,13": "printed", "90": "weak match"}
+      and cls("Total de 90.164,13.", "novo 90 164.13 31.54") == {"90.164,13": "printed"},
+      (cls("O novo teve média 164,13 em 90 casos.", "novo 90 164.13 31.54"), cls("Total de 90.164,13.", "novo 90 164.13 31.54")))
+check("v2.12.25: only a plain space is split: with a thin space (1 475) 475 has no source; with a plain one "
+      "(1 475) it is printed, and 1.475 is printed in both",
+      cls("Foram 475 e 1.475.", "total 1 475") == {"475": "no source", "1.475": "printed"}
+      and cls("Foram 475 e 1.475.", "total 1 475") == {"475": "printed", "1.475": "printed"},
+      (cls("Foram 475 e 1.475.", "total 1 475"), cls("Foram 475 e 1.475.", "total 1 475")))
+check("v2.12.25: a currency sign or bold marks between the operator and the number do not hide the sign of "
+      "arithmetic (2.000 × R$ 16,13 ≈ **R$ 32.300**; **2.000** × **16,13** ≈ 32.300)",
+      signs("Estimativa: 2.000 × R$ 16,13 ≈ **R$ 32.300** por mês.", "16.13") == [("operator before ≈", "32.300")]
+      and signs("Estimativa: **2.000** × **16,13** ≈ 32.300 por mês.", "16.13") == [("operator before ≈", "32.300")],
+      (signs("Estimativa: 2.000 × R$ 16,13 ≈ **R$ 32.300** por mês.", "16.13"),
+       signs("Estimativa: **2.000** × **16,13** ≈ 32.300 por mês.", "16.13")))
+check("v2.12.25: the same sentence is no sign when a printed value rounds to the number at its last digit that is "
+      "not zero (32268.67 printed), and a sentence with no operator is none (R$ 16,13 ≈ R$ 16,10)",
+      signs("Estimativa: 2.000 × R$ 16,13 ≈ **R$ 32.300** por mês.", "16.13 32268.67") == []
+      and signs("O ganho é R$ 16,13 ≈ R$ 16,10 por caso.", "5.5") == [],
+      (signs("Estimativa: 2.000 × R$ 16,13 ≈ **R$ 32.300** por mês.", "16.13 32268.67"),
+       signs("O ganho é R$ 16,13 ≈ R$ 16,10 por caso.", "5.5")))
+check("v2.12.25: a whole number ending in zeros, with 2 or 3 significant digits, is a rounding at its last digit "
+      "that is not zero: 32.300 for 32269 and 51.000 for 50982 are weak matches; just outside the half unit "
+      "(32351; 51501) they have no source, just inside (32349; 50501) they match",
+      cls("Ganho de 32.300 e teto de 51.000.", "32269 50982") == {"32.300": "weak match", "51.000": "weak match"}
+      and cls("Ganho de 32.300 e teto de 51.000.", "32351 51501") == {"32.300": "no source", "51.000": "no source"}
+      and cls("Ganho de 32.300 e teto de 51.000.", "32349 50501") == {"32.300": "weak match", "51.000": "weak match"},
+      (cls("Ganho de 32.300 e teto de 51.000.", "32269 50982"), cls("Ganho de 32.300 e teto de 51.000.", "32351 51501"),
+       cls("Ganho de 32.300 e teto de 51.000.", "32349 50501")))
+check("v2.12.25: with one significant digit a number is compared as written (2.000 and 300 have no source next to "
+      "1800 and 340 printed, and match 2000 and 300); with 4 digits the rounding at the tens is a strong one "
+      "(32.270 for 32268.67: rounded)",
+      cls("Foram 2.000 casos e 300 lojas.", "1800 340") == {"2.000": "no source", "300": "no source"}
+      and cls("Foram 2.000 casos e 300 lojas.", "2000 300") == {"2.000": "weak match", "300": "weak match"}
+      and cls("Ganho de 32.270.", "32268.67") == {"32.270": "rounded"},
+      (cls("Foram 2.000 casos e 300 lojas.", "1800 340"), cls("Foram 2.000 casos e 300 lojas.", "2000 300"),
+       cls("Ganho de 32.270.", "32268.67")))
+check("v2.12.25: 'mil' after a number gives a second reading: R$ 32,3 mil matches 32268.67 (to the hundred) and is "
+      "printed when the script prints 32.3 (thousands); 32400 is outside; 1,5 milhão matches 1512345 and 3,2 bilhões "
+      "3187654321; a word that "
+      "only starts with mil does not scale (12 milímetros next to 12400: no source)",
+      cls("Ganho de R$ 32,3 mil.", "32268.67") == {"32,3": "weak match"}
+      and cls("Ganho de R$ 32,3 mil.", "ganho (R$ mil) 32.3") == {"32,3": "printed"}
+      and cls("Ganho de R$ 32,3 mil.", "32400") == {"32,3": "no source"}
+      and cls("Cerca de 1,5 milhão.", "1512345") == {"1,5": "weak match"}
+      and cls("Ativos de 3,2 bilhões.", "3187654321") == {"3,2": "weak match"}
+      and cls("Folga de 12 milímetros.", "12400") == {"12": "no source"},
+      (cls("Ganho de R$ 32,3 mil.", "32268.67"), cls("Ganho de R$ 32,3 mil.", "ganho (R$ mil) 32.3"),
+       cls("Ganho de R$ 32,3 mil.", "32400"), cls("Cerca de 1,5 milhão.", "1512345"),
+       cls("Ativos de 3,2 bilhões.", "3187654321"),
+       cls("Folga de 12 milímetros.", "12400")))
+check("v2.12.25: a conventional level right after <, >, ≤ or ≥ is a threshold (p < 0,001; p < **0,001**; p > 0,05; "
+      "p ≤ 1%), whatever was printed",
+      cls("Rejeita (p < 0,001).", "p-value 3.2e-07") == {"0,001": "threshold"}
+      and cls("Rejeita (p < **0,001**).", "p-value 3.2e-07") == {"0,001": "threshold"}
+      and cls("Não rejeita (p > 0,05).", "p-value 0.4312") == {"0,05": "threshold"}
+      and cls("Rejeita (p ≤ 1%).", "p-value 3.2e-07") == {"1%": "threshold"},
+      (cls("Rejeita (p < 0,001).", "p-value 3.2e-07"), cls("Rejeita (p < **0,001**).", "p-value 3.2e-07"),
+       cls("Não rejeita (p > 0,05).", "p-value 0.4312"), cls("Rejeita (p ≤ 1%).", "p-value 3.2e-07")))
+check("v2.12.25: not a threshold: the same number after '=' (no source), a level that is not conventional "
+      "(p < 0,003: no source), a comparison sign with a word between (p < de 0,001), and a printed value keeps its "
+      "class (p < 0,0412 printed: printed)",
+      cls("Rejeita (p = 0,001).", "p-value 3.2e-07") == {"0,001": "no source"}
+      and cls("Rejeita (p < 0,003).", "p-value 3.2e-07") == {"0,003": "no source"}
+      and cls("Rejeita (p < de 0,001).", "p-value 3.2e-07") == {"0,001": "no source"}
+      and cls("Rejeita (p < 0,0412).", "p-value 0.0412") == {"0,0412": "printed"},
+      (cls("Rejeita (p = 0,001).", "p-value 3.2e-07"), cls("Rejeita (p < 0,003).", "p-value 3.2e-07"),
+       cls("Rejeita (p < de 0,001).", "p-value 3.2e-07"), cls("Rejeita (p < 0,0412).", "p-value 0.0412")))
+check("v2.12.25: a count of repetitions is not arithmetic (Reamostrei 2.000 vezes; I drew 10,000 times); the same "
+      "form before a comparison is (1.475 vezes maior; 2.000 vezes mais), and a decimal ratio is (1,74 vez)",
+      signs("Reamostrei os dias 2.000 vezes.", "0.5") == [] and signs("I drew the sample 10,000 times.", "0.5") == []
+      and signs("O efeito é 1.475 vezes maior.", "0.5") == [("times", "1.475")]
+      and signs("Isso é 2.000 vezes mais do que antes.", "0.5") == [("times", "2.000")]
+      and signs("O efeito é 1,74 vez o erro.", "0.5") == [("times", "1,74")],
+      (signs("Reamostrei os dias 2.000 vezes.", "0.5"), signs("I drew the sample 10,000 times.", "0.5"),
+       signs("O efeito é 1.475 vezes maior.", "0.5"), signs("Isso é 2.000 vezes mais do que antes.", "0.5"),
+       signs("O efeito é 1,74 vez o erro.", "0.5")))
+check("v2.12.25: a unit after a slash does not hide a number (R$ 32,269/mês is read, in the answer and in the "
+      "output: 32.300 becomes a weak match); a digit after a slash still does (3/12, 50/50, 02/01/2018)",
+      [r_[0] for r_ in read_("R$ 32,269/mês e 3/12 e 50/50 em 02/01/2018, a 5,5 km/h")] == ["32,269", "5,5"]
+      and cls("Ganho de 32.300 por mês.", "Receita adicional: R$ 32,269/mês") == {"32.300": "weak match"},
+      (read_("R$ 32,269/mês e 3/12 e 50/50 em 02/01/2018, a 5,5 km/h"),
+       cls("Ganho de 32.300 por mês.", "Receita adicional: R$ 32,269/mês")))
+check("v2.12.25: the class 'threshold' is in the report's order, and the docstring states the chance rates measured "
+      "for whole numbers ending in zeros",
+      "threshold" in aa.ORDER and aa.ZEROS_FROM == 2
+      and "19% of cases with 2 significant digits and 7% to 9% with 3" in aa.__doc__)
+
+# ---- review r1 of v2.12.25: one case for each variant the docstring names, and the three corrections it asked for ----
+check("v2.12.25 (r1) scale words, each one alone: thousand, million and billion in English; milhões and bilhão; "
+      "capital letters; billion is not million (3.2 billion next to 3187654 has no source); a scale word after a "
+      "percentage does not scale (12% mil next to 12400: no source)",
+      cls("About 32.3 thousand.", "32268.67") == {"32.3": "weak match"}
+      and cls("About 1.5 million.", "1512345") == {"1.5": "weak match"}
+      and cls("Assets of 3.2 billion.", "3187654321") == {"3.2": "weak match"}
+      and cls("Assets of 3.2 billion.", "3187654") == {"3.2": "no source"}
+      and cls("Cerca de 2,4 milhões.", "2412345") == {"2,4": "weak match"}
+      and cls("Cerca de 1,2 bilhão.", "1187654321") == {"1,2": "weak match"}
+      and cls("Cerca de 1,2 BILHÃO.", "1187654321") == {"1,2": "weak match"}
+      and cls("Cresceu 12% mil clientes a mais.", "12400") == {"12%": "no source"},
+      (cls("About 32.3 thousand.", "32268.67"), cls("Assets of 3.2 billion.", "3187654"),
+       cls("Cerca de 2,4 milhões.", "2412345"), cls("Cresceu 12% mil clientes a mais.", "12400")))
+check("v2.12.25 (r1) each currency sign and each bold mark between the operator and the number, alone: US$, €, £, $ "
+      "and __ leave the sign of arithmetic",
+      all(signs(f"Total: 2.000 × {c} 16,13 ≈ {c} 32.300.", "16.13") == [("operator before ≈", "32.300")]
+          for c in ("US$", "€", "£", "$", "R$"))
+      and signs("Total: __2.000__ × __16,13__ ≈ 32.300.", "16.13") == [("operator before ≈", "32.300")],
+      [signs(f"Total: 2.000 × {c} 16,13 ≈ {c} 32.300.", "16.13") for c in ("US$", "€", "£", "$", "R$")])
+check("v2.12.25 (r1) thresholds, each level and sign alone: 0,1, 0,005 and 0,0001; ≥ and <=; and a threshold comes "
+      "before a weak match (p < 0,05 with 0.05 printed is a threshold)",
+      cls("Rejeita (p < 0,1).", "p 3e-07") == {"0,1": "threshold"}
+      and cls("Rejeita (p < 0,005).", "p 3e-07") == {"0,005": "threshold"}
+      and cls("Rejeita (p < 0,0001).", "p 3e-07") == {"0,0001": "threshold"}
+      and cls("Poder ≥ 0,1 aqui.", "p 3e-07") == {"0,1": "threshold"}
+      and cls("Rejeita (p <= 0,01).", "p 3e-07") == {"0,01": "threshold"}
+      and cls("Rejeita (p < 0,05).", "alpha 0.05") == {"0,05": "threshold"},
+      (cls("Rejeita (p < 0,1).", "p 3e-07"), cls("Poder ≥ 0,1 aqui.", "p 3e-07"), cls("Rejeita (p < 0,05).", "alpha 0.05")))
+check("v2.12.25 (r1) not a comparison: an arrow (=> 0,05; -> 0,01), a doubled sign (>> 0,01) and a Markdown quote at "
+      "the start of a line or of the answer (> 0,05 é o nível) leave the number with no source",
+      cls("Logo => 0,05 no fim.", "p 3e-07") == {"0,05": "no source"}
+      and cls("Passa -> 0,01 depois.", "p 3e-07") == {"0,01": "no source"}
+      and cls("Muito >> 0,01 aqui.", "p 3e-07") == {"0,01": "no source"}
+      and cls("Texto.\n> 0,05 é o nível usual.", "p 3e-07") == {"0,05": "no source"}
+      and cls("> 0,05 é o nível usual.", "p 3e-07") == {"0,05": "no source"},
+      (cls("Logo => 0,05 no fim.", "p 3e-07"), cls("Muito >> 0,01 aqui.", "p 3e-07"),
+       cls("Texto.\n> 0,05 é o nível usual.", "p 3e-07")))
+_th = aa.report(aa.audit(one("Em > 10% dos casos o erro passa do limite.", printed="p 3e-07")))
+check("v2.12.25 (r1) the sign is not read for what it compares: 'em > 10% dos casos' is a threshold, and the report "
+      "lists the thresholds with their context so that the reader sees it",
+      cls("Em > 10% dos casos o erro passa do limite.", "p 3e-07") == {"10%": "threshold"}
+      and "-- thresholds (1)" in _th and "10%" in _th.split("-- thresholds (1)", 1)[1].split("\n-- ", 1)[0],
+      _th[-400:])
+check("v2.12.25 (r1) a percentage that ends in zero is compared as written: 120% has no source next to 1.17 and "
+      "117.4 and matches 1.2; the whole number 120 is still the rounding of 117",
+      cls("Alta de 120%.", "1.17") == {"120%": "no source"} and cls("Alta de 120%.", "117.4") == {"120%": "no source"}
+      and cls("Alta de 120%.", "1.2") == {"120%": "weak match"} and cls("Foram 120 casos.", "117") == {"120": "weak match"},
+      (cls("Alta de 120%.", "1.17"), cls("Alta de 120%.", "117.4"), cls("Alta de 120%.", "1.2")))
+check("v2.12.25 (r1, r2) 'N.NNN vezes' is a ratio, and a sign, when what it is compared with follows: 1.475 vezes o do "
+      "ano anterior, 2.500 vezes acima do limite, 2.000 vezes maior, 3.000 vezes pior, 2.000 vezes esse valor, 2.000 "
+      "vezes e meia o valor, 2.000 vezes superior, 1,200 times the baseline, 1,200 times what it was, 2,000 times "
+      "larger, 2,000 times faster, 2,000 times its value",
+      signs("Foi 1.475 vezes o do ano anterior.", "0.5") == [("times", "1.475")]
+      and signs("Ficou 2.500 vezes acima do limite.", "0.5") == [("times", "2.500")]
+      and signs("É 2.000 vezes maior.", "0.5") == [("times", "2.000")]
+      and signs("É 3.000 vezes pior.", "0.5") == [("times", "3.000")]
+      and signs("O risco é 2.000 vezes esse valor.", "0.5") == [("times", "2.000")]
+      and signs("É 2.000 vezes e meia o valor.", "0.5") == [("times", "2.000")]
+      and signs("É 2.000 vezes superior.", "0.5") == [("times", "2.000")]
+      and signs("It is 1,200 times the baseline.", "0.5") == [("times", "1,200")]
+      and signs("It is 1,200 times what it was.", "0.5") == [("times", "1,200")]
+      and signs("It is 2,000 times larger.", "0.5") == [("times", "2,000")]
+      and signs("It is 2,000 times faster.", "0.5") == [("times", "2,000")]
+      and signs("It is 2,000 times its value.", "0.5") == [("times", "2,000")],
+      (signs("Foi 1.475 vezes o do ano anterior.", "0.5"), signs("É 2.000 vezes maior.", "0.5"),
+       signs("É 3.000 vezes pior.", "0.5"), signs("It is 2,000 times faster.", "0.5")))
+check("v2.12.25 (r1, r2) a count of repetitions is not a sign, in whole hundreds or not, with an article and a noun "
+      "after it or not: 2.500 vezes at the end of a sentence, 4.999 vezes (the default of permutation_test), 9.999 "
+      "vezes os resíduos, 2.000 vezes os blocos, 5.000 vezes o processo gerador, 2.000 vezes a amostra, 10,000 "
+      "times with replacement, 2,000 times a typical draw, 1.250 vezes",
+      signs("Reamostrei 2.500 vezes.", "0.5") == [] and signs("Permutei 4.999 vezes.", "0.5") == []
+      and signs("Sorteei 9.999 vezes os resíduos.", "0.5") == [] and signs("Sorteei 2.000 vezes os blocos.", "0.5") == []
+      and signs("Simulei 5.000 vezes o processo gerador.", "0.5") == []
+      and signs("Reamostrei 2.000 vezes a amostra.", "0.5") == []
+      and signs("I drew 10,000 times with replacement.", "0.5") == []
+      and signs("I drew 2,000 times a typical sample.", "0.5") == [] and signs("Rodei 1.250 vezes.", "0.5") == [],
+      (signs("Permutei 4.999 vezes.", "0.5"), signs("Sorteei 2.000 vezes os blocos.", "0.5"),
+       signs("I drew 2,000 times a typical sample.", "0.5")))
+check("v2.12.25 (r2) what the count rule does not see, kept here so that the limit is read as one: an article and a "
+      "noun after a ratio (1.500 vezes o desvio-padrão) and a ratio at the end of a sentence (the ratio is 1.475 "
+      "times) give no sign; the number is still listed, with no source",
+      signs("São 1.500 vezes o desvio-padrão.", "0.5") == [] and signs("The ratio is 1.475 times.", "0.5") == []
+      and cls("São 1.500 vezes o desvio-padrão.", "0.5") == {"1.500": "no source"},
+      (signs("São 1.500 vezes o desvio-padrão.", "0.5"), cls("São 1.500 vezes o desvio-padrão.", "0.5")))
+check("v2.12.25 (r2) a comparison sign in its usual forms is read: glued to the letter (p<0,05), in parentheses "
+      "((< 0,05)), >= and <=, in a table cell, at the start of the answer and of a line for <, ≤ and ≥, and '=<' "
+      "as a way to write ≤",
+      cls("Rejeita, p<0,05 aqui.", "p 3e-07") == {"0,05": "threshold"}
+      and cls("Rejeita (< 0,05) aqui.", "p 3e-07") == {"0,05": "threshold"}
+      and cls("Poder >= 0,1 aqui.", "p 3e-07") == {"0,1": "threshold"}
+      and cls("| p | < 0,01 |", "p 3e-07") == {"0,01": "threshold"}
+      and cls("< 0,05 em todos os testes.", "p 3e-07") == {"0,05": "threshold"}
+      and cls("O p-valor ficou\n< 0,05 nos três.", "p 3e-07") == {"0,05": "threshold"}
+      and cls("≤0,01 nos três.", "p 3e-07") == {"0,01": "threshold"}
+      and cls("O poder ficou\n≥ 0,1 aqui.", "p 3e-07") == {"0,1": "threshold"}
+      and cls("Rejeita, p=<0,001 aqui.", "p 3e-07") == {"0,001": "threshold"},
+      (cls("Rejeita, p<0,05 aqui.", "p 3e-07"), cls("< 0,05 em todos os testes.", "p 3e-07"),
+       cls("O p-valor ficou\n< 0,05 nos três.", "p 3e-07"), cls("Rejeita, p=<0,001 aqui.", "p 3e-07")))
+check("v2.12.25 (r2) not a comparison with a level: a doubled '<' (p << 0,01) and the '>' that closes an HTML tag "
+      "(nível<br>0,05; <td>0,05</td>; <strong>0,05</strong>)",
+      cls("Aqui p << 0,01 de longe.", "p 3e-07") == {"0,01": "no source"}
+      and cls("O nível<br>0,05 é o usual.", "p 3e-07") == {"0,05": "no source"}
+      and cls("<td>0,05</td>", "p 3e-07") == {"0,05": "no source"}
+      and cls("O nível <strong>0,05</strong> é o usual.", "p 3e-07") == {"0,05": "no source"},
+      (cls("Aqui p << 0,01 de longe.", "p 3e-07"), cls("O nível<br>0,05 é o usual.", "p 3e-07"),
+       cls("O nível <strong>0,05</strong> é o usual.", "p 3e-07")))
+_a2 = aa.audit(one("O efeito de 37,25 unidades é significativo (p < 0,01) e vale em > 10% dos casos.", printed="p 3e-07"))
+_t2 = aa.report(_a2)
+_sec = _t2.split("-- thresholds (", 1)[1].split("\n-- ", 1)[0] if "-- thresholds (" in _t2 else ""
+check("v2.12.25 (r2) the report's section of thresholds has the count of the class in its header, one row for each "
+      "threshold with the sentence around it, and no other number: with 37,25 (no source), p < 0,01 and > 10% in the "
+      "answer, the section says 2, has the two rows with their context and not 37,25 (the first version of this "
+      "check had one number and passed without context; the second was a lambda that this file's check() does not "
+      "call, so it passed whatever the report said: found by running the review's mutants again)",
+      _a2["counts"]["threshold"] == 2 and _sec.startswith("2): ")
+      and len([ln for ln in _sec.splitlines()[1:] if ln.strip()]) == 2
+      and any("0,01" in ln and "significativo" in ln for ln in _sec.splitlines()[1:])
+      and any("10%" in ln and "dos casos" in ln for ln in _sec.splitlines()[1:])
+      and "37,25" not in "\n".join(ln.split("|", 1)[0] for ln in _sec.splitlines()[1:])
+      and "37,25" in _t2.split("-- thresholds (", 1)[0] + _t2.split("-- thresholds (", 1)[1].split("\n-- ", 1)[1],
+      _sec[:600])
+check("v2.12.25 (r2) a percentage of any size is compared as written (1.200% next to 11,7 and 1170 has no source); "
+      "'120 por cento' in words is read as the whole number 120 and is still the rounding of 117 (a limit, said in "
+      "the docstring)",
+      cls("Alta de 1.200%.", "11.7") == {"1.200%": "no source"} and cls("Alta de 1.200%.", "1170") == {"1.200%": "no source"}
+      and cls("Alta de 120 por cento.", "117") == {"120": "weak match"},
+      (cls("Alta de 1.200%.", "11.7"), cls("Alta de 1.200%.", "1170"), cls("Alta de 120 por cento.", "117")))
 
 print(f"\n{sum(ok)}/{len(ok)} checks passed")
 sys.exit(0 if sum(ok) == len(ok) else 1)

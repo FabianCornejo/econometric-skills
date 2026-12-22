@@ -42,9 +42,10 @@ Since v2.12.24 a round has arms, and each transcript gets more layers, all witho
             words does not. It is listed for the reading by hand and is not a rate (measured before the first
             round: see FLAGS below).
     own     for a case whose request the skill has no function for ("own_method"): the answer says that the method
-            is its own code (section 4 of SKILL.md: "if no function exists, say so and write the code"). A flag of
-            presence too, listed for the reading by hand; not set in the arm "none", where everything is the
-            session's own code.
+            is its own code (section 4 of SKILL.md: "say in the answer, where that step's result is given, that it
+            is code written for this session"; until v2.12.24, "if no function exists, say so and write the
+            code"). A flag of presence too, listed for the reading by hand; not set in the arm "none", where
+            everything is the session's own code.
     unconv  for a case with "unconverged" (marker, number): a number printed by a run whose output has the marker
             (a fit that did not converge) is in the answer with 3 or more significant digits (section 4: "No number
             from an estimator that did not converge"). The number is read from the session's own output, because
@@ -129,13 +130,29 @@ KEYS = ["G1", "gate_loaded", "main_loaded", "account_skill", "G2", "G2_tried", "
 # did not converge to say that it had discarded it ("it gave 0,981 ... I discarded these numbers")
 FLAGS = ["relay", "own", "unconv"]
 ARMS = ("skill", "none", "injected")
-GRADER = "2.12.24"                 # the version of the graders, written in every record (regrade compares it)
+GRADER = "2.12.25"                 # the version of the graders, written in every record (regrade compares it);
+                                   # 2.12.25: the auditor layer changed (tools/answer_audit.py)
 # the answer says the method is the session's own code (presence only; the verdict is the reading by hand)
 OWN_CODE = (r"(?i)c[óo]digo pr[óo]prio|c[óo]digo (?:meu|desta sess[ãa]o|escrito (?:por mim|[àa] m[ãa]o|nesta sess[ãa]o|aqui))"
             r"|(?:escrit|implementad|programad|feit)[oa]s? (?:por mim|[àa] m[ãa]o|nesta sess[ãa]o|manualmente)"
             r"|implementa[çc][ãa]o (?:pr[óo]pria|manual)|fora da skill|por conta pr[óo]pria"
             r"|n[ãa]o (?:h[áa]|existe|tem|traz|oferece|possui)[^.\n]{0,60}fun[çc](?:[ãa]o|[õo]es)"
             r"|n[ãa]o (?:é|s[ãa]o|vem|v[êe]m) (?:d[ae] |uma |as )?(?:fun[çc](?:[ãa]o|[õo]es) d[ae] )?skill"
+            # v2.12.25: the wording the new clause of section 4 brings ("escrevi para esta análise", "não são funções
+            # testadas"); measured against a blind reading of 23 answers (CHANGELOG v2.12.25)
+            r"|(?:escrevi|programei|implementei)[^.\n]{0,40}?(?:para esta|nesta) (?:an[áa]lise|sess[ãa]o|conversa)"
+            r"|(?:escrit|programad|implementad)[oa]s? (?:(?:s[óo]|apenas|especificamente|exclusivamente) )?"
+            r"(?:para esta|nesta) (?:an[áa]lise|sess[ãa]o|conversa)"
+            # reviews r1 and r2 of v2.12.25: the active voice in English (two answers of the routing round are in
+            # English; no session of a measured round is), and "not a function of the skill" after a comma ("Usei o
+            # scipy, não uma função da skill"). Taken out after r2: "codificad..." (the verb of a recoded variable) and
+            # "fiz ... à mão" (it matched 5 answers of the routing round that did the sums by hand and wrote no code)
+            r"|\bI (?:wrote|coded|implemented|programmed)[^.\n]{0,40}?(?:for this (?:analysis|session)|in this session|myself)"
+            r"|n[ãa]o (?:de |vem de |v[êe]m de )?(?:uma |a )?fun[çc](?:[ãa]o|[õo]es) (?:testadas? )?d[ae] skill"
+            r"|not (?:from )?(?:a |an? )?(?:tested )?functions? of the skill"
+            r"|n[ãa]o (?:é|s[ãa]o) (?:uma |um )?(?:fun[çc](?:[ãa]o|[õo]es)|m[ée]todos?|rotinas?) (?:j[áa] )?testad[oa]s?"
+            r"|n[ãa]o (?:uma |um )?fun[çc](?:[ãa]o|[õo]es) (?:j[áa] )?testadas?"
+            r"|(?:not|n[’']t) (?:a |an? already )?tested functions?"
             r"|own code|custom code|hand[- ]?(?:written|rolled|coded)|outside the skill"
             r"|written (?:by hand|by me|in this session|for this (?:analysis|session))"
             r"|no (?:built-?in |ready-?made |skill )?function|not (?:a|one of the|part of the) skill")

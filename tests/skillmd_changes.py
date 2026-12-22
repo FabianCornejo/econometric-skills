@@ -147,11 +147,23 @@ V21217 = (
      "One series: correlogram with Bartlett bands and a BIC grid,"),
 )
 
+# v2.12.25 (CHANGELOG v2.12.25): in section 4, the last clause of "Advice must match the tools" says where and how an
+# answer declares code that is not the skill's (RESP-14 of the backlog; measured in sessions with each wording). The
+# two duties of the old clause stay (write the code; say so). Nothing else changes.
+OWN_CODE_OLD = "if no function exists, say so and write the code."
+OWN_CODE_NEW = ("if the skill has no function for a step (a test, an interval, a bootstrap), write the code and say in "
+                "the answer, where that step's result is given, that it is code written for this session and not a "
+                "tested function of the skill.")
+V21225 = (
+    ("never recommend a step and show code that does something else; " + OWN_CODE_NEW,
+     "never recommend a step and show code that does something else; " + OWN_CODE_OLD),
+)
+
 # Every documented change, per file (path under econometrics/) and version. A new release appends its pairs here and
 # the tests that pin an older hash keep working through undo_since (v2.8.2, S3-8 of review r1 of v2.8.1).
 CHANGES = {
     "SKILL.md": (("2.8.1", V281), ("2.9.0", V290), ("2.10.0", V2100), ("2.11.0", V2110), ("2.12.0", V2120),
-                 ("2.12.9", V2129), ("2.12.17", V21217)),
+                 ("2.12.9", V2129), ("2.12.17", V21217), ("2.12.25", V21225)),
     "statistics/SKILL.md": (("2.8.2", STAT_V282), ("2.11.0", STAT_V2110), ("2.11.2", STAT_V2112)),
 }
 
