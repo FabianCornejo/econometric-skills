@@ -225,7 +225,7 @@ check("the entry gives the mutants and the pairs as counted: 21 pairs for paths 
       lambda: ({n.targets[0].id: len(n.value.elts) for n in ast.parse(read("tests/test_reporting.py")).body
                 if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") in ("_FORB", "_MAN")}
                == {"_FORB": 21, "_MAN": 17} and "21 for paths" in ef and "17 for calls" in ef
-               and "99 mutants of the new code, 99 caught with a FAIL line" in ef))
+               and "109 mutants of the new code, 109 caught with a FAIL line" in ef))
 
 # ---- counts and package
 _m = re.search(r"\*\*Checks:\*\* (\d+) in (\d+) files", entry)
