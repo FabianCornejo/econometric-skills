@@ -22,15 +22,21 @@ run_manifest(data, files, seed, ...)     data and file hashes, package and skill
                                          card's hash: what another person needs to reproduce a number (JSON-ready dict)
 cross_check(estimates, se, ...)          the same quantity computed by independent routes: agreement table
                                          and a warning when they differ by more than tol_se standard errors
+deliverable_check(scripts)               reads a script about to be delivered (it does not run it): a sandbox path or
+                                         the versioned plugin-cache folder in its text, and no call to run_manifest
 """
 from __future__ import annotations
 
+import ast
 import hashlib
+import io
 import unicodedata
 import json
 import os
 import platform
+import re
 import sys
+import tokenize
 from datetime import datetime, timezone
 from importlib import metadata
 from pathlib import Path
@@ -46,21 +52,37 @@ _PACKAGES = ("numpy", "pandas", "scipy", "statsmodels", "linearmodels", "arch", 
 LEVELS = ("warning", "notice")
 
 
-def _finding(level: str, message: str, action: str) -> dict:
+_CODE_FORM = re.compile(r"[a-z][a-z0-9]*(?:_[a-z0-9]+)*\Z")
+
+
+def _finding(level: str, message: str, action: str, code: str | None = None) -> dict:
     """One entry of `warnings` in the output of functions added from v2.7.0 on (T3): what was found,
     how serious it is ("warning": the number may mislead if read as it is; "notice": context the reader
-    needs) and what to do about it. Relay all three to the user."""
+    needs) and what to do about it. Relay all three to the user.
+
+    code (v2.12.26): a short name of the kind of finding ("card_missing"), lower case with underscores, that stays
+    the same when the message is reworded, so that a test, a grader or a reader's own script can tell findings
+    apart without matching text. The key "code" is in the dict only when a code is given: a function that passes
+    none returns the three keys it always did."""
     if level not in LEVELS:
         raise ValueError(f"level must be one of {LEVELS}")
-    return {"level": level, "message": message, "action": action}
+    out = {"level": level, "message": message, "action": action}
+    if code is not None:
+        if not isinstance(code, str) or not _CODE_FORM.match(code):
+            raise ValueError("code must be a short name in lower case with underscores, like 'card_missing'")
+        out["code"] = code
+    return out
 
 
 def _print_findings(warnings_: list, indent: str = "  ") -> None:
-    """Print findings (dicts from `_finding`, or plain strings from older functions) with level and action."""
+    """Print findings (dicts from `_finding`, or plain strings from older functions) with level and action, and the
+    finding's code on a third line when it has one (v2.12.26; the first two lines are the ones of earlier versions)."""
     for w in warnings_ or []:
         if isinstance(w, dict):
             print(f"{indent}{w['level'].upper()}: {w['message']}")
             print(f"{indent}  action: {w['action']}")
+            if w.get("code"):
+                print(f"{indent}  code: {w['code']}")
         else:
             print(f"{indent}WARNING: {w}")
 
@@ -550,7 +572,7 @@ def study_card(path: str = "study_card.json", amend: bool = False, reason: str |
       "amendments"     list of the amendments, each with its time and reason (run_manifest gives their count)
       "action"         str: "written", "unchanged" or "amended"
       "used"           dict, keys ["path", "action", "skill_version"]
-      "warnings"       list of dicts with keys ["level", "message", "action"]
+      "warnings"       list of dicts with keys ["level", "message", "action", "code"] (code since v2.12.26)
 
     fields: question, estimand, design (required, not blank); assumption, y, treatment, X, W, Z, data,
     threats, robustness_plan, alpha, family_of_tests, mde; for a forecast, horizon, loss, benchmarks and
@@ -575,7 +597,8 @@ def study_card(path: str = "study_card.json", amend: bool = False, reason: str |
     a hash or delete the file). It is evidence of order for an honest workflow; for a third party, share
     the card (or commit it to version control) before estimating.
 
-    Returns path, sha256, created_utc, fields, amendments, `used` and `warnings` (level, message, action)."""
+    Returns path, sha256, created_utc, fields, amendments, `used` and `warnings` (level, message, action, code).
+    The codes (v2.12.26): "card_nonstandard_fields", "card_changed_by_hand" and "card_amend_without_change"."""
     p = Path(path)
     try:
         fields = _nfc(json.loads(json.dumps(fields, default=_plain, allow_nan=False)))
@@ -618,7 +641,7 @@ def study_card(path: str = "study_card.json", amend: bool = False, reason: str |
         else:
             act = ("check that these names are not standard fields spelled another way; non-standard fields are "
                    "kept as given. " + std)
-        warns.append(_finding("notice", msg, act))
+        warns.append(_finding("notice", msg, act, code="card_nonstandard_fields"))
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
     action = "written"
     if p.exists():
@@ -628,12 +651,14 @@ def study_card(path: str = "study_card.json", amend: bool = False, reason: str |
         if not intact:
             warns.append(_finding("warning", f"{p.name} was changed outside reporting.study_card (its stored hash does not "
                                   "match its content)", "say so in the report; restore the card from version control, or "
-                                  "record the change with amend=True and a reason (the amendment notes the hand edit)"))
+                                  "record the change with amend=True and a reason (the amendment notes the hand edit)",
+                                  code="card_changed_by_hand"))
         if same and intact:
             action = "unchanged"
             if amend:
                 warns.append(_finding("notice", "amend=True but the fields are the ones already on file: nothing to amend, "
-                                      "the reason was not recorded", "pass amend=True only with the changed fields"))
+                                      "the reason was not recorded", "pass amend=True only with the changed fields",
+                                      code="card_amend_without_change"))
         elif not amend:
             if same:
                 action = "unchanged"
@@ -724,7 +749,7 @@ def run_manifest(data: dict | pd.DataFrame | None = None, files: list | None = N
       "study_card"     dict with keys ["path", "sha256", "sha256_recomputed", "intact", "created_utc", "amendments",
                        "amendment_reasons", "edited_by_hand"] ("amendments" a count here) when study_card= names a
                        card that can be read, else None (a missing or unreadable card is also a warning)
-      "warnings"       list of dicts with keys ["level", "message", "action"]
+      "warnings"       list of dicts with keys ["level", "message", "action", "code"] (code since v2.12.26)
 
     Since v2.7.0: study_card='study_card.json' records the card's hash, creation time and amendments
     (reporting.study_card), and a card edited by hand is a warning; data passed without the source file
@@ -732,7 +757,9 @@ def run_manifest(data: dict | pd.DataFrame | None = None, files: list | None = N
     what lets another person check they start from the same data; simulated=True says the data were
     simulated in the script (no file to hash: the seed reproduces them) and silences that notice. A path in
     files= that does not exist is recorded as "missing" and is a warning. A card that cannot be read is a
-    warning, not an error, so the manifest is still written. Findings are in `warnings`."""
+    warning, not an error, so the manifest is still written. Findings are in `warnings`, each with a code
+    (v2.12.26): "card_missing", "card_unreadable", "card_changed_by_hand", "card_hand_edit_before_amendment",
+    "card_amended", "file_missing" and "no_source_file"."""
     if not isinstance(simulated, (bool, np.bool_)):
         raise ValueError("simulated must be True or False")
     frames = {"data": data} if isinstance(data, pd.DataFrame) else (data or {})
@@ -770,14 +797,16 @@ def run_manifest(data: dict | pd.DataFrame | None = None, files: list | None = N
         if not cp.is_file():
             warns.append(_finding("warning", f"study card {cp} {'is not a file' if cp.exists() else 'not found'}: the design "
                                   "cannot be shown to predate the results",
-                                  "write it with reporting.study_card before estimating, or say in the report that there was none"))
+                                  "write it with reporting.study_card before estimating, or say in the report that there was none",
+                                  code="card_missing"))
         else:
             try:
                 card = _read_card(cp)
             except ValueError as e:
                 card = None
                 warns.append(_finding("warning", f"study card {cp} could not be read: {e}",
-                                      "restore the card written by reporting.study_card, or say in the report that it is lost"))
+                                      "restore the card written by reporting.study_card, or say in the report that it is lost",
+                                      code="card_unreadable"))
         if card is not None:
             recomputed = _card_hash(card)
             amends = card.get("amendments", [])
@@ -788,24 +817,28 @@ def run_manifest(data: dict | pd.DataFrame | None = None, files: list | None = N
                                  "edited_by_hand": [a.get("amended_utc") for a in amends if a.get("edited_by_hand_before")]}
             if not man["study_card"]["intact"]:
                 warns.append(_finding("warning", f"study card {cp.name} was changed outside reporting.study_card after it was "
-                                      "written (hash mismatch)", "report the plan as amended without a record, or restore it"))
+                                      "written (hash mismatch)", "report the plan as amended without a record, or restore it",
+                                      code="card_changed_by_hand"))
             if man["study_card"]["edited_by_hand"]:
                 warns.append(_finding("warning", "the study card had been changed by hand before the amendment(s) of "
                                       + ", ".join(man["study_card"]["edited_by_hand"]) + "; the replaced fields recorded "
                                       "there are the hand-edited ones, not necessarily the original plan",
-                                      "say so in the report; the original plan is in version control or a shared copy, if any"))
+                                      "say so in the report; the original plan is in version control or a shared copy, if any",
+                                      code="card_hand_edit_before_amendment"))
             if amends:
                 warns.append(_finding("notice", f"the study card was amended {len(amends)} time(s): "
                                       + "; ".join(man["study_card"]["amendment_reasons"]),
-                                      "report each amendment and whether results had been seen before it"))
+                                      "report each amendment and whether results had been seen before it",
+                                      code="card_amended"))
     missing = [k for k, v in man["files"].items() if v == "missing"]
     if missing:
         warns.append(_finding("warning", f"file(s) not found, recorded as 'missing': {', '.join(missing)}",
-                              "pass the path of the file the data were read from (relative to the folder the script runs in)"))
+                              "pass the path of the file the data were read from (relative to the folder the script runs in)",
+                              code="file_missing"))
     if frames and not (files or []) and not simulated:
         warns.append(_finding("notice", "data were hashed as DataFrames but no source file was passed in files=",
                               "pass the file(s) the data were read from, files=[DATA_FILE], so the raw input can be checked "
-                              "(simulated=True when the data were simulated in the script)"))
+                              "(simulated=True when the data were simulated in the script)", code="no_source_file"))
     man["warnings"] = warns
     if path:
         Path(path).write_text(json.dumps(man, indent=2))
@@ -822,6 +855,149 @@ def run_manifest(data: dict | pd.DataFrame | None = None, files: list | None = N
         print("  packages: " + ", ".join(f"{k} {v}" for k, v in man["packages"].items() if v))
         _print_findings(warns)
     return man
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# v2.12.26: reading a script about to be delivered. Two rules of delivery that can be read from the file with no
+# judgment: no sandbox path and no versioned plugin-cache folder in a delivered script, comments included, and a
+# call to run_manifest. Each path below is one that was seen (a Claude cloud session, the Claude Code scratchpad on
+# Windows) or is the one section 4 of SKILL.md names; none comes from memory.
+_FORBIDDEN_PATHS = (
+    ("the versioned plugin cache folder",
+     re.compile(r"plugins[\\/]+cache[\\/]+[^\\/\s\"']+[\\/]+econometrics[\\/]+\d[\w.]*")),
+    ("a Claude sandbox path",
+     re.compile(r"/mnt/(?:user-data|skills|project|attach)(?![\w-])|/home/claude(?![\w.-])|/tmp/claude(?![A-Za-z])[\w.-]*"
+                r"|(?i:AppData[\\/]+Local[\\/]+Temp[\\/]+claude)(?=[\\/])")),
+)
+
+
+def _script_source(path: Path):
+    """(text, syntax tree or None, why it does not compile or None) of a .py file, read as Python reads a file it is
+    asked to run: in the encoding declared in it (UTF-8 without one), and refused when a byte is outside that
+    encoding, also in a comment. The text is returned either way, so that a path can still be searched."""
+    raw = path.read_bytes()
+    loose = raw.decode("utf-8", errors="replace")
+    try:
+        enc = tokenize.detect_encoding(io.BytesIO(raw).readline)[0]
+        text = raw.decode(enc)
+    except SyntaxError as e:               # a wrong or unknown encoding declaration, or bad bytes in the first two lines
+        return loose, None, f"SyntaxError: {e.msg}"
+    except UnicodeDecodeError as e:
+        line = raw.count(b"\n", 0, e.start) + 1
+        return loose, None, f"a byte that is not valid {enc}, line {line}, and no other encoding is declared"
+    try:
+        return text, ast.parse(text, filename=str(path)), None
+    except SyntaxError as e:
+        return text, None, f"SyntaxError: {e.msg}" + (f", line {e.lineno}" if e.lineno else "")
+    except ValueError as e:                # a null byte, in the Python versions that do not call it a SyntaxError
+        return text, None, f"ValueError: {e}"
+
+
+def _calls_to(tree, name: str) -> int:
+    """Calls to `name` in the code: X.name(...) on any object, or name(...) when the name was imported (from reporting or
+    from a module that passes it on, also under another name; `from reporting import *` too) or bound to X.name by a
+    plain assignment. A comment or a string is not a call, and neither is a function of that name defined in the
+    script itself."""
+    bound = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            for a in node.names:
+                if a.name == name:                                         # from any module: a helper may re-export it
+                    bound.add(a.asname or a.name)
+                elif a.name == "*" and (node.module or "").split(".")[-1] == "reporting":
+                    bound.add(name)
+        elif isinstance(node, ast.Assign) and isinstance(node.value, ast.Attribute) and node.value.attr == name:
+            bound.update(t.id for t in node.targets if isinstance(t, ast.Name))
+    return sum(1 for node in ast.walk(tree) if isinstance(node, ast.Call)
+               and ((isinstance(node.func, ast.Attribute) and node.func.attr == name)
+                    or (isinstance(node.func, ast.Name) and node.func.id in bound)))
+
+
+def deliverable_check(scripts, show: bool = True) -> dict:
+    """Read a script about to be delivered and report two things that can be read from the file with no judgment
+    (v2.12.26): a sandbox path or the versioned plugin-cache folder anywhere in its text, comments included, and no
+    call to `run_manifest`. The script is read, never run. `scripts` is one path or the list of the scripts of one
+    delivery (a script and the module it imports): the manifest is asked of the delivery, the paths of each file.
+
+    Returns a dict (v2.12.26: keys exact):
+      "passed"    bool, True when there is no finding
+      "scripts"   list of dicts with keys ["script", "parsed", "forbidden_paths", "run_manifest_calls"], one per
+                  script: "forbidden_paths" a list of dicts with keys ["line", "kind", "text"];
+                  "run_manifest_calls" a count, None when the script did not compile
+      "used"      dict, keys ["scripts", "python", "skill_version"]
+      "warnings"  list of dicts with keys ["level", "message", "action", "code"], level "warning"; the codes are
+                  "forbidden_path", "no_run_manifest" and "script_not_parsed"
+
+    For which scripts: the first item is the rule for every delivered script (SKILL.md, section 4, "Deliver code");
+    the second is the rule for a script that produces numbers for a report (references/interpretation-rules.md,
+    "Deliverables carry a run manifest"), so on an example written to teach a method it does not apply.
+
+    What it does not read: the study card (run_manifest(study_card=) reports a card that is missing or was changed),
+    the numbers, the warnings and the answer. A path built in pieces (os.path.join, an f-string) is not text and is
+    not seen; a call that only runs under a condition counts as a call; a name brought by `from module import *`
+    counts only from reporting. With a script that does not compile the manifest is not looked for
+    ("script_not_parsed" is the finding). A folder is refused: the function does not guess which of its files are
+    the delivery. What was measured, and on which scripts, is in references/interpretation-rules.md (v2.12.26)."""
+    if isinstance(scripts, (str, os.PathLike)):
+        scripts = [scripts]
+    try:
+        paths = [Path(x) for x in scripts]
+    except TypeError:
+        raise ValueError("scripts must be the path of a .py file or a list of such paths") from None
+    if not paths:
+        raise ValueError("scripts is empty: name the script(s) of the delivery")
+    for q in paths:
+        if q.is_dir():
+            raise ValueError(f"{q} is a folder: name the script(s) of the delivery (a folder may hold other scripts, "
+                             "and this function does not guess which ones are delivered)")
+        if q.suffix.lower() != ".py":
+            raise ValueError(f"{q.name}: deliverable_check reads .py scripts only")
+        if not q.is_file():
+            raise ValueError(f"{q} not found")
+    rows, warns = [], []
+    for q in paths:
+        text, tree, err = _script_source(q)
+        hits = [{"line": text.count("\n", 0, m.start()) + 1, "kind": kind, "text": m.group(0)}
+                for kind, rx in _FORBIDDEN_PATHS for m in rx.finditer(text)]
+        hits.sort(key=lambda h: h["line"])
+        rows.append({"script": str(q), "parsed": tree is not None, "forbidden_paths": hits,
+                     "run_manifest_calls": None if tree is None else _calls_to(tree, "run_manifest")})
+        if hits:
+            shown = "; ".join(f"line {h['line']}, {h['kind']} ({h['text']})" for h in hits[:5])
+            more = f"; and {len(hits) - 5} more" if len(hits) > 5 else ""
+            warns.append(_finding(
+                "warning", f"{q.name} names a path that a delivered script must not carry: {shown}{more}",
+                "take it out of the script, comments included, and run the script again: the locator block of "
+                "references/interpretation-rules.md (\"Script skeleton\") finds the skill on any machine, and in your "
+                "own environment ECONOMETRICS_SKILL_DIR names the skill folder", code="forbidden_path"))
+        if tree is None:
+            warns.append(_finding(
+                "warning", f"{q.name} does not compile under Python {sys.version_info[0]}.{sys.version_info[1]} ({err}), "
+                "so its calls could not be read", "correct the script and run it before delivering it; then check it again",
+                code="script_not_parsed"))
+    if all(r["parsed"] for r in rows) and not any(r["run_manifest_calls"] for r in rows):
+        names = ", ".join(q.name for q in paths)
+        what = f"{names} does not call" if len(paths) == 1 else f"none of the {len(paths)} scripts ({names}) calls"
+        warns.append(_finding(
+            "warning", f"{what} reporting.run_manifest",
+            "end the script that produces the numbers with reporting.run_manifest, the data file in files= (or "
+            "simulated=True) and the study card in study_card= when there is one; a module that only holds functions "
+            "needs none: pass it in the same call as the script that imports it", code="no_run_manifest"))
+    out = {"passed": not warns, "scripts": rows,
+           "used": {"scripts": [str(q) for q in paths], "python": sys.version.split()[0], "skill_version": SKILL_VERSION},
+           "warnings": warns}
+    if show:
+        print(f"\nDeliverable check (skill {SKILL_VERSION}): {len(rows)} script(s) read, none run")
+        for r in rows:
+            n = r["run_manifest_calls"]
+            print(f"  {Path(r['script']).name}: "
+                  + (f"{len(r['forbidden_paths'])} sandbox or versioned-cache path(s)" if r["forbidden_paths"]
+                     else "no sandbox or versioned-cache path")
+                  + ("; did not compile" if n is None else f"; {n} call(s) to run_manifest"))
+        print("  " + ("PASSED" if out["passed"] else f"FAILED: {len(warns)} finding(s)")
+              + " (two items only: the study card, the numbers and the answer are not read)")
+        _print_findings(warns)
+    return out
 
 
 def cross_check(estimates, se: float | None = None, tol_se: float = 1.0, rel_tol: float = 1e-6,
