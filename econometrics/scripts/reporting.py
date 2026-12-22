@@ -944,9 +944,6 @@ def _script_source(path: Path):
             except UnicodeDecodeError as e2:
                 return (loose, None, f"has a byte that is not valid utf-8 on line {_line_at(e2.object, e2.start)}",
                         _FIX_BYTES)
-            if named:                         # Python 3.14 decodes those lines in the declared codec, and it failed
-                return (loose, None, f"does not compile under {py} (it declares the encoding {named}, which could not "
-                        "decode it)", _FIX_CODE)
         return loose, None, f"does not compile under {py} (SyntaxError: {e.msg})", _FIX_CODE
     except UnicodeDecodeError as e:           # e.object is what was decoded: with a BOM, the bytes after it
         return (loose, None, f"has a byte that is not valid {_utf8_or(enc)} on line {_line_at(e.object, e.start)}",
