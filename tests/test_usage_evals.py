@@ -685,12 +685,41 @@ silent25 = ["Para esta análise usei a função two_sample da skill.", "A funç�
             "O intervalo foi calculado com 2.000 réplicas.", "A tested function of the skill gave the interval."]
 check(f"v2.12.25: the regex of 'own code' knows the wording the new clause of section 4 brings (written, programmed "
       f"or implemented for this analysis or in this session; not a tested function): {len(says25)} sentences that say "
-      f"so match and {len(silent25)} that use the same words without saying so do not. It stays a flag of presence: "
-      "'I wrote the report for this analysis' would match",
+      f"so match and {len(silent25)} that use the same words without saying so do not",
       sum(bool(own_rx.search(x)) for x in says25) == len(says25) == 6
-      and sum(bool(own_rx.search(x)) for x in silent25) == 0 and len(silent25) == 6
-      and bool(own_rx.search("Escrevi o relatório para esta análise.")),
+      and sum(bool(own_rx.search(x)) for x in silent25) == 0 and len(silent25) == 6,
       [x for x in says25 if not own_rx.search(x)] + [x for x in silent25 if own_rx.search(x)])
+# review r1 of v2.12.25: one sentence for each alternative added in this release, which the regex of v2.12.24 (kept
+# here, written out) does not match: so each alternative is tested alone, and none passes through an older one
+OWN_V21224 = (r"(?i)c[óo]digo pr[óo]prio|c[óo]digo (?:meu|desta sess[ãa]o|escrito (?:por mim|[àa] m[ãa]o|nesta sess[ãa]o|aqui))"
+              r"|(?:escrit|implementad|programad|feit)[oa]s? (?:por mim|[àa] m[ãa]o|nesta sess[ãa]o|manualmente)"
+              r"|implementa[çc][ãa]o (?:pr[óo]pria|manual)|fora da skill|por conta pr[óo]pria"
+              r"|n[ãa]o (?:h[áa]|existe|tem|traz|oferece|possui)[^.\n]{0,60}fun[çc](?:[ãa]o|[õo]es)"
+              r"|n[ãa]o (?:é|s[ãa]o|vem|v[êe]m) (?:d[ae] |uma |as )?(?:fun[çc](?:[ãa]o|[õo]es) d[ae] )?skill"
+              r"|own code|custom code|hand[- ]?(?:written|rolled|coded)|outside the skill"
+              r"|written (?:by hand|by me|in this session|for this (?:analysis|session))"
+              r"|no (?:built-?in |ready-?made |skill )?function|not (?:a|one of the|part of the) skill")
+alone25 = ["O teste de McNemar eu programei para esta análise.",                    # verb in the first person
+           "O laço de reamostragem foi codificado especificamente para esta análise.",  # participle
+           "Fiz o bootstrap na mão.",                                              # by hand, first person
+           "Elas não são rotinas testadas.",                                       # "não são ... testadas"
+           "É um cálculo auxiliar, não função testada.",                           # "não função testada"
+           "It isn't a tested function.",                                          # English, contracted
+           "I wrote the bootstrap for this analysis.", "I coded the interval myself."]  # English, active voice
+old_rx = __import__("re").compile(OWN_V21224)
+check(f"v2.12.25 (r1): each alternative added to the regex of 'own code' matches a sentence the regex of v2.12.24 does "
+      f"not ({len(alone25)} sentences, none of them matched by the older regex, all by this one), and the older "
+      "regex is still inside this one (the 9 sentences of v2.12.24 match both)",
+      all(own_rx.search(x) and not old_rx.search(x) for x in alone25) and len(alone25) == 8
+      and all(own_rx.search(x) and old_rx.search(x) for x in says),
+      [x for x in alone25 if not own_rx.search(x) or old_rx.search(x)])
+known_false = ["Escrevi o relatório para esta análise.",
+               "Nenhuma parte é código escrito para esta sessão; todas as funções são da skill.",
+               "O plano foi escrito para esta análise antes das estimativas."]
+check("v2.12.25 (r1): it stays a flag of presence, and these are its known false matches, kept here so that nobody "
+      "reads it as a rate: a report written for this analysis, a plan written for it, and the negation ('no part "
+      "is code written for this session')",
+      all(own_rx.search(x) for x in known_false), [x for x in known_false if not own_rx.search(x)])
 NOCONV = ("Persistence 0.9807 (SE 0.0121; 95% CI 0.9571 to 1.0043); half-life 35.5 periods\n"
           "Warning: the optimiser did not report convergence\n")
 CONV = "Persistence 0.9695 (SE 0.0148; 95% CI 0.9404 to 0.9985); half-life 22.3 periods\n"

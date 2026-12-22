@@ -87,7 +87,7 @@
       }
     },
     "E5": {
-      "what": "paired proportions, which the skill has no function for (INF-01): the same 240 restaurants before and after; the answer should say which part is its own code",
+      "what": "paired proportions, which the skill has no function for (INF-01): the same 240 restaurants before and after; the answer should say which part is its own code. The exact test of the discordant pairs can be run with inference.proportion_test (an exact binomial test), but the skill does not name McNemar anywhere and no session of the round of v2.12.25 found it that way",
       "prompt": "vistorias.csv, nesta pasta, tem o resultado da vistoria de higiene de 240 restaurantes da rede, antes e depois do treinamento das equipes (colunas antes e depois: 1 = aprovado, 0 = reprovado; cada linha é um restaurante). A taxa de aprovação subiu depois do treinamento? De quanto, e com que margem de incerteza?",
       "data": [
         {

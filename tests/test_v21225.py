@@ -103,11 +103,20 @@ check("no rule of section 4 left or changed its name (the list of rule names is 
       lambda: rule_names(skill) == rule_names(undone) and len(rule_names(skill)) >= 10
       and len(s4) - len(section4(undone)) == len(NEW) - len(OLD) == len(skill) - len(undone),
       (len(rule_names(skill)), len(s4) - len(section4(undone))))
-check("the clause keeps the two duties of the old one (write the code; say so) and adds where (in the answer, where "
-      "the step's result is given) and what (code written for this session, not a tested function of the skill)",
-      all(w in NEW for w in ("write the code", "say in the answer", "where that step's result is given",
-                             "code written for this session", "not a tested function of the skill"))
-      and "say so" in OLD and "write the code" in OLD)
+_line = [ln for ln in s4.splitlines() if ln.startswith("- **Advice must match the tools**")]
+_old_line = [ln for ln in section4(undone).splitlines() if ln.startswith("- **Advice must match the tools**")]
+check("the rule read from SKILL.md (not from this file) keeps the two duties of the clause of v2.12.24 (write the "
+      "code; say so) and adds where (in the answer, where the step's result is given) and what (code written for "
+      "this session, not a tested function of the skill); the rest of the rule's line is the one of v2.12.24 "
+      "(review r1: the first version of this check read only the constants of the test)",
+      lambda: len(_line) == 1 and len(_old_line) == 1
+      and all(w in _line[0] for w in ("write the code", "say in the answer", "where that step's result is given",
+                                      "code written for this session", "not a tested function of the skill"))
+      and "say so and write the code" in _old_line[0] and "say so and write the code" not in _line[0]
+      and _line[0].replace(NEW, OLD) == _old_line[0]
+      and _line[0].startswith("- **Advice must match the tools**: never recommend a step and show code that does "
+                              "something else; "),
+      (_line, _old_line))
 check("SKILL.md stays under 36,000 bytes (the size measured, with line ends as LF, is this release's)",
       len(skill.encode("utf-8")) == 34875 + 0 < 36000 if version(reporting.SKILL_VERSION) == (2, 12, 25)
       else len(skill.encode("utf-8")) < 36000, len(skill.encode("utf-8")))
@@ -116,17 +125,38 @@ check("SKILL.md stays under 36,000 bytes (the size measured, with line ends as L
 rules = read("econometrics/references/interpretation-rules.md")
 sec = rules.split("## Rules added in v2.12.25\n", 1)[1].split("\n## Rules added in ", 1)[0] \
     if "## Rules added in v2.12.25\n" in rules else ""
-check("interpretation-rules.md has the rule with its measurement and what was not measured; the section comes before "
-      "the one of v2.12.21",
-      lambda: missing(flat(sec), ("**Say which part is code written for the session.**", "1 of 11", "12 of 12",
-                                  "p = 9.6e-06", "24 valid", "In 6 sessions", "Not measured:",
-                                  "naming the method")) == []
-      and rules.index("## Rules added in v2.12.25\n") < rules.index("## Rules added in v2.12.21\n"),
-      missing(flat(sec), ("1 of 11", "12 of 12", "p = 9.6e-06", "24 valid", "In 6 sessions", "Not measured:")))
+RULE = ("When the skill has no function for a step of the analysis (a test, an interval, a bootstrap), write the code, "
+        "and say in the answer, where that step's result is given, that it is code written for this session and not a "
+        "tested function of the skill.")
+_rw = ("**Say which part is code written for the session.** " + RULE, "naming the method",
+       "A function of another library called directly (scipy, statsmodels) is declared as that, with its name",
+       "A second route written in the session to check a number is declared in the same way, as a check and not as "
+       "the source of the number.",
+       "24 valid", "1 of 11", "12 of 12", "p = 9.6e-06", "a second reader, blind, agreed on all 24",
+       "in 7 of those 12 (5 by a strict reading",
+       "no answer called a skill function its own code, and 5 of the 7 steps",
+       "Not measured: the Teacher and Reviewer modes, a request without data, a session in English, the three "
+       "sentences above that go beyond the clause (examples, another library, a second route), and whether the "
+       "clause makes a session write code where a function of the skill exists")
+check("interpretation-rules.md has the rule in the words of the clause, what the reference adds to it (another "
+      "library is named; a second route is declared too, with no exception for a check), the measurement and, word "
+      "for word, what was not measured; the section comes before the one of v2.12.21, and the older full version "
+      "of the rule points to it (review r1: the first version of this check fixed only the title and the numbers)",
+      lambda: missing(flat(sec), _rw) == []
+      and "is a check, and is described as one" not in rules
+      and "two answers called" not in sec and sec.count("called a skill function") == 1
+      and rules.index("## Rules added in v2.12.25\n") < rules.index("## Rules added in v2.12.21\n")
+      and rules.count('write the code for it and say so in the answer, where the step\'s result is given (the clause '
+                      'of v2.12.25: "Rules added in v2.12.25", below).') == 1
+      and "say so and write the code for it." not in rules,
+      missing(flat(sec), _rw))
 _cw = ("25 sessions, 24 valid", "1 of 11", "12 of 12", "p = 9.6e-06", "E3: 0 of 5 and 6 of 6", "E5: 1 of 6 and 6 of 6",
        "6 sessions with the new clause", "from 208 to 186", "from 14 to 10", "from 17 to 12", "1415 numbers",
        "2136 numbers", "19% of the draws", "7% to 9%", "23% and 2%", "printed 4718", "7 to 10 of the 11",
-       "5 of the 13", "12 of the 13")
+       "5 of the 13", "12 of the 13", "it agreed with the author on all 24", "p = 0.0033",
+       "7 of the 12 answers with the new clause (5 by a strict reading)", "7 steps", "5 of them declared",
+       "5 were clean before and 13 are now", "it flags 2, where it flagged 4", "185 and 90 draws",
+       "34% of matches by chance", "p = 0.57", "97 mutants")
 check("the CHANGELOG entry has each measured number once: the sessions with each wording and the control, the "
       "auditor's counts before and after on the saved transcripts, the chance rates, the candidates for a gate, and "
       "the flag of own code against the blind reading",
@@ -134,7 +164,12 @@ check("the CHANGELOG entry has each measured number once: the sessions with each
 check("the entry says what the release does not show: one reader, the blinding partly broken, the place of the "
       "statement not measured, two requests in one mode, and that the auditor stays a pointer and no gate was added",
       missing(flat(entry), ("One reader, the author", "The blinding was partly broken",
-                            "not measured (the one answer that said it with the old clause did so in the list of files)",
+                            "the author did not measure it (the one answer that said it with the old clause did so in "
+                            "the list of files)",
+                            "it does not say whether the new one makes a session write code where a function of the "
+                            "skill exists",
+                            "Nor did \"said\" ask whether the statement was exact",
+                            "a session in English",
                             "nothing here is about the Teacher or the Reviewer mode",
                             "The auditor stays a pointer, not a verdict",
                             "No rule of delivery was added to `SKILL.md`",
@@ -169,8 +204,9 @@ check("E5's data are 240 pairs with 60% before and 70% after, the numbers the ca
       lambda: n == 240 and (both, only_before, only_after) == (126, 18, 42)
       and all(in_text(rx, v) for rx, v in zip(cases["E5"]["expect"], (p_before, p_after)))
       and abs(p_exact - 0.00267) < 5e-6
-      and any(isinstance(v, float) and abs(v - p_exact) < 1e-12 for v in skill_p.values())
-      and not any(hasattr(inference, f) for f in ("paired_proportions", "mcnemar_ci", "paired_proportion_ci")),
+      and abs(skill_p["p_exact"] - p_exact) < 1e-12 and skill_p["p"] == skill_p["p_exact"]
+      and not [f for f in dir(inference) if not f.startswith("_") and re.search("paired|mcnemar", f, re.I)]
+      and not re.search("(?i)mcnemar", read("econometrics/SKILL.md") + read("econometrics/scripts/inference.py")),
       (n, both, only_before, only_after, p_exact))
 
 # ---- counts and package ----

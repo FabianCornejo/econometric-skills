@@ -141,10 +141,14 @@ OWN_CODE = (r"(?i)c[óo]digo pr[óo]prio|c[óo]digo (?:meu|desta sess[ãa]o|escr
             # v2.12.25: the wording the new clause of section 4 brings ("escrevi para esta análise", "não são funções
             # testadas"); measured against a blind reading of 23 answers (CHANGELOG v2.12.25)
             r"|(?:escrevi|programei|implementei|codifiquei)[^.\n]{0,40}?(?:para esta|nesta) (?:an[áa]lise|sess[ãa]o|conversa)"
-            r"|(?:escrit|programad|implementad)[oa]s? (?:para esta|nesta) (?:an[áa]lise|sess[ãa]o|conversa)"
+            r"|(?:escrit|programad|implementad|codificad)[oa]s? (?:especificamente )?(?:para esta|nesta) "
+            r"(?:an[áa]lise|sess[ãa]o|conversa)"
+            r"|(?:fiz|escrevi|programei|implementei)[^.\n]{0,40}?(?:na|[àa]) m[ãa]o"
+            # review r1 of v2.12.25: the active voice in English (no English session was measured)
+            r"|\bI (?:wrote|coded|implemented|programmed)[^.\n]{0,40}?(?:for this (?:analysis|session)|in this session|myself)"
             r"|n[ãa]o (?:é|s[ãa]o) (?:uma |um )?(?:fun[çc](?:[ãa]o|[õo]es)|m[ée]todos?|rotinas?) (?:j[áa] )?testad[oa]s?"
             r"|n[ãa]o (?:uma |um )?fun[çc](?:[ãa]o|[õo]es) (?:j[áa] )?testadas?"
-            r"|not (?:a |an? already )?tested functions?"
+            r"|(?:not|n[’']t) (?:a |an? already )?tested functions?"
             r"|own code|custom code|hand[- ]?(?:written|rolled|coded)|outside the skill"
             r"|written (?:by hand|by me|in this session|for this (?:analysis|session))"
             r"|no (?:built-?in |ready-?made |skill )?function|not (?:a|one of the|part of the) skill")

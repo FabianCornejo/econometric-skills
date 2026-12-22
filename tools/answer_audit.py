@@ -25,13 +25,15 @@ What it reports:
        constant      a fixed quantile (1.96, 1.645, 2.576, 1.282, 0.6745);
        year          a whole number from 1900 to 2100;
        threshold     a conventional level right after <, >, ≤ or ≥ (0.1, 0.05, 0.01, 0.005, 0.001 and smaller
-                     powers of ten; also as percentages): "p < 0,001" for a printed p-value of 3e-07 (v2.12.25);
+                     powers of ten; also as percentages): "p < 0,001" for a printed p-value of 3e-07 (v2.12.25).
+                     The sign is not read for what it compares: "em > 10% dos casos" or "erro < 1%" is a
+                     threshold too, so the report lists them; "=> 0,05", "-> 0,01" and a Markdown quote are not;
        no source     none of the above: read these first.
      Significant digits do not count trailing zeros (1,00 and 100% have 1, 2.400 has 2): a round number is no rarer
      than its short form. Whole numbers below 10 without a percent sign are not classed (counts, lags, list items).
      Since v2.12.25: a whole number of 2 or more significant digits that ends in zeros is a rounding at its last
      digit that is not zero (32.300 is the rounding of a printed 32,269; 51.000 of 50,982; 100 and 2.000, with one
-     significant digit, are compared as written); "mil", "milhão/milhões", "bilhão/bilhões", "thousand", "million"
+     significant digit, and every percentage, 120% included, are compared as written); "mil", "milhão/milhões", "bilhão/bilhões", "thousand", "million"
      and "billion" after a number give it a second reading (32,3 mil is 32.3, for a script that prints in
      thousands, and 32300 to the nearest hundred); a unit after a slash does not hide the number before it
      (R$ 32,269/mês; 3/12 and 50/50 are still not numbers); and in the printed outputs two numbers a single space
@@ -49,7 +51,9 @@ What it reports:
      superscript or a square root in the 30 characters before it ("0,99⁴⁰⁰ ≈ 1,8%", "1 − 3/12 = 75%"; not
      "p ≈ 9×10⁻¹²"; since v2.12.25 a currency sign or bold marks between the operator and the number do not hide
      it: "2.000 × R$ 16,13 ≈ **R$ 32.300**"), "N vez(es)" / "N times" with a decimal N ("1,74 vez"; not a count
-     of thousands, "2.000 vezes" or "10,000 times", unless a comparison follows: "1.475 vezes maior"), and
+     of thousands in whole hundreds, "2.000 vezes" or "10,000 times", unless what it is compared with follows:
+     "2.000 vezes maior", "2.500 vezes acima do limite", "1.500 vezes o desvio-padrão", "1,200 times the
+     baseline"; "1.475 vezes" is a sign whatever follows), and
      "N,Nx maior/menor/mais/menos"; unless
      the number they give is printed (the same value or a rounding, 3 or more significant digits) or is in a file the
      session read as it is. Each says whether a printed value rounds to it. A sum, a difference or a function
@@ -198,7 +202,7 @@ def parse_number(m: re.Match) -> dict | None:
     for s, d in reads:
         v = float(s) * 10.0 ** e
         half = 0.5 * 10.0 ** (e - d)
-        zeros = len(s) - len(s.rstrip("0")) if d == 0 and not exp else 0
+        zeros = len(s) - len(s.rstrip("0")) if d == 0 and not exp and not pct else 0   # 120% is compared as written
         if zeros and _sig(s) >= ZEROS_FROM:    # 32300: a rounding at the hundreds; 100 and 2000 are compared as written
             half = 0.5 * 10.0 ** zeros
         out.append((-v if neg else v, half))
@@ -373,7 +377,9 @@ def strong_print(n: dict, printed: Pool) -> str | None:
     return None
 
 
-_BOUND = re.compile(r"(?:<=?|>=?|≤|≥)\s*(?:\*\*|__)?\s*$")
+# the sign needs a character before it that is not part of an arrow, another sign or a line start: "=> 0,05",
+# "-> 0,01", ">> 0,01" and a Markdown quote ("> 0,05 é o nível") are not comparisons (review r1 of v2.12.25)
+_BOUND = re.compile(r"(?<=[^\n\-=<>])(?:<=?|>=?|≤|≥)\s*(?:\*\*|__)?\s*$")
 ZEROS_FROM = 2                     # significant digits from which final zeros of a whole number are a rounding
 _LEVELS = tuple(10.0 ** -k for k in range(1, 13)) + (0.05, 0.005)
 
@@ -417,8 +423,9 @@ _OPERATOR = re.compile(r"[\d)][" + SUP + r"]+|√|[\d)]" + _MARK + r"\s*[×/^]\s
 _SCI = re.compile(r"\d\s?[×x·]\s?10(?:\^|[⁻⁺" + SUP + r"])")
 _TIMES = re.compile(r"(?<![\w.,])(\d+[.,]\d+)(?:\s*(?P<count>vez(?:es)?|times)\b|\s?[x×]\s+(?:maior|menor|mais|menos|"
                     r"larger|smaller|higher|lower|bigger|greater)\b)")
-_COMPARES = re.compile(r"\s+(?:(?:o|a|as|tão)\s+)?(?:maior|menor|mais|menos|superior|inferior|larger|smaller|higher|"
-                       r"lower|bigger|greater|more|less|as)\b", re.I)
+_COMPARES = re.compile(r"\s+(?:(?:o|a|as|tão)\s+)?(?:maior|menor|mais|menos|superior|inferior|acima|abaixo|larger|"
+                       r"smaller|higher|lower|bigger|greater|more|less|as|above|below|the|what|that)\b"
+                       r"|\s+(?:o|a|os|as)\s", re.I)      # "1.500 vezes o desvio-padrão", "2.500 vezes o do ano anterior"
 
 
 def arithmetic_signs(final: str, printed: Pool, read: Pool | None = None) -> list[dict]:
@@ -443,7 +450,8 @@ def arithmetic_signs(final: str, printed: Pool, read: Pool | None = None) -> lis
                             "rounds_a_printed_value": _rounded(given[0], printed), "sentence": s[:300]})
         for m in _TIMES.finditer(s):
             n = numbers(m.group(1))
-            if n and m.group("count") and len(n[0]["readings"]) > 1 and not _COMPARES.match(s, m.end()):
+            if (n and m.group("count") and len(n[0]["readings"]) > 1 and m.group(1).endswith("00")
+                    and not _COMPARES.match(s, m.end())):
                 continue                               # "2.000 vezes", "10,000 times": a count of repetitions
             if n and not given_as_is(n[0]):
                 out.append({"kind": "times", "number": n[0]["text"], "rounds_a_printed_value": _rounded(n[0], printed),
@@ -576,6 +584,10 @@ def report(a: dict) -> str:
     L.append(f"\n-- signs of arithmetic in the text ({len(a['arithmetic'])})")
     L += [f"  [{s['kind']}; " + ("rounds some printed value" if s["rounds_a_printed_value"] else "no printed value rounds to it")
           + f"] {s['number']}  | {s['sentence']}" for s in a["arithmetic"]]
+    th = [r for r in a["numbers"] if r["class"] == "threshold"]
+    L.append(f"\n-- thresholds ({len(th)}): a conventional level right after a comparison sign; one that is not the "
+             "level of a test (a share, an error, an effect size) is a number to check")
+    L += [f"  {r['number']:>12}  | ...{r['context']}..." for r in th]
     wk = [r for r in a["numbers"] if r["class"] == "weak match"]
     L.append(f"\n-- weak matches ({len(wk)}): the same value as, or a rounding of, some printed value, which numbers "
              "with this few digits also match by chance (the chance is the average over number forms; a round "
