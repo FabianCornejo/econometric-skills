@@ -165,13 +165,16 @@ PATHS = {"/mnt/user-data": 'D = "/mnt/user-data/uploads/a.csv"\n', "/mnt/skills"
          "/tmp/claude[-N]": 'D = "/tmp/claude-0/a.csv"\n',
          "AppData\\Local\\Temp\\claude\\": 'D = r"C:\\Users\\x\\AppData\\Local\\Temp\\claude\\s\\1\\scratchpad\\a.csv"\n',
          "plugins/cache/<marketplace>/econometrics/<version>": 'D = "~/.claude/plugins/cache/econometric-skills/econometrics/2.12.26/scripts"\n'}
+_first = entry.split("\n- **The list of paths is a list", 1)[0]          # the entry up to the end of its first bullet
+_sec1 = sec.split("\n- **The manifest item and the rule it reads.**", 1)[0]
 check("the list the function prints is the nine paths this test writes, in order",
       lambda: (reporting._FORBIDDEN_LISTED.split(", ") == list(PATHS), reporting._FORBIDDEN_LISTED))
 for _name, _src in PATHS.items():
-    check(f"the listed path {_name} is written in the section and in the entry (in code marks) and in the docstring, and a "
-          "script that carries it gets 'forbidden_path' and nothing else",
-          lambda n=_name, s=_src: (f"`{n}`" in sec and f"`{n}`" in entry and n in DOC and codes(s + END) == ["forbidden_path"],
-                                   (f"`{n}`" in sec, f"`{n}`" in entry, n in DOC, codes(s + END))))
+    check(f"the listed path {_name} is written in the first bullet of the section and of the entry (in code marks) and in "
+          "the head of the docstring, and a script that carries it gets 'forbidden_path' and nothing else",
+          lambda n=_name, s=_src: (f"`{n}`" in _sec1 and f"`{n}`" in _first and n in DOC.split("Returns a dict")[0]
+                                   and codes(s + END) == ["forbidden_path"],
+                                   (f"`{n}`" in _sec1, f"`{n}`" in _first, n in DOC.split("Returns a dict")[0], codes(s + END))))
 check("the three texts say the list is not every sandbox path, and the entry says what was left out and why",
       lambda: ("It is a list, not every sandbox path" in DOC and "The list of paths is a list, not every sandbox path" in sf
                and missing(ef, ("The list of paths is a list, not every sandbox path", "`/root` outside `.claude`, which would "
