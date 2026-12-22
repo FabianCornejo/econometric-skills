@@ -1407,6 +1407,8 @@ def _enc26():
         "a null byte on line 1, where Python 3.14 stops reading the declaration":
             (b"x = 1\x00\ny = 2\n", "has a null byte on line 1", [], _FIXB26),
         "a null byte on line 2, after a comment": (b"# a\nx = 1\x00\n", "has a null byte on line 2", [], _FIXB26),
+        "a null byte after a sandbox path (the path is still found)":
+            (b"D = '/home/claude/x'\ny = 2\x00\n", "has a null byte on line 2", ["forbidden_path"], _FIXB26),
         "a file saved as UTF-16 with no BOM (every other byte is null)":
             ("x = 1\n".encode("utf-16-le"), "has a null byte on line 1", [], _FIXB26),
         "such a byte after a sandbox path, in the first two lines (the path is still found)":
@@ -1451,7 +1453,7 @@ def _enc26():
 
 check("v2.12.26 deliverable_check decodes the file strictly in its declared encoding: UTF-8 with a BOM and cp1252 with "
      "its declaration are read (a path on the second line is found); a byte outside the encoding or a null byte is "
-     "said as that, with its line, in twelve files, and the words do not say 'does not compile', which depends on "
+     "said as that, with its line, in thirteen files, and the words do not say 'does not compile', which depends on "
      "the Python version; an unknown encoding (also next to such a byte), a codec that is not text and a text that "
      "decodes to a lone surrogate do not compile; each file gets the action of its kind, and a path is found either "
      "way", *_r26(_enc26))
