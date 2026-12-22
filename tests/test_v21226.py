@@ -162,6 +162,8 @@ check("'the manifest is asked of the delivery': a script with the manifest and a
       "and the module alone gives 'no_run_manifest'",
       lambda: (reporting.deliverable_check([script(END), script("def f():\n    return 1\n")], show=False)["passed"]
                and codes("def f():\n    return 1\n") == ["no_run_manifest"]))
+_NB = TMP / "a.ipynb"
+_NB.write_text('{"cells": [], "metadata": {}, "nbformat": 4, "nbformat_minor": 5}', encoding="utf-8")
 check("the limits the docstring and the entry state hold as stated: the study card is not read (a manifest that names "
       "a card that does not exist passes), a path built in pieces is not seen, a call under a condition that never "
       "holds counts, a notebook and a folder are refused",
@@ -170,7 +172,7 @@ check("the limits the docstring and the entry state hold as stated: the study ca
                and codes("import reporting\nif False:\n    reporting.run_manifest()\n") == []
                and "study card" in reporting.deliverable_check.__doc__ and "A path built in pieces" in entry
                and "a call under a condition that never holds counts as a call" in entry
-               and _refused(TMP / "a.ipynb") and _refused(TMP)))
+               and _refused(_NB) and _NB.is_file() and _refused(TMP)))
 
 
 check("'PASSED' says two things and no more: the printed line names what is not read, as the section says",
