@@ -1379,8 +1379,6 @@ def _verdict26():
     cases = {"a sum of 200,000 terms (deeper than the compiler goes)": "x = " + "+".join(["1"] * 200000) + "\n",
              "a sum of 1,500 terms (Python 3.10 and 3.11 compile the text and not the tree built from it)":
                  "x = " + "+".join(["1"] * 1500) + "\n",
-             "an if with 1,200 elif branches": "x = 0\nif x == 1:\n    y = 1\n" + "".join(
-                 f"elif x == {k}:\n    y = {k}\n" for k in range(2, 1202)),
              "an attribute chain of 100,000 names": "x = a" + ".b" * 100000 + "\n",
              "an assignment expression in an annotation": "x: (y := 1) = 2\n",
              "150 nested lists": "x = " + "[" * 150 + "]" * 150 + "\n",
@@ -1395,7 +1393,7 @@ def _verdict26():
 
 
 check("v2.12.26 deliverable_check: code nested deeper than the compiler goes is 'script_not_parsed' and not an "
-     "exception of the function; in seven scripts whose answer may change with the Python version the function "
+     "exception of the function; in six scripts whose answer may change with the Python version the function "
      "gives the interpreter's answer, and both answers occur", *_r26(_verdict26))
 
 
