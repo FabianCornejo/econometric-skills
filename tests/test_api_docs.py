@@ -397,10 +397,10 @@ check("deliverable_check: a path found has the keys the block gives for \"forbid
       {k_: (d_["passed"], d_["scripts"]) for k_, d_ in _dcr.items()})
 check("deliverable_check: \"imported_by\" is, as the block says, the names of the scripts of the call that import the "
       "script: the module has the name of the script that imports it, and every other row has an empty list",
-      [r_["imported_by"] for r_ in _dcr[" (a script and the module it imports)"]["scripts"]] == [[], ["main.py"]]
-      and all(r_["imported_by"] == [] for k_, d_ in _dcr.items() if "module" not in k_ for r_ in d_["scripts"])
+      [r_.get("imported_by") for r_ in _dcr[" (a script and the module it imports)"]["scripts"]] == [[], ["main.py"]]
+      and all(r_.get("imported_by") == [] for k_, d_ in _dcr.items() if "module" not in k_ for r_ in d_["scripts"])
       and "the names of the scripts of the call that import it" in " ".join(ent["scripts"].split()),
-      [r_["imported_by"] for d_ in _dcr.values() for r_ in d_["scripts"]])
+      [r_.get("imported_by") for d_ in _dcr.values() for r_ in d_["scripts"]])
 check("deliverable_check: the three codes the block names are the ones the three cases give, and every finding is a "
       "warning, as the block says",
       {w_.get("code") for d_ in _dcr.values() for w_ in d_["warnings"]}
