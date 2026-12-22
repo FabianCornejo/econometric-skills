@@ -387,7 +387,7 @@ for case, arg in ((" (passes)", _dcd / "ok.py"), (" (two findings)", _dcd / "bad
     sub_check("deliverable_check", ent, "used", dc["used"].keys())
 check("deliverable_check: a path found has the keys the block gives for \"forbidden_paths\"; \"run_manifest_calls\" is "
       "None exactly for the script that did not compile; \"passed\" is True exactly with no finding",
-      lists(ent["scripts"], "keys")[1] == list(_dcr[" (two findings)"]["scripts"][0]["forbidden_paths"][0])
+      [list(h_) for r_ in _dcr[" (two findings)"]["scripts"] for h_ in r_["forbidden_paths"]] == [lists(ent["scripts"], "keys")[1]]
       and [r_["run_manifest_calls"] for r_ in _dcr[" (a script that does not compile)"]["scripts"]] == [1, None]
       and [d_["passed"] for d_ in _dcr.values()] == [True, False, False]
       and [bool(d_["warnings"]) for d_ in _dcr.values()] == [False, True, True],
