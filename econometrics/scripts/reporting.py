@@ -966,18 +966,29 @@ def _calls_to(tree, name: str) -> int:
 
 
 def _imported_modules(tree) -> set:
-    """Names of the modules the code's import statements name: every part of `import a.b` and of `from a.b import x`;
-    for a relative import with no module (`from . import m`), the names imported."""
+    """The dotted names, as tuples, of what the code's import statements name: for `import a.b`, (a,) and (a, b); for
+    `from a.b import x`, those and (a, b, x), which is the module x of the package a.b when x is one; for a relative
+    import, the same without the dots in front (`from . import m` gives (m,))."""
     names = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for a in node.names:
-                names.update(a.name.split("."))
+                parts = tuple(a.name.split("."))
+                names.update(parts[:k] for k in range(1, len(parts) + 1))
         elif isinstance(node, ast.ImportFrom):
-            names.update((node.module or "").split("."))
-            if node.level and not node.module:
-                names.update(a.name for a in node.names)
-    return names - {"", "*"}
+            parts = tuple(node.module.split(".")) if node.module else ()
+            names.update(parts[:k] for k in range(1, len(parts) + 1))
+            names.update(parts + (a.name,) for a in node.names)
+    return names
+
+
+def _is_imported(script: Path, imports: set) -> bool:
+    """Is the script the module one of these dotted names means? `m` is m.py in any folder (which folders the
+    interpreter would search is not known here); `a.m` is m.py in a folder named a, so `import scipy.stats` is not a
+    delivered stats.py; a package's __init__.py goes by its folder. Names are compared as written, case included."""
+    q = Path(os.path.abspath(script))
+    module = q.parent.parts + (() if q.stem == "__init__" else (q.stem,))
+    return any(module[-len(parts):] == parts for parts in imports)
 
 
 def deliverable_check(scripts, show: bool = True) -> dict:
@@ -1014,7 +1025,10 @@ def deliverable_check(scripts, show: bool = True) -> dict:
     one assignment: whose function it is cannot be told, and a call inside a function that is never called, or
     under a condition that never holds, counts. A call made in another way is not seen (getattr,
     functools.partial, a name bound by unpacking, by an annotated assignment or from another name), and the finding
-    is then a false alarm. An import is seen when written as `import m` or `from m import x`. A script that was not
+    is then a false alarm. An import is read by its dotted name: `import m` and `from m import x` name the script
+    m.py of the call, in any folder (which folders the interpreter would search is not known here); `import p.m` and
+    `from p import m` name m.py in a folder p, and the __init__.py of that folder, so `import scipy.stats` does not
+    make a delivered stats.py a module. importlib.import_module("m") is not seen. A script that was not
     parsed (it does not compile, or it has a byte outside its declared encoding or a null byte) is
     "script_not_parsed", and the call is then looked for in no script of the call. A folder is refused: the
     function does not guess which of its files are the delivery. What was measured, and on which scripts, is in
@@ -1064,7 +1078,7 @@ def deliverable_check(scripts, show: bool = True) -> dict:
     if all(r["parsed"] for r in rows):        # with a script not parsed its imports are unknown: the call is not asked
         imports = [_imported_modules(tree) for _, tree, _, _ in sources]
         for k, (q, name, r) in enumerate(zip(paths, names, rows)):
-            r["imported_by"] = [names[j] for j in range(len(paths)) if j != k and q.stem in imports[j]]
+            r["imported_by"] = [names[j] for j in range(len(paths)) if j != k and _is_imported(q, imports[j])]
             if not r["run_manifest_calls"] and not r["imported_by"]:
                 warns.append(_finding(
                     "warning", f"no call to run_manifest was found in {name}"

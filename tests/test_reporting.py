@@ -1203,29 +1203,78 @@ check("v2.12.26 deliverable_check, manifest: it is asked of each script that no 
      "findings; a script is not its own importer",
      *_r26(_delivery26))
 
-_IMP = [  # (how the script with the manifest names the module pecas.py of the same call, is it seen as an import)
-    ("import pecas", "import pecas\n", True),
-    ("import pecas as p", "import pecas as p\n", True),
-    ("from pecas import f", "from pecas import f\n", True),
-    ("import pacote.pecas", "import pacote.pecas\n", True),
-    ("from pacote.pecas import f", "from pacote.pecas import f\n", True),
-    ("from . import pecas", "from . import pecas\n", True),
-    ("an import inside a function", "def g():\n    import pecas\n    return pecas\n", True),
-    ("twin: the import only in a comment", "# import pecas\n", False),
-    ("twin: another module whose name starts the same", "import pecas2\n", False),
-    ("twin: a name called pecas imported from another module", "from outro import pecas\n", False),
+_IMP = [  # (how the script with the manifest names a module, where that module is among the scripts of the call, seen)
+    ("import pecas", "import pecas\n", "pecas.py", True),
+    ("import pecas as p", "import pecas as p\n", "pecas.py", True),
+    ("from pecas import f", "from pecas import f\n", "pecas.py", True),
+    ("from . import pecas", "from . import pecas\n", "pecas.py", True),
+    ("from .pecas import f", "from .pecas import f\n", "pecas.py", True),
+    ("an import inside a function", "def g():\n    import pecas\n    return pecas\n", "pecas.py", True),
+    ("import pecas, the module in another folder (the folders the interpreter searches are not known)",
+     "import pecas\n", "pacote/pecas.py", True),
+    ("import pacote.pecas, the module in the folder pacote", "import pacote.pecas\n", "pacote/pecas.py", True),
+    ("from pacote.pecas import f, the module in the folder pacote", "from pacote.pecas import f\n", "pacote/pecas.py", True),
+    ("from pacote import pecas, the module in the folder pacote", "from pacote import pecas\n", "pacote/pecas.py", True),
+    ("import pacote, the __init__.py of the folder pacote", "import pacote\n", "pacote/__init__.py", True),
+    ("import pacote.pecas, the __init__.py of the folder pacote (it runs too)", "import pacote.pecas\n",
+     "pacote/__init__.py", True),
+    ("from pacote import pecas, the __init__.py of the folder pacote", "from pacote import pecas\n",
+     "pacote/__init__.py", True),
+    ("from pacote.pecas import f, the __init__.py of the folder pacote (it runs too)", "from pacote.pecas import f\n",
+     "pacote/__init__.py", True),
+    ("twin: the import only in a comment", "# import pecas\n", "pecas.py", False),
+    ("twin: another module whose name starts the same", "import pecas2\n", "pecas.py", False),
+    ("twin: the same name in another case", "import Pecas\n", "pecas.py", False),
+    ("twin: a name called pecas imported from another module", "from outro import pecas\n", "pecas.py", False),
+    ("twin: import pacote.pecas, the module beside the script and not in a folder pacote", "import pacote.pecas\n",
+     "pecas.py", False),
+    ("twin: import pacote.pecas, the module in a folder of another name", "import pacote.pecas\n", "outro/pecas.py", False),
+    ("twin: import pacote alone, the module in the folder pacote (what __init__.py imports is its own line)",
+     "import pacote\n", "pacote/pecas.py", False),
+    ("twin: import pacote, an __init__.py in a folder of another name", "import pacote\n", "outro/__init__.py", False),
+    ("twin: import scipy.stats, a delivered stats.py", "import scipy.stats\n", "stats.py", False),
+    ("twin: from scipy import stats, a delivered stats.py", "from scipy import stats\n", "stats.py", False),
+    ("twin: import statsmodels.api as sm, a delivered api.py", "import statsmodels.api as sm\n", "api.py", False),
     ("twin: importlib.import_module with the name in a string (not seen)",
-     'import importlib\nm = importlib.import_module("pecas")\n', False),
+     'import importlib\nm = importlib.import_module("pecas")\n', "pecas.py", False),
 ]
-_mod26 = _w26("def f():\n    return 1\n", "pecas.py")
-for _lab, _src, _seen in _IMP:
-    def _one(src=_src, seen=_seen):
-        r = _dc26(_w26(src + _TAIL), _mod26)
+
+
+def _mod26(rel):
+    q = _d26.joinpath(*rel.split("/"))
+    q.parent.mkdir(exist_ok=True)
+    q.write_text("def f():\n    return 1\n", encoding="utf-8")
+    return q
+
+
+for _lab, _src, _where, _seen in _IMP:
+    def _one(src=_src, where=_where, seen=_seen):
+        r = _dc26(_w26(src + _TAIL), _mod26(where))
         return (r["scripts"][1]["imported_by"] == ([Path(r["scripts"][0]["script"]).name] if seen else [])
                 and _codes26(r) == ([] if seen else ["no_run_manifest"]) and r["passed"] is seen,
                 (r["scripts"][1]["imported_by"], _codes26(r)))
     check(f"v2.12.26 deliverable_check, manifest, the module of the call: {_lab} ({'seen' if _seen else 'not an import of it'})",
          *_r26(_one))
+
+
+def _relimp26():
+    main, mod = _w26("import pacote.pecas\n" + _TAIL), _mod26("pacote/pecas.py")
+    here = _os.getcwd()
+    try:                                       # the folder of a script named by a relative path is still read
+        _os.chdir(mod.parent)
+        r = _dc26(_os.path.join("..", main.name), "pecas.py")
+        _os.chdir(_d26)
+        r2 = _dc26(main.name, _os.path.join("pacote", "pecas.py"))
+    finally:
+        _os.chdir(here)
+    return (r["passed"] and r["scripts"][1]["imported_by"] == [main.name] and r["scripts"][1]["script"] == "pecas.py"
+            and r2["passed"] and r2["scripts"][1]["imported_by"] == [main.name],
+            (r["scripts"], _codes26(r), r2["scripts"], _codes26(r2)))
+
+
+check("v2.12.26 deliverable_check, manifest, the module of the call: with the scripts named by relative paths the "
+     "folder of the module is the one it is in (import pacote.pecas, run from inside pacote and from above it); the "
+     "path is returned as it was given", *_r26(_relimp26))
 
 # ---- a script that does not compile; encodings
 _PY = f"Python {sys.version_info[0]}.{sys.version_info[1]}"
@@ -1543,7 +1592,7 @@ def _show26():
     bad = _w26('x = 1\n# em /home/claude/x\n', "ruim.py")
     _, out2 = quiet(rp.deliverable_check, [bad, _w26("def f(:\n# /tmp/claude-0/x\n", "naocompila.py")])
     _, out3 = quiet(rp.deliverable_check, _good26, show=False)
-    _, out4 = quiet(rp.deliverable_check, [_w26("import pecas\n" + _TAIL, "chama.py"), _mod26])
+    _, out4 = quiet(rp.deliverable_check, [_w26("import pecas\n" + _TAIL, "chama.py"), _mod26("pecas.py")])
     head = f"\nDeliverable check (skill {rp.SKILL_VERSION}): "
     want = (head + "1 script(s) read, none run\n" + f"  paths looked for: {_LISTED26}\n"
             "  entrega.py: none of the listed paths; 1 call(s) to run_manifest\n" + "  PASSED" + _READ26)
@@ -1617,7 +1666,7 @@ def _actions26():
     r2 = _dc26(s)
     s.write_text("import pecas\nimport reporting\nx = pecas.f()\nprint(x)\n"
                  'reporting.run_manifest(simulated=True, study_card="study_card.json")\n', encoding="utf-8")
-    r3, r4, r5 = _dc26(s), _dc26(_mod26), _dc26(s, _mod26)
+    r3, r4, r5 = _dc26(s), _dc26(_mod26("pecas.py")), _dc26(s, _mod26("pecas.py"))
     # script_not_parsed: the two actions
     b = _w26("def f(:\n", "conserta.py")
     r6 = _dc26(b)
