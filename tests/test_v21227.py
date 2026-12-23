@@ -183,13 +183,18 @@ TOLD = ("Measured before any code, with the rule of decision written first",
         "one case on each side, not a rate",
         "The first commit of this change printed a finding in full the first time its code came",
         "The independent review showed what that hides",
-        "The user then chose the form released, each new message in full up to five of a code, measured on a prototype before it was written")
+        "The user then chose the form released, each new message in full up to five of a code.",
+        "The five is the author's number: the prototype run before that choice had one cap, 5,",
+        "No other number was tried, and the sample was not searched for a run with more than five findings of one code from one function",
+        "The second review then showed that the message was the wrong measure of \"new\"")
 check("the entry has the sentences that tell how the form was chosen (this check finds each of them once; that they "
       "tell it as it went is for a reader of the plan and of the logs): the measurement before the code, the three "
       "forms, that the Python warning passed by the letter of the rule written before, that the author recommended "
       "against it for two cases the plan had listed, the one fact the measurement added, what cannot be observed, who "
-      "chose, the author's 10 wrong expectations, the two scripts with amend=True as one case on each side, and that "
-      "the form of the first commit was changed after the review; the section gives the two cases in its own words",
+      "chose, the author's 10 wrong expectations, the two scripts with amend=True as one case on each side, that "
+      "the form of the first commit was changed after the review, that the five is the author's number with what "
+      "was and was not tried, and that the second review changed what counts as new; the section gives the two "
+      "cases in its own words",
       lambda: (missing(ef, TOLD) == [] and "a script that ignores `UserWarning` silences it (1 of the 43 scripts does), and under "
                "`python -W error` it stops the script" in sf, missing(ef, TOLD)))
 
@@ -202,9 +207,12 @@ def _amended():
     return card
 
 
-EARLIER = " (in full earlier in this process)"
-PAST = ("; not in full: this function had already printed 5 messages of that code in this process, read the returned "
-        "warnings")
+EARLIER = " (WARNING, same text in full earlier in this process)"
+EARLIER_N = " (NOTICE, same text in full earlier in this process)"
+NOT_FULL = " (WARNING, not in full)"
+PAST = "; not in full: past the 5 texts of one code that a function prints in full in a process"
+TAIL = "; a finding not in full here is in the returned warnings, and a call with show=True prints it"
+_PLAIN = "  cross_check (show=False): 1 finding(s): routes_disagree"
 
 
 def _example_line():
@@ -213,15 +221,16 @@ def _example_line():
     r1, out1, w1 = printed(reporting.run_manifest, simulated=True, study_card=card, show=False)
     r2, out2, _ = printed(reporting.run_manifest, simulated=True, study_card=card, show=False)
     line = "run_manifest (show=False): 1 finding(s): card_amended"
-    return (out1 == "  " + line + "\n" + full(r1["warnings"]) and out2 == "  " + line + EARLIER + "\n" and w1 == 0
-            and [w["code"] for w in r2["warnings"]] == ["card_amended"] and f"`{line}`" in sf and f"`{line}`" in ef
-            and "is marked `(in full earlier in this process)`" in sf and "is marked `(in full earlier in this process)`" in ef
-            and "No Python warning is emitted." in ef, (out1, out2))
+    mark = "is marked with its level, `(NOTICE, same text in full earlier in this process)`"
+    return (out1 == "  " + line + "\n" + full(r1["warnings"]) and out2 == "  " + line + EARLIER_N + TAIL + "\n" and w1 == 0
+            and [(w["code"], w["level"]) for w in r2["warnings"]] == [("card_amended", "notice")] and f"`{line}`" in sf and f"`{line}`" in ef
+            and mark in sf and mark in ef and "No Python warning is emitted." in ef, (out1, out2))
 
 
 check("the line both texts give as the example is the line run_manifest prints for a card that was amended, with "
       "show=False: under it the finding in full the first time; the second time the line with the mark both texts "
-      "give, the finding still in 'warnings'; and no Python warning, as the entry says", _example_line)
+      "give (with the level of that finding, a notice) and the end that says where the finding is, the finding still "
+      "in 'warnings'; and no Python warning, as the entry says", _example_line)
 
 
 def _subjects():
@@ -234,8 +243,11 @@ def _subjects():
         reporting.run_manifest(files=[TMP / "vendas.csv"], show=False)
         reporting.run_manifest(files=[TMP / "clientes.csv"], show=False)
     out = buf.getvalue()
-    said = re.search(r"\((\d+) lines for that script where the first form printed 11, each estimate and each file named once\)", ef)
+    said = re.search(r"\((\d+) lines for that script where the first form printed 11, each estimate and each file named once; "
+                     r"its five findings are of two codes and never reach the cap\)", ef)
+    held = {k: len(v) for k, v in reporting._QUIET_SHOWN.items()}
     return (said is not None and len(out.splitlines()) == int(said.group(1))
+            and held == {("cross_check", "routes_disagree"): 3, ("run_manifest", "file_missing"): 2}
             and [out.count(s) for s in ("on the price elasticity:", "on the income elasticity:", "on the ATT:", "vendas.csv", "clientes.csv")] == [1] * 5
             and "of three checks that disagree on three estimates, and of two manifests with two missing files, the screen named "
                 "one estimate and one file" in ef, (len(out.splitlines()), said and said.group(1)))
@@ -243,7 +255,8 @@ def _subjects():
 
 check("the script the entry tells of, run here: three checks that disagree on three estimates and two manifests with "
       "two missing files, all with show=False, name each estimate and each file once, in the number of lines the "
-      "entry gives", _subjects)
+      "entry gives; its five findings are of two codes, three and two, as the entry says of the one script on which "
+      "the five was tried", _subjects)
 
 
 def _past_five():
@@ -252,33 +265,43 @@ def _past_five():
     r, out, _ = got[5]
     again = printed(reporting.run_manifest, files=[TMP / "falta5.csv"], show=True)[1]
     return (all(o.count("  WARNING: ") == 1 for _, o, _ in got[:5])
-            and out == "  run_manifest (show=False): 1 finding(s): file_missing (WARNING not in full)" + PAST + "\n"
+            and out == "  run_manifest (show=False): 1 finding(s): file_missing" + NOT_FULL + PAST + TAIL + "\n"
             and "falta5.csv" in r["warnings"][0]["message"] and again.count("falta5.csv") == 2 and again.count("  WARNING: ") == 1
-            and "up to five different messages of one code" in sf and "up to five different messages of one code" in ef
-            and "is marked with its level, `(WARNING not in full)`, and the line then ends by saying to read the returned `warnings`" in sf
-            and "is marked with its level, `(WARNING not in full)`, and the line then ends by saying to read the returned `warnings`" in ef
-            and "that finding is not on the screen, and a call with `show=True` prints it" in sf
-            and "Past the five, a finding with a new message is in the returned `warnings` and not on the screen; its line says so, "
+            and "up to five different texts of one code" in sf and "up to five different texts of one code" in ef
+            and "is marked `(WARNING, not in full)`" in sf and "is marked `(WARNING, not in full)`" in ef
+            and all("ends by saying that such a finding is in the returned `warnings` and that a call with `show=True` prints it" in x
+                    for x in (sf, ef))
+            and "that finding is not on the screen" in sf
+            and "Past the five, a finding with a new text is in the returned `warnings` and not on the screen; its line says so, "
                 "with its level" in ef and reporting._QUIET_MAX == 5, (out, again[-200:]))
 
 
 check("the limit both texts state, tried: of six manifests with six missing files the first five come in full and the "
-      "sixth is in the line only, marked with its level and 'not in full' as both texts quote it, with the words on "
-      "the returned warnings; its message is in 'warnings' and not on the screen, and the same call with show=True "
-      "prints it", _past_five)
+      "sixth is in the line only, marked with its level and 'not in full' as both texts quote it, and the line ends "
+      "with the limit and with what both texts say it ends with; its message is in 'warnings' and not on the screen, "
+      "and the same call with show=True prints it", _past_five)
 
 
 def _two_in_one_call():
     a, b = script("print(1.5)\n"), script("print(2.5)\n")
     reporting._QUIET_SHOWN.clear()
     r, out, _ = printed(reporting.deliverable_check, [a, b], show=False)
+    reporting._QUIET_SHOWN.clear()
+    seven = [script(f"print({i}.5)\n") for i in range(7)]
+    r7, out7, _ = printed(reporting.deliverable_check, seven, show=False)
+    first = out7.splitlines()[0]
     return (out.count("  WARNING: ") == 2 and a.name in out and b.name in out and len(r["warnings"]) == 2
-            and "Two findings of one call with new messages both come in full" in sf
-            and "Two findings of one call with new messages both come in full" in ef, out)
+            and len(r7["warnings"]) == 7 and out7.count("  WARNING: ") == 5 and first.count(NOT_FULL) == 2
+            and first.endswith(PAST + TAIL) and "already" not in first
+            and [q.name in out7 for q in seven] == [True] * 5 + [False] * 2
+            and "Two findings of one call with new texts both come in full, while the five last" in sf
+            and "Two findings of one call with new texts both come in full, while the five last" in ef, (out, first))
 
 
-check("'two findings of one call with new messages both come in full' (both texts), tried on deliverable_check with "
-      "two scripts in one call", _two_in_one_call)
+check("'two findings of one call with new texts both come in full, while the five last' (both texts), tried on "
+      "deliverable_check: two scripts in one call both come in full; seven scripts in one call, with nothing printed "
+      "before, print five and mark two, in a line whose end holds for that case (it does not say that five had "
+      "'already' been printed, as it did before the second review)", _two_in_one_call)
 
 
 def _nothing_without_finding():
@@ -337,6 +360,82 @@ check("the loop both texts give, run here with the numbers read from them: 2000 
       "gives, either way", _loop)
 
 
+def _off_the_screen():
+    reporting._QUIET_SHOWN.clear()
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        for k in range(1, 9):
+            reporting.cross_check({"ols": 1.0 + k / 10, "iv": 2.0 + k}, se=0.2, label=f"elasticity, segment {k}", show=False)
+    out = buf.getvalue()
+    calls = [x for x in out.splitlines() if "(show=False)" in x]
+    reporting._QUIET_SHOWN.clear()
+    with contextlib.redirect_stdout(io.StringIO()):
+        for i in range(200):
+            reporting.cross_check({"a": 1.0, "b": 2.0 + i * 1e-3}, se=0.1, show=False)
+    r, head, _ = printed(reporting.cross_check, {"ols": 1.0, "iv": 3.0}, se=0.2, label="price elasticity", show=False)
+    again = printed(reporting.cross_check, {"ols": 1.0, "iv": 3.0}, se=0.2, label="price elasticity", show=True)[1]
+    a = ("in a loop over eight segments, each with its label, the disagreements of the last three are lines with the level and "
+         "the code and no label")
+    b = ("after a loop that printed five texts of a code, a later finding of that code from that function, the check of the "
+         "headline number included, is such a line too")
+    return ([out.count(f"segment {k}") for k in range(1, 9)] == [1] * 5 + [0] * 3
+            and calls[5:] == [_PLAIN + NOT_FULL + PAST + TAIL] * 3 and calls[:5] == [_PLAIN] * 5
+            and head == _PLAIN + NOT_FULL + PAST + TAIL + "\n" and "price elasticity" in r["warnings"][0]["message"]
+            and again.count("price elasticity") >= 1 and again.count("  WARNING: ") == 1
+            and all(x in sf and x in ef for x in (a, b)) and "(both tried in `tests/test_v21227.py`)" in ef
+            and "The five is the author's number, tried on one script and one loop, not measured on sessions." in sf
+            and "In 13 of the 15 calls of the sample the returned value is thrown away: for those scripts, reading such a finding "
+                "means a call with `show=True`, which the line names" in ef and "show=True" in TAIL, (calls[4:], head))
+
+
+check("what the five take off the screen, as both texts now say, tried: of a loop over eight segments, each with its "
+      "label, the first five disagreements name their segment and the last three are the line with the level and the "
+      "code; after a loop of 200 checks, the check of the headline number is such a line, its label only in the "
+      "returned finding, and the same call with show=True prints it (the way the line names, for the scripts that "
+      "throw the returned value away); the section says that the five is the author's number", _off_the_screen)
+
+
+def _line_of_200():
+    said = re.search(r"The line of a call has one part for every finding and no bound: `deliverable_check` on 200 scripts with two "
+                     r"findings each prints a line of (\d+) characters \(left as it is in this release\)", ef)
+    if not said:
+        return False, "the sentence on the line with no bound is not in the entry"
+    reporting._QUIET_SHOWN.clear()
+    scripts = [script("open('/mnt/user-data/a.csv')\nprint(1.5)\n") for _ in range(200)]
+    r, out, _ = printed(reporting.deliverable_check, scripts, show=False)
+    first = out.splitlines()[0]
+    return (len(r["warnings"]) == 400 and len(first) == int(said.group(1)) and first.count("forbidden_path") == 200
+            and first.count("no_run_manifest") == 200, (len(first), said.group(1)))
+
+
+check("the line with no bound, as the entry says: deliverable_check on 200 scripts with two findings each prints a "
+      "line with one part for every finding, of the number of characters the entry gives (read from it)", _line_of_200)
+
+
+def _the_same_words():
+    reporting._QUIET_SHOWN.clear()
+    weak = [printed(reporting.cross_check, {"ols": 0.300, "iv": iv}, se=0.1, label="elasticity", show=False) for iv in (0.305, 0.310)]
+    da, db = Path(tempfile.mkdtemp()), Path(tempfile.mkdtemp())
+    for d in (da, db):
+        (d / "analise.py").write_text("print(1.5)\n", encoding="utf-8")
+    one = printed(reporting.deliverable_check, da / "analise.py", show=False)[1]
+    other = printed(reporting.deliverable_check, db / "analise.py", show=False)[1]
+    return (weak[0][0]["warnings"][0]["message"] == weak[1][0]["warnings"][0]["message"]
+            and all(o.count("  WARNING: ") == 1 for _, o, _ in weak) and "spread (0.005)" in weak[0][1] and "spread (0.01)" in weak[1][1]
+            and one.count("  WARNING: ") == 1
+            and other == "  deliverable_check (show=False): 1 finding(s): no_run_manifest" + EARLIER + TAIL + "\n"
+            and "one finding, `check_weak`, has the number of its call (the spread) in its action, so a second weak check with "
+                "another spread was marked as printed. A finding is new when its message or its action is (its text)." in ef
+            and "each finding whose text (its message and its action)" in ef and "each finding whose text (its message and its action)" in sf
+            and "the mark is about the words, so a script of the same name in another folder is marked too" in sf, (weak[1][1], other))
+
+
+check("what counts as new, as both texts say, tried: two weak checks of one estimate with the same message and two "
+      "spreads (the spread is in the action) both come in full, each with its spread; a script of the same name in "
+      "another folder, whose finding has the same words, is marked as printed earlier, as the section says",
+      _the_same_words)
+
+
 def _run(code):
     env = dict(os.environ, PYTHONIOENCODING="utf-8")
     head = f"import os, sys\nsys.path.insert(0, {str(ROOT / 'econometrics' / 'scripts')!r})\nimport reporting\n"
@@ -348,24 +447,26 @@ _CALL = "reporting.cross_check({'a': 1.0, 'b': 3.0}, se=0.2, show=False)\n"
 
 def _new_interpreter():
     outs = [_run(_CALL + _CALL) for _ in range(2)]
-    return (all(o.count("  WARNING: ") == 1 and o.count("(show=False)") == 2 and o.count(EARLIER) == 1 for o in outs)
-            and "\"In the process\" is the interpreter: a new interpreter prints a message in full again" in ef
-            and "\"In the process\" is the interpreter" in sf, outs)
+    return (all(o.count("  WARNING: ") == 1 and o.count("(show=False)") == 2 and o.count(EARLIER + TAIL) == 1 for o in outs)
+            and "\"In the process\" is the interpreter: a new interpreter prints a text in full again" in ef
+            and "\"In the process\" is the interpreter: a new interpreter, and a process started by fork, start their own count" in sf, outs)
 
 
 check("'in the process' is the interpreter, as both texts say: each of two new interpreters prints the finding in full "
-      "once, and its second call the line marked as in full earlier", _new_interpreter)
+      "once, and its second call the line marked as printed earlier", _new_interpreter)
 if hasattr(os, "fork"):
-    check("a process started by fork inherits what its parent printed, as both texts say: the child's first call with "
-          "the message its parent printed in full prints the line marked as in full earlier, and no finding",
-          lambda: (lambda o: (o.count("  WARNING: ") == 1 and o.splitlines()[-1] == "  cross_check (show=False): 1 finding(s): "
-                              "routes_disagree" + EARLIER
-                              and "a process started by fork inherits what its parent printed" in ef
-                              and "a process started by fork inherits what its parent printed" in sf, o))(
+    check("a process started by fork starts its own count, as both texts say: the child's first call with the text its "
+          "parent printed in full prints the finding in full again (two findings on the screen), and the parent's next "
+          "call is marked as printed earlier (until the second review the child inherited the record, and its line "
+          "said 'earlier in this process' of what another process had printed)",
+          lambda: (lambda o: (o.count("  WARNING: ") == 2
+                              and [x for x in o.splitlines() if "(show=False)" in x] == [_PLAIN, _PLAIN, _PLAIN + EARLIER + TAIL]
+                              and "a new interpreter prints a text in full again, and so does a process started by fork" in ef
+                              and "a new interpreter, and a process started by fork, start their own count" in sf, o))(
               _run(_CALL + "sys.stdout.flush()\npid = os.fork()\nif pid == 0:\n    " + _CALL
-                   + "    sys.stdout.flush()\n    os._exit(0)\nos.waitpid(pid, 0)\n")))
+                   + "    sys.stdout.flush()\n    os._exit(0)\nos.waitpid(pid, 0)\n" + _CALL)))
 else:
-    print("SKIP a process started by fork inherits what its parent printed: this system has no fork (Windows)")
+    print("SKIP a process started by fork starts its own count: this system has no fork (Windows)")
 
 
 def _audit_tool():
@@ -375,17 +476,20 @@ def _audit_tool():
     outs = "".join(printed(reporting.run_manifest, files=[TMP / f"audit{i}.csv"], show=False)[1] for i in (0, 0, 1, 2, 3, 4, 5))
     lines = outs.splitlines()
     kinds = {"full": [l for l in lines if l.startswith("  WARNING: ")], "plain": [l for l in lines if l.endswith("finding(s): file_missing")],
-             "earlier": [l for l in lines if l.endswith(EARLIER)], "past": [l for l in lines if l.endswith(PAST)]}
+             "earlier": [l for l in lines if l.endswith(EARLIER + TAIL)], "past": [l for l in lines if l.endswith(NOT_FULL + PAST + TAIL)]}
     seen = {k: [bool(answer_audit._LABEL.search(l)) for l in v] for k, v in kinds.items()}
     return (seen == {"full": [True] * 5, "plain": [False] * 5, "earlier": [False], "past": [False]}
             and "The line of the call does not begin with `WARNING` or `NOTICE`: the audit tool of the repository "
                 "(`tools/answer_audit.py`) reads the findings printed in full and none of these lines, also the one that marks "
-                "a finding as not in full" in ef, seen)
+                "a finding as not in full, so a line with a mark is read by hand in a session audited with it (the tool's "
+                "docstring says so now)" in ef
+            and 'a finding that is on the screen only as such a mark is not in this list, so read the lines with "(show=False):" by '
+                'hand' in flat(answer_audit.__doc__), seen)
 
 
 check("what the entry says of the audit tool, tried with the tool's own pattern for a warning line: it matches the "
-      "five findings printed in full and none of the three kinds of line of the call (plain, in full earlier, not in "
-      "full)", _audit_tool)
+      "five findings printed in full and none of the three kinds of line of the call (plain, printed earlier, not in "
+      "full); the docstring of the tool says that a finding that is only such a mark is read by hand", _audit_tool)
 
 
 def _not_parsed():
@@ -490,16 +594,21 @@ def _other_outputs():
         strict.flush()
     return (b"an\xe1lise.py" in raw.getvalue() and b"udce1" not in raw.getvalue()
             and b"a 1, b 1.03 \\u2192 agree" in cp.getvalue()
-            and "With no locale set, or the C locale, Python writes the byte as it is and nothing changes" in sf
-            and "With no locale set, or the C locale, Python writes such a byte as it is, in v2.12.26 too, and nothing changes" in ef
+            and "With no locale set, with the `C`, `POSIX` or `C.UTF-8` locale, or with `PYTHONUTF8=1`, Python writes the byte as "
+                "it is and nothing changes (measured on Python 3.13; the strict output was produced with `PYTHONIOENCODING=utf-8`, "
+                "and no other UTF-8 locale was tried)" in sf
+            and "With no locale set, with the `C`, `POSIX` or `C.UTF-8` locale, or with `PYTHONUTF8=1`, Python writes such a byte "
+                "as it is, in v2.12.26 too, and nothing changes (measured on Python 3.13; the strict output was produced with "
+                "`PYTHONIOENCODING=utf-8`, and no other UTF-8 locale was tried)" in ef
             and "on a strict cp1252 stream that a script installs as its output after the import, the arrow of `cross_check` "
                 "comes as `\\u2192` where v2.12.26 raised" in ef, (raw.getvalue()[-80:], cp.getvalue()))
 
 
 check("the two other outputs the texts speak of, tried: on a UTF-8 stream with the error handler Python uses under the "
       "C locale the byte is written as it is, with no escape; on a strict cp1252 stream installed after the import "
-      "the arrow of cross_check comes as \\u2192 (that v2.12.26 raised there is a record of the development "
-      "repository)", _other_outputs)
+      "the arrow of cross_check comes as \\u2192 (that v2.12.26 raised there, and the settings under which Python "
+      "uses that handler, which both texts list, are records of the development repository: the run of each setting "
+      "on this release and on v2.12.26)", _other_outputs)
 
 
 def _card_field():
@@ -515,34 +624,107 @@ check("the limit both texts state, tried: a study card with such text in a field
       "error (UnicodeEncodeError)", _card_field)
 
 # ---- the test files that send what their checks do not capture to a buffer
+def _replaced(tree):
+    """The statements of the module itself (not inside a block, a function or a class) that assign to sys.stdout,
+    whatever they put there: a file with one replaces the output for the rest of the file. A replacement made and
+    undone inside a try or a with, as two other test files make, is not one; for any other way of losing lines there
+    is the CI step, which requires the final line of every file."""
+    def targets(n):
+        ts = n.targets if isinstance(n, ast.Assign) else [n.target]
+        return [e for x in ts for e in (x.elts if isinstance(x, (ast.Tuple, ast.List)) else [x])]
+    return [n for n in tree.body if isinstance(n, (ast.Assign, ast.AnnAssign, ast.AugAssign))
+            and any(ast.unparse(x) == "sys.stdout" for x in targets(n))]
+
+
+def _buffer_faults(tree):
+    """What is wrong, in words (nothing: an empty list), with a test file that replaces sys.stdout for the rest of the
+    file. The rules are about what the file does, not how it spells it: the real stream is saved before the first
+    replacement; every print() of the file names the saved stream and flushes; nothing is written to the output
+    around print(); and sys.stdout is the saved stream again before the final line."""
+    hits = _replaced(tree)
+    first = min(n.lineno for n in hits)
+    saved = [n for n in tree.body if isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name)
+             and ast.unparse(n.value) == "sys.stdout"]
+    if len(saved) != 1 or saved[0].lineno >= first:
+        return ["the real stream is not saved (once, in a name) before sys.stdout is replaced"]
+    keep, bad = saved[0].targets[0].id, []
+    prints = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and getattr(n.func, "id", None) == "print"]
+    for n in prints:
+        kw = {k.arg: k.value for k in n.keywords}
+        if "file" not in kw or ast.unparse(kw["file"]) != keep:
+            bad.append(f"line {n.lineno}: a print() that does not name the saved stream goes to the buffer")
+        elif not (isinstance(kw.get("flush"), ast.Constant) and bool(kw["flush"].value)):
+            bad.append(f"line {n.lineno}: a print() to the saved stream with no flush")
+    if not prints:
+        bad.append("no print() to the saved stream")
+    bad += [f"line {n.lineno}: a write() to the output that does not go through print()" for n in ast.walk(tree)
+            if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr in ("write", "writelines")
+            and ast.unparse(n.func.value) in ("sys.stdout", "sys.__stdout__", keep)]
+    last = max(hits, key=lambda n: n.lineno)
+    final = [n.lineno for n in tree.body if isinstance(n, ast.Expr) and "checks passed" in ast.unparse(n)]
+    if not (isinstance(last, ast.Assign) and ast.unparse(last.value) == keep and final and first < last.lineno < final[-1]):
+        bad.append("sys.stdout is not the saved stream again before the final line")
+    return bad
+
+
 def _buffered_files():
-    """{name: tree} of the test files whose module replaces sys.stdout with an io.StringIO for the rest of the file."""
+    """{name: its faults} of the test files that replace sys.stdout in a statement of the module itself."""
     out = {}
     for q in sorted((ROOT / "tests").glob("test_*.py")):
         tree = ast.parse(q.read_text(encoding="utf-8"))
-        if any(isinstance(n, ast.Assign) and len(n.targets) == 1 and ast.unparse(n.targets[0]) == "sys.stdout"
-               and ast.unparse(n.value) == "io.StringIO()" for n in tree.body):
-            out[q.name] = tree
+        if _replaced(tree):
+            out[q.name] = _buffer_faults(tree)
     return out
 
 
-def _say_flushes():
-    bad = []
-    files = _buffered_files()
-    for name, tree in files.items():
-        say = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "say"]
-        prints = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and getattr(n.func, "id", None) == "print"]
-        inside = [n for n in ast.walk(say[0]) if isinstance(n, ast.Call) and getattr(n.func, "id", None) == "print"] if say else []
-        kw = {k.arg: ast.unparse(k.value) for k in prints[0].keywords} if len(prints) == 1 else {}
-        if not (len(say) == 1 and len(prints) == 1 and inside == prints and kw == {"file": "_STDOUT", "flush": "True"}):
-            bad.append((name, len(say), [(n.lineno, [k.arg for k in n.keywords]) for n in prints]))
-    return len(files) >= 8 and bad == [], (sorted(files), bad)
+_SYN = {   # a file as the eight are, and the five variants of the second review: three defects and two sound spellings
+    "sound": "import io, sys\n_REAL = sys.stdout\nsys.stdout = io.StringIO()\ndef say(*a):\n    print(*a, file=_REAL, flush=True)\n"
+             "say('PASS a')\nsys.stdout = _REAL\nsay('1/1 checks passed')\n",
+    "buffer installed before the stream is saved": "import io, sys\nsys.stdout = io.StringIO()\n_REAL = sys.stdout\ndef say(*a):\n"
+                                                   "    print(*a, file=_REAL, flush=True)\nsay('PASS a')\nsys.stdout = _REAL\nsay('1/1 checks passed')\n",
+    "a line written with sys.stdout.write": "import io, sys\n_REAL = sys.stdout\nsys.stdout = io.StringIO()\ndef say(*a):\n"
+                                            "    print(*a, file=_REAL, flush=True)\nsys.stdout.write('FAIL a\\n')\nsys.stdout = _REAL\nsay('0/1 checks passed')\n",
+    "the buffer spelled another way, lines by a plain print": "import io as _io, sys\n_REAL = sys.stdout\nsys.stdout = _io.StringIO(newline=None)\n"
+                                                              "print('PASS a')\nsys.stdout = _REAL\nprint('1/1 checks passed')\n",
+    "no flush": "import io, sys\n_REAL = sys.stdout\nsys.stdout = io.StringIO()\ndef say(*a):\n    print(*a, file=_REAL)\n"
+                "say('PASS a')\nsys.stdout = _REAL\nsay('1/1 checks passed')\n",
+    "sys.stdout not given back": "import io, sys\n_REAL = sys.stdout\nsys.stdout = io.StringIO()\ndef say(*a):\n"
+                                 "    print(*a, file=_REAL, flush=True)\nsay('PASS a')\nsay('1/1 checks passed')\n",
+    "sound, flush=1": "import io, sys\n_REAL = sys.stdout\nsys.stdout = io.StringIO()\ndef say(*a):\n    print(*a, file=_REAL, flush=1)\n"
+                      "say('PASS a')\nsys.stdout = _REAL\nsay('1/1 checks passed')\n",
+    "sound, two prints that flush": "import io, sys\n_REAL = sys.stdout\nsys.stdout = io.StringIO()\ndef say(*a):\n"
+                                    "    print(*a, file=_REAL, flush=True)\ndef note(*a):\n    print('note', *a, file=_REAL, flush=True)\n"
+                                    "say('PASS a')\nsys.stdout = _REAL\nsay('1/1 checks passed')\n",
+    "sys.stdout replaced only inside a function": "import io, sys\ndef quiet(f):\n    old = sys.stdout\n    sys.stdout = io.StringIO()\n"
+                                                  "    try:\n        return f()\n    finally:\n        sys.stdout = old\nprint('1/1 checks passed')\n",
+    "sys.stdout replaced and given back inside a try": "import io, sys\nsaved = sys.stdout\ntry:\n    sys.stdout = io.StringIO()\n"
+                                                       "    sys.stdout.write('x')\nfinally:\n    sys.stdout = saved\nprint('1/1 checks passed')\n",
+}
 
 
-check("the test files that replace sys.stdout with a buffer for the whole file (eight or more: what their checks do "
-      "not capture goes there) write their own lines through say(), the only call to print() in the file, to the "
-      "saved stream and with flush=True: a line printed otherwise would go to the buffer, and one not flushed was "
-      "lost at exit under `coverage run` (the second CI of the corrections of this release)", _say_flushes)
+def _rules_on_made_up_files():
+    got = {k: (bool(_replaced(ast.parse(v))), _buffer_faults(ast.parse(v)) if _replaced(ast.parse(v)) else None) for k, v in _SYN.items()}
+    sound = {k for k, (rep, faults) in got.items() if rep and faults == []}
+    return (sound == {"sound", "sound, flush=1", "sound, two prints that flush"}
+            and got["sys.stdout replaced only inside a function"] == got["sys.stdout replaced and given back inside a try"] == (False, None)
+            and all(len(got[k][1]) >= 1 for k in ("buffer installed before the stream is saved", "a line written with sys.stdout.write",
+                                                  "the buffer spelled another way, lines by a plain print", "no flush", "sys.stdout not given back")), got)
+
+
+check("the rules for a test file that replaces sys.stdout, tried on ten files made up here: a file as the eight are "
+      "has no fault, and neither have two sound spellings (flush=1; a second print that flushes); each of five "
+      "defects has one (the buffer installed before the stream is saved, a line written with sys.stdout.write, the "
+      "buffer spelled another way with lines by a plain print, no flush, sys.stdout not given back before the final "
+      "line); a file that replaces sys.stdout only inside a function, or inside a try that gives it back, is not one "
+      "of these files. The check of the "
+      "first correction passed the first three defects and failed the two sound spellings (second review)",
+      _rules_on_made_up_files)
+check("the test files that replace sys.stdout in a statement of the module itself (eight or more: what their checks do not capture "
+      "goes to a buffer) have none of those faults: the real stream saved first, every print() to it with a flush, "
+      "no write() around print(), and sys.stdout given back before the final line, so that the stream Python flushes "
+      "at exit is the real one (a line not flushed was lost at exit under `coverage run`: the second CI of the "
+      "corrections of this release)",
+      lambda: (lambda f: (len(f) >= 8 and all(v == [] for v in f.values()), {k: v for k, v in f.items() if v} or sorted(f)))(_buffered_files()))
 
 _LEAK = ("import ctypes, sys\n"
          "ctypes.pythonapi.Py_IncRef(ctypes.py_object(sys.stdout))       # a reference to the stream that is never released\n")

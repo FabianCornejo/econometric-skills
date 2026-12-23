@@ -104,5 +104,6 @@ check("rules: a number from an estimator that did not converge is not reported",
 check("rules: the second route uses a different method; one estimator twice is an implementation check",
       "different method" in rules and "implementation check" in rules and "different method" in skill_md)
 
+sys.stdout = _STDOUT          # at exit Python flushes the stream sys.stdout names: the real one again
 say(f"\n{sum(ok)}/{len(ok)} checks passed")
 sys.exit(0 if all(ok) else 1)

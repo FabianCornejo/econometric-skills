@@ -1179,5 +1179,6 @@ check("v2.7.4 block length: iv_report's block (2998 characters in v2.7.3) now en
       ends.get("diagnostics.iv_report", 10 ** 9) <= MAX_CHARS, ends.get("diagnostics.iv_report"))
 
 states_check()
+sys.stdout = _STDOUT          # at exit Python flushes the stream sys.stdout names: the real one again
 say(f"\n{sum(results)}/{len(results)} checks passed")
 sys.exit(0 if all(results) else 1)

@@ -13,6 +13,8 @@ Data: Selic (BCB/SGS 4189, monthly, % a.a.), 2010-01 to 2026-09, as downloaded i
 
 Run from the repository root:  python3 tests/test_v2471.py
 """
+import contextlib
+import io
 import sys
 import warnings
 from pathlib import Path
@@ -140,15 +142,22 @@ check("var_analysis: a trend-stationary series in a VAR with trend 'c' is told t
       and any("trend='ct'" in w for w in va_t["warnings"]) and not any(w.startswith("ADF alone does not reject a unit root for a") for w in va_t["warnings"]))
 
 # ---------------------------------------------------------------- 3. cross_check with routes compatible with zero
-c = rp.cross_check({"VAR": 0.145309, "local projection": 0.0964425}, se=0.1235, label="IPCA h=12", show=False)
+def _xc(*a, **k):
+    """cross_check with show=False, with what it prints kept out of this file's output: since v2.12.27 a call with
+    show=False and a finding prints a line and the finding."""
+    with contextlib.redirect_stdout(io.StringIO()):
+        return rp.cross_check(*a, show=False, **k)
+
+
+c = _xc({"VAR": 0.145309, "local projection": 0.0964425}, se=0.1235, label="IPCA h=12")
 check("cross_check: VAR 0.145 and local projection 0.096 with SE 0.12 → agreement flagged as uninformative",
       c["agree"] and c["null"] and any("uninformative agreement" in w["message"] for w in c["warnings"]))   # findings since v2.12.17
-c2 = rp.cross_check({"a": 5.32, "b": 5.46}, se=2.093, show=False)
-c3 = rp.cross_check({"a": 1.0, "b": 3.0}, se=0.1, show=False)
-c4 = rp.cross_check({"a": 0.15, "b": 0.17}, se=0.1, show=False)
+c2 = _xc({"a": 5.32, "b": 5.46}, se=2.093)
+c3 = _xc({"a": 1.0, "b": 3.0}, se=0.1)
+c4 = _xc({"a": 0.15, "b": 0.17}, se=0.1)
 check("cross_check: 'null' and 'weak' never fire together (estimates between 1 and 1.96 SE)",
       c4["null"] and not c4["weak"])
-c1 = rp.cross_check({"a": 1.0}, se=0.1, show=False)
+c1 = _xc({"a": 1.0}, se=0.1)
 check("cross_check with a single route returns the null and weak keys (False)", c1["null"] is False and c1["weak"] is False)
 check("cross_check: an estimate away from zero is not 'null'; a disagreement is not flagged as uninformative",
       not c2["null"] and c2["weak"] and not c3["agree"] and not c3["null"])

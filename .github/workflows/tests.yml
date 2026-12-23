@@ -87,10 +87,12 @@ jobs:
             cat "$logs/$b.log" 2>/dev/null
             echo "::endgroup::"
             if [ "$(cat "$logs/$b.rc" 2>/dev/null)" != "0" ]; then echo "::error::$t failed"; status=1; fi
-            # v2.12.27: a file whose log has no line "N/M checks passed" counts as failed too. Its exit code can be 0 with
-            # its lines lost: under `coverage run` eight files that wrote their lines to a saved stream, with no flush,
-            # left this job green with their logs cut or empty
-            if ! grep -qE '^[0-9]+/[0-9]+ checks passed' "$logs/$b.log" 2>/dev/null; then echo "::error::$t printed no 'N/M checks passed' line"; status=1; fi
+            # v2.12.27: a file counts as failed too when the last line "N/M checks passed" of its log is missing, or has
+            # N different from M, or N zero. Its exit code can be 0 with its lines lost: under `coverage run` eight files
+            # that wrote their lines to a saved stream, with no flush, left this job green with their logs cut or empty.
+            # (`|| true`: with pipefail, a grep that finds nothing must not stop the step before the message below.)
+            last="$(grep -E '^[0-9]+/[0-9]+ checks passed' "$logs/$b.log" 2>/dev/null | tail -n 1 | tr -d '\r' || true)"; n="${last%%/*}"; m="${last#*/}"
+            if [ -z "$last" ] || [ "$n" = "0" ] || [ "$n" != "${m%% *}" ]; then echo "::error::$t: its last 'N/M checks passed' line is missing or is not N/N with N above zero (got: '${last:-no such line}')"; status=1; fi
           done
           exit $status
       - name: Line coverage report by VALIDATION.md level (no threshold)
@@ -193,7 +195,8 @@ jobs:
             echo "::endgroup::"
             tail -n 1 "$RUNNER_TEMP/one.log"
             # v2.12.27: no line "N/M checks passed" in the log counts as failed (see the job above)
-            if ! grep -qE '^[0-9]+/[0-9]+ checks passed' "$RUNNER_TEMP/one.log"; then echo "::error::$t printed no 'N/M checks passed' line"; status=1; fi
+            last="$(grep -E '^[0-9]+/[0-9]+ checks passed' "$RUNNER_TEMP/one.log" | tail -n 1 | tr -d '\r' || true)"; n="${last%%/*}"; m="${last#*/}"
+            if [ -z "$last" ] || [ "$n" = "0" ] || [ "$n" != "${m%% *}" ]; then echo "::error::$t: its last 'N/M checks passed' line is missing or is not N/N with N above zero (got: '${last:-no such line}')"; status=1; fi
           done
           exit $status
 
@@ -261,7 +264,8 @@ jobs:
             echo "::endgroup::"
             if [ "$(cat "$logs/$b.rc" 2>/dev/null)" != "0" ]; then echo "::error::$t failed"; status=1; fi
             # v2.12.27: a file whose log has no line "N/M checks passed" counts as failed too (see the Linux job above)
-            if ! grep -qE '^[0-9]+/[0-9]+ checks passed' "$logs/$b.log" 2>/dev/null; then echo "::error::$t printed no 'N/M checks passed' line"; status=1; fi
+            last="$(grep -E '^[0-9]+/[0-9]+ checks passed' "$logs/$b.log" 2>/dev/null | tail -n 1 | tr -d '\r' || true)"; n="${last%%/*}"; m="${last#*/}"
+            if [ -z "$last" ] || [ "$n" = "0" ] || [ "$n" != "${m%% *}" ]; then echo "::error::$t: its last 'N/M checks passed' line is missing or is not N/N with N above zero (got: '${last:-no such line}')"; status=1; fi
           done
           exit $status
       - name: Worked examples run end to end

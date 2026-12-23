@@ -313,5 +313,6 @@ top = re.search(r"^## v(\S+)", (ROOT / "CHANGELOG.md").read_text(encoding="utf-8
 check("same version (2.4.7.2 or later) in marketplace, reporting and CHANGELOG",
       mk["plugins"][0]["version"] == rp.SKILL_VERSION == top and tuple(map(int, top.split("."))) >= (2, 4, 7, 2))
 
+sys.stdout = _STDOUT          # at exit Python flushes the stream sys.stdout names: the real one again
 say(f"\n{sum(ok)}/{len(ok)} checks passed")
 sys.exit(0 if all(ok) else 1)

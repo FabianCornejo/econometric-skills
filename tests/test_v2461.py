@@ -197,5 +197,6 @@ check("interpretation rules for v2.4.6.1 (short memory first, disagreeing break 
 check("time-series.md: the short-memory check, the long-run CUSUM and the edge readings",
       "short-memory AR(p)" in ts and "edge of the trimmed window" in ts and "long-run SD" in ts)
 
+sys.stdout = _STDOUT          # at exit Python flushes the stream sys.stdout names: the real one again
 say(f"\n{sum(ok)}/{len(ok)} checks passed")
 sys.exit(0 if all(ok) else 1)

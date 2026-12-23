@@ -1937,20 +1937,30 @@ _CASES27 = {   # function: (a call with one finding, the code of that finding, a
                    lambda show: rp.study_card(_p27(), show=show, **_k26)),
     "run_manifest": (lambda show: rp.run_manifest(files=[_t27 / "nope.csv"], show=show), "file_missing",
                      lambda show: rp.run_manifest(simulated=True, show=show)),
-    "deliverable_check": (lambda show: rp.deliverable_check(_w26("print(1.5)\n"), show=show), "no_run_manifest",
+    "deliverable_check": (lambda show: rp.deliverable_check(_w26("print(1.5)\n", "fixo27.py"), show=show), "no_run_manifest",
                           lambda show: rp.deliverable_check(_w26(_TAIL), show=show)),
     "cross_check": (lambda show: rp.cross_check({"a": 1.0, "b": 3.0}, se=0.2, show=show), "routes_disagree",
                     lambda show: rp.cross_check({"a": 1.0, "b": 1.03}, se=0.1, show=show)),
 }
 
 
-_EARLIER27 = " (in full earlier in this process)"
-_PAST27 = ("; not in full: this function had already printed 5 messages of that code in this process, read the returned "
-           "warnings")
+# The two marks of the line and the two ends of a line with a mark, written here once (corrections of the second review:
+# the level is in the mark, "same text" is what the first mark claims, and the end says what holds in every case).
+_EARLIER27 = " (WARNING, same text in full earlier in this process)"
+_EARLIER_N27 = " (NOTICE, same text in full earlier in this process)"
+_NOTFULL27 = " (WARNING, not in full)"
+_PAST27 = "; not in full: past the 5 texts of one code that a function prints in full in a process"
+_TAIL27 = "; a finding not in full here is in the returned warnings, and a call with show=True prints it"
+_NOTICES27 = ("card_nonstandard_fields", "card_amend_without_change", "card_amended", "no_source_file")   # the rest: warning
 
 
-def _line27(fn, parts):
-    return f"  {fn} (show=False): {len(parts)} finding(s): " + ", ".join(parts) + "\n"
+def _earlier27(code):
+    """The code with the mark of a finding whose text was already printed, the level written here for each code."""
+    return code + (_EARLIER_N27 if code in _NOTICES27 else _EARLIER27)
+
+
+def _line27(fn, parts, end=""):
+    return f"  {fn} (show=False): {len(parts)} finding(s): " + ", ".join(parts) + end + "\n"
 
 
 def _hand27(p):
@@ -2015,7 +2025,8 @@ def _row27(fn, code, call):
     return (code in codes and codes == _codes26(r2) and nw1 == nw2 == 0
             and [w["message"] for w in r1["warnings"]] == [w["message"] for w in r2["warnings"]]
             and out1 == _line27(fn, codes) + _full27(r1["warnings"])
-            and out2 == _line27(fn, [c + _EARLIER27 for c in codes])
+            and out2 == _line27(fn, [_earlier27(c) for c in codes], _TAIL27)
+            and {w["code"]: w["level"] for w in r1["warnings"]} == {c: "notice" if c in _NOTICES27 else "warning" for c in codes}
             and out3.endswith(_full27(r3["warnings"])) and "(show=False)" not in out3 and _codes26(r3) == codes, (out1, out2))
 
 
@@ -2023,7 +2034,8 @@ _ROWS27 = _rows27()
 for _fn, _code, _call in _ROWS27:
     check(f"v2.12.27 {_fn}, show=False, {_code}" + (" without se" if _call is _ROWS27[-1][2] else "") + ": the first call "
          "prints the line with the function, the count and the code of each finding, and each finding in full under "
-         "it; the same call again prints the line with each code marked 'in full earlier in this process' and nothing "
+         "it; the same call again prints the line with each code marked with its level (written in this file for each "
+         "code) and 'same text in full earlier in this process', the end that says where the finding is, and nothing "
          "under it; with show=True the finding in full again; no Python warning is emitted",
          *_r26(lambda f=_fn, c=_code, k=_call: _row27(f, c, k)))
 check("v2.12.27: the table above has a call for every code the source of each of the four functions passes (17 pairs "
@@ -2049,9 +2061,10 @@ def _true27(fn):
     r1, out1, _ = _both27(finding, False)
     r2, out2, _ = _both27(finding, True)                 # and it prints in full after a quiet call had
     r3, out3, _ = _both27(finding, True)
+    _, out4, _ = _both27(finding, False)                 # and it leaves what the quiet call recorded
     return (kept and all(o.endswith(_full27(r["warnings"])) and "(show=False)" not in o and len(o.splitlines()) > 4
                          for o, r in ((out0, r0), (out2, r2), (out3, r3)))
-            and out1 == _line27(fn, [code]) + _full27(r1["warnings"])
+            and out1 == _line27(fn, [code]) + _full27(r1["warnings"]) and out4 == _line27(fn, [_earlier27(code)], _TAIL27)
             and [(w["level"], w["code"]) for w in r1["warnings"]] == [(w["level"], w["code"]) for w in r2["warnings"]],
             (kept, out1, out2))
 
@@ -2060,7 +2073,8 @@ for _fn in _CASES27:
     check(f"v2.12.27 {_fn}, show=False with no finding: nothing is printed and nothing is recorded as shown",
          *_r26(lambda f=_fn: _none27(f)))
     check(f"v2.12.27 {_fn}, show=True: the finding in full every time, also after a call with show=False printed it, "
-         "and never the line of show=False; a call with show=True does not count as the first time",
+         "and never the line of show=False; a call with show=True does not count as the first time, and does not undo "
+         "the record either: a call with show=False after it is marked as printed earlier",
          *_r26(lambda f=_fn: _true27(f)))
 
 
@@ -2091,7 +2105,7 @@ def _several27():
     return (out == _line27("deliverable_check", ["no_run_manifest"] * 2) + _full27(r["warnings"])
             and out.count("um27.py") == 1 and out.count("dois27.py") == 1 and out.count("  WARNING: ") == 2
             and out2 == _line27("deliverable_check", ["no_run_manifest"]) + _full27(r2["warnings"]) and out2.count("tres27.py") == 1
-            and out3 == _line27("deliverable_check", ["no_run_manifest" + _EARLIER27] * 2)
+            and out3 == _line27("deliverable_check", ["no_run_manifest" + _EARLIER27] * 2, _TAIL27)
             and [w["message"] for w in r3["warnings"]] == [w["message"] for w in r["warnings"]], (out, out2, out3))
 
 
@@ -2113,7 +2127,7 @@ def _subjects27():
     out = buf.getvalue()
     return ([out.count(s) for s in ("on the price elasticity:", "on the income elasticity:", "on the ATT:", "vendas27.csv", "clientes27.csv")]
             == [1] * 5 and out.count("  WARNING: ") == 5 and out.count("(show=False)") == 5 and len(out.splitlines()) == 20
-            and _EARLIER27 not in out and "not in full" not in out, out)
+            and "same text" not in out and "not in full" not in out and _TAIL27 not in out, out)
 
 
 check("v2.12.27 show=False, the same code with another subject: three checks that disagree on three estimates and two "
@@ -2128,10 +2142,10 @@ def _cap27():
     again = _both27(rp.run_manifest, files=[_t27 / "falta1.csv"], show=False)
     other_code = _both27(rp.run_manifest, simulated=True, study_card=_t27 / "nao27.json", show=False)
     other_fn = _both27(rp.cross_check, {"a": 1.0, "b": 3.0}, se=0.2, show=False)
-    past = "  run_manifest (show=False): 1 finding(s): file_missing (WARNING not in full)" + _PAST27 + "\n"
+    past = "  run_manifest (show=False): 1 finding(s): file_missing (WARNING, not in full)" + _PAST27 + _TAIL27 + "\n"
     return (all(o == _line27("run_manifest", ["file_missing"]) + _full27(r["warnings"]) for r, o, _ in got[:5])
             and got[5][1] == got[6][1] == past and "falta6.csv" in got[6][0]["warnings"][0]["message"]
-            and again[1] == _line27("run_manifest", ["file_missing" + _EARLIER27])
+            and again[1] == _line27("run_manifest", ["file_missing" + _EARLIER27], _TAIL27)
             and other_code[1] == _line27("run_manifest", ["card_missing"]) + _full27(other_code[0]["warnings"])
             and other_fn[1] == _line27("cross_check", ["routes_disagree"]) + _full27(other_fn[0]["warnings"])
             and rp._QUIET_MAX == 5 and len(rp._QUIET_SHOWN[("run_manifest", "file_missing")]) == 5, (got[5][1], again[1]))
@@ -2139,7 +2153,8 @@ def _cap27():
 
 check("v2.12.27 show=False, more than five messages of one code from one function: the first five missing files come "
      "in full; the sixth and the seventh are in the line only, marked with the level and 'not in full', and the line "
-     "says to read the returned warnings, where their message is; one of the five again is marked as in full "
+     "ends with the limit and with where the finding is (the returned warnings, where its message is) and what "
+     "prints it; one of the five again is marked as printed "
      "earlier; another code of the function and the same count in another function are not affected", *_r26(_cap27))
 
 
@@ -2150,7 +2165,7 @@ def _mixed27():
     r2, out2, _ = _both27(rp.run_manifest, files=[f], study_card=_t27 / "nao27.json", show=False)
     codes = _codes26(r2)
     return (_codes26(r1) == ["file_missing"] and sorted(codes) == ["card_missing", "file_missing"]
-            and out2 == _line27("run_manifest", [c + (_EARLIER27 if c == "file_missing" else "") for c in codes])
+            and out2 == _line27("run_manifest", [c + (_EARLIER27 if c == "file_missing" else "") for c in codes], _TAIL27)
             + _full27([w for w in r2["warnings"] if w["code"] == "card_missing"]) and out2.count("  WARNING: ") == 1, (out1, out2))
 
 
@@ -2166,7 +2181,7 @@ def _synthetic27():
     outs = [rep("f", [f3, f4, old]) for _ in range(2)]
     no_code = (outs[0] == "  f (show=False): 3 finding(s): no code, k, no code\n  NOTICE: m\n    action: a\n  WARNING: m2\n"
                           "    action: a2\n    code: k\n  WARNING: old text\n"
-               and outs[1] == "  f (show=False): 3 finding(s): no code, k" + _EARLIER27 + ", no code\n  NOTICE: m\n    action: a\n"
+               and outs[1] == "  f (show=False): 3 finding(s): no code, k" + _EARLIER27 + ", no code" + _TAIL27 + "\n  NOTICE: m\n    action: a\n"
                               "  WARNING: old text\n"
                and rep("f", [f3, f4, old], True) == quiet(rp._print_findings, [f3, f4, old])[1]
                and rep("f", []) == "" and rep("f", [], True) == "")
@@ -2175,29 +2190,50 @@ def _synthetic27():
     ks = [rp._finding("notice", f"n{i}", "a", code="k") for i in range(7)]
     twice = rep("f", [ks[0], ks[0]]) == "  f (show=False): 2 finding(s): k, k\n" + _full27([ks[0], ks[0]])
     six = rep("f", ks[:7])                       # ks[0] was printed; four more fit; ks[5] and ks[6] are past the five
-    in_one_call = (six == "  f (show=False): 7 finding(s): k" + _EARLIER27 + ", k, k, k, k, k (NOTICE not in full), "
-                          "k (NOTICE not in full)" + _PAST27 + "\n" + _full27(ks[1:5]) and six.count(_PAST27) == 1)
+    in_one_call = (six == "  f (show=False): 7 finding(s): k" + _EARLIER_N27 + ", k, k, k, k, k (NOTICE, not in full), "
+                          "k (NOTICE, not in full)" + _PAST27 + _TAIL27 + "\n" + _full27(ks[1:5])
+                   and six.count(_PAST27) == 1 and six.count(_TAIL27) == 1)
+    rp._QUIET_SHOWN.clear()
+    alone = rep("f", ks[:7])                     # nothing printed before: the five come under the line that names the limit
+    born_here = (alone == "  f (show=False): 7 finding(s): k, k, k, k, k, k (NOTICE, not in full), k (NOTICE, not in full)"
+                 + _PAST27 + _TAIL27 + "\n" + _full27(ks[:5]) and "already" not in alone)
+    rp._QUIET_SHOWN.clear()
+    js = [rp._finding("warning", f"w{i}", "a", code="j") for i in range(6)]
+    rep("f", ks[:5] + js[:5])
+    levels = (rep("f", [ks[5], js[5]]) == "  f (show=False): 2 finding(s): k (NOTICE, not in full), j (WARNING, not in full)"
+              + _PAST27 + _TAIL27 + "\n"
+              and rep("f", [js[5], ks[5], ks[0]]) == "  f (show=False): 3 finding(s): j (WARNING, not in full), k (NOTICE, not in full), k"
+              + _EARLIER_N27 + _PAST27 + _TAIL27 + "\n")
+    rp._QUIET_SHOWN.clear()
+    a1, a2 = rp._finding("warning", "m", "act 1", code="k"), rp._finding("warning", "m", "act 2", code="k")
+    by_action = (rep("f", [a1]) == "  f (show=False): 1 finding(s): k\n" + _full27([a1])
+                 and rep("f", [a2]) == "  f (show=False): 1 finding(s): k\n" + _full27([a2])        # the same message, another action
+                 and rep("f", [a1, a2]) == "  f (show=False): 2 finding(s): k" + _EARLIER27 + ", k" + _EARLIER27 + _TAIL27 + "\n"
+                 and list(rp._QUIET_SHOWN[("f", "k")]) == [("m", "act 1"), ("m", "act 2")])
     rp._QUIET_SHOWN.clear()
     rep("f", ks[:4])
-    at_five = rep("f", [ks[4], ks[4]]) == "  f (show=False): 2 finding(s): k, k\n" + _full27([ks[4], ks[4]])    # the fifth, twice
+    at_five = (rep("f", [ks[4], ks[4]]) == "  f (show=False): 2 finding(s): k, k\n" + _full27([ks[4], ks[4]])    # the fifth, twice
+               and list(rp._QUIET_SHOWN[("f", "k")]) == [(f"n{i}", "a") for i in range(5)])
     rp._QUIET_SHOWN.clear()
     a, b = rp._finding("warning", "ma", "a", code="ka"), rp._finding("warning", "mb", "a", code="kb")
     two_codes = (rep("f", [a, b]) == "  f (show=False): 2 finding(s): ka, kb\n" + _full27([a, b])
-                 and rep("f", [a, b]) == "  f (show=False): 2 finding(s): ka" + _EARLIER27 + ", kb" + _EARLIER27 + "\n")
+                 and rep("f", [a, b]) == "  f (show=False): 2 finding(s): ka" + _EARLIER27 + ", kb" + _EARLIER27 + _TAIL27 + "\n")
     rp._QUIET_SHOWN.clear()
     as_bool = (all(rep("f", [f4], s) == _full27([f4]) for s in (1, np.True_, "yes"))
                and rp._QUIET_SHOWN == {} and rep("f", [f4], 0) == "  f (show=False): 1 finding(s): k\n" + _full27([f4])
-               and all(rep("f", [f4], s) == "  f (show=False): 1 finding(s): k" + _EARLIER27 + "\n" for s in (None, np.False_, 0)))
-    return (no_code and by_function and twice and in_one_call and at_five and two_codes and as_bool,
-            (no_code, by_function, twice, in_one_call, at_five, two_codes, as_bool, six))
+               and all(rep("f", [f4], s) == "  f (show=False): 1 finding(s): k" + _EARLIER27 + _TAIL27 + "\n" for s in (None, np.False_, 0)))
+    return (no_code and by_function and twice and in_one_call and born_here and levels and by_action and at_five and two_codes
+            and as_bool, (no_code, by_function, twice, in_one_call, born_here, levels, by_action, at_five, two_codes, as_bool, six))
 
 
 check("v2.12.27 _report_findings on findings made here: one without a code, or a plain string of an older function, "
      "is printed in full every time and named 'no code'; the same message from another function is printed in full "
-     "(the record is by function); the same message twice in one call comes twice and counts once, also when it is "
-     "the fifth; seven messages "
-     "of a code in one call print five and mark the two past them with the level of each, with the sentence on what "
-     "to do once; two new codes of one call are both recorded; show is read as a truth value (1, 0, None, a numpy "
+     "(the record is by function); the same text twice in one call comes twice and is recorded once, also when it is "
+     "the fifth; seven texts of a code in one call print five and mark the two past them with the level of each, "
+     "with the limit and what to do once at the end, in words that hold when the five come under that very line "
+     "(nothing printed before); a notice and a warning past the five in one call carry each its own level, in "
+     "either order; the same message with another action is another text and comes in full, and the record holds "
+     "the two pairs in the order they were printed; two new codes of one call are both recorded; show is read as a truth value (1, 0, None, a numpy "
      "bool); with show=True it prints what _print_findings prints, and with no finding nothing either way",
      *_r26(_synthetic27))
 
@@ -2208,8 +2244,11 @@ def _not_parsed27():
     rp._QUIET_SHOWN.clear()
     r, out, _ = _both27(rp.deliverable_check, [broken, bare], show=False)
     one, out1, _ = _both27(rp.deliverable_check, broken, show=True)
+    two, out2, _ = _both27(rp.deliverable_check, [broken, _w26("x = (\n", "ruim27c.py"), bare], show=False)
     return (_codes26(r) == ["script_not_parsed"] and r["warnings"][0]["message"].endswith("so its calls were not read" + clause)
             and out.count(clause) == 1 and "sem27b.py" not in out and r["scripts"][1]["run_manifest_calls"] == 0
+            and _codes26(two) == ["script_not_parsed"] * 2 and all(w["message"].endswith(clause) for w in two["warnings"])
+            and "ruim27c.py" in two["warnings"][1]["message"] and out2.count(clause) == 1 and out2.count("ruim27c.py") >= 1
             and one["warnings"][0]["message"].endswith(clause)
             and "the call to run_manifest was asked of no script, because one was not parsed." in out1, (out, out1))
 
@@ -2217,7 +2256,8 @@ def _not_parsed27():
 check("v2.12.27 deliverable_check: the message of script_not_parsed ends by saying that the call to run_manifest was "
      "asked of no script of this call (until v2.12.26 only the last line printed with show=True said it): with "
      "show=False, a script that does not compile and another without the manifest give that one finding, and the "
-     "second script is not named", *_r26(_not_parsed27))
+     "second script is not named; with two scripts that do not compile in one call, the message of each ends that way",
+     *_r26(_not_parsed27))
 
 
 class _Fails27(io.StringIO):
@@ -2263,9 +2303,9 @@ def _loop27():
     lines, rs = run(True)
     same, rs2 = run(False)
     plain = "  cross_check (show=False): 1 finding(s): routes_disagree"
-    return (len(lines) == 65 and lines.count(plain) == 5 and lines.count(plain + " (WARNING not in full)" + _PAST27) == 45
+    return (len(lines) == 65 and lines.count(plain) == 5 and lines.count(plain + _NOTFULL27 + _PAST27 + _TAIL27) == 45
             and sum(l.startswith("  WARNING: ") for l in lines) == 5 and len({r["warnings"][0]["message"] for r in rs}) == 50
-            and len(same) == 53 and same.count(plain) == 1 and same.count(plain + _EARLIER27) == 49
+            and len(same) == 53 and same.count(plain) == 1 and same.count(plain + _EARLIER27 + _TAIL27) == 49
             and sum(l.startswith("  WARNING: ") for l in same) == 1 and len({r["warnings"][0]["message"] for r in rs2}) == 1,
             (len(lines), len(same), lines[:2], same[-1]))
 
@@ -2476,8 +2516,9 @@ for _enc, _dest, _want in (
              and out.count(b"\n") == 5, (rc, out, err[-200:])))(*_sub27(_ACC27, e, d == "file"))))
 
 
-_SHORT27 = ("show=False does not silence a finding (v2.12.27): the call then prints one line with the code of each finding, "
-            "and in full each message it had not printed yet, up to 5 of a code in a process; the rest is in `warnings`.")
+_SHORT27 = ("show=False does not silence a finding (v2.12.27): the call prints one line with the code of each finding, and "
+            "in full each finding whose message and action it had not printed yet, up to 5 of a code in a process; the rest "
+            "is in `warnings`.")
 
 
 def _doc27(fn, what, verb):
@@ -2488,12 +2529,14 @@ def _doc27(fn, what, verb):
     said = f"`{fn} (show=False): N finding(s): <codes>`"
     return (doc.count("show (v2.12.27): True prints " + what + " and each finding. With show=False " + what + " " + verb
                       + " not printed and a finding is still not silent: the call prints one line, " + said) == 1
-            and doc.count("each finding whose message this function had not yet printed in full with show=False in the "
-                          "process, up to 5 different messages of one code. In the line, a finding already printed is "
-                          "marked \"(in full earlier in this process)\" and one past the 5 is marked with its level and "
-                          "\"not in full\": read it in `warnings`, or call again with show=True, which prints every "
-                          "finding. Every finding is in `warnings` either way, and a call with no finding prints nothing. "
-                          "A process started by fork inherits what its parent printed. Until v2.12.26 show=False printed "
+            and doc.count("each finding whose text (message and action) this function had not yet printed in full with "
+                          "show=False in the process, up to 5 different texts of one code. In the line, a finding whose "
+                          "text was already printed is marked with its level and \"same text in full earlier in this "
+                          "process\" (the same words: the mark does not tell two files of one name apart), and one past "
+                          "the 5 with its level and \"not in full\"; the line then ends by saying that such a finding is "
+                          "in the returned `warnings` and that a call with show=True prints it, as it prints every finding "
+                          "every time. Every finding is in `warnings` either way, and a call with no finding prints "
+                          "nothing. A process started by fork starts its own count. Until v2.12.26 show=False printed "
                           "nothing.") == 1
             and out.splitlines()[0] == "  " + said.strip("`").replace("N", "1").replace("<codes>", code), (out, said))
 
@@ -2502,7 +2545,8 @@ for _fn, _what, _verb in (("study_card", "the card", "is"), ("run_manifest", "th
                           ("deliverable_check", "the lines of the check", "are"), ("cross_check", "the line of the check", "is")):
     check(f"v2.12.27 {_fn}: the docstring says what show does, once, with the line of show=False in the form the "
          "function prints it (the line of a call is the docstring's with the count and the code filled in), the two "
-         "marks of the line as the function writes them, and how to see a finding again",
+         "marks of the line as the function writes them, what the first mark does not tell apart, and how to see a "
+         "finding again",
          *_r26(lambda f=_fn, w=_what, v=_verb: _doc27(f, w, v)))
 
 
@@ -2518,7 +2562,7 @@ def _doc_head27():
                     getattr(rp, fn).__doc__.find("the rest is in `warnings`."))
     return (all(n == 1 and 0 < k < e <= 1000 and 0 < d <= 1000 for n, k, e, d in ends.values())
             and _SHORT27.count(" 5 ") == 1 and rp._QUIET_MAX == 5
-            and all(c in _EARLIER27 + _PAST27 for c in ("in full earlier in this process", "not in full")), ends)
+            and all(c in _EARLIER27 + _NOTFULL27 for c in ("same text in full earlier in this process", "not in full")), ends)
 
 
 check("v2.12.27 the four docstrings say in one sentence, before the Returns block, that show=False does not silence a "
@@ -2533,7 +2577,162 @@ check("v2.12.27 docstrings: run_manifest says the file of path= is written befor
                   "result keeps the path as given." in " ".join(rp.deliverable_check.__doc__.split())
               and 'and "code" since v2.12.27: "routes_not_checked" (fewer than two routes), "routes_disagree", '
                   '"agreement_uninformative" or "check_weak"' in " ".join(rp.cross_check.__doc__.split()))))
+
+
+# ---- corrections of the second review (r2): what its mutants and its cases showed the checks above did not fix
+def _many27():
+    k3 = dict(question="q", estimand="e", design="d3")
+    two, three = _p27(), _p27()
+    rp.study_card(two, show=False, **_k26)
+    _hand27(two)
+    rp.study_card(three, show=False, **_k26)
+    rp.study_card(three, show=False, amend=True, reason="r1", **k3)
+    _hand27(three)
+    s1 = _w26("open('/mnt/user-data/a.csv')\nprint(1.5)\n", "quatro27a.py")
+    s2 = _w26("open('/mnt/user-data/b.csv')\nprint(2.5)\n", "quatro27b.py")
+    want = {"study_card": ["card_nonstandard_fields", "card_changed_by_hand"],
+            "run_manifest": ["card_changed_by_hand", "card_amended", "file_missing"],
+            "deliverable_check": ["forbidden_path", "forbidden_path", "no_run_manifest", "no_run_manifest"]}
+    calls = {"study_card": lambda: rp.study_card(two, show=False, amend=True, reason="r", contorls=1, **k3),
+             "run_manifest": lambda: rp.run_manifest(simulated=True, study_card=three, files=[_t27 / "nope.csv"], show=False),
+             "deliverable_check": lambda: rp.deliverable_check([s1, s2], show=False)}
+    got = {}
+    for fn, call in calls.items():
+        rp._QUIET_SHOWN.clear()
+        r, out, _ = _both27(call)
+        got[fn] = (_codes26(r) == want[fn] and out == _line27(fn, want[fn]) + _full27(r["warnings"])
+                   and out.count("    code: ") == len(want[fn]), out)
+    return all(v[0] for v in got.values()), {k: v[1] for k, v in got.items() if not v[0]}
+
+
+check("v2.12.27 show=False, a call that returns several findings (two of study_card, three of run_manifest, four of "
+     "deliverable_check; cross_check returns one at most): the line counts them all and names the code of each, in "
+     "the order of 'warnings', and each comes in full under it (the checks above gave one finding per call to "
+     "study_card: a function that reported only its first finding passed them)", *_r26(_many27))
+
+
+def _per_function27():
+    k3 = dict(question="q", estimand="e", design="d3")
+    rp._QUIET_SHOWN.clear()
+    outs = []
+    for _ in range(6):
+        card = _p27()
+        rp.study_card(card, show=False, **_k26)
+        _hand27(card)
+        outs.append(_both27(rp.study_card, card, show=False, amend=True, reason="r", **k3))
+    card = _p27()
+    rp.study_card(card, show=False, **_k26)
+    _hand27(card)
+    m, out_m, _ = _both27(rp.run_manifest, simulated=True, study_card=card, show=False)
+    return (all(o == _line27("study_card", ["card_changed_by_hand"]) + _full27(r["warnings"]) for r, o, _ in outs[:5])
+            and outs[5][1] == _line27("study_card", ["card_changed_by_hand" + _NOTFULL27], _PAST27 + _TAIL27)
+            and out_m == _line27("run_manifest", ["card_changed_by_hand"]) + _full27(m["warnings"])
+            and {k: len(v) for k, v in rp._QUIET_SHOWN.items()}
+            == {("study_card", "card_changed_by_hand"): 5, ("run_manifest", "card_changed_by_hand"): 1}, (outs[5][1], out_m))
+
+
+check("v2.12.27 show=False, the five are counted for each function: after study_card printed five cards changed by "
+     "hand (the sixth is marked 'not in full'), the same code from run_manifest, with another card, comes in full",
+     *_r26(_per_function27))
+
+
+def _weak27():
+    rp._QUIET_SHOWN.clear()
+    r1, out1, _ = _both27(rp.cross_check, {"ols": 0.300, "iv": 0.305}, se=0.1, label="elasticity", show=False)
+    r2, out2, _ = _both27(rp.cross_check, {"ols": 0.300, "iv": 0.310}, se=0.1, label="elasticity", show=False)
+    r3, out3, _ = _both27(rp.cross_check, {"ols": 0.300, "iv": 0.310}, se=0.1, label="elasticity", show=False)
+    w1, w2 = r1["warnings"][0], r2["warnings"][0]
+    da, db = Path(tempfile.mkdtemp()), Path(tempfile.mkdtemp())
+    for d in (da, db):
+        (d / "analise27.py").write_text("print(1.5)\n", encoding="utf-8")
+    fa, out_a, _ = _both27(rp.deliverable_check, da / "analise27.py", show=False)
+    fb, out_b, _ = _both27(rp.deliverable_check, db / "analise27.py", show=False)
+    return (_codes26(r1) == _codes26(r2) == ["check_weak"] and w1["message"] == w2["message"] and w1["action"] != w2["action"]
+            and "spread (0.005)" in w1["action"] and "spread (0.01)" in w2["action"]
+            and out1 == _line27("cross_check", ["check_weak"]) + _full27([w1]) and out2 == _line27("cross_check", ["check_weak"]) + _full27([w2])
+            and (out1 + out2).count("spread (0.005)") == 1 and (out1 + out2).count("spread (0.01)") == 1
+            and out3 == _line27("cross_check", ["check_weak" + _EARLIER27], _TAIL27)
+            and out_a == _line27("deliverable_check", ["no_run_manifest"]) + _full27(fa["warnings"])
+            and out_b == _line27("deliverable_check", ["no_run_manifest" + _EARLIER27], _TAIL27)
+            and fa["warnings"][0]["message"] == fb["warnings"][0]["message"] and fa["scripts"][0]["script"] != fb["scripts"][0]["script"],
+            (out2, out3, out_b))
+
+
+check("v2.12.27 show=False, a finding is the same text when its message and its action are the same: two weak checks "
+     "of one estimate with one message and two spreads (the spread is in the action) both come in full, each spread on "
+     "the screen once, where the second was marked as printed earlier before the second review; the second check "
+     "again is marked. A script of the same name in another folder gives the same words and is marked too: the mark "
+     "is about the text, as the docstring says", *_r26(_weak27))
+
+
+class _Again27(io.StringIO):
+    """A stream that, at its first write, makes the same call again, as another thread would between the moment a
+    call decides what to print and the moment it records it."""
+    def __init__(self, again):
+        super().__init__()
+        self.again, self.done = again, False
+
+    def write(self, text):
+        if not self.done:
+            self.done = True
+            self.again()
+        return super().write(text)
+
+
+def _once27():
+    ks = [rp._finding("warning", f"m{i}", "a", code="k") for i in range(6)]
+    rp._QUIET_SHOWN.clear()
+    stream = _Again27(lambda: rp._report_findings("f", [ks[0]], False))
+    with contextlib.redirect_stdout(stream):
+        rp._report_findings("f", [ks[0]], False)
+    twice = stream.getvalue().count("  WARNING: m0\n") == 2            # both calls printed it: neither had recorded it yet
+    held = list(rp._QUIET_SHOWN[("f", "k")])
+    outs = [quiet(rp._report_findings, "f", [k], False)[1] for k in ks[1:]]
+    return (twice and held == [("m0", "a")]
+            and all(o == "  f (show=False): 1 finding(s): k\n" + _full27([k]) for o, k in zip(outs[:4], ks[1:5]))
+            and outs[4] == "  f (show=False): 1 finding(s): k" + _NOTFULL27 + _PAST27 + _TAIL27 + "\n"
+            and isinstance(rp._QUIET_SHOWN[("f", "k")], dict), (twice, held, outs[3:]))
+
+
+check("v2.12.27 _report_findings records a text once: when the same call is made again while the first is printing "
+     "(a stream that calls it at its first write, in the place of a second thread), both print the finding and the "
+     "record holds it once, so four more texts of the code still come in full and the one after them is the first "
+     "marked 'not in full' (with a list, 8 threads on an unbuffered output spent the five on one message: second "
+     "review, 125 of 200 runs)", *_r26(_once27))
+
+
+def _codes_in_reach27():
+    tree = _ast.parse((ROOT / "econometrics" / "scripts" / "reporting.py").read_text(encoding="utf-8"))
+    raw = {n.name: _ast.get_docstring(n, clean=False) for n in tree.body if isinstance(n, _ast.FunctionDef)}
+    out = {fn: sorted(c for c in set(_finding_calls(fn)[1]) if f'"{c}"' not in raw[fn][:2500]) for fn in _CASES27}
+    block = {fn: sorted(c for c in set(_finding_calls(fn)[1])
+                        if f'"{c}"' not in raw[fn].split("Returns a dict (v", 1)[1].split("\n\n", 1)[0]) for fn in _CASES27}
+    return (out == {fn: [] for fn in _CASES27} and block == out
+            and sum(len(set(_finding_calls(fn)[1])) for fn in _CASES27) == 17, (out, block))
+
+
+check("v2.12.27 the four docstrings name every code their function passes (17 in all) in the Returns block, within "
+     "the first 2,500 characters of the docstring as written in the source, which is what a session reads: the "
+     "sentence added before the block had pushed the seven codes of run_manifest past them (second review)",
+     *_r26(_codes_in_reach27))
+_FORK27 = ("import os\nrp.cross_check({'a': 1.0, 'b': 3.0}, se=0.2, show=False)\nsys.stdout.flush()\npid = os.fork()\nif pid == 0:\n"
+           "    rp.cross_check({'a': 1.0, 'b': 3.0}, se=0.2, show=False)\n    sys.stdout.flush()\n    os._exit(0)\nos.waitpid(pid, 0)\n"
+           "rp.cross_check({'a': 1.0, 'b': 3.0}, se=0.2, show=False)\nprint(len(rp._QUIET_SHOWN[('cross_check', 'routes_disagree')]))\n")
+if hasattr(_os, "fork"):
+    check("v2.12.27 show=False in a process started by fork: the child starts with an empty record, as a new interpreter "
+         "does, and prints in full the finding its parent had printed (the line says 'earlier in this process' only of "
+         "what this process printed); the parent keeps its record, and its next call is marked (run in a new "
+         "interpreter: parent, child, parent)",
+         *_r26(lambda: (lambda rc, out, err: (
+             rc == 0 and out.count(b"  WARNING: ") == 2
+             and [x for x in out.decode("utf-8").splitlines() if "(show=False)" in x]
+             == ["  cross_check (show=False): 1 finding(s): routes_disagree"] * 2
+             + ["  cross_check (show=False): 1 finding(s): routes_disagree" + _EARLIER27 + _TAIL27]
+             and out.endswith(b"\n1\n"), (rc, out[-400:], err[-200:])))(*_sub27(_FORK27, "utf-8"))))
+else:
+    say("SKIP v2.12.27 show=False in a process started by fork: this system has no fork (Windows)")
 rp._QUIET_SHOWN.clear()
 
+sys.stdout = _STDOUT          # at exit Python flushes the stream sys.stdout names: the real one again
 say(f"\n{sum(results)}/{len(results)} checks passed")
 sys.exit(0 if all(results) else 1)

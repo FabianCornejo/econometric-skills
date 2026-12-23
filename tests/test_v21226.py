@@ -422,5 +422,6 @@ if version(reporting.SKILL_VERSION) == (2, 12, 26):
 else:
     say("SKIP the package check: it holds only while 2.12.26 is the current version")
 
+sys.stdout = _STDOUT          # at exit Python flushes the stream sys.stdout names: the real one again
 say(f"\n{sum(ok)}/{len(ok)} checks passed")
 sys.exit(0 if all(ok) else 1)

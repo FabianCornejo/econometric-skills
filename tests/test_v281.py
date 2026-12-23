@@ -300,5 +300,6 @@ v_ok = tuple(int(x) for x in reporting.SKILL_VERSION.split(".")) >= (2, 8, 1)   
 check("SKILL_VERSION is 2.8.1 or later and equals the marketplace's version", v_ok and vers == {reporting.SKILL_VERSION},
       (reporting.SKILL_VERSION, vers))
 
+sys.stdout = _STDOUT          # at exit Python flushes the stream sys.stdout names: the real one again
 say(f"\n{sum(ok)}/{len(ok)} checks passed")
 sys.exit(0 if all(ok) else 1)

@@ -109,51 +109,58 @@ def _print_findings(warnings_: list, indent: str = "  ") -> None:
             _out(f"{indent}WARNING: {w}")
 
 
-_QUIET_MAX = 5              # with show=False, the messages of one code a function prints in full in a process
-_QUIET_SHOWN: dict = {}     # (function, code) -> those messages, in the order they were printed
+_QUIET_MAX = 5              # with show=False, the texts of one code that a function prints in full in a process
+_QUIET_SHOWN: dict = {}     # (function, code) -> {(message, action): None}: those texts, in the order they were printed
+if hasattr(os, "register_at_fork"):          # a process started by fork has printed nothing itself: it starts empty,
+    os.register_at_fork(after_in_child=_QUIET_SHOWN.clear)                   # as a new interpreter does
 
 
 def _report_findings(func: str, warnings_: list, show: bool, indent: str = "  ") -> None:
     """What study_card, run_manifest, deliverable_check and cross_check print about their findings (v2.12.27). With
     show=True, each finding in full, as before. With show=False a finding is not silent either: the call prints one
     line with the function, the number of findings and the code of each, and under it, in full, each finding whose
-    message this function had not yet printed in full with show=False in this process, up to `_QUIET_MAX` different
-    messages of one code. In the line, a finding whose message was already printed is marked "(in full earlier in
-    this process)", and one past that number is marked with its level and "not in full", with what to do at the end
-    of the line: read the returned `warnings`. So three checks that disagree on three estimates print three findings,
-    and a loop of 2000 calls prints 2000 lines and at most five findings of a code. A finding without a code is
-    always printed in full. The messages are recorded after they were printed. With no finding and show=False nothing
-    is printed. Until v2.12.26 show=False printed nothing at all, and a finding was then only in the returned
-    `warnings` (and in the manifest file)."""
+    text (message and action) this function had not yet printed in full with show=False in this process, up to
+    `_QUIET_MAX` different texts of one code. In the line, a finding whose text was already printed is marked with
+    its level and "same text in full earlier in this process", and one past that number with its level and "not in
+    full"; a line with a mark ends by saying where the finding is (the returned `warnings`) and what prints it (a
+    call with show=True). So three checks that disagree on three estimates print three findings, and a loop of 2000
+    calls prints 2000 lines and at most five findings of a code. The text is the message and the action because one
+    finding, `check_weak`, has the number of the call (the spread) in its action. The same text from another file of
+    the same name counts as printed: the mark speaks of the words. A finding without a code is always printed in
+    full. The texts are recorded after they were printed, each once (the record is the keys of a dict, so two threads
+    that print one text leave one entry). With no finding and show=False nothing is printed. Until v2.12.26
+    show=False printed nothing at all, and a finding was then only in the returned `warnings` (and in the manifest
+    file)."""
     if show:
         _print_findings(warnings_, indent)
         return
     if not warnings_:
         return
-    full, parts, new, past = [], [], {}, False
+    full, parts, new, earlier, past = [], [], {}, False, False
     for w in warnings_:
         code = w.get("code") if isinstance(w, dict) else None
         if code is None:
             full.append(w)
             parts.append("no code")
             continue
-        key, message = (func, code), w["message"]
-        if message in _QUIET_SHOWN.get(key, ()):
-            parts.append(f"{code} (in full earlier in this process)")
-        elif message in new.get(key, ()) or len(_QUIET_SHOWN.get(key, ())) + len(new.get(key, ())) < _QUIET_MAX:
+        key, text = (func, code), (w["message"], w["action"])
+        if text in _QUIET_SHOWN.get(key, ()):
+            earlier = True
+            parts.append(f"{code} ({w['level'].upper()}, same text in full earlier in this process)")
+        elif text in new.get(key, ()) or len(_QUIET_SHOWN.get(key, ())) + len(new.get(key, ())) < _QUIET_MAX:
             full.append(w)
             parts.append(code)
-            if message not in new.setdefault(key, []):
-                new[key].append(message)
+            new.setdefault(key, {})[text] = None
         else:
             past = True
-            parts.append(f"{code} ({w['level'].upper()} not in full)")
+            parts.append(f"{code} ({w['level'].upper()}, not in full)")
     _out(f"{indent}{func} (show=False): {len(warnings_)} finding(s): " + ", ".join(parts)
-         + (f"; not in full: this function had already printed {_QUIET_MAX} messages of that code in this process, "
-            "read the returned warnings" if past else ""))
+         + (f"; not in full: past the {_QUIET_MAX} texts of one code that a function prints in full in a process" if past else "")
+         + ("; a finding not in full here is in the returned warnings, and a call with show=True prints it"
+            if earlier or past else ""))
     _print_findings(full, indent)
-    for key, messages in new.items():
-        _QUIET_SHOWN.setdefault(key, []).extend(messages)
+    for key, texts in new.items():
+        _QUIET_SHOWN.setdefault(key, {}).update(texts)
 
 
 COEF_TABLE_ACCEPTS = ("a fitted statsmodels or linearmodels result (or statsmodels marginal effects), an arch result, "
@@ -631,8 +638,8 @@ def study_card(path: str = "study_card.json", amend: bool = False, reason: str |
     """Write the study card (references/workflow.md §0) to a file BEFORE any estimate, with the time and a
     sha256 of its content, so that "design before data" and "declare the family of tests" can be checked
     afterwards: run_manifest(study_card=path) records the hash next to the results.
-    show=False does not silence a finding (v2.12.27): the call then prints one line with the code of each finding,
-    and in full each message it had not printed yet, up to 5 of a code in a process; the rest is in `warnings`.
+    show=False does not silence a finding (v2.12.27): the call prints one line with the code of each finding, and in full
+    each finding whose message and action it had not printed yet, up to 5 of a code in a process; the rest is in `warnings`.
 
     Returns a dict (v2.7.2: keys exact):
       "path"           str
@@ -643,7 +650,8 @@ def study_card(path: str = "study_card.json", amend: bool = False, reason: str |
       "amendments"     list of the amendments, each with its time and reason (run_manifest gives their count)
       "action"         str: "written", "unchanged" or "amended"
       "used"           dict, keys ["path", "action", "skill_version"]
-      "warnings"       list of dicts with keys ["level", "message", "action", "code"] (code since v2.12.26)
+      "warnings"       list of dicts with keys ["level", "message", "action", "code"] (code since v2.12.26); the codes
+                       are "card_nonstandard_fields", "card_changed_by_hand" and "card_amend_without_change"
 
     fields: question, estimand, design (required, not blank); assumption, y, treatment, X, W, Z, data,
     threats, robustness_plan, alpha, family_of_tests, mde; for a forecast, horizon, loss, benchmarks and
@@ -668,17 +676,18 @@ def study_card(path: str = "study_card.json", amend: bool = False, reason: str |
     a hash or delete the file). It is evidence of order for an honest workflow; for a third party, share
     the card (or commit it to version control) before estimating.
 
-    Returns path, sha256, created_utc, fields, amendments, `used` and `warnings` (level, message, action, code).
-    The codes (v2.12.26): "card_nonstandard_fields", "card_changed_by_hand" and "card_amend_without_change".
+    Returns path, sha256, created_utc, fields, amendments, `used` and `warnings` (level, message, action, code; the
+    three codes are in the block above).
 
     show (v2.12.27): True prints the card and each finding. With show=False the card is not printed and a finding is
     still not silent: the call prints one line, `study_card (show=False): N finding(s): <codes>`, and under it, in full
-    (level, message, action, code), each finding whose message this function had not yet printed in full with show=False
-    in the process, up to 5 different messages of one code. In the line, a finding already printed is marked "(in full
-    earlier in this process)" and one past the 5 is marked with its level and "not in full": read it in `warnings`, or
-    call again with show=True, which prints every finding. Every finding is in `warnings` either way, and a call with no
-    finding prints nothing. A process started by fork inherits what its parent printed. Until v2.12.26 show=False
-    printed nothing."""
+    (level, message, action, code), each finding whose text (message and action) this function had not yet printed in
+    full with show=False in the process, up to 5 different texts of one code. In the line, a finding whose text was
+    already printed is marked with its level and "same text in full earlier in this process" (the same words: the mark
+    does not tell two files of one name apart), and one past the 5 with its level and "not in full"; the line then ends
+    by saying that such a finding is in the returned `warnings` and that a call with show=True prints it, as it prints
+    every finding every time. Every finding is in `warnings` either way, and a call with no finding prints nothing. A
+    process started by fork starts its own count. Until v2.12.26 show=False printed nothing."""
     p = Path(path)
     try:
         fields = _nfc(json.loads(json.dumps(fields, default=_plain, allow_nan=False)))
@@ -812,8 +821,8 @@ def run_manifest(data: dict | pd.DataFrame | None = None, files: list | None = N
     skill, the random seed, the platform and the time, plus the headline results. Two runs that
     print the same hashes and versions should give the same numbers; if a number changes,
     compare manifests first. path='manifest.json' also writes it to disk.
-    show=False does not silence a finding (v2.12.27): the call then prints one line with the code of each finding,
-    and in full each message it had not printed yet, up to 5 of a code in a process; the rest is in `warnings`.
+    show=False does not silence a finding (v2.12.27): the call prints one line with the code of each finding, and in full
+    each finding whose message and action it had not printed yet, up to 5 of a code in a process; the rest is in `warnings`.
 
     Returns a dict (v2.7.2: keys exact):
       "created_utc"    str, ISO time
@@ -831,7 +840,9 @@ def run_manifest(data: dict | pd.DataFrame | None = None, files: list | None = N
       "study_card"     dict with keys ["path", "sha256", "sha256_recomputed", "intact", "created_utc", "amendments",
                        "amendment_reasons", "edited_by_hand"] ("amendments" a count here) when study_card= names a
                        card that can be read, else None (a missing or unreadable card is also a warning)
-      "warnings"       list of dicts with keys ["level", "message", "action", "code"] (code since v2.12.26)
+      "warnings"       list of dicts with keys ["level", "message", "action", "code"] (code since v2.12.26); the codes
+                       are "card_missing", "card_unreadable", "card_changed_by_hand",
+                       "card_hand_edit_before_amendment", "card_amended", "file_missing" and "no_source_file"
 
     Since v2.7.0: study_card='study_card.json' records the card's hash, creation time and amendments
     (reporting.study_card), and a card edited by hand is a warning; data passed without the source file
@@ -839,18 +850,18 @@ def run_manifest(data: dict | pd.DataFrame | None = None, files: list | None = N
     what lets another person check they start from the same data; simulated=True says the data were
     simulated in the script (no file to hash: the seed reproduces them) and silences that notice. A path in
     files= that does not exist is recorded as "missing" and is a warning. A card that cannot be read is a
-    warning, not an error, so the manifest is still written. Findings are in `warnings`, each with a code
-    (v2.12.26): "card_missing", "card_unreadable", "card_changed_by_hand", "card_hand_edit_before_amendment",
-    "card_amended", "file_missing" and "no_source_file".
+    warning, not an error, so the manifest is still written. Every finding is in `warnings`, with one of the seven
+    codes of the block above (v2.12.26).
 
     show (v2.12.27): True prints the manifest and each finding. With show=False the manifest is not printed and a
     finding is still not silent: the call prints one line, `run_manifest (show=False): N finding(s): <codes>`, and under
-    it, in full (level, message, action, code), each finding whose message this function had not yet printed in full
-    with show=False in the process, up to 5 different messages of one code. In the line, a finding already printed is
-    marked "(in full earlier in this process)" and one past the 5 is marked with its level and "not in full": read it in
-    `warnings`, or call again with show=True, which prints every finding. Every finding is in `warnings` either way, and
-    a call with no finding prints nothing. A process started by fork inherits what its parent printed. Until v2.12.26
-    show=False printed nothing.
+    it, in full (level, message, action, code), each finding whose text (message and action) this function had not yet
+    printed in full with show=False in the process, up to 5 different texts of one code. In the line, a finding whose
+    text was already printed is marked with its level and "same text in full earlier in this process" (the same words:
+    the mark does not tell two files of one name apart), and one past the 5 with its level and "not in full"; the line
+    then ends by saying that such a finding is in the returned `warnings` and that a call with show=True prints it, as
+    it prints every finding every time. Every finding is in `warnings` either way, and a call with no finding prints
+    nothing. A process started by fork starts its own count. Until v2.12.26 show=False printed nothing.
     The file of path= is written either way, before anything is printed."""
     if not isinstance(simulated, (bool, np.bool_)):
         raise ValueError("simulated must be True or False")
@@ -1115,8 +1126,8 @@ def deliverable_check(scripts, show: bool = True) -> dict:
     plugins/cache/<marketplace>/econometrics/<version>. It is a list, not every sandbox path. (2) A call to
     `run_manifest` in each script, except a script that another script of the same call imports (a module).
     `scripts` is one path or the list of the scripts of one delivery.
-    show=False does not silence a finding (v2.12.27): the call then prints one line with the code of each finding,
-    and in full each message it had not printed yet, up to 5 of a code in a process; the rest is in `warnings`.
+    show=False does not silence a finding (v2.12.27): the call prints one line with the code of each finding, and in full
+    each finding whose message and action it had not printed yet, up to 5 of a code in a process; the rest is in `warnings`.
 
     Returns a dict (v2.12.26: keys exact):
       "passed"    bool, True when none of the three findings below was produced; it covers nothing else
@@ -1160,12 +1171,14 @@ def deliverable_check(scripts, show: bool = True) -> dict:
 
     show (v2.12.27): True prints the lines of the check and each finding. With show=False the lines of the check are not
     printed and a finding is still not silent: the call prints one line, `deliverable_check (show=False): N finding(s):
-    <codes>`, and under it, in full (level, message, action, code), each finding whose message this function had not yet
-    printed in full with show=False in the process, up to 5 different messages of one code. In the line, a finding
-    already printed is marked "(in full earlier in this process)" and one past the 5 is marked with its level and "not
-    in full": read it in `warnings`, or call again with show=True, which prints every finding. Every finding is in
-    `warnings` either way, and a call with no finding prints nothing. A process started by fork inherits what its parent
-    printed. Until v2.12.26 show=False printed nothing.
+    <codes>`, and under it, in full (level, message, action, code), each finding whose text (message and action) this
+    function had not yet printed in full with show=False in the process, up to 5 different texts of one code. In the
+    line, a finding whose text was already printed is marked with its level and "same text in full earlier in this
+    process" (the same words: the mark does not tell two files of one name apart), and one past the 5 with its level and
+    "not in full"; the line then ends by saying that such a finding is in the returned `warnings` and that a call with
+    show=True prints it, as it prints every finding every time. Every finding is in `warnings` either way, and a call
+    with no finding prints nothing. A process started by fork starts its own count. Until v2.12.26 show=False printed
+    nothing.
     A script whose file name the output cannot encode (a byte that is not UTF-8 in the name) is printed with that
     byte as an escape, where the call raised UnicodeEncodeError before v2.12.27; the result keeps the path as given."""
     if isinstance(scripts, (str, os.PathLike)):
@@ -1260,8 +1273,8 @@ def cross_check(estimates, se: float | None = None, tol_se: float = 1.0, rel_tol
     assumptions agree if they are within tol_se standard errors; without se, they must agree to
     rel_tol (two implementations of the same estimator). Disagreement is a finding: report it,
     do not pick the most convenient number.
-    show=False does not silence a finding (v2.12.27): the call then prints one line with the code of each finding,
-    and in full each message it had not printed yet, up to 5 of a code in a process; the rest is in `warnings`.
+    show=False does not silence a finding (v2.12.27): the call prints one line with the code of each finding, and in full
+    each finding whose message and action it had not printed yet, up to 5 of a code in a process; the rest is in `warnings`.
 
     Returns a dict (v2.7.2: keys exact, the same with one route):
       "table"          DataFrame, one row per route, one column named by label (default: columns ["estimate"])
@@ -1302,12 +1315,14 @@ def cross_check(estimates, se: float | None = None, tol_se: float = 1.0, rel_tol
 
     show (v2.12.27): True prints the line of the check and each finding. With show=False the line of the check is not
     printed and a finding is still not silent: the call prints one line, `cross_check (show=False): N finding(s):
-    <codes>`, and under it, in full (level, message, action, code), each finding whose message this function had not yet
-    printed in full with show=False in the process, up to 5 different messages of one code. In the line, a finding
-    already printed is marked "(in full earlier in this process)" and one past the 5 is marked with its level and "not
-    in full": read it in `warnings`, or call again with show=True, which prints every finding. Every finding is in
-    `warnings` either way, and a call with no finding prints nothing. A process started by fork inherits what its parent
-    printed. Until v2.12.26 show=False printed nothing."""
+    <codes>`, and under it, in full (level, message, action, code), each finding whose text (message and action) this
+    function had not yet printed in full with show=False in the process, up to 5 different texts of one code. In the
+    line, a finding whose text was already printed is marked with its level and "same text in full earlier in this
+    process" (the same words: the mark does not tell two files of one name apart), and one past the 5 with its level and
+    "not in full"; the line then ends by saying that such a finding is in the returned `warnings` and that a call with
+    show=True prints it, as it prints every finding every time. Every finding is in `warnings` either way, and a call
+    with no finding prints nothing. A process started by fork starts its own count. Until v2.12.26 show=False printed
+    nothing."""
     if not 0 < alpha < 1:
         raise ValueError("alpha must be in (0, 1)")
     if isinstance(estimates, dict) and any(isinstance(v, dict) for v in estimates.values()):
