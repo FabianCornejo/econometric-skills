@@ -79,13 +79,18 @@ jobs:
           echo "running $(wc -l < "$logs/order.txt") test files, $jobs at a time, then alone: $alone"
           xargs -P "$jobs" -I{} bash -c 'one "$1"' _ {} < "$logs/order.txt" || status=1
           for s in $alone; do if [ -f "tests/$s.py" ]; then one "tests/$s.py"; fi; done
-          # one group per file, in alphabetical order; a file without a recorded exit code counts as failed
+          # one group per file, in alphabetical order; a file without a recorded exit code counts as failed, and so
+          # does one without its final line (v2.12.27)
           for t in tests/test_*.py; do
             b="$(basename "$t" .py)"
             echo "::group::$t ($(cat "$logs/$b.sec" 2>/dev/null || echo "?") s)"
             cat "$logs/$b.log" 2>/dev/null
             echo "::endgroup::"
             if [ "$(cat "$logs/$b.rc" 2>/dev/null)" != "0" ]; then echo "::error::$t failed"; status=1; fi
+            # v2.12.27: a file whose log has no line "N/M checks passed" counts as failed too. Its exit code can be 0 with
+            # its lines lost: under `coverage run` eight files that wrote their lines to a saved stream, with no flush,
+            # left this job green with their logs cut or empty
+            if ! grep -qE '^[0-9]+/[0-9]+ checks passed' "$logs/$b.log" 2>/dev/null; then echo "::error::$t printed no 'N/M checks passed' line"; status=1; fi
           done
           exit $status
       - name: Line coverage report by VALIDATION.md level (no threshold)
@@ -187,6 +192,8 @@ jobs:
             grep -E "^FAIL|checks passed|Traceback|Error" "$RUNNER_TEMP/one.log" || true
             echo "::endgroup::"
             tail -n 1 "$RUNNER_TEMP/one.log"
+            # v2.12.27: no line "N/M checks passed" in the log counts as failed (see the job above)
+            if ! grep -qE '^[0-9]+/[0-9]+ checks passed' "$RUNNER_TEMP/one.log"; then echo "::error::$t printed no 'N/M checks passed' line"; status=1; fi
           done
           exit $status
 
@@ -245,13 +252,16 @@ jobs:
           echo "running $(wc -l < "$logs/order.txt") test files, $jobs at a time, then alone: $alone"
           xargs -P "$jobs" -I{} bash -c 'one "$1"' _ {} < "$logs/order.txt" || status=1
           for s in $alone; do if [ -f "tests/$s.py" ]; then one "tests/$s.py"; fi; done
-          # one group per file, in alphabetical order; a file without a recorded exit code counts as failed
+          # one group per file, in alphabetical order; a file without a recorded exit code counts as failed, and so
+          # does one without its final line (v2.12.27)
           for t in tests/test_*.py; do
             b="$(basename "$t" .py)"
             echo "::group::$t ($(cat "$logs/$b.sec" 2>/dev/null || echo "?") s)"
             cat "$logs/$b.log" 2>/dev/null
             echo "::endgroup::"
             if [ "$(cat "$logs/$b.rc" 2>/dev/null)" != "0" ]; then echo "::error::$t failed"; status=1; fi
+            # v2.12.27: a file whose log has no line "N/M checks passed" counts as failed too (see the Linux job above)
+            if ! grep -qE '^[0-9]+/[0-9]+ checks passed' "$logs/$b.log" 2>/dev/null; then echo "::error::$t printed no 'N/M checks passed' line"; status=1; fi
           done
           exit $status
       - name: Worked examples run end to end

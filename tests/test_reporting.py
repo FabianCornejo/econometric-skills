@@ -27,12 +27,15 @@ results = []
 # also with show=False. Many older checks below make such calls outside any capture, and their lines would come between
 # the PASS and FAIL lines of this file (203 of them in the first commit of the release). What a check does not capture
 # itself goes to this buffer; the lines of this file (PASS, FAIL, SKIP, the count) go to the real output through say().
+# say() flushes each line: at exit Python flushes the stream that sys.stdout names, which is the buffer, and the real
+# output only when the object is released. Under `coverage run` it is not, and the last block of the lines of this
+# file was lost with exit code 0 (the CI job that measures coverage, second CI of this release's corrections).
 _STDOUT = sys.stdout
 sys.stdout = io.StringIO()
 
 
 def say(*a):
-    print(*a, file=_STDOUT)
+    print(*a, file=_STDOUT, flush=True)
 
 
 

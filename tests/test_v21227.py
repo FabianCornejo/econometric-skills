@@ -514,6 +514,69 @@ def _card_field():
 check("the limit both texts state, tried: a study card with such text in a field is refused with the interpreter's "
       "error (UnicodeEncodeError)", _card_field)
 
+# ---- the test files that send what their checks do not capture to a buffer
+def _buffered_files():
+    """{name: tree} of the test files whose module replaces sys.stdout with an io.StringIO for the rest of the file."""
+    out = {}
+    for q in sorted((ROOT / "tests").glob("test_*.py")):
+        tree = ast.parse(q.read_text(encoding="utf-8"))
+        if any(isinstance(n, ast.Assign) and len(n.targets) == 1 and ast.unparse(n.targets[0]) == "sys.stdout"
+               and ast.unparse(n.value) == "io.StringIO()" for n in tree.body):
+            out[q.name] = tree
+    return out
+
+
+def _say_flushes():
+    bad = []
+    files = _buffered_files()
+    for name, tree in files.items():
+        say = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "say"]
+        prints = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and getattr(n.func, "id", None) == "print"]
+        inside = [n for n in ast.walk(say[0]) if isinstance(n, ast.Call) and getattr(n.func, "id", None) == "print"] if say else []
+        kw = {k.arg: ast.unparse(k.value) for k in prints[0].keywords} if len(prints) == 1 else {}
+        if not (len(say) == 1 and len(prints) == 1 and inside == prints and kw == {"file": "_STDOUT", "flush": "True"}):
+            bad.append((name, len(say), [(n.lineno, [k.arg for k in n.keywords]) for n in prints]))
+    return len(files) >= 8 and bad == [], (sorted(files), bad)
+
+
+check("the test files that replace sys.stdout with a buffer for the whole file (eight or more: what their checks do "
+      "not capture goes there) write their own lines through say(), the only call to print() in the file, to the "
+      "saved stream and with flush=True: a line printed otherwise would go to the buffer, and one not flushed was "
+      "lost at exit under `coverage run` (the second CI of the corrections of this release)", _say_flushes)
+
+_LEAK = ("import ctypes, sys\n"
+         "ctypes.pythonapi.Py_IncRef(ctypes.py_object(sys.stdout))       # a reference to the stream that is never released\n")
+
+
+def _to_file(code, *args):
+    """(exit code, what a new interpreter wrote to a file given as its standard output) with the output buffered:
+    PYTHONUNBUFFERED is taken out of the environment."""
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONUNBUFFERED"}
+    log = new(".log")
+    with open(log, "wb") as fo:
+        p = subprocess.run([sys.executable, "-B", "-c", code, *args], stdout=fo, stderr=subprocess.PIPE, env=env)
+    return p.returncode, log.read_bytes().replace(b"\r\n", b"\n").decode("utf-8", "replace")
+
+
+# The condition in which a line that was not flushed is lost: sys.stdout replaced, and the saved stream never released.
+_lost = _to_file(_LEAK + "import io\nout = sys.stdout\nsys.stdout = io.StringIO()\nprint('a line with no flush', file=out)\n")
+_kept = _to_file(_LEAK + "import io\nout = sys.stdout\nsys.stdout = io.StringIO()\nprint('a line with a flush', file=out, flush=True)\n")
+if _lost == (0, "") and _kept == (0, "a line with a flush\n"):
+    def _lines_survive():
+        target = ROOT / "tests" / "test_v21226.py"
+        rc, text = _to_file(_LEAK + "import runpy\nt = sys.argv[1]\nsys.argv = [t]\nrunpy.run_path(t, run_name='__main__')\n", str(target))
+        final = re.findall(r"^(\d+)/(\d+) checks passed$", text, re.M)
+        return (rc == 0 and len(final) == 1 and final[0][0] == final[0][1] and len(re.findall(r"^PASS ", text, re.M)) == int(final[0][0])
+                and "test_v21226.py" in _buffered_files(), (rc, final, text[-200:]))
+
+    check("one of those files, run in a new interpreter with its output buffered, sent to a file, and the stream never "
+          "released (the condition in which, here, a line printed with no flush is lost and one printed with a flush is "
+          "kept: both tried first): tests/test_v21226.py writes every PASS line and its final line", _lines_survive)
+else:
+    print("SKIP the lines of a file that prints through say() survive a stream that is never released: in this "
+          f"interpreter that condition does not lose a line printed with no flush (tried: {_lost}, {_kept}), so the "
+          "check would pass for any say()")
+
 # ---- VALIDATION.md, the tests named in the entry, counts and package
 val = read("VALIDATION.md")
 check("VALIDATION.md: the rows of the four functions say what changed in v2.12.27, each once, and the count of "
