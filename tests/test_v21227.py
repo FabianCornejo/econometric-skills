@@ -684,8 +684,9 @@ _SYN = {   # a file as the eight are, and the five variants of the second review
                                                    "    print(*a, file=_REAL, flush=True)\nsay('PASS a')\nsys.stdout = _REAL\nsay('1/1 checks passed')\n",
     "a line written with sys.stdout.write": "import io, sys\n_REAL = sys.stdout\nsys.stdout = io.StringIO()\ndef say(*a):\n"
                                             "    print(*a, file=_REAL, flush=True)\nsys.stdout.write('FAIL a\\n')\nsys.stdout = _REAL\nsay('0/1 checks passed')\n",
+    # with no other assignment to sys.stdout in the file: a rule that knew the buffer by its spelling would not see this one
     "the buffer spelled another way, lines by a plain print": "import io as _io, sys\n_REAL = sys.stdout\nsys.stdout = _io.StringIO(newline=None)\n"
-                                                              "print('PASS a')\nsys.stdout = _REAL\nprint('1/1 checks passed')\n",
+                                                              "print('PASS a')\nprint('1/1 checks passed')\n",
     "no flush": "import io, sys\n_REAL = sys.stdout\nsys.stdout = io.StringIO()\ndef say(*a):\n    print(*a, file=_REAL)\n"
                 "say('PASS a')\nsys.stdout = _REAL\nsay('1/1 checks passed')\n",
     "sys.stdout not given back": "import io, sys\n_REAL = sys.stdout\nsys.stdout = io.StringIO()\ndef say(*a):\n"
