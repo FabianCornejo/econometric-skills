@@ -371,6 +371,57 @@ for case, kw in ((" (two routes, se)", dict(estimates={"a": 1.0, "b": 1.1}, se=0
               np.isnan(cc["spread"]) and cc["agree"] is None and cc["note"] == ""
               and "NaN with one route" in ent["spread"] and "None when nothing was checked" in ent["agree"])
 
+# v2.12.26: deliverable_check (a script that passes, one with two findings, a delivery with a script that does not
+# compile), and the fourth key of the findings of study_card and run_manifest (checked above on the real lists)
+blk = head_check("deliverable_check", rp.deliverable_check)
+ent = ent_of("deliverable_check", blk)
+_dcd = Path(tempfile.mkdtemp())
+(_dcd / "ok.py").write_text("import reporting\nreporting.run_manifest(simulated=True)\n", encoding="utf-8")
+(_dcd / "bad.py").write_text('D = "/home/claude/x.csv"\n', encoding="utf-8")
+(_dcd / "broken.py").write_text("def f(:\n", encoding="utf-8")
+(_dcd / "main.py").write_text("import helper\nimport reporting\nreporting.run_manifest(simulated=True)\n", encoding="utf-8")
+(_dcd / "helper.py").write_text("def f():\n    return 1\n", encoding="utf-8")
+_dcr = {}
+for case, arg in ((" (passes)", _dcd / "ok.py"), (" (two findings)", _dcd / "bad.py"),
+                  (" (a script that does not compile)", [_dcd / "ok.py", _dcd / "broken.py"]),
+                  (" (a script and the module it imports)", [_dcd / "main.py", _dcd / "helper.py"])):
+    try:
+        _dcr[case] = dc = rp.deliverable_check(arg, show=False)
+    except Exception as e_:                    # a call that raises is a FAIL line here, not the end of this file
+        check(f"deliverable_check{case}: the call returns", False, f"{type(e_).__name__}: {e_}")
+        _dcr[case] = {"passed": None, "scripts": [], "used": {}, "warnings": []}
+        continue
+    keys_check("deliverable_check", blk, dc, case)
+    sub_check("deliverable_check", ent, "used", dc["used"].keys())
+check("deliverable_check: a path found has the keys the block gives for \"forbidden_paths\"; \"run_manifest_calls\" is "
+      "None exactly for the script that did not compile; \"passed\" is True exactly with no finding",
+      [list(h_) for r_ in _dcr[" (two findings)"]["scripts"] for h_ in r_["forbidden_paths"]] == [lists(ent["scripts"], "keys")[1]]
+      and [r_["run_manifest_calls"] for r_ in _dcr[" (a script that does not compile)"]["scripts"]] == [1, None]
+      and [d_["passed"] for d_ in _dcr.values()] == [True, False, False, True]
+      and [bool(d_["warnings"]) for d_ in _dcr.values()] == [False, True, True, False],
+      {k_: (d_["passed"], d_["scripts"]) for k_, d_ in _dcr.items()})
+check("deliverable_check: \"imported_by\" is, as the block says, the names of the scripts of the call that import the "
+      "script, and None when a script of the call was not parsed: the module has the name of the script that imports "
+      "it, the two rows of the call with a script that does not compile have None, and every other row has an empty "
+      "list",
+      [r_.get("imported_by") for r_ in _dcr[" (a script and the module it imports)"]["scripts"]] == [[], ["main.py"]]
+      and [r_.get("imported_by", "no key") for r_ in _dcr[" (a script that does not compile)"]["scripts"]] == [None, None]
+      and [r_.get("imported_by") for k_ in (" (passes)", " (two findings)") for r_ in _dcr[k_]["scripts"]] == [[], []]
+      and ("the names of the scripts of the call that import it, None when a script of the call was not parsed"
+           in " ".join(ent["scripts"].split())),
+      [r_.get("imported_by", "no key") for d_ in _dcr.values() for r_ in d_["scripts"]])
+check("deliverable_check: the three codes the block names are the ones the four cases give, and every finding is a "
+      "warning, as the block says",
+      {w_.get("code") for d_ in _dcr.values() for w_ in d_["warnings"]}
+      == {"forbidden_path", "no_run_manifest", "script_not_parsed"}
+      == set(re.findall(r'"([a-z_]+)"', ent["warnings"].split("the codes are", 1)[1]))
+      and {w_["level"] for d_ in _dcr.values() for w_ in d_["warnings"]} == {"warning"} and 'level "warning"' in ent["warnings"])
+check("study_card and run_manifest: the findings checked above carry a code (the fourth key the blocks give since "
+      "v2.12.26), a text in lower case with underscores",
+      all(re.fullmatch(r"[a-z][a-z0-9_]*", w_.get("code") or "") for w_ in sc["warnings"] + mf["warnings"] + mf1["warnings"])
+      and len(sc["warnings"] + mf["warnings"] + mf1["warnings"]) >= 3,
+      [w_.get("code") for w_ in sc["warnings"] + mf["warnings"] + mf1["warnings"]])
+
 # ============================================================ 4. inference and data_prep
 blk = head_check("describe_dist", inf.describe_dist)
 ent = ent_of("describe_dist", blk)

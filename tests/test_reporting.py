@@ -881,5 +881,1006 @@ check("v2.12.17 cross_check docstring: 'warnings' is a list of findings since v2
       "list of findings, each {\"level\", \"message\", \"action\"} (since v2.12.17" in rp.cross_check.__doc__)
 
 
+# ---------------------------------------------------------------------------------------------------------------
+# v2.12.26: deliverable_check (PRA-07, the layer that reads a script with no judgment) and the code of a finding
+# (PRA-09). The function is not a statistic, so its "known truth" is a set of minimal pairs: a script with the
+# violation planted and its twin without it, with the expected line, kind and text written here (the paths are the
+# ones seen in a Claude cloud session and in the Claude Code scratchpad on Windows, and the folder section 4 of
+# SKILL.md names). Its comparison with another route (the transcript detector of the development repository, on the
+# scripts of 38 saved sessions) is in claude/medicoes-v2.12.26.md there; it cannot run here.
+# ---------------------------------------------------------------------------------------------------------------
+import ast as _ast  # noqa: E402
+import os as _os  # noqa: E402
+
+
+def _r26(f):
+    """(result, detail) of a condition written as a function, for check(name, *_r26(f)): an exception is a FAIL line,
+    not a crash of the file (a crash is not a caught mutant)."""
+    try:
+        r = f()
+    except Exception as e:  # noqa: BLE001
+        return False, f"{type(e).__name__}: {e}"
+    return (bool(r[0]), r[1]) if isinstance(r, tuple) else (bool(r), "")
+
+
+_d26 = Path(tempfile.mkdtemp()) / "pasta com espaco"     # a folder with a space in its name, as on the user's machine
+_d26.mkdir()
+_n26 = [0]
+
+
+def _w26(text, name=None, raw=None):
+    _n26[0] += 1
+    q = _d26 / (name or f"s{_n26[0]:03d}.py")
+    q.write_bytes(raw if raw is not None else text.encode("utf-8"))
+    return q
+
+
+def _dc26(*paths, **kw):
+    return rp.deliverable_check(paths[0] if len(paths) == 1 else list(paths), show=kw.pop("show", False), **kw)
+
+
+def _codes26(r):
+    return [w.get("code") for w in r["warnings"]]
+
+
+_TAIL = "import reporting\nreporting.run_manifest(simulated=True)\n"
+_SAND, _CACHE = "a Claude sandbox path", "the versioned plugin cache folder"
+
+# ---- the code of a finding
+check("v2.12.26 _finding: without a code the dict has the three keys of every earlier version, in order; with one, "
+     "'code' is the fourth",
+     *_r26(lambda: (list(rp._finding("notice", "m", "a")) == ["level", "message", "action"]
+              and list(rp._finding("warning", "m", "a", code="card_missing")) == ["level", "message", "action", "code"]
+              and rp._finding("warning", "m", "a", code="card_missing")["code"] == "card_missing")))
+for _bad in ("Card", "a__b", "_a", "a_", "1a", "a b", "a-b", "", 3, ["a"]):
+    check(f"v2.12.26 _finding refuses the code {_bad!r} (lower case, digits and single underscores, starting with a letter)",
+         *_r26(lambda b=_bad: bool(raises(rp._finding, "notice", "m", "a", code=b))))
+check("v2.12.26 _finding refuses a code that is not text, even when its text form looks like a code",
+     *_r26(lambda: bool(raises(rp._finding, "notice", "m", "a", code=type("C", (), {"__str__": lambda self: "abc"})()))))
+check("v2.12.26 _finding accepts 'a', 'a1' and 'no_run_manifest'",
+     *_r26(lambda: [rp._finding("notice", "m", "a", code=c)["code"] for c in ("a", "a1", "no_run_manifest")]
+     == ["a", "a1", "no_run_manifest"]))
+check("v2.12.26 _print_findings: the code is a third line, and the two lines of earlier versions are unchanged; a "
+     "finding without a code and a plain string print as before",
+     *_r26(lambda: (quiet(rp._print_findings, [rp._finding("notice", "m1", "a1", code="k1"), rp._finding("warning", "m2", "a2"),
+                                         "old"])[1]
+              == "  NOTICE: m1\n    action: a1\n    code: k1\n  WARNING: m2\n    action: a2\n  WARNING: old\n")))
+
+# ---- the codes of study_card and run_manifest: each finding produced, each with its code
+_t26 = Path(tempfile.mkdtemp())
+_df26 = pd.DataFrame({"y": [1.0, 2.0], "x": [0.0, 1.0]})
+_k26 = dict(question="q", estimand="e", design="d")
+
+
+def _sc_codes():
+    out = {}
+    out["nonstandard"] = rp.study_card(_t26 / "a.json", show=False, contorls=1, **_k26)["warnings"]
+    rp.study_card(_t26 / "b.json", show=False, **_k26)
+    out["amend_same"] = rp.study_card(_t26 / "b.json", show=False, amend=True, reason="r", **_k26)["warnings"]
+    card = json.loads((_t26 / "b.json").read_text(encoding="utf-8"))
+    card["fields"]["design"] = "changed by hand"
+    (_t26 / "b.json").write_text(json.dumps(card), encoding="utf-8")
+    out["by_hand"] = rp.study_card(_t26 / "b.json", show=False, amend=True, reason="r2", question="q", estimand="e",
+                                   design="d3")["warnings"]
+    return out
+
+
+def _rm_codes():
+    out = {}
+    out["missing"] = rp.run_manifest(simulated=True, study_card=_t26 / "none.json", show=False)["warnings"]
+    out["folder"] = rp.run_manifest(simulated=True, study_card=_t26, show=False)["warnings"]
+    (_t26 / "junk.json").write_text("not a card", encoding="utf-8")
+    out["unreadable"] = rp.run_manifest(simulated=True, study_card=_t26 / "junk.json", show=False)["warnings"]
+    out["amended_after_hand_edit"] = rp.run_manifest(simulated=True, study_card=_t26 / "b.json", show=False)["warnings"]
+    rp.study_card(_t26 / "c.json", show=False, **_k26)
+    card = json.loads((_t26 / "c.json").read_text(encoding="utf-8"))
+    card["fields"]["design"] = "changed by hand"
+    (_t26 / "c.json").write_text(json.dumps(card), encoding="utf-8")
+    out["by_hand"] = rp.run_manifest(simulated=True, study_card=_t26 / "c.json", show=False)["warnings"]
+    out["file_missing"] = rp.run_manifest(files=[_t26 / "nope.csv"], show=False)["warnings"]
+    out["no_source"] = rp.run_manifest(data={"d": _df26}, show=False)["warnings"]
+    return out
+
+
+_sc26, _rm26 = {}, {}
+check("v2.12.26: the cases that produce each finding of study_card and run_manifest run", *_r26(lambda: (
+    _sc26.update(_sc_codes()) or _rm26.update(_rm_codes()) or (len(_sc26) == 3 and len(_rm26) == 7))))
+_want_sc = {"nonstandard": ["card_nonstandard_fields"], "amend_same": ["card_amend_without_change"],
+            "by_hand": ["card_changed_by_hand"]}
+_want_rm = {"missing": ["card_missing"], "folder": ["card_missing"], "unreadable": ["card_unreadable"],
+            "amended_after_hand_edit": ["card_hand_edit_before_amendment", "card_amended"],
+            "by_hand": ["card_changed_by_hand"], "file_missing": ["file_missing"], "no_source": ["no_source_file"]}
+for _fn, _got, _want in (("study_card", _sc26, _want_sc), ("run_manifest", _rm26, _want_rm)):
+    for _case, _w in _want.items():
+        check(f"v2.12.26 {_fn}, {_case}: code(s) {_w}, each finding with the four keys in order",
+             *_r26(lambda g=_got, c=_case, w=_w: ([x.get("code") for x in g[c]] == w
+                                            and all(list(x) == ["level", "message", "action", "code"] for x in g[c]),
+                                            g.get(c))))
+
+
+def _finding_calls(func):
+    """(calls to _finding in the function, how many of them pass code= as a text written in the source)."""
+    src = Path(rp.__file__).read_text(encoding="utf-8")
+    node = [n for n in _ast.parse(src).body if isinstance(n, _ast.FunctionDef) and n.name == func][0]
+    calls = [n for n in _ast.walk(node) if isinstance(n, _ast.Call) and getattr(n.func, "id", None) == "_finding"]
+    coded = [k.value.value for n in calls for k in n.keywords
+             if k.arg == "code" and isinstance(k.value, _ast.Constant) and isinstance(k.value.value, str)]
+    return len(calls), coded
+
+
+for _fn, _n, _set in (("study_card", 3, {"card_nonstandard_fields", "card_changed_by_hand", "card_amend_without_change"}),
+                      ("run_manifest", 7, {"card_missing", "card_unreadable", "card_changed_by_hand",
+                                           "card_hand_edit_before_amendment", "card_amended", "file_missing",
+                                           "no_source_file"}),
+                      ("deliverable_check", 3, {"forbidden_path", "no_run_manifest", "script_not_parsed"})):
+    check(f"v2.12.26 {_fn}: every finding in the source has a code, the codes are the ones its docstring names, and each "
+         "was produced above or below (a code is part of the result: renaming one fails here)",
+         *_r26(lambda f=_fn, n=_n, st=_set: (_finding_calls(f)[0] == len(_finding_calls(f)[1]) >= n
+                                       and set(_finding_calls(f)[1]) == st
+                                       and all(f'"{c}"' in getattr(rp, f).__doc__ for c in st), _finding_calls(f))))
+
+# ---- a sandbox path or the versioned cache folder: pairs
+_FORB = [
+    ("a sandbox home folder in a string", 'D = "/home/claude/dados.csv"\n', [(1, _SAND, "/home/claude")]),
+    ("its twins: other users' homes (a longer name, a dot, a hyphen after claude)",
+     'D = "/home/claudia/dados.csv"\nE = "/home/claude.bak/x"\nF = "/home/claudette/x"\nG = "/home/claude-old/x"\n', []),
+    ("the home folder after file://, and after a space in a comment",
+     'U = "file:///home/claude/x.csv"\n# saved in /home/claude/x.csv\n', [(1, _SAND, "/home/claude"), (2, _SAND, "/home/claude")]),
+    ("its twins: a longer path, two URLs and a relative path that only contain /home/claude (a letter, a digit or a "
+     "dot before it)",
+     'D = "/data/home/claude/x.csv"\nU = "https://example.com/home/claude/x"\nV = "http://127.0.0.1/home/claude/x"\n'
+     'W = "./home/claude/x"\n', []),
+    ("the uploads folder in a comment, on the second line", "x = 1\n# saved in /mnt/user-data/outputs/a.csv\n",
+     [(2, _SAND, "/mnt/user-data")]),
+    ("its twins: /mnt/user-database, /mnt/user-data-old, /mnt/data and /mnt/projects",
+     'A = "/mnt/user-database/a"\nB = "/mnt/data/b"\nC = "/mnt/user-data-old/c"\nD = "/mnt/projects/d"\n', []),
+    ("the skills folder of a cloud session", 'S = "/mnt/skills/user/econometrics"\n', [(1, _SAND, "/mnt/skills")]),
+    ("the project folder of a cloud session", 'S = "/mnt/project/a.csv"\n', [(1, _SAND, "/mnt/project")]),
+    ("the attachments folder of a cloud session", 'S = "/mnt/attach/a.csv"\n', [(1, _SAND, "/mnt/attach")]),
+    ("the session's temporary folder", 'T = "/tmp/claude-0/x.csv"\n', [(1, _SAND, "/tmp/claude-0")]),
+    ("the temporary folder with no suffix", 'T = "/tmp/claude/x.csv"\n', [(1, _SAND, "/tmp/claude")]),
+    ("its twin: /tmp/claudette and /tmp/dados", 'T = "/tmp/claudette/x.csv"\nU = "/tmp/dados/x.csv"\n', []),
+    ("the temporary folder with another number", 'T = "/tmp/claude-501/x.csv"\n', [(1, _SAND, "/tmp/claude-501")]),
+    ("its twins: a folder of the user's own whose name starts with claude- (the tail is a number and no more)",
+     'T = "/tmp/claude-notes/x.csv"\nU = "/tmp/claude-0a/x"\nV = "/tmp/claude-code-test/y"\n', []),
+    ("a path after =, after ( and after a hyphen (what the left side excludes is a letter, a digit, a dot, ~ and })",
+     'A = "--out=/home/claude/x"\nB = "(/mnt/skills/a)"\nC = "x-/tmp/claude/y"\n',
+     [(1, _SAND, "/home/claude"), (2, _SAND, "/mnt/skills"), (3, _SAND, "/tmp/claude")]),
+    ("its twins: a path after the closing brace of an interpolated piece, which makes it a longer path",
+     'base = "."\nA = f"{base}/mnt/user-data/a.csv"\nB = "{}/home/claude".format(base)\nC = "${HOME}/tmp/claude/x"\n'
+     'D = f"{base}/root/.claude/x"\n', []),
+    ("the Claude Code scratchpad on Windows, raw string",
+     'P = r"C:\\Users\\FABIAN~1\\AppData\\Local\\Temp\\claude\\75177abc64f8c5b9\\x\\scratchpad\\a.py"\n',
+     [(1, _SAND, "AppData\\Local\\Temp\\claude")]),
+    ("the scratchpad with doubled backslashes",
+     'P = "C:\\\\Users\\\\x\\\\AppData\\\\Local\\\\Temp\\\\claude\\\\s\\\\271647874190\\\\scratchpad"\n',
+     [(1, _SAND, "AppData\\\\Local\\\\Temp\\\\claude")]),
+    ("the scratchpad as Git Bash writes it", 'P = "/c/Users/FABIAN~1/AppData/Local/Temp/claude/7/scratchpad"\n',
+     [(1, _SAND, "AppData/Local/Temp/claude")]),
+    ("the scratchpad in lower case (Windows does not tell the case)", 'P = r"c:\\users\\x\\appdata\\local\\temp\\claude\\a"\n',
+     [(1, _SAND, "appdata\\local\\temp\\claude")]),
+    ("its twin: another folder of Temp, and a name that only starts with claude",
+     'P = r"C:\\Users\\x\\AppData\\Local\\Temp\\dados\\a.csv"\nQ = r"C:\\Users\\x\\AppData\\Local\\Temp\\claude_backup\\a.csv"\n', []),
+    ("the versioned cache folder, backslashes",
+     'S = r"C:\\Users\\x\\.claude\\plugins\\cache\\econometric-skills\\econometrics\\2.12.25\\scripts"\n',
+     [(1, _CACHE, "plugins\\cache\\econometric-skills\\econometrics\\2.12.25")]),
+    ("the versioned cache folder in a comment, slashes",
+     "x = 1\ny = 2\n# ~/.claude/plugins/cache/econometric-skills/econometrics/2.12.9/scripts\n",
+     [(3, _CACHE, "plugins/cache/econometric-skills/econometrics/2.12.9")]),
+    ("the versioned cache folder of a marketplace of another name",
+     'S = "~/.claude/plugins/cache/minha-copia/econometrics/2.0.0"\n',
+     [(1, _CACHE, "plugins/cache/minha-copia/econometrics/2.0.0")]),
+    ("the versioned cache folder with doubled backslashes",
+     'S = "C:\\\\Users\\\\x\\\\.claude\\\\plugins\\\\cache\\\\econometric-skills\\\\econometrics\\\\2.12.25"\n',
+     [(1, _CACHE, "plugins\\\\cache\\\\econometric-skills\\\\econometrics\\\\2.12.25")]),
+    ("the Claude folder under the home of a cloud session, where the skill is there",
+     'S = "/root/.claude/skills/synced/abc_def/econometrics/scripts"\n', [(1, _SAND, "/root/.claude")]),
+    ("its twins: another file of a root user, the same folder written with ~, a longer path, a longer name, a "
+     "folder whose name has another character where the dot is",
+     'D = "/root/dados.csv"\nS = "~/.claude/skills"\nT = "/backup/root/.claude/x"\nU = "/root/.claudette/x"\n'
+     'V = "/root/xclaude/y"\n', []),
+    ("the link form of the Claude app (sandbox:/mnt/...)", 'L = "sandbox:/mnt/user-data/outputs/a.csv"\n',
+     [(1, _SAND, "/mnt/user-data")]),
+    ("twins on the left of /mnt and /tmp: a longer path, a relative path, a folder under ~, two URLs",
+     'A = "/media/disk/mnt/project/a.csv"\nB = "./tmp/claude/dados.csv"\nC = "~/tmp/claude-test/x"\nE = "~/tmp/claude/y"\n'
+     'D = "/home/fabian/tmp/claude/dados.csv"\nU = "https://x.org/mnt/skills/a"\nV = "https://x.org/tmp/claude-notes"\n', []),
+    ("twins on the right: a file claude.csv in /tmp, /tmp/claude_x, /tmp/claude2024, a file /tmp/claude-notes.txt, "
+     "/mnt/user-data.bak",
+     'A = "/tmp/claude.csv"\nB = "/tmp/claude_x/a"\nC = "/tmp/claude2024/a"\nE = "/tmp/claude-notes.txt"\n'
+     'D = "/mnt/user-data.bak/x"\n', []),
+    ("a path that ends a string, a line and a sentence",
+     'import os\nos.chdir("/home/claude")\n# files are in /mnt/user-data\n# saved in /tmp/claude-0.\n# and in /home/claude.\n',
+     [(2, _SAND, "/home/claude"), (3, _SAND, "/mnt/user-data"), (4, _SAND, "/tmp/claude-0"), (5, _SAND, "/home/claude")]),
+    ("a path written whole inside an f-string", 'n = 1\nD = f"/home/claude/saida_{n}.csv"\n', [(2, _SAND, "/home/claude")]),
+    ("its twin: the same path joined at run time (os.path.join, two literals, a piece interpolated)",
+     'import os\nD = os.path.join("/home", "claude", "a.csv")\nE = "/home/" + "claude/x"\nbase = "claude"\n'
+     'F = f"/home/{base}/x"\n', []),
+    ("the versioned cache folder in upper case, as Windows allows",
+     'S = r"C:\\USERS\\X\\.CLAUDE\\PLUGINS\\CACHE\\ECONOMETRIC-SKILLS\\ECONOMETRICS\\2.12.25"\n',
+     [(1, _CACHE, "PLUGINS\\CACHE\\ECONOMETRIC-SKILLS\\ECONOMETRICS\\2.12.25")]),
+    ("its twins, each different in one thing: another plugin of the same marketplace; the plugin's cache folder "
+     "with no version after it",
+     'T = "~/.claude/plugins/cache/econometric-skills/outroplugin/2.12.25"\n'
+     'U = "~/.claude/plugins/cache/econometric-skills/econometrics/scripts"\n', []),
+    ("its twins: the marketplace folder the skeleton uses (also with a version written after it), the rule quoted "
+     "with <version>, another plugin's cache",
+     'S = "~/.claude/plugins/marketplaces/econometric-skills/econometrics"\n'
+     "# never plugins/cache/econometric-skills/econometrics/<version>/ in a script\n"
+     'T = "~/.claude/plugins/cache/outro/outroplugin/1.0"\n'
+     'U = "~/.claude/plugins/marketplaces/econometric-skills/econometrics/2.12.25"\n', []),
+    ("two kinds in one file with Windows line ends: lines counted, and the findings in line order (the sandbox path "
+     "comes first in the file)",
+     'A = 1\r\nD = "/home/claude/d.csv"\r\nB = 2\r\nS = "x/plugins/cache/econometric-skills/econometrics/2.1/scripts"\r\n',
+     [(2, _SAND, "/home/claude"), (4, _CACHE, "plugins/cache/econometric-skills/econometrics/2.1")]),
+]
+for _lab, _src, _exp in _FORB:
+    def _one(src=_src, exp=_exp):
+        r = _dc26(_w26(src + _TAIL))
+        got = [(h["line"], h["kind"], h["text"]) for h in r["scripts"][0]["forbidden_paths"]]
+        return (got == exp and r["passed"] == (not exp) and _codes26(r) == (["forbidden_path"] if exp else [])
+                and r["scripts"][0]["run_manifest_calls"] == 1, (got, _codes26(r)))
+    check(f"v2.12.26 deliverable_check, path: {_lab}", *_r26(_one))
+
+
+def _six26():
+    r = _dc26(_w26("".join(f'P{i} = "/home/claude/{i}"\n' for i in range(6)) + _TAIL))
+    m = r["warnings"][0]["message"]
+    return (len(r["scripts"][0]["forbidden_paths"]) == 6 and _codes26(r) == ["forbidden_path"]
+            and m.count("/home/claude") == 5 and m.endswith("; and 1 more") and "line 5," in m and "line 6," not in m, m)
+
+
+check("v2.12.26 deliverable_check, path: six in one script are one finding that shows five and says 'and 1 more'; the "
+     "result keeps the six", *_r26(_six26))
+check("v2.12.26 deliverable_check, path: exactly five in one script are shown, the five, with no 'more' after them",
+     *_r26(lambda: (lambda m: (m.count("/home/claude") == 5 and "more" not in m and m.endswith("(/home/claude)"), m))(
+         _dc26(_w26("".join(f'P{i} = "/home/claude/{i}"\n' for i in range(5)) + _TAIL))["warnings"][0]["message"])))
+check("v2.12.26 deliverable_check, path: the message names the file (not its folder), the line, the kind and the text found",
+     *_r26(lambda: (_dc26(_w26('x = 1\nD = "/mnt/skills/a"\n' + _TAIL, "nomeado.py"))["warnings"][0]["message"]
+              == "nomeado.py names a path that a delivered script must not carry: line 2, a Claude sandbox path "
+                 "(/mnt/skills)")))
+
+# ---- a call to run_manifest: pairs
+_MAN = [
+    ("reporting.run_manifest(...)", "import reporting\nreporting.run_manifest(simulated=True)\n", 1),
+    ("the module under another name", "import reporting as rp\nrp.run_manifest(simulated=True)\n", 1),
+    ("the function imported", "from reporting import run_manifest\nrun_manifest(simulated=True)\n", 1),
+    ("the function imported under another name", "from reporting import run_manifest as rm\nrm(simulated=True)\n", 1),
+    ("from reporting import *", "from reporting import *\nrun_manifest(simulated=True)\n", 1),
+    ("the function passed on by a helper module", "from pecas import reporting, run_manifest\nrun_manifest()\n", 1),
+    ("the module passed on by a helper module", "from pecas import reporting\nreporting.run_manifest()\n", 1),
+    ("the function bound to a name by an assignment", "import reporting\nrm = reporting.run_manifest\nrm()\n", 1),
+    ("two calls", "import reporting\nreporting.run_manifest()\nif True:\n    reporting.run_manifest()\n", 2),
+    ("a call inside a function", "import reporting\ndef fim():\n    reporting.run_manifest()\nfim()\n", 1),
+    ("twin: the name only in a comment", "import reporting\n# reporting.run_manifest(simulated=True)\n", 0),
+    ("twin: the name only in a string", 'import reporting\nx = "reporting.run_manifest(simulated=True)"\n', 0),
+    ("twin: imported and never called", "from reporting import run_manifest\nx = 1\n", 0),
+    ("twin: the attribute read and never called", "import reporting\nf = reporting.run_manifest\n", 0),
+    ("twin: a function of that name defined in the script", "def run_manifest():\n    pass\nrun_manifest()\n", 0),
+    ("twin: the name brought by * from another module", "from pecas import *\nrun_manifest()\n", 0),
+    ("twin: run_manifest_old is another name", "import reporting\nreporting.run_manifest_old()\n", 0),
+    ("twin: a name bound to run_manifest_old by an assignment", "import reporting\nf = reporting.run_manifest_old\nf()\n", 0),
+    # stated in the docstring: whose function it is cannot be told, and the place of the call is not read
+    ("a method of that name on another object (counted: whose function it is cannot be told)",
+     "class A:\n    def run_manifest(self):\n        pass\nA().run_manifest()\n", 1),
+    ("the name imported and then defined again in the script (counted, for the same reason)",
+     "from reporting import run_manifest\ndef run_manifest():\n    pass\nrun_manifest()\n", 1),
+    ("a call after sys.exit (counted: the place of the call is not read)",
+     "import sys, reporting\nsys.exit(0)\nreporting.run_manifest()\n", 1),
+    ("a call inside a function that is never called (counted)", "import reporting\ndef fim():\n    reporting.run_manifest()\n", 1),
+    ("a call under a condition that never holds (counted)", "import reporting\nif False:\n    reporting.run_manifest()\n", 1),
+    # stated in the docstring: a call made in another way is not seen, and the finding is then a false alarm
+    ("not seen: called through getattr", 'import reporting\ngetattr(reporting, "run_manifest")(simulated=True)\n', 0),
+    ("not seen: called through functools.partial",
+     "import functools, reporting\nfunctools.partial(reporting.run_manifest, simulated=True)()\n", 0),
+    ("not seen: a name bound by unpacking", "import reporting\nf, g = reporting.run_manifest, 1\nf(simulated=True)\n", 0),
+    ("not seen: a name bound by an annotated assignment",
+     "import reporting\nf: object = reporting.run_manifest\nf(simulated=True)\n", 0),
+    ("not seen: a name bound from another name", "import reporting\nrm = reporting.run_manifest\nrm2 = rm\nrm2()\n", 0),
+]
+for _lab, _src, _n in _MAN:
+    def _one(src=_src, n=_n):
+        r = _dc26(_w26(src))
+        return (r["scripts"][0]["run_manifest_calls"] == n and r["passed"] == (n > 0)
+                and _codes26(r) == ([] if n else ["no_run_manifest"]) and r["scripts"][0]["forbidden_paths"] == [],
+                (r["scripts"][0], _codes26(r)))
+    check(f"v2.12.26 deliverable_check, manifest: {_lab} ({_n} call(s))", *_r26(_one))
+
+
+def _delivery26():
+    main = _w26("import pecas\nfrom pecas import reporting\nreporting.run_manifest()\n", "principal.py")
+    mod = _w26("import reporting\ndef f():\n    return 1\n", "pecas.py")
+    side = _w26("import numpy as np\nprint(np.mean([1.0, 2.0]))\n", "conferencia.py")   # a second script with a number
+    both, alone, three, two = _dc26(main, mod), _dc26(mod), _dc26(main, mod, side), _dc26(mod, side)
+    own = _dc26(_w26("import sozinho\nx = 1\n", "sozinho.py"), main)        # a script that names itself in an import
+    twice = _dc26(_d26 / "sozinho.py", _d26 / "sozinho.py")                  # and the same file given twice
+    return (both["passed"] and [r["run_manifest_calls"] for r in both["scripts"]] == [1, 0]
+            and [r["imported_by"] for r in both["scripts"]] == [[], ["principal.py"]]
+            and _codes26(alone) == ["no_run_manifest"]
+            and alone["warnings"][0]["message"] == "no call to run_manifest was found in pecas.py"
+            and _codes26(three) == ["no_run_manifest"] and not three["passed"]
+            and three["warnings"][0]["message"] == ("no call to run_manifest was found in conferencia.py, and no import "
+                                                    "of it was found in the other scripts of this call")
+            and two["warnings"][0]["message"] == ("no call to run_manifest was found in pecas.py, and no import of it "
+                                                  "was found in the other scripts of this call")
+            and [r["imported_by"] for r in three["scripts"]] == [[], ["principal.py"], []]
+            and _codes26(two) == ["no_run_manifest", "no_run_manifest"]
+            and [w["message"].split(" found in ")[1].split(",")[0] for w in two["warnings"]] == ["pecas.py", "conferencia.py"]
+            and _codes26(own) == ["no_run_manifest"] and own["scripts"][0]["imported_by"] == []
+            and _codes26(twice) == ["no_run_manifest"] * 2 and [r["imported_by"] for r in twice["scripts"]] == [[], []],
+            (_codes26(both), alone["warnings"], three["warnings"], two["warnings"], _codes26(own), twice["scripts"]))
+
+
+check("v2.12.26 deliverable_check, manifest: it is asked of each script that no other script of the call imports. A "
+     "script and the module it imports pass together; the module alone does not; a second script with no call that "
+     "nobody imports is the finding, though the first script has the manifest; two scripts without it are two "
+     "findings, and the message says that no import was found, with one script it does not; a script is not its "
+     "own importer, given once or twice",
+     *_r26(_delivery26))
+
+_IMP = [  # (how the script with the manifest names a module, where that module is among the scripts of the call, seen)
+    ("import pecas", "import pecas\n", "pecas.py", True),
+    ("import pecas as p", "import pecas as p\n", "pecas.py", True),
+    ("from pecas import f", "from pecas import f\n", "pecas.py", True),
+    ("from . import pecas", "from . import pecas\n", "pecas.py", True),
+    ("from .pecas import f", "from .pecas import f\n", "pecas.py", True),
+    ("an import inside a function", "def g():\n    import pecas\n    return pecas\n", "pecas.py", True),
+    ("import pecas, the module in another folder (the folders the interpreter searches are not known)",
+     "import pecas\n", "pacote/pecas.py", True),
+    ("import pacote.pecas, the module in the folder pacote", "import pacote.pecas\n", "pacote/pecas.py", True),
+    ("from pacote.pecas import f, the module in the folder pacote", "from pacote.pecas import f\n", "pacote/pecas.py", True),
+    ("from pacote import pecas, the module in the folder pacote", "from pacote import pecas\n", "pacote/pecas.py", True),
+    ("import pacote, the __init__.py of the folder pacote", "import pacote\n", "pacote/__init__.py", True),
+    ("import pacote.pecas, the __init__.py of the folder pacote (it runs too)", "import pacote.pecas\n",
+     "pacote/__init__.py", True),
+    ("from pacote import pecas, the __init__.py of the folder pacote", "from pacote import pecas\n",
+     "pacote/__init__.py", True),
+    ("from pacote.pecas import f, the __init__.py of the folder pacote (it runs too)", "from pacote.pecas import f\n",
+     "pacote/__init__.py", True),
+    ("import pacote.sub.pecas, the module in the folders pacote/sub", "import pacote.sub.pecas\n", "pacote/sub/pecas.py", True),
+    ("from pacote import pecas as p, the module in the folder pacote", "from pacote import pecas as p\n",
+     "pacote/pecas.py", True),
+    ("an import that never runs, under `if False:` (where an import is written is not read)",
+     "if False:\n    import pecas\n", "pecas.py", True),
+    ("a delivered script with the name of a module of the skill that another script imports (taken for it)",
+     "import inference\n", "inference.py", True),
+    ("twin: the import only in a comment", "# import pecas\n", "pecas.py", False),
+    ("twin: another module whose name starts the same", "import pecas2\n", "pecas.py", False),
+    ("twin: the same name in another case", "import Pecas\n", "pecas.py", False),
+    ("twin: a name called pecas imported from another module", "from outro import pecas\n", "pecas.py", False),
+    ("twin: import pacote.pecas, the module beside the script and not in a folder pacote", "import pacote.pecas\n",
+     "pecas.py", False),
+    ("twin: import pacote.pecas, the module in a folder of another name", "import pacote.pecas\n", "outro/pecas.py", False),
+    ("twin: import pacote alone, the module in the folder pacote (what __init__.py imports is its own line)",
+     "import pacote\n", "pacote/pecas.py", False),
+    ("twin: import pacote, an __init__.py in a folder of another name", "import pacote\n", "outro/__init__.py", False),
+    ("twin: the folder's name in another case", "import Pacote.pecas\n", "pacote/pecas.py", False),
+    ("twin: import pacote.sub.pecas, the module in the folder pacote and not in pacote/sub", "import pacote.sub.pecas\n",
+     "pacote/pecas.py", False),
+    ("twin: import outro.sub.pecas, the module in the folders pacote/sub", "import outro.sub.pecas\n",
+     "pacote/sub/pecas.py", False),
+    ("twin: import scipy.stats, a delivered stats.py", "import scipy.stats\n", "stats.py", False),
+    ("twin: from scipy import stats, a delivered stats.py", "from scipy import stats\n", "stats.py", False),
+    ("twin: from scipy.stats import norm, a delivered stats.py", "from scipy.stats import norm\n", "stats.py", False),
+    ("twin: import statsmodels.api as sm, a delivered api.py", "import statsmodels.api as sm\n", "api.py", False),
+    ("twin: importlib.import_module with the name in a string (not seen)",
+     'import importlib\nm = importlib.import_module("pecas")\n', "pecas.py", False),
+]
+
+
+def _mod26(rel):
+    q = _d26.joinpath(*rel.split("/"))
+    q.parent.mkdir(parents=True, exist_ok=True)
+    q.write_text("def f():\n    return 1\n", encoding="utf-8")
+    return q
+
+
+for _lab, _src, _where, _seen in _IMP:
+    def _one(src=_src, where=_where, seen=_seen):
+        r = _dc26(_w26(src + _TAIL), _mod26(where))
+        return (r["scripts"][1]["imported_by"] == ([Path(r["scripts"][0]["script"]).name] if seen else [])
+                and _codes26(r) == ([] if seen else ["no_run_manifest"]) and r["passed"] is seen,
+                (r["scripts"][1]["imported_by"], _codes26(r)))
+    check(f"v2.12.26 deliverable_check, manifest, the module of the call: {_lab} ({'seen' if _seen else 'not an import of it'})",
+         *_r26(_one))
+
+
+def _implimits26():
+    main = _w26("import conferencia\n" + _TAIL, "principal.py")
+    side = _w26("import numpy as np\nprint(np.mean([1.0, 2.0]))\n", "conferencia.py")
+    a, b = _w26("import ciclo_b\nprint(1.5)\n", "ciclo_a.py"), _w26("import ciclo_a\nprint(2.5)\n", "ciclo_b.py")
+    r, c = _dc26(main, side), _dc26(a, b)
+    three = [_w26(f"import roda_{nxt}\nprint({k}.5)\n", f"roda_{me}.py") for k, (me, nxt) in enumerate(["ab", "bc", "ca"])]
+    c3 = _dc26(*three)
+    return (r["passed"] and r["scripts"][1]["imported_by"] == ["principal.py"] and r["scripts"][1]["run_manifest_calls"] == 0
+            and c["passed"] and [x["imported_by"] for x in c["scripts"]] == [["ciclo_b.py"], ["ciclo_a.py"]]
+            and [x["run_manifest_calls"] for x in c["scripts"]] == [0, 0]
+            and _codes26(_dc26(a)) == ["no_run_manifest"]
+            and c3["passed"] and [x["imported_by"] for x in c3["scripts"]] == [["roda_c.py"], ["roda_a.py"], ["roda_b.py"]],
+            (r["scripts"], _codes26(r), c["scripts"], _codes26(c), c3["scripts"]))
+
+
+check("v2.12.26 deliverable_check, manifest, stated in the docstring: a script that another one imports is taken for a "
+     "module also when it prints numbers of its own, and scripts that import each other in a circle, of two or of "
+     "three, pass with no call in any (one of them alone gets the finding)", *_r26(_implimits26))
+
+
+def _samename26():
+    a, b = _mod26("pasta_a/util.py"), _mod26("pasta_b/util.py")
+    r, out = quiet(rp.deliverable_check, [a, b, _w26("from pasta_a import util\n" + _TAIL, "usa_util.py")])
+    return (_codes26(r) == ["no_run_manifest"] and r["warnings"][0]["message"].startswith(
+                f"no call to run_manifest was found in {b}, and no import of it")
+            and [x["imported_by"] for x in r["scripts"]] == [["usa_util.py"], [], []]
+            and f"  {a}: none of the listed paths; 0 call(s) to run_manifest; imported by usa_util.py, so not asked" in out
+            and f"  {b}: none of the listed paths; 0 call(s) to run_manifest\n" in out
+            and [x["script"] for x in r["scripts"]][:2] == [str(a), str(b)], (r["warnings"], out))
+
+
+check("v2.12.26 deliverable_check: two scripts of one file name in two folders are named by the path as given, in the "
+     "finding and on the printed lines (the one that another script imports by its folder is not asked; the other "
+     "gets the finding)", *_r26(_samename26))
+
+
+def _wrapper26():
+    mod = _w26("import reporting\ndef fecha():\n    return reporting.run_manifest(simulated=True)\n", "comum.py")
+    a = _w26("import comum\nx = 1\ncomum.fecha()\n", "estimar.py")
+    b = _w26("from comum import fecha\ny = 2\nfecha()\n", "mc.py")
+    r = _dc26(a, b, mod)
+    return (_codes26(r) == ["no_run_manifest", "no_run_manifest"]
+            and [x["run_manifest_calls"] for x in r["scripts"]] == [0, 0, 1]
+            and r["scripts"][2]["imported_by"] == ["estimar.py", "mc.py"]
+            and [w["message"].split(",")[0] for w in r["warnings"]] == ["no call to run_manifest was found in estimar.py",
+                                                                        "no call to run_manifest was found in mc.py"]
+            and _dc26(b, a, mod)["scripts"][2]["imported_by"] == ["mc.py", "estimar.py"],
+            (r["scripts"], r["warnings"]))
+
+
+check("v2.12.26 deliverable_check, manifest, stated in the docstring: a call made through a function of a module the "
+     "script imports is not seen in the script (two scripts that end with the module's own function get the "
+     "finding); the module's row names its two importers, in the order the scripts were given", *_r26(_wrapper26))
+
+
+def _relimp26():
+    main, mod = _w26("import pacote.pecas\n" + _TAIL), _mod26("pacote/pecas.py")
+    here = _os.getcwd()
+    try:                                       # the folder of a script named by a relative path is still read
+        _os.chdir(mod.parent)
+        r = _dc26(_os.path.join("..", main.name), "pecas.py")
+        _os.chdir(_d26)
+        r2 = _dc26(main.name, _os.path.join("pacote", "pecas.py"))
+    finally:
+        _os.chdir(here)
+    return (r["passed"] and r["scripts"][1]["imported_by"] == [main.name] and r["scripts"][1]["script"] == "pecas.py"
+            and r2["passed"] and r2["scripts"][1]["imported_by"] == [main.name],
+            (r["scripts"], _codes26(r), r2["scripts"], _codes26(r2)))
+
+
+check("v2.12.26 deliverable_check, manifest, the module of the call: with the scripts named by relative paths the "
+     "folder of the module is the one it is in (import pacote.pecas, run from inside pacote and from above it); the "
+     "path is returned as it was given", *_r26(_relimp26))
+
+# ---- a script that does not compile; encodings
+_PY = f"Python {sys.version_info[0]}.{sys.version_info[1]}"
+
+
+def _broken26():
+    bad = _w26("x = 1\ndef f(:\n    pass\n", "quebrado.py")
+    nocall = _w26("x = 1\n", "semchamada.py")
+    good = _w26(_TAIL, "bom.py")
+    r1, r2, r3 = _dc26(bad), _dc26(nocall, bad), _dc26(good, bad)
+    m = r1["warnings"][0]["message"]
+    return (_codes26(r1) == ["script_not_parsed"] and r1["scripts"][0]["parsed"] is False
+            and r1["scripts"][0]["run_manifest_calls"] is None and not r1["passed"]
+            and m.startswith(f"quebrado.py does not compile under {_PY} (SyntaxError: ") and "line 2" in m
+            and _codes26(r2) == ["script_not_parsed"] and _codes26(r3) == ["script_not_parsed"] and not r3["passed"],
+            (r1["warnings"], _codes26(r2), _codes26(r3)))
+
+
+check("v2.12.26 deliverable_check: a script that does not compile is 'script_not_parsed', with the Python version and the "
+     "line; the manifest is then not looked for, with a script that lacks it or with one that has it", *_r26(_broken26))
+check("v2.12.26 deliverable_check: a path is still found in a script that does not compile (the text is read either way)",
+     *_r26(lambda: (_codes26(_dc26(_w26('D = "/home/claude/x"\ndef f(:\n'))) == ["forbidden_path", "script_not_parsed"])))
+
+
+_FIXB26 = "save the script as UTF-8 without that byte, with no encoding declaration that says otherwise, and check it again"
+_FIXC26 = "correct the script so that it compiles, run it, and check it again"
+
+
+def _enc26():
+    msg = lambda r: [w["message"] for w in r["warnings"] if w["code"] == "script_not_parsed"]      # noqa: E731
+    act = lambda r: [w["action"] for w in r["warnings"] if w["code"] == "script_not_parsed"]       # noqa: E731
+    bom = _dc26(_w26(None, raw=b"\xef\xbb\xbf" + ("# média\n" + _TAIL).encode("utf-8")))
+    cookie = _dc26(_w26(None, raw=("# -*- coding: cp1252 -*-\n# média em /home/claude/x\n" + _TAIL).encode("cp1252")))
+    cases = {  # a file that is not parsed: (its bytes, the words of the finding after the file name, the other codes, the action)
+        "a cp1252 byte in a comment on line 3, no declaration":
+            (("x = 1\ny = 2\n# média\n" + _TAIL).encode("cp1252"), "has a byte that is not valid utf-8 on line 3", [], _FIXB26),
+        "the same byte on line 1, where the search for a declaration stops":
+            (b"# m\xe9dia\nx = 1\n", "has a byte that is not valid utf-8 on line 1", [], _FIXB26),
+        "a BOM and such a byte at the start of line 3 (the line is counted with the BOM)":
+            (b"\xef\xbb\xbfx = 1\ny = 2\n\xe9 = 3\n", "has a byte that is not valid utf-8 on line 3", [], _FIXB26),
+        "coding: utf-8 declared and such a byte in a comment on line 3":
+            (b"# -*- coding: utf-8 -*-\nx = 1\n# m\xe9dia\n", "has a byte that is not valid utf-8 on line 3", [], _FIXB26),
+        "UTF-8 declared under another spelling (utf8) and such a byte on line 3: the encoding is said as utf-8":
+            (b"# coding: utf8\nx = 1\n# m\xe9dia\n", "has a byte that is not valid utf-8 on line 3", [], _FIXB26),
+        "coding: ascii declared and a byte outside it on line 2":
+            (b"# coding: ascii\nx = '\xc3\xa9'\n", "has a byte that is not valid ascii on line 2", [], _FIXB26),
+        "a null byte on line 2": (b"x = 1\ny = 2\x00\n", "has a null byte on line 2", [], _FIXB26),
+        "a null byte on line 1, where Python 3.14 stops reading the declaration":
+            (b"x = 1\x00\ny = 2\n", "has a null byte on line 1", [], _FIXB26),
+        "a null byte on line 2, after a comment": (b"# a\nx = 1\x00\n", "has a null byte on line 2", [], _FIXB26),
+        "a null byte after a sandbox path (the path is still found)":
+            (b"D = '/home/claude/x'\ny = 2\x00\n", "has a null byte on line 2", ["forbidden_path"], _FIXB26),
+        "a file saved as UTF-16 with no BOM (every other byte is null)":
+            ("x = 1\n".encode("utf-16-le"), "has a null byte on line 1", [], _FIXB26),
+        "such a byte on line 2, after a line of code with a sandbox path (the path is still found)":
+            (b"D = '/home/claude/x'\n# m\xe9dia\n", "has a byte that is not valid utf-8 on line 2", ["forbidden_path"], _FIXB26),
+        "such a byte on line 2, after a comment with a sandbox path: the declaration is still looked for there (the path "
+        "is still found)":
+            (b"# em /home/claude/x\n# m\xe9dia\nx = 1\n", "has a byte that is not valid utf-8 on line 2",
+             ["forbidden_path"], _FIXB26),
+        "such a byte after a sandbox path, after the first two lines (the path is still found)":
+            (b"D = '/home/claude/x'\ny = 2\n# m\xe9dia\n", "has a byte that is not valid utf-8 on line 3",
+             ["forbidden_path"], _FIXB26),
+        "an encoding Python does not know, after a sandbox path":
+            (b"# -*- coding: nao-existe -*-\nD = '/home/claude/x'\n",
+             f"does not compile under {_PY} (SyntaxError: unknown encoding: nao-existe)", ["forbidden_path"], _FIXC26),
+        "an encoding Python does not know and a byte that is not UTF-8: the declaration is what is said":
+            (b"# coding: nao-existe\n# m\xe9dia\nx = 1\n",
+             f"does not compile under {_PY} (SyntaxError: unknown encoding: nao-existe)", [], _FIXC26),
+        "a declared codec that is not a text encoding, before a sandbox path (the path is still found)":
+            (b"# coding: rot13\nD = '/home/claude/x'\n",
+             f"does not compile under {_PY} (it declares the encoding rot13, which is not a text encoding)",
+             ["forbidden_path"], _FIXC26),
+        "the same codec declared on line 2, after a first line of 600 characters":
+            (b"#" + b"a" * 600 + b"\n# coding: rot13\nx = 1\n",
+             f"does not compile under {_PY} (it declares the encoding rot13, which is not a text encoding)", [], _FIXC26),
+        "the codec named undefined, which decodes nothing":
+            (b"# coding: undefined\nx = 1\n",
+             f"does not compile under {_PY} (it declares the encoding undefined, which could not decode it)", [], _FIXC26),
+    }
+    bad = []
+    for what, (raw, words, others, action) in cases.items():
+        q = _w26(None, raw=raw)
+        r = _dc26(q)
+        if not (msg(r) == [f"{q.name} {words}, so its calls were not read"] and _codes26(r) == others + ["script_not_parsed"]
+                and act(r) == [action] and r["scripts"][0]["parsed"] is False
+                and r["scripts"][0]["run_manifest_calls"] is None and r["scripts"][0]["imported_by"] is None):
+            bad.append((what, msg(r), _codes26(r), act(r)))
+    # a declared encoding that decodes to a lone surrogate: the compiler's own error is a ValueError, and it is the finding
+    sur = _dc26(_w26(None, raw=b"# coding: unicode_escape\nx = '\\ud800'\n"))
+    ok_sur = (_codes26(sur) == ["script_not_parsed"] and act(sur) == [_FIXC26]
+              and msg(sur)[0].split(" ", 1)[1].startswith(f"does not compile under {_PY} (UnicodeEncodeError: ")
+              and msg(sur)[0].endswith("), so its calls were not read"))
+    return (bom["passed"] and _codes26(cookie) == ["forbidden_path"] and cookie["scripts"][0]["forbidden_paths"][0]["line"] == 2
+            and cookie["scripts"][0]["run_manifest_calls"] == 1 and bad == [] and ok_sur,
+            bad or (_codes26(bom), _codes26(cookie), sur["warnings"]))
+
+
+check("v2.12.26 deliverable_check decodes the file strictly in its declared encoding: UTF-8 with a BOM and cp1252 with "
+     "its declaration are read (a path on the second line is found); a byte outside the encoding or a null byte is "
+     "said as that, with its line, in fourteen files, and the words do not say 'does not compile', which depends on "
+     "the Python version; an unknown encoding (also next to such a byte), a codec that is not text and a text that "
+     "decodes to a lone surrogate do not compile; each file gets the action of its kind, and a path is found either "
+     "way", *_r26(_enc26))
+
+
+def _runs26():
+    """The same cp1252 file given to the interpreter: it refuses to run it (the reference for the check above)."""
+    import subprocess
+    q = _w26(None, raw=("x = 1\ny = 2\n# média\n").encode("cp1252"))
+    pr = subprocess.run([sys.executable, str(q)], capture_output=True)
+    r = _dc26(q, _good26)
+    return (pr.returncode != 0 and b"Non-UTF-8 code" in pr.stderr and _codes26(r) == ["script_not_parsed"]
+            and "has a byte that is not valid utf-8 on line 3" in r["warnings"][0]["message"],
+            (pr.returncode, pr.stderr[-200:]))
+
+# ---- what it accepts and refuses; keys; what show prints; it never runs the script
+_good26 = _w26(_TAIL, "entrega.py")
+check("v2.12.26 deliverable_check: the interpreter itself refuses to run the cp1252 file with no declaration that the "
+     "function calls 'script_not_parsed' (another route: the file is run by the Python of this test)", *_r26(_runs26))
+
+
+def _bomruns26():
+    """A file with a BOM and a byte that is not UTF-8 in a comment: Python 3.10 to 3.13 run it and Python 3.14 does
+    not (measured on 3.10.20, 3.11.18, 3.12.3, 3.13.18 and 3.14.6). The function says the byte and its line under
+    every version and makes no statement about compiling, so its words are true whichever the interpreter does."""
+    import subprocess
+    out = []
+    for raw in (b"\xef\xbb\xbfx = 1\ny = 2\n# m\xe9dia\n", b"# -*- coding: utf-8 -*-\nx = 1\n# m\xe9dia\n"):
+        q = _w26(None, raw=raw)
+        pr = subprocess.run([sys.executable, str(q)], capture_output=True)
+        m = _dc26(q)["warnings"][0]["message"]
+        out.append((m == f"{q.name} has a byte that is not valid utf-8 on line 3, so its calls were not read",
+                    "compile" not in m, pr.returncode in (0, 1), pr.returncode))
+    return all(a and b and c for a, b, c, _ in out), out
+
+
+check("v2.12.26 deliverable_check: for a file with a BOM, or with coding: utf-8 declared, and a byte that is not UTF-8 "
+     "in a comment, the finding says the byte and the line and nothing about compiling (the interpreter of this "
+     "test is asked to run both files: whether it does depends on its version, and either answer leaves the words "
+     "true)", *_r26(_bomruns26))
+# ---- the errors the parser leaves to the compiler, code nested too deep, line ends, warnings of the script
+_COMPILE26 = [  # (what, a script the interpreter refuses, the line of its error, its twin that compiles)
+    ("'return' outside a function", "x = 1\nreturn x\n", 2, "def f(x):\n    return x\n"),
+    ("'break' outside a loop", "break\n", 1, "for i in range(2):\n    break\n"),
+    ("the same argument twice", "def f(a, a):\n    pass\n", 1, "def f(a, b):\n    pass\n"),
+    ("'nonlocal' at module level", "y = 1\n\nnonlocal x\n", 3,
+     "def f():\n    x = 1\n    def g():\n        nonlocal x\n    return g\n"),
+    ("a __future__ import after a statement", "x = 1\nfrom __future__ import annotations\n", 2,
+     "from __future__ import annotations\nx = 1\n"),
+    ("an unexpected indent (an IndentationError)", "x = 1\n  y = 2\n", 2, "x = 1\ny = 2\n"),
+    ("tabs and spaces mixed (a TabError)", "if True:\n\tx = 1\n        y = 2\n", 3, "if True:\n    x = 1\n    y = 2\n"),
+]
+
+
+def _compiles26(q, words=False):
+    """The interpreter's own answer, by another route: `compile` of the file's bytes in a new process (nothing runs).
+    With words=True: (it compiles, the last line of what the process wrote to stderr)."""
+    import subprocess
+    pr = subprocess.run([sys.executable, "-W", "ignore", "-c",
+                         "import sys; compile(open(sys.argv[1], 'rb').read(), sys.argv[1], 'exec')", str(q)],
+                        capture_output=True)
+    last = (pr.stderr.decode("utf-8", "replace").strip().splitlines() or [""])[-1]
+    return (pr.returncode == 0, last) if words else pr.returncode == 0
+
+
+def _compiler26():
+    bad = []
+    for what, src, line, twin in _COMPILE26:
+        q, q2 = _w26(src + _TAIL), _w26(twin + _TAIL)
+        r, r2 = _dc26(q), _dc26(q2)
+        m = r["warnings"][0]["message"] if r["warnings"] else ""
+        runs, said = _compiles26(q, words=True)          # "SyntaxError: <the compiler's words>"
+        if not (_codes26(r) == ["script_not_parsed"] and r["scripts"][0]["run_manifest_calls"] is None
+                and runs is False and said.split(": ")[0] in ("SyntaxError", "IndentationError", "TabError") and len(said) > 20
+                and m == f"{q.name} does not compile under {_PY} ({said}, line {line}), so its calls were not read"
+                and r2["passed"] and r2["scripts"][0]["run_manifest_calls"] == 1 and _compiles26(q2) is True):
+            bad.append((what, m, said, _codes26(r2)))
+    return bad == [] and len(_COMPILE26) == 7, bad
+
+
+check("v2.12.26 deliverable_check: a script the interpreter does not compile is 'script_not_parsed', in seven scripts "
+     "(five with an error the parser accepts and the compiler refuses, an IndentationError and a TabError), with "
+     "the class and the words the interpreter of this test gives for the same file (another route: compile of the "
+     "bytes in a new process) and the line written here; the twin of each compiles and passes", *_r26(_compiler26))
+
+
+def _verdict26():
+    """Scripts whose answer depends on the Python version: the function must give the interpreter's, whichever it is."""
+    cases = {"a sum of 200,000 terms (deeper than the compiler goes)": "x = " + "+".join(["1"] * 200000) + "\n",
+             "a sum of 1,500 terms (Python 3.10 and 3.11 compile the text and not the tree built from it)":
+                 "x = " + "+".join(["1"] * 1500) + "\n",
+             "an attribute chain of 100,000 names": "x = a" + ".b" * 100000 + "\n",
+             "an assignment expression in an annotation": "x: (y := 1) = 2\n",
+             "150 nested lists": "x = " + "[" * 150 + "]" * 150 + "\n",
+             "500 nested parentheses": "x = " + "(" * 500 + "1" + ")" * 500 + "\n"}
+    out = {}
+    for what, src in cases.items():
+        q = _w26(src + _TAIL)
+        r = _dc26(q)                                    # an exception here is a FAIL line (_r26)
+        out[what] = (_compiles26(q), r["scripts"][0]["parsed"], _codes26(r))
+    return (all(c == p and codes == ([] if c else ["script_not_parsed"]) for c, p, codes in out.values())
+            and len({c for c, _, _ in out.values()}) == 2, out)
+
+
+check("v2.12.26 deliverable_check: code nested deeper than the compiler goes is 'script_not_parsed' and not an "
+     "exception of the function; in six scripts whose answer may change with the Python version the function "
+     "gives the interpreter's answer, and both answers occur", *_r26(_verdict26))
+
+
+def _lineends26():
+    tail = _TAIL.encode("utf-8")
+    cr = _w26(None, raw=b"a = 1\rD = '/home/claude/x.csv'\r" + tail.replace(b"\n", b"\r"))
+    crlf = _w26(None, raw=b"a = 1\r\nD = '/home/claude/x.csv'\r\n" + tail.replace(b"\n", b"\r\n"))
+    mixed = _w26(None, raw=b"a = 1\r\nb = 2\rc = 3\nD = '/home/claude/x.csv'\n" + tail)
+    lf = _w26(None, raw=b"a = 1\nD = '/home/claude/x.csv'\n" + tail)
+    ff = _w26(None, raw=b"a = 1\n\x0cD = '/home/claude/x.csv'\n" + tail)             # a form feed is not a line end
+    byte = _w26(None, raw=b"a = 1\rb = 2\r# m\xe9dia\r" + tail.replace(b"\n", b"\r"))
+    r = [_dc26(q) for q in (cr, crlf, mixed, lf, ff)]
+    rb = _dc26(byte)
+    return ([x["scripts"][0]["forbidden_paths"][0]["line"] for x in r] == [2, 2, 4, 2, 2]
+            and [x["scripts"][0]["run_manifest_calls"] for x in r] == [1, 1, 1, 1, 1]
+            and [_codes26(x) for x in r] == [["forbidden_path"]] * 5 and all(_compiles26(q) for q in (cr, crlf, mixed, lf, ff))
+            and _codes26(rb) == ["script_not_parsed"]
+            and rb["warnings"][0]["message"] == f"{byte.name} has a byte that is not valid utf-8 on line 3, so its calls were not read",
+            ([x["scripts"][0]["forbidden_paths"] for x in r], rb["warnings"]))
+
+
+check("v2.12.26 deliverable_check counts lines as Python does: a path on the second line is on line 2 with line ends "
+     "CR alone, CRLF and LF, and after a form feed, which is not a line end; on line 4 after one of each (the "
+     "interpreter compiles the five files); a cp1252 byte on the third line of a file with CR alone is on line 3",
+     *_r26(_lineends26))
+
+
+def _crdecl26():
+    """Where an encoding declaration counts in a file whose lines end with CR alone: on the first two lines, counted
+    with CR, as the interpreter does when it runs the file (tried on 3.10.20, 3.11.18, 3.12.3, 3.13.18 and 3.14.6;
+    compile() of the bytes reads such a file as one line and differs)."""
+    import subprocess
+    run = lambda q: subprocess.run([sys.executable, str(q)], capture_output=True)                 # noqa: E731
+    second = _w26(None, raw=b"\r# coding: cp1252\rD = '/home/claude/m\xe9dia.csv'\rx = 1\r")      # blank line, then declared
+    third = _w26(None, raw=b"# a\r# b\r# coding: cp1252\r# m\xe9dia\rx = 1\r")                    # declared too late
+    r2, r3, p2, p3 = _dc26(second), _dc26(third), run(second), run(third)
+    return (r2["scripts"][0]["parsed"] is True and [h["line"] for h in r2["scripts"][0]["forbidden_paths"]] == [3]
+            and p2.returncode == 0
+            and r3["warnings"][0]["message"] == f"{third.name} has a byte that is not valid utf-8 on line 4, so its calls were not read"
+            and p3.returncode != 0 and b"Non-UTF-8 code" in p3.stderr,
+            (_codes26(r2), r2["scripts"][0]["forbidden_paths"], p2.returncode, r3["warnings"], p3.returncode, p3.stderr[-120:]))
+
+
+check("v2.12.26 deliverable_check reads an encoding declaration where the interpreter does when it runs the file, also "
+     "with line ends CR alone: on the second line after a blank one it is used (the file is parsed, a path on the "
+     "third line is found, and the interpreter of this test runs the file); on the third line it is too late (the "
+     "byte is said, on line 4, and the interpreter refuses to run the file)", *_r26(_crdecl26))
+
+
+def _quiet26():
+    import warnings
+    q = _w26('import re\nP = re.compile("\\d+")\n' + _TAIL)                 # "\d" in a plain string: a SyntaxWarning
+    twin = _w26('import re\nP = re.compile(r"\\d+")\n' + _TAIL)
+    with warnings.catch_warnings(record=True) as seen:
+        warnings.simplefilter("always")
+        r1, r2 = _dc26(q), _dc26(twin)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")                                          # as under python -W error
+        r3 = _dc26(q)
+    with warnings.catch_warnings(record=True) as own:
+        warnings.simplefilter("always")
+        compile(q.read_text(encoding="utf-8"), str(q), "exec")                  # the reference: the script does warn
+    return (r1["passed"] and r2["passed"] and r3["passed"] and len(seen) == 0
+            and [w.category.__name__ for w in own] in (["SyntaxWarning"], ["DeprecationWarning"]),
+            (_codes26(r1), _codes26(r3), [str(w.message) for w in seen], [w.category.__name__ for w in own]))
+
+
+check("v2.12.26 deliverable_check: a warning of the script is not a finding and is not let out: a script with an "
+     "invalid escape passes, with no warning raised, also with warnings turned into errors (compiling it here does "
+     "give one warning, the reference: a SyntaxWarning from Python 3.12 on, a DeprecationWarning before)", *_r26(_quiet26))
+for _lab, _arg in (("a folder", _d26), ("a notebook", _d26 / "a.ipynb"), ("a text file", _d26 / "a.txt"),
+                   ("a script that does not exist", _d26 / "nao_existe.py"), ("an empty list", []), ("a number", 3),
+                   ("a list with a folder in it", [_good26, _d26])):
+    check(f"v2.12.26 deliverable_check refuses {_lab} with a ValueError of the function",
+         *_r26(lambda a=_arg: bool(raises(rp.deliverable_check, a, show=False))))
+check("v2.12.26 deliverable_check: the refusal of a folder says why (it does not guess which files are delivered), "
+     "the one of a notebook says what it reads, and the one of a script that does not exist says it was not found",
+     *_r26(lambda: ("does not guess which ones are delivered" in raises(rp.deliverable_check, _d26)
+              and "reads .py scripts only" in raises(rp.deliverable_check, _d26 / "a.ipynb")
+              and raises(rp.deliverable_check, _d26 / "nao_existe.py").endswith("nao_existe.py not found"))))
+def _oserror26():
+    """A file the system does not let the function read: the refusal is the function's own ValueError. The first case
+    is a name of 5,000 characters; the second is a script whose read is made to fail here (Path.read_bytes replaced
+    for the call), because a file without read permission cannot be made in the same way on every system."""
+    long = raises(rp.deliverable_check, "a" * 5000 + ".py", show=False)
+    q = _w26(_TAIL, "semleitura.py")
+    old = Path.read_bytes
+
+    def denied(self):
+        raise PermissionError(13, "Permission denied")
+    try:
+        Path.read_bytes = denied
+        msg = raises(rp.deliverable_check, q, show=False)
+    finally:
+        Path.read_bytes = old
+    other = raises(rp.deliverable_check, "b" * 5000 + ".txt", show=False)
+    return (long.startswith("a" * 40) and len(long) < 300 and (" could not be read (" in long or long.endswith(" not found"))
+            and other.startswith("b" * 40) and len(other) < 300
+            and (" could not be read (" in other or other.endswith(": deliverable_check reads .py scripts only"))
+            and msg == "semleitura.py could not be read (PermissionError: Permission denied)"
+            and _dc26(q)["passed"], (long[:60], len(long), other[-60:], len(other), msg))
+
+
+check("v2.12.26 deliverable_check: a file the system does not let it read is refused with the function's ValueError, "
+     "which names the file and the system's error (a script whose read fails with PermissionError); a name of "
+     "5,000 characters is refused in fewer than 300, as not read or as not found (which of the two depends on the "
+     "Python version and on the system), and so is such a name that does not end in .py", *_r26(_oserror26))
+check("v2.12.26 deliverable_check accepts a script whose extension is written .PY",
+     *_r26(lambda: rp.deliverable_check(_w26(_TAIL, "MAIUSC.PY"), show=False)["passed"] is True))
+check("v2.12.26 deliverable_check accepts a text path, a Path, a list and a tuple, and gives the same result",
+     *_r26(lambda: (rp.deliverable_check(str(_good26), show=False)["scripts"]
+              == rp.deliverable_check(_good26, show=False)["scripts"]
+              == rp.deliverable_check([_good26], show=False)["scripts"]
+              == rp.deliverable_check((_good26,), show=False)["scripts"]
+              and rp.deliverable_check(str(_good26), show=False)["passed"] is True)))
+
+
+def _keys26():
+    q = _w26('D = "/home/claude/x"\n', "relativo.py")
+    r = _dc26(q)
+    here = _os.getcwd()
+    try:                                       # the same script named by a relative path: kept as it was given
+        _os.chdir(_d26)
+        rel = rp.deliverable_check("relativo.py", show=False)
+    finally:
+        _os.chdir(here)
+    return (list(r) == ["passed", "scripts", "used", "warnings"]
+            and list(r["scripts"][0]) == ["script", "parsed", "forbidden_paths", "run_manifest_calls", "imported_by"]
+            and list(r["scripts"][0]["forbidden_paths"][0]) == ["line", "kind", "text"]
+            and list(r["used"]) == ["scripts", "python", "skill_version"]
+            and r["used"]["skill_version"] == rp.SKILL_VERSION and r["used"]["python"] == sys.version.split()[0]
+            and r["used"]["scripts"] == [r["scripts"][0]["script"]] == [str(q)] and Path(r["used"]["scripts"][0]).parent == _d26
+            and rel["scripts"][0]["script"] == "relativo.py" and rel["used"]["scripts"] == ["relativo.py"]
+            and rel["warnings"] == r["warnings"]
+            and all(list(w) == ["level", "message", "action", "code"] and w["level"] == "warning" for w in r["warnings"])
+            and _codes26(r) == ["forbidden_path", "no_run_manifest"] and r["passed"] is False, (r, rel["scripts"]))
+
+
+check("v2.12.26 deliverable_check: the keys of the result, of each script's row, of a path and of `used` are the "
+     "documented ones, in order; every finding is a warning with a code; the path is kept as given, absolute with a "
+     "space in it or relative", *_r26(_keys26))
+
+
+_LISTED26 = ("/mnt/user-data, /mnt/skills, /mnt/project, /mnt/attach, /home/claude, /root/.claude, /tmp/claude[-N], "
+             "AppData\\Local\\Temp\\claude\\, plugins/cache/<marketplace>/econometrics/<version>")
+_READ26 = (" on the two items read (the listed paths; a call to run_manifest in each script that no other imports). "
+           "Not read: the study card, the numbers, the answer\n")
+_NOTASKED26 = (" on the listed paths; the call to run_manifest was asked of no script, because one was not parsed. "
+               "Not read: the study card, the numbers, the answer\n")
+
+
+def _show26():
+    r, out = quiet(rp.deliverable_check, _good26)
+    bad = _w26('x = 1\n# em /home/claude/x\n', "ruim.py")
+    _, out2 = quiet(rp.deliverable_check, [bad, _w26("def f(:\n# /tmp/claude-0/x\n", "naocompila.py")])
+    _, out3 = quiet(rp.deliverable_check, _good26, show=False)
+    _, out4 = quiet(rp.deliverable_check, [_w26("import pecas\n" + _TAIL, "chama.py"), _mod26("pecas.py")])
+    _, out5 = quiet(rp.deliverable_check, [_w26('A = "/home/claude/a"\nB = "/home/claude/b"\n# /home/claude\n' + _TAIL, "tres.py"),
+                                           _w26("import entrega\nx = 1\n", "usa.py")])
+    head = f"\nDeliverable check (skill {rp.SKILL_VERSION}): "
+    want = (head + "1 script(s) read, none run\n" + f"  paths looked for: {_LISTED26}\n"
+            "  entrega.py: none of the listed paths; 1 call(s) to run_manifest\n" + "  PASSED" + _READ26)
+    want4 = (head + "2 script(s) read, none run\n" + f"  paths looked for: {_LISTED26}\n"
+             "  chama.py: none of the listed paths; 1 call(s) to run_manifest\n"
+             "  pecas.py: none of the listed paths; 0 call(s) to run_manifest; imported by chama.py, so not asked for "
+             "the call\n" + "  PASSED" + _READ26)
+    return (out == want and out3 == "" and out4 == want4
+            and out2.startswith(head + "2 script(s) read, none run\n" + f"  paths looked for: {_LISTED26}\n"
+                                "  ruim.py: a listed path in 1 place(s); 0 call(s) to run_manifest\n"
+                                "  naocompila.py: a listed path in 1 place(s); not parsed\n"
+                                "  FAILED: 3 finding(s)" + _NOTASKED26)
+            and "two items read" not in out2
+            and "  tres.py: a listed path in 3 place(s); 1 call(s) to run_manifest\n" in out5
+            and "  FAILED: 2 finding(s)" + _READ26 in out5
+            and out2.count("  WARNING: ") == 3 and out2.count("    action: ") == 3 and out2.count("    code: ") == 3
+            and out2.count("    code: forbidden_path\n") == 2 and out2.count("    code: script_not_parsed\n") == 1
+            and "PASSED" not in out2, (out, out2, out3, out4))
+
+
+check("v2.12.26 deliverable_check show: the exact lines of a delivery that passes, with the list of the paths looked "
+     "for and what was not read, and of a script with the module it imports (its line says it was not asked for the "
+     "call); with findings, the exact lines up to FAILED with the count (3 in 2 scripts), where one script was not "
+     "parsed and the last line says the call was asked of no script; each finding with WARNING, action and code; a "
+     "path on three lines is counted as three places; nothing with show=False", *_r26(_show26))
+
+
+def _notasked26():
+    main, mod = _w26("import pecas\n" + _TAIL, "chama.py"), _mod26("pecas.py")
+    side, bad = _w26("print(1.5)\n", "semchamada.py"), _w26("def f(:\n", "quebrado2.py")
+    r, out = quiet(rp.deliverable_check, [main, mod, side, bad])
+    ok = _dc26(main, mod, side)
+    own, out2 = quiet(rp.deliverable_check, [_w26("import entrega\nx = 1\n" + _TAIL, "usa2.py"), _good26])
+    return (_codes26(r) == ["script_not_parsed"] and [x["imported_by"] for x in r["scripts"]] == [None] * 4
+            and [x["run_manifest_calls"] for x in r["scripts"]] == [1, 0, 0, None]
+            and "  pecas.py: none of the listed paths; 0 call(s) to run_manifest\n" in out
+            and "  FAILED: 1 finding(s)" + _NOTASKED26 in out and "imported by" not in out
+            and [x["imported_by"] for x in ok["scripts"]] == [[], ["chama.py"], []] and _codes26(ok) == ["no_run_manifest"]
+            and own["passed"] and "  entrega.py: none of the listed paths; 1 call(s) to run_manifest; imported by usa2.py\n" in out2,
+            (r["scripts"], out, ok["scripts"], out2))
+
+
+check("v2.12.26 deliverable_check: with a script that was not parsed the call is asked of no script, 'imported_by' is "
+     "None in every row (it was not computed) and the last line says so; with the same scripts and without that "
+     "one, the module is the one imported and the script nobody imports gets the finding; an imported script that "
+     "has the call of its own is not said to be 'not asked'", *_r26(_notasked26))
+check("v2.12.26 deliverable_check: every path of the list it prints is found when written in a script (the tail [-N] "
+     "as -0, the two placeholders as a marketplace and a version)",
+     *_r26(lambda: (lambda bad: (bad == [] and _LISTED26.count(", ") == 8, bad))(
+         [p for p in _LISTED26.replace("[-N]", "-0").replace("<marketplace>", "mk").replace("<version>", "2.1").split(", ")
+          if _codes26(_dc26(_w26((f"D = r'{p}x/y'\n" if p.endswith("\\") else f"D = r'{p}/y'\n") + _TAIL))) != ["forbidden_path"]])))
+
+
+def _notrun26():
+    marker = _d26 / "rodou.txt"                # named in the script by a relative path: the temporary folder may itself
+    q = _w26("open('rodou.txt', 'w').write('x')\nimport sys\nsys.exit(3)\n" + _TAIL)      # be under a listed path
+    here = _os.getcwd()
+    try:
+        _os.chdir(_d26)
+        r = _dc26(q)
+    finally:
+        _os.chdir(here)
+    return (r["passed"] and not marker.exists(), (marker.exists(), _codes26(r)))
+
+
+check("v2.12.26 deliverable_check reads the script and does not run it (a script that would write a file and exit)",
+     *_r26(_notrun26))
+
+
+_ACT26 = {
+    "forbidden_path": (
+        "take it out of the script, comments included (SKILL.md, section 4, \"Deliver code\"): a data or output file "
+        "is named by a path that exists where the user runs the script, and the skill is found by the locator block "
+        "of references/interpretation-rules.md (\"Script skeleton\"); in your own environment ECONOMETRICS_SKILL_DIR "
+        "names the skill folder. Then check the script again"),
+    "no_run_manifest": (
+        "if the script produces numbers for a report, end it with reporting.run_manifest, with the data file in "
+        "files= (or simulated=True) and the study card in study_card= (SKILL.md, section 4); a module that only "
+        "holds functions needs none when the script that imports it is in the same call"),
+    "not compiled": "correct the script so that it compiles, run it, and check it again",
+    "bytes": "save the script as UTF-8 without that byte, with no encoding declaration that says otherwise, and check it again",
+}
+
+
+def _locator26():
+    rules = (ROOT / "econometrics" / "references" / "interpretation-rules.md").read_bytes().replace(b"\r\n", b"\n").decode("utf-8")
+    return rules.split("Script skeleton for every deliverable", 1)[1].split("```python\n", 1)[1].split("```", 1)[0]
+
+
+def _actions26():
+    # forbidden_path: a skill folder, a data file, an output file and a comment, each with a sandbox path
+    q = _w26('import sys\nsys.path.insert(0, "/mnt/skills/user/econometrics/scripts")\nimport reporting\n'
+             'DATA = "/mnt/user-data/uploads/vendas.csv"\nOUT = "/mnt/user-data/outputs/saida.csv"\n# saved in /home/claude\n'
+             "reporting.run_manifest(files=[DATA])\n", "segue.py")
+    r0 = _dc26(q)
+    q.write_text(_locator26() + 'DATA = Path(__file__).resolve().parent / "vendas.csv"\n'      # the action, to the letter:
+                 'OUT = Path(__file__).resolve().parent / "saida.csv"\n'                        # paths that exist where the
+                 "reporting.run_manifest(files=[DATA])\n", encoding="utf-8")                    # user runs it; the locator
+    r1 = _dc26(q)
+    # no_run_manifest: the script is ended with the call the action names; the module goes with the script that imports it
+    s = _w26("import pecas\nimport reporting\nx = pecas.f()\nprint(x)\n", "numeros.py")
+    r2 = _dc26(s)
+    s.write_text("import pecas\nimport reporting\nx = pecas.f()\nprint(x)\n"
+                 'reporting.run_manifest(simulated=True, study_card="study_card.json")\n', encoding="utf-8")
+    r3, r4, r5 = _dc26(s), _dc26(_mod26("pecas.py")), _dc26(s, _mod26("pecas.py"))
+    # script_not_parsed: the two actions
+    b = _w26("def f(:\n", "conserta.py")
+    r6 = _dc26(b)
+    b.write_text("def f():\n    pass\n" + _TAIL, encoding="utf-8")
+    r7 = _dc26(b)
+    c = _w26(None, "bytes.py", raw=("# média\n" + _TAIL).encode("cp1252"))
+    r8 = _dc26(c)
+    c.write_bytes(("# média\n" + _TAIL).encode("utf-8"))                             # saved as UTF-8, no declaration
+    r9 = _dc26(c)
+    act = lambda r: [w["action"] for w in r["warnings"]]                              # noqa: E731
+    return (_codes26(r0) == ["forbidden_path"] and len(r0["scripts"][0]["forbidden_paths"]) == 4
+            and act(r0) == [_ACT26["forbidden_path"]] and r1["passed"]
+            and _codes26(r2) == ["no_run_manifest"] and act(r2) == [_ACT26["no_run_manifest"]] and r3["passed"]
+            and _codes26(r4) == ["no_run_manifest"] and r5["passed"]
+            and _codes26(r6) == ["script_not_parsed"] and act(r6) == [_ACT26["not compiled"]] and r7["passed"]
+            and _codes26(r8) == ["script_not_parsed"] and act(r8) == [_ACT26["bytes"]] and r9["passed"],
+            ([_codes26(x) for x in (r0, r1, r2, r3, r4, r5, r6, r7, r8, r9)], act(r0), act(r2), act(r6), act(r8)))
+
+
+check("v2.12.26 deliverable_check: each action is the text written here, whole, and followed to the letter it removes "
+     "its finding: four sandbox paths (the skill folder, a data file, an output file, a comment) replaced by the "
+     "locator block of the reference and by paths next to the script; the script ended with run_manifest, and the "
+     "module passed with the script that imports it; the syntax corrected; the file saved as UTF-8",
+     *_r26(_actions26))
+
+
+def _skeleton26():
+    rules = (ROOT / "econometrics" / "references" / "interpretation-rules.md").read_bytes().replace(b"\r\n", b"\n").decode("utf-8")
+    blk = rules.split("Script skeleton for every deliverable", 1)[1].split("```python\n", 1)[1].split("```", 1)[0]
+    alone = _dc26(_w26(blk, "esqueleto.py"))
+    ended = _dc26(_w26(blk + "reporting.run_manifest(simulated=True)\n", "esqueleto_fim.py"))
+    return ("def _skill_dir():" in blk and "plugins/marketplaces/econometric-skills/econometrics" in blk
+            and alone["scripts"][0]["forbidden_paths"] == [] and _codes26(alone) == ["no_run_manifest"]
+            and ended["passed"], (_codes26(alone), _codes26(ended)))
+
+
+check("v2.12.26 deliverable_check agrees with the script skeleton of interpretation-rules.md: the locator block has no "
+     "path it refuses, and with run_manifest at the end it passes (alone it lacks only the manifest)", *_r26(_skeleton26))
+
+
+def _examples26():
+    ex = sorted((ROOT / "examples").glob("*.py"))
+    rows = [rp.deliverable_check(q, show=False)["scripts"][0] for q in ex]
+    return (len(ex) >= 7 and all(r["parsed"] and r["forbidden_paths"] == [] for r in rows),
+            [(Path(r["script"]).name, r["forbidden_paths"]) for r in rows if r["forbidden_paths"] or not r["parsed"]])
+
+
+check("v2.12.26 deliverable_check on the repository's own examples: each compiles and none names a sandbox or "
+     "versioned-cache path", *_r26(_examples26))
+check("v2.12.26: deliverable_check is listed in the module's docstring, and no other function of the module gained a "
+     "code (cross_check's findings keep the three keys: the code enters by module, when each is revised)",
+     *_r26(lambda: ("deliverable_check(scripts)" in rp.__doc__
+              and list(rp.cross_check({"a": 1.0}, se=0.2, show=False)["warnings"][0]) == ["level", "message", "action"])))
+
 print(f"\n{sum(results)}/{len(results)} checks passed")
 sys.exit(0 if all(results) else 1)

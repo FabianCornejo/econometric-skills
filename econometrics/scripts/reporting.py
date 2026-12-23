@@ -22,15 +22,24 @@ run_manifest(data, files, seed, ...)     data and file hashes, package and skill
                                          card's hash: what another person needs to reproduce a number (JSON-ready dict)
 cross_check(estimates, se, ...)          the same quantity computed by independent routes: agreement table
                                          and a warning when they differ by more than tol_se standard errors
+deliverable_check(scripts)               reads the scripts of a delivery (it does not run them): a listed sandbox path
+                                         or the versioned plugin-cache folder in the text, and a call to run_manifest
+                                         in each script that no other script of the delivery imports
 """
 from __future__ import annotations
 
+import ast
+import codecs
 import hashlib
+import io
 import unicodedata
 import json
 import os
 import platform
+import re
 import sys
+import tokenize
+import warnings
 from datetime import datetime, timezone
 from importlib import metadata
 from pathlib import Path
@@ -39,28 +48,44 @@ import numpy as np
 import pandas as pd
 import _console  # noqa: F401  (Windows-safe console output, see _console.py)
 
-SKILL_VERSION = "2.12.25"
+SKILL_VERSION = "2.12.26"
 _PACKAGES = ("numpy", "pandas", "scipy", "statsmodels", "linearmodels", "arch", "scikit-learn")
 
 
 LEVELS = ("warning", "notice")
 
 
-def _finding(level: str, message: str, action: str) -> dict:
+_CODE_FORM = re.compile(r"[a-z][a-z0-9]*(?:_[a-z0-9]+)*\Z")
+
+
+def _finding(level: str, message: str, action: str, code: str | None = None) -> dict:
     """One entry of `warnings` in the output of functions added from v2.7.0 on (T3): what was found,
     how serious it is ("warning": the number may mislead if read as it is; "notice": context the reader
-    needs) and what to do about it. Relay all three to the user."""
+    needs) and what to do about it. Relay all three to the user.
+
+    code (v2.12.26): a short name of the kind of finding ("card_missing"), lower case with underscores, that stays
+    the same when the message is reworded, so that a test, a grader or a reader's own script can tell findings
+    apart without matching text. The key "code" is in the dict only when a code is given: a function that passes
+    none returns the three keys it always did."""
     if level not in LEVELS:
         raise ValueError(f"level must be one of {LEVELS}")
-    return {"level": level, "message": message, "action": action}
+    out = {"level": level, "message": message, "action": action}
+    if code is not None:
+        if not isinstance(code, str) or not _CODE_FORM.match(code):
+            raise ValueError("code must be a short name in lower case with underscores, like 'card_missing'")
+        out["code"] = code
+    return out
 
 
 def _print_findings(warnings_: list, indent: str = "  ") -> None:
-    """Print findings (dicts from `_finding`, or plain strings from older functions) with level and action."""
+    """Print findings (dicts from `_finding`, or plain strings from older functions) with level and action, and the
+    finding's code on a third line when it has one (v2.12.26; the first two lines are the ones of earlier versions)."""
     for w in warnings_ or []:
         if isinstance(w, dict):
             print(f"{indent}{w['level'].upper()}: {w['message']}")
             print(f"{indent}  action: {w['action']}")
+            if w.get("code"):
+                print(f"{indent}  code: {w['code']}")
         else:
             print(f"{indent}WARNING: {w}")
 
@@ -550,7 +575,7 @@ def study_card(path: str = "study_card.json", amend: bool = False, reason: str |
       "amendments"     list of the amendments, each with its time and reason (run_manifest gives their count)
       "action"         str: "written", "unchanged" or "amended"
       "used"           dict, keys ["path", "action", "skill_version"]
-      "warnings"       list of dicts with keys ["level", "message", "action"]
+      "warnings"       list of dicts with keys ["level", "message", "action", "code"] (code since v2.12.26)
 
     fields: question, estimand, design (required, not blank); assumption, y, treatment, X, W, Z, data,
     threats, robustness_plan, alpha, family_of_tests, mde; for a forecast, horizon, loss, benchmarks and
@@ -575,7 +600,8 @@ def study_card(path: str = "study_card.json", amend: bool = False, reason: str |
     a hash or delete the file). It is evidence of order for an honest workflow; for a third party, share
     the card (or commit it to version control) before estimating.
 
-    Returns path, sha256, created_utc, fields, amendments, `used` and `warnings` (level, message, action)."""
+    Returns path, sha256, created_utc, fields, amendments, `used` and `warnings` (level, message, action, code).
+    The codes (v2.12.26): "card_nonstandard_fields", "card_changed_by_hand" and "card_amend_without_change"."""
     p = Path(path)
     try:
         fields = _nfc(json.loads(json.dumps(fields, default=_plain, allow_nan=False)))
@@ -618,7 +644,7 @@ def study_card(path: str = "study_card.json", amend: bool = False, reason: str |
         else:
             act = ("check that these names are not standard fields spelled another way; non-standard fields are "
                    "kept as given. " + std)
-        warns.append(_finding("notice", msg, act))
+        warns.append(_finding("notice", msg, act, code="card_nonstandard_fields"))
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
     action = "written"
     if p.exists():
@@ -628,12 +654,14 @@ def study_card(path: str = "study_card.json", amend: bool = False, reason: str |
         if not intact:
             warns.append(_finding("warning", f"{p.name} was changed outside reporting.study_card (its stored hash does not "
                                   "match its content)", "say so in the report; restore the card from version control, or "
-                                  "record the change with amend=True and a reason (the amendment notes the hand edit)"))
+                                  "record the change with amend=True and a reason (the amendment notes the hand edit)",
+                                  code="card_changed_by_hand"))
         if same and intact:
             action = "unchanged"
             if amend:
                 warns.append(_finding("notice", "amend=True but the fields are the ones already on file: nothing to amend, "
-                                      "the reason was not recorded", "pass amend=True only with the changed fields"))
+                                      "the reason was not recorded", "pass amend=True only with the changed fields",
+                                      code="card_amend_without_change"))
         elif not amend:
             if same:
                 action = "unchanged"
@@ -724,7 +752,7 @@ def run_manifest(data: dict | pd.DataFrame | None = None, files: list | None = N
       "study_card"     dict with keys ["path", "sha256", "sha256_recomputed", "intact", "created_utc", "amendments",
                        "amendment_reasons", "edited_by_hand"] ("amendments" a count here) when study_card= names a
                        card that can be read, else None (a missing or unreadable card is also a warning)
-      "warnings"       list of dicts with keys ["level", "message", "action"]
+      "warnings"       list of dicts with keys ["level", "message", "action", "code"] (code since v2.12.26)
 
     Since v2.7.0: study_card='study_card.json' records the card's hash, creation time and amendments
     (reporting.study_card), and a card edited by hand is a warning; data passed without the source file
@@ -732,7 +760,9 @@ def run_manifest(data: dict | pd.DataFrame | None = None, files: list | None = N
     what lets another person check they start from the same data; simulated=True says the data were
     simulated in the script (no file to hash: the seed reproduces them) and silences that notice. A path in
     files= that does not exist is recorded as "missing" and is a warning. A card that cannot be read is a
-    warning, not an error, so the manifest is still written. Findings are in `warnings`."""
+    warning, not an error, so the manifest is still written. Findings are in `warnings`, each with a code
+    (v2.12.26): "card_missing", "card_unreadable", "card_changed_by_hand", "card_hand_edit_before_amendment",
+    "card_amended", "file_missing" and "no_source_file"."""
     if not isinstance(simulated, (bool, np.bool_)):
         raise ValueError("simulated must be True or False")
     frames = {"data": data} if isinstance(data, pd.DataFrame) else (data or {})
@@ -770,14 +800,16 @@ def run_manifest(data: dict | pd.DataFrame | None = None, files: list | None = N
         if not cp.is_file():
             warns.append(_finding("warning", f"study card {cp} {'is not a file' if cp.exists() else 'not found'}: the design "
                                   "cannot be shown to predate the results",
-                                  "write it with reporting.study_card before estimating, or say in the report that there was none"))
+                                  "write it with reporting.study_card before estimating, or say in the report that there was none",
+                                  code="card_missing"))
         else:
             try:
                 card = _read_card(cp)
             except ValueError as e:
                 card = None
                 warns.append(_finding("warning", f"study card {cp} could not be read: {e}",
-                                      "restore the card written by reporting.study_card, or say in the report that it is lost"))
+                                      "restore the card written by reporting.study_card, or say in the report that it is lost",
+                                      code="card_unreadable"))
         if card is not None:
             recomputed = _card_hash(card)
             amends = card.get("amendments", [])
@@ -788,24 +820,28 @@ def run_manifest(data: dict | pd.DataFrame | None = None, files: list | None = N
                                  "edited_by_hand": [a.get("amended_utc") for a in amends if a.get("edited_by_hand_before")]}
             if not man["study_card"]["intact"]:
                 warns.append(_finding("warning", f"study card {cp.name} was changed outside reporting.study_card after it was "
-                                      "written (hash mismatch)", "report the plan as amended without a record, or restore it"))
+                                      "written (hash mismatch)", "report the plan as amended without a record, or restore it",
+                                      code="card_changed_by_hand"))
             if man["study_card"]["edited_by_hand"]:
                 warns.append(_finding("warning", "the study card had been changed by hand before the amendment(s) of "
                                       + ", ".join(man["study_card"]["edited_by_hand"]) + "; the replaced fields recorded "
                                       "there are the hand-edited ones, not necessarily the original plan",
-                                      "say so in the report; the original plan is in version control or a shared copy, if any"))
+                                      "say so in the report; the original plan is in version control or a shared copy, if any",
+                                      code="card_hand_edit_before_amendment"))
             if amends:
                 warns.append(_finding("notice", f"the study card was amended {len(amends)} time(s): "
                                       + "; ".join(man["study_card"]["amendment_reasons"]),
-                                      "report each amendment and whether results had been seen before it"))
+                                      "report each amendment and whether results had been seen before it",
+                                      code="card_amended"))
     missing = [k for k, v in man["files"].items() if v == "missing"]
     if missing:
         warns.append(_finding("warning", f"file(s) not found, recorded as 'missing': {', '.join(missing)}",
-                              "pass the path of the file the data were read from (relative to the folder the script runs in)"))
+                              "pass the path of the file the data were read from (relative to the folder the script runs in)",
+                              code="file_missing"))
     if frames and not (files or []) and not simulated:
         warns.append(_finding("notice", "data were hashed as DataFrames but no source file was passed in files=",
                               "pass the file(s) the data were read from, files=[DATA_FILE], so the raw input can be checked "
-                              "(simulated=True when the data were simulated in the script)"))
+                              "(simulated=True when the data were simulated in the script)", code="no_source_file"))
     man["warnings"] = warns
     if path:
         Path(path).write_text(json.dumps(man, indent=2))
@@ -822,6 +858,294 @@ def run_manifest(data: dict | pd.DataFrame | None = None, files: list | None = N
         print("  packages: " + ", ".join(f"{k} {v}" for k, v in man["packages"].items() if v))
         _print_findings(warns)
     return man
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# v2.12.26: reading the scripts of a delivery. Two rules that can be read from a file with no judgment: none of the
+# listed sandbox paths and no versioned plugin-cache folder in a delivered script, comments included, and a call to
+# run_manifest in each script that no other script of the delivery imports. Each path below is one that was seen
+# (in a Claude cloud session: /mnt/user-data, /mnt/skills, /mnt/project, /mnt/attach, /home/claude, /root/.claude,
+# /tmp/claude-0; in saved Claude Code transcripts: the scratchpad on Windows) or is the one section 4 of SKILL.md
+# names; none comes from memory, and the list does not hold every sandbox path.
+_LEFT = r"(?<![\w.~}])"          # not after a letter, a digit, a dot, ~ or }: a longer path, a URL, ./x, ~/x, {base}/x
+_RIGHT = r"(?![\w-]|\.\w)"       # the name ends here: "/home/claude." closing a sentence is it, "/home/claude.bak" is not
+_FORBIDDEN_PATHS = (
+    ("the versioned plugin cache folder",
+     re.compile(r"(?i:plugins[\\/]+cache[\\/]+[^\\/\s\"']+[\\/]+econometrics)[\\/]+\d[\w.]*")),
+    ("a Claude sandbox path",
+     re.compile(_LEFT + r"/mnt/(?:user-data|skills|project|attach)" + _RIGHT
+                + "|" + _LEFT + r"/home/claude" + _RIGHT
+                + "|" + _LEFT + r"/root/\.claude" + _RIGHT
+                + "|" + _LEFT + r"/tmp/claude(?:-\d+)?" + _RIGHT
+                + r"|(?i:AppData[\\/]+Local[\\/]+Temp[\\/]+claude)(?=[\\/])")),
+)
+_FORBIDDEN_LISTED = ("/mnt/user-data, /mnt/skills, /mnt/project, /mnt/attach, /home/claude, /root/.claude, "
+                     "/tmp/claude[-N], AppData\\Local\\Temp\\claude\\, "
+                     "plugins/cache/<marketplace>/econometrics/<version>")
+
+
+def _line_at(text, pos: int) -> int:
+    """Line (from 1) of position `pos` of a source text or of its bytes, with the three line ends Python accepts in a
+    source file: LF, CRLF and CR alone."""
+    lf, cr, crlf = ("\n", "\r", "\r\n") if isinstance(text, str) else (b"\n", b"\r", b"\r\n")
+    return text.count(lf, 0, pos) + text.count(cr, 0, pos) - text.count(crlf, 0, pos) + 1
+
+
+_FIX_BYTES = ("save the script as UTF-8 without that byte, with no encoding declaration that says otherwise, and "
+              "check it again")
+_FIX_CODE = "correct the script so that it compiles, run it, and check it again"
+
+
+def _utf8_or(enc) -> str:
+    """"utf-8" for no declaration, a BOM or any spelling of UTF-8 (utf8, U8, cp65001); otherwise the declared name."""
+    try:
+        return "utf-8" if enc is None or codecs.lookup(enc).name in ("utf-8", "utf-8-sig") else enc
+    except LookupError:
+        return enc
+
+
+def _declared(raw: bytes) -> str:
+    """The encoding a source file declares in its first two lines, as written there ("" when it declares none)."""
+    m = re.search(rb"coding[:=][ \t]*([-\w.]+)", b"\n".join(re.split(rb"\r\n|\r|\n", raw, maxsplit=2)[:2]))
+    return m.group(1).decode("ascii", "replace") if m else ""
+
+
+def _short(text, n: int = 240) -> str:
+    """A text no longer than n characters: its head and its tail around "..." when it is longer."""
+    text = str(text)
+    return text if len(text) <= n else text[:n // 2] + "..." + text[-(n // 3):]
+
+
+def _script_source(path: Path):
+    """(text, syntax tree or None, why there is no tree, what to do about it) of a .py file.
+
+    A null byte is looked for first. Then the text is decoded strictly in the encoding the file declares (UTF-8 with
+    no declaration; a BOM means UTF-8). A null byte, or a byte outside the encoding, is reported as that, with its
+    line, and the file is not parsed; nothing is said then about whether it compiles, because that depends on the
+    Python version (3.14 refuses to run a file with a byte outside its encoding; 3.10 to 3.13 run it when the byte
+    is in a comment and the file has a BOM or declares utf-8; 3.10 runs a file with a null byte). Otherwise the text
+    is compiled, never run, and then parsed. Compiling is the interpreter's own answer, but for code within a few
+    levels of the compiler's nesting limit (this function is called from deeper than a script is) and for a declared
+    encoding that is not ASCII compatible (cp037), which the interpreter reads in another way. The text is returned
+    either way, so that a path can still be searched."""
+    raw = path.read_bytes()
+    loose = raw.decode("utf-8", errors="replace")
+    py = f"Python {sys.version_info[0]}.{sys.version_info[1]}"
+    if b"\x00" in raw:                        # before the declaration is read: Python 3.14 stops there with other words
+        return loose, None, f"has a null byte on line {_line_at(raw, raw.index(0))}", _FIX_BYTES
+    enc, named = None, _declared(raw)
+    try:      # the declaration is looked for in the first two lines, with any of the three line ends
+        enc = tokenize.detect_encoding(io.BytesIO(raw.replace(b"\r\n", b"\n").replace(b"\r", b"\n")).readline)[0]
+        text = raw.decode(enc)
+    except SyntaxError as e:
+        if not (e.msg or "").startswith(("unknown encoding", "encoding problem")):      # not about the declaration:
+            try:  # detect_encoding stopped at a byte that is not UTF-8 in those two lines: say the byte, as below
+                raw.decode("utf-8-sig")
+            except UnicodeDecodeError as e2:
+                return (loose, None, f"has a byte that is not valid utf-8 on line {_line_at(e2.object, e2.start)}",
+                        _FIX_BYTES)
+        return loose, None, f"does not compile under {py} (SyntaxError: {e.msg})", _FIX_CODE
+    except UnicodeDecodeError as e:           # e.object is what was decoded: with a BOM, the bytes after it
+        return (loose, None, f"has a byte that is not valid {_utf8_or(enc)} on line {_line_at(e.object, e.start)}",
+                _FIX_BYTES)
+    except (LookupError, UnicodeError) as e:  # a declared codec that is not for text (rot13, hex) or decodes nothing
+        return (loose, None, f"does not compile under {py} (it declares the encoding {named or '?'}, which "
+                + ("is not a text encoding)" if isinstance(e, LookupError) else "could not decode it)"), _FIX_CODE)
+    with warnings.catch_warnings():           # a SyntaxWarning of the script (an invalid escape) is not a finding here
+        warnings.simplefilter("ignore")
+        try:
+            compile(text, str(path), "exec", dont_inherit=True)       # the text, as the interpreter does; nothing runs
+        except SyntaxError as e:              # IndentationError and TabError are SyntaxErrors: the class is named
+            return (text, None, f"does not compile under {py} ({type(e).__name__}: {e.msg}"
+                    + (f", line {e.lineno}" if e.lineno else "") + ")", _FIX_CODE)
+        except RecursionError:
+            return (text, None, f"does not compile under {py} (RecursionError: the code is nested deeper than the "
+                    "compiler goes)", _FIX_CODE)
+        except MemoryError:
+            return text, None, f"does not compile under {py} (MemoryError: the compiler ran out of memory on it)", _FIX_CODE
+        except ValueError as e:               # a lone surrogate in the decoded text (a declared unicode_escape, utf-7)
+            return text, None, f"does not compile under {py} ({type(e).__name__}: {_short(str(e), 160)})", _FIX_CODE
+        try:
+            return text, ast.parse(text, filename=str(path)), None, None
+        except (RecursionError, MemoryError, SyntaxError, ValueError) as e:      # it compiled, yet no tree here
+            return (text, None, f"compiles under {py}, but its syntax tree could not be built here ({type(e).__name__})",
+                    "read the script for the call to run_manifest, which this check could not do")
+
+
+def _calls_to(tree, name: str) -> int:
+    """Calls the syntax tree shows under `name`: X.name(...) on any object, or n(...) when n was imported as `name`
+    (from any module, also under another name; `from reporting import *` too) or bound to X.name by one assignment.
+    A comment or a string is not a call. Whose function it is cannot be told, and a call made in another way
+    (getattr, functools.partial, a name bound by unpacking or from another name) is not seen."""
+    bound = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            for a in node.names:
+                if a.name == name:                                         # from any module: a helper may re-export it
+                    bound.add(a.asname or a.name)
+                elif a.name == "*" and (node.module or "").split(".")[-1] == "reporting":
+                    bound.add(name)
+        elif isinstance(node, ast.Assign) and isinstance(node.value, ast.Attribute) and node.value.attr == name:
+            bound.update(t.id for t in node.targets if isinstance(t, ast.Name))
+    return sum(1 for node in ast.walk(tree) if isinstance(node, ast.Call)
+               and ((isinstance(node.func, ast.Attribute) and node.func.attr == name)
+                    or (isinstance(node.func, ast.Name) and node.func.id in bound)))
+
+
+def _imported_modules(tree) -> set:
+    """The dotted names, as tuples, of what the code's import statements name: for `import a.b`, (a,) and (a, b); for
+    `from a.b import x`, those and (a, b, x), which is the module x of the package a.b when x is one; for a relative
+    import, the same without the dots in front (`from . import m` gives (m,))."""
+    names = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for a in node.names:
+                parts = tuple(a.name.split("."))
+                names.update(parts[:k] for k in range(1, len(parts) + 1))
+        elif isinstance(node, ast.ImportFrom):
+            parts = tuple(node.module.split(".")) if node.module else ()
+            names.update(parts[:k] for k in range(1, len(parts) + 1))
+            names.update(parts + (a.name,) for a in node.names)
+    return names
+
+
+def _is_imported(script: Path, imports: set) -> bool:
+    """Is the script the module one of these dotted names means? `m` is m.py in any folder (which folders the
+    interpreter would search is not known here); `a.m` is m.py in a folder named a, so `import scipy.stats` is not a
+    delivered stats.py; a package's __init__.py goes by its folder. Names are compared as written, case included."""
+    q = Path(os.path.abspath(script))
+    module = q.parent.parts + (() if q.stem == "__init__" else (q.stem,))
+    return any(module[-len(parts):] == parts for parts in imports)
+
+
+def deliverable_check(scripts, show: bool = True) -> dict:
+    """Read the script(s) of one delivery, without running them, for two rules that can be read from a file with no
+    judgment (v2.12.26). (1) None of the listed paths anywhere in the text, comments included: the sandbox paths
+    /mnt/user-data, /mnt/skills, /mnt/project, /mnt/attach, /home/claude, /root/.claude and /tmp/claude[-N], the
+    Claude Code scratchpad AppData\\Local\\Temp\\claude\\, and the versioned plugin-cache folder
+    plugins/cache/<marketplace>/econometrics/<version>. It is a list, not every sandbox path. (2) A call to
+    `run_manifest` in each script, except a script that another script of the same call imports (a module).
+    `scripts` is one path or the list of the scripts of one delivery.
+
+    Returns a dict (v2.12.26: keys exact):
+      "passed"    bool, True when none of the three findings below was produced; it covers nothing else
+      "scripts"   list of dicts with keys ["script", "parsed", "forbidden_paths", "run_manifest_calls",
+                  "imported_by"], one per script: "forbidden_paths" a list of dicts with keys ["line", "kind",
+                  "text"]; "run_manifest_calls" a count, None when the script was not parsed; "imported_by" the
+                  names of the scripts of the call that import it, None when a script of the call was not parsed
+                  (the call is then asked of no script)
+      "used"      dict, keys ["scripts", "python", "skill_version"]
+      "warnings"  list of dicts with keys ["level", "message", "action", "code"], level "warning"; the codes are
+                  "forbidden_path", "no_run_manifest" (one finding per script) and "script_not_parsed"
+
+    The rules. (1) is for every delivered script (SKILL.md, section 4, "Deliver code"). (2) is written for a script
+    that produces numbers for a report (section 4; references/interpretation-rules.md, "Deliverables carry a run
+    manifest"). The function cannot tell which script that is: it gives the finding for any script of the call
+    without the call, a teaching example included. A script that another one imports is taken for a module and is
+    not asked for the call: also when it prints numbers of its own, when the import is written where it never runs,
+    and when the name is that of a module the other script finds elsewhere (a delivered inference.py beside `import
+    inference`, which Python finds in the skill). Scripts that import each other in a circle pass with no call in
+    any.
+
+    What it does not read: the study card (run_manifest reports a card that is missing or was changed, when the
+    script passes study_card=), the numbers, the warnings, the answer, and where in the script the call is or what
+    its arguments are (`reporting.run_manifest()` as the first statement counts). A path joined at run time
+    (os.path.join, a piece interpolated in an f-string) is not text and is not seen; a real folder of a listed name
+    on the user's machine (a user named claude, a mount at /mnt/project) is taken for the sandbox. A call is
+    X.run_manifest(...) on any object, or n(...) when n was imported as run_manifest or bound to X.run_manifest by
+    one assignment: whose function it is cannot be told, and a call inside a function that is never called, or
+    under a condition that never holds, counts. A call made in another way is not seen (getattr,
+    functools.partial, a name bound by unpacking, by an annotated assignment or from another name, a function of
+    a module the script imports that makes the call), and the finding is then a false alarm. An import is read by
+    its dotted name: `import m` and `from m import x` name the script m.py of the call, in any folder (which folders
+    the interpreter would search is not known here); `import p.m` and `from p import m` name m.py in a folder p, and
+    the __init__.py of that folder, so `import scipy.stats` does not make a delivered stats.py a module. Names are
+    compared as written: the case counts and a link is not followed. importlib.import_module("m") and
+    __import__("m") are not seen, so "no import of it was found" says what was read, not that there is none. Two
+    scripts of one file name are named by the path as given. A script that was not parsed (it does not compile, or
+    it has a byte outside its declared encoding or a null byte) is "script_not_parsed", and the call is then asked
+    of no script of the call. A folder is refused: the function does not guess which of its files are the
+    delivery. What was measured, and on which scripts, is in references/interpretation-rules.md (v2.12.26)."""
+    if isinstance(scripts, (str, os.PathLike)):
+        scripts = [scripts]
+    try:
+        paths = [Path(x) for x in scripts]
+    except TypeError:
+        raise ValueError("scripts must be the path of a .py file or a list of such paths") from None
+    if not paths:
+        raise ValueError("scripts is empty: name the script(s) of the delivery")
+    sources = []
+    for q in paths:
+        try:
+            if q.is_dir():
+                raise ValueError(f"{_short(q)} is a folder: name the script(s) of the delivery (a folder may hold "
+                                 "other scripts, and this function does not guess which ones are delivered)")
+            if q.suffix.lower() != ".py":
+                raise ValueError(f"{_short(q.name)}: deliverable_check reads .py scripts only")
+            if not q.is_file():
+                raise ValueError(f"{_short(q)} not found")
+            sources.append(_script_source(q))
+        except OSError as e:                  # no permission to read it, a name the system refuses
+            raise ValueError(f"{_short(q.name, 120)} could not be read "
+                             f"({type(e).__name__}: {e.strerror or e})") from None
+    names = [q.name for q in paths]           # two scripts of one file name are told apart by the path as given
+    names = [n if names.count(n) == 1 else _short(q) for n, q in zip(names, paths)]
+    rows, warns = [], []
+    for q, name, (text, tree, why, fix) in zip(paths, names, sources):
+        hits = [{"line": _line_at(text, m.start()), "kind": kind, "text": m.group(0)}
+                for kind, rx in _FORBIDDEN_PATHS for m in rx.finditer(text)]
+        hits.sort(key=lambda h: h["line"])
+        rows.append({"script": str(q), "parsed": tree is not None, "forbidden_paths": hits,
+                     "run_manifest_calls": None if tree is None else _calls_to(tree, "run_manifest"),
+                     "imported_by": None})
+        if hits:
+            shown = "; ".join(f"line {h['line']}, {h['kind']} ({h['text']})" for h in hits[:5])
+            more = f"; and {len(hits) - 5} more" if len(hits) > 5 else ""
+            warns.append(_finding(
+                "warning", f"{name} names a path that a delivered script must not carry: {shown}{more}",
+                "take it out of the script, comments included (SKILL.md, section 4, \"Deliver code\"): a data or "
+                "output file is named by a path that exists where the user runs the script, and the skill is found "
+                "by the locator block of references/interpretation-rules.md (\"Script skeleton\"); in your own "
+                "environment ECONOMETRICS_SKILL_DIR names the skill folder. Then check the script again",
+                code="forbidden_path"))
+        if tree is None:
+            warns.append(_finding("warning", f"{name} {why}, so its calls were not read", fix, code="script_not_parsed"))
+    asked = all(r["parsed"] for r in rows)    # with a script not parsed its imports are unknown: the call is not asked
+    if asked:
+        imports = [_imported_modules(tree) for _, tree, _, _ in sources]
+        files = [os.path.abspath(q) for q in paths]
+        for k, (q, name, r) in enumerate(zip(paths, names, rows)):
+            r["imported_by"] = [names[j] for j in range(len(paths))      # by another file: not by itself, and not by
+                                if files[j] != files[k] and _is_imported(q, imports[j])]      # the same file given twice
+            if not r["run_manifest_calls"] and not r["imported_by"]:
+                warns.append(_finding(
+                    "warning", f"no call to run_manifest was found in {name}"
+                    + (", and no import of it was found in the other scripts of this call" if len(paths) > 1 else ""),
+                    "if the script produces numbers for a report, end it with reporting.run_manifest, with the data "
+                    "file in files= (or simulated=True) and the study card in study_card= (SKILL.md, section 4); a "
+                    "module that only holds functions needs none when the script that imports it is in the same "
+                    "call", code="no_run_manifest"))
+    out = {"passed": not warns, "scripts": rows,
+           "used": {"scripts": [str(q) for q in paths], "python": sys.version.split()[0], "skill_version": SKILL_VERSION},
+           "warnings": warns}
+    if show:
+        print(f"\nDeliverable check (skill {SKILL_VERSION}): {len(rows)} script(s) read, none run")
+        print(f"  paths looked for: {_FORBIDDEN_LISTED}")
+        for name, r in zip(names, rows):
+            n = r["run_manifest_calls"]
+            print(f"  {name}: "
+                  + (f"a listed path in {len(r['forbidden_paths'])} place(s)" if r["forbidden_paths"]
+                     else "none of the listed paths")
+                  + ("; not parsed" if n is None else f"; {n} call(s) to run_manifest")
+                  + (f"; imported by {', '.join(r['imported_by'])}" + ("" if n else ", so not asked for the call")
+                     if r["imported_by"] else ""))
+        print("  " + ("PASSED" if out["passed"] else f"FAILED: {len(warns)} finding(s)")
+              + (" on the two items read (the listed paths; a call to run_manifest in each script that no other "
+                 "imports)." if asked else " on the listed paths; the call to run_manifest was asked of no script, "
+                 "because one was not parsed.")
+              + " Not read: the study card, the numbers, the answer")
+        _print_findings(warns)
+    return out
 
 
 def cross_check(estimates, se: float | None = None, tol_se: float = 1.0, rel_tol: float = 1e-6,
