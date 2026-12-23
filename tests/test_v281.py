@@ -13,6 +13,7 @@ robustness, tests_family; reviews r1-r3).
 """
 import json
 import re
+import io
 import sys
 import tempfile
 from pathlib import Path
@@ -31,11 +32,21 @@ import skillmd_changes as SC  # noqa: E402
 ROOT = Path(__file__).resolve().parents[1]
 SK = ROOT / "econometrics"
 ok = []
+# v2.12.27: study_card, run_manifest, deliverable_check and cross_check print a line (and the finding) also with
+# show=False. The calls this file makes outside a capture would put those lines between its PASS and FAIL lines: what a
+# check does not capture goes to this buffer, and the lines of the file go to the real output through say().
+_STDOUT = sys.stdout
+sys.stdout = io.StringIO()
+
+
+def say(*a):
+    print(*a, file=_STDOUT)
+
 
 
 def check(name, cond, info=""):
     ok.append(bool(cond))
-    print(("PASS " if cond else "FAIL ") + name, "" if cond else info)
+    say(("PASS " if cond else "FAIL ") + name, "" if cond else info)
 
 
 def read(rel):
@@ -286,5 +297,5 @@ v_ok = tuple(int(x) for x in reporting.SKILL_VERSION.split(".")) >= (2, 8, 1)   
 check("SKILL_VERSION is 2.8.1 or later and equals the marketplace's version", v_ok and vers == {reporting.SKILL_VERSION},
       (reporting.SKILL_VERSION, vers))
 
-print(f"\n{sum(ok)}/{len(ok)} checks passed")
+say(f"\n{sum(ok)}/{len(ok)} checks passed")
 sys.exit(0 if all(ok) else 1)

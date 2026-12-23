@@ -81,8 +81,15 @@ for p in sorted(SCRIPTS.glob("*.py")):
             missing.append(p.name)
 check(f"modules that print characters cp1252 cannot encode import _console ({len(affected)} modules)",
       affected and not missing, ("missing: " + ", ".join(missing)) if missing else "")
-check("reporting is one of them (v2.12.27 moved its lines from print() to reporting._out: a scan that reads print() only "
-      "would drop the module from this list, and from the cp1252 check below, with no failure)", "reporting" in affected)
+# v2.12.27: the list is written here. The scan finds a module by the calls to print() (and to reporting._out) in its
+# source: when the lines of reporting moved to _out, the module left the list, and the cp1252 check below, with nothing
+# failing; a module that printed through another name would leave it the same way. A module that comes in or goes out
+# now fails here until the list says so.
+PRINTING = ["causal", "data_prep", "diagnostics", "discrete_choice", "forecasting", "multivariate", "reporting",
+            "specification", "state_space", "systems", "ts_univariate", "volatility"]
+check(f"those modules are the {len(PRINTING)} listed in this file, reporting among them (a module that left the list "
+      "because its lines go out through another name would lose its cp1252 check below with no failure)",
+      affected == PRINTING, f"found: {affected}")
 
 
 def unencodable_strings(tree):

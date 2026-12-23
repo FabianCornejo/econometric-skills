@@ -15,6 +15,7 @@ import json
 import re
 import shutil
 import subprocess
+import io
 import sys
 import tempfile
 from pathlib import Path
@@ -34,11 +35,21 @@ import skillmd_changes as SC  # noqa: E402
 ROOT = Path(__file__).resolve().parents[1]
 SK = ROOT / "econometrics"
 ok = []
+# v2.12.27: study_card, run_manifest, deliverable_check and cross_check print a line (and the finding) also with
+# show=False. The calls this file makes outside a capture would put those lines between its PASS and FAIL lines: what a
+# check does not capture goes to this buffer, and the lines of the file go to the real output through say().
+_STDOUT = sys.stdout
+sys.stdout = io.StringIO()
+
+
+def say(*a):
+    print(*a, file=_STDOUT)
+
 
 
 def check(name, cond, info=""):
     ok.append(bool(cond))
-    print(("PASS " if cond else "FAIL ") + name, "" if cond else info)
+    say(("PASS " if cond else "FAIL ") + name, "" if cond else info)
 
 
 def read(rel):
@@ -77,9 +88,9 @@ for name in CASES:
             res = GC.undocumented(name, *json.loads(out.stdout)) if out.returncode == 0 else out.stderr
             check(f"{name}, {part}: the same verdicts in JavaScript (the eval runner's engine)", res == [[], []], res)
         else:
-            print("SKIP JavaScript check: node not found")
+            say("SKIP JavaScript check: node not found")
     still = sum(bool(pat.search(s)) for s in C.KNOWN_FALSE_PASSES[name])
-    print(f"INFO {name}: {still} of {len(C.KNOWN_FALSE_PASSES[name])} known false passes (negations) still accepted")
+    say(f"INFO {name}: {still} of {len(C.KNOWN_FALSE_PASSES[name])} known false passes (negations) still accepted")
 ADV = json.loads(read("tests/data/v282_adversarial_sets.json"))
 OLD = json.loads(read("tests/data/v282_patterns_v281.json"))["patterns"]   # git show 5cc33bf:<grader> (v2.8.1)
 for name in CASES:
@@ -327,5 +338,5 @@ check("SKILL_VERSION is 2.8.2 or later and equals the marketplace's version",
       tuple(int(x) for x in reporting.SKILL_VERSION.split(".")) >= (2, 8, 2) and vers == {reporting.SKILL_VERSION},
       (reporting.SKILL_VERSION, vers))
 
-print(f"\n{sum(ok)}/{len(ok)} checks passed")
+say(f"\n{sum(ok)}/{len(ok)} checks passed")
 sys.exit(0 if all(ok) else 1)
