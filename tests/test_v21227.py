@@ -273,11 +273,12 @@ def _two_in_one_call():
     reporting._QUIET_SHOWN.clear()
     r, out, _ = printed(reporting.deliverable_check, [a, b], show=False)
     return (out.count("  WARNING: ") == 2 and a.name in out and b.name in out and len(r["warnings"]) == 2
-            and "Two findings of one call both come in full" in sf and "Two findings of one call both come in full" in ef, out)
+            and "Two findings of one call with new messages both come in full" in sf
+            and "Two findings of one call with new messages both come in full" in ef, out)
 
 
-check("'two findings of one call both come in full' (both texts), tried on deliverable_check with two scripts in one "
-      "call", _two_in_one_call)
+check("'two findings of one call with new messages both come in full' (both texts), tried on deliverable_check with "
+      "two scripts in one call", _two_in_one_call)
 
 
 def _nothing_without_finding():
