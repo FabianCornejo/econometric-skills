@@ -852,10 +852,14 @@ _k["weak"], _t4 = quiet(rp.cross_check, {"a": 1.0, "b": 1.3}, se=0.5)
 _k["tight"], _t5 = quiet(rp.cross_check, {"a": 1.0, "b": 1.03}, se=0.1)
 _heads = {"one": "nothing was verified", "disagree": "Independent routes disagree", "null": "uninformative agreement",
           "weak": "weak check"}
-check("v2.12.17 cross_check: every entry of 'warnings' is a finding (level 'warning', message, action), one per case, "
-      "with the message of its kind; a tight agreement has none",
-      all(len(_k[c]["warnings"]) == 1 and set(_k[c]["warnings"][0]) == {"level", "message", "action"}
+_codes17 = {"one": "routes_not_checked", "disagree": "routes_disagree", "null": "agreement_uninformative",
+            "weak": "check_weak"}
+check("v2.12.17 cross_check: every entry of 'warnings' is a finding (level 'warning', message, action and, since "
+      "v2.12.27, the code of its kind as the fourth key), one per case, with the message of its kind; a tight "
+      "agreement has none",
+      all(len(_k[c]["warnings"]) == 1 and list(_k[c]["warnings"][0]) == ["level", "message", "action", "code"]
           and _k[c]["warnings"][0]["level"] == "warning" and _heads[c] in _k[c]["warnings"][0]["message"]
+          and _k[c]["warnings"][0]["code"] == _codes17[c]
           for c in _heads) and _k["tight"]["warnings"] == [], {c: _k[c]["warnings"] for c in _k})
 _acts = {"one": "do not report an agreement", "disagree": "do not pick the most convenient number",
          "null": "do not report the agreement as a confirmation", "weak": "report the spread, not the agreement"}
@@ -1877,10 +1881,394 @@ def _examples26():
 
 check("v2.12.26 deliverable_check on the repository's own examples: each compiles and none names a sandbox or "
      "versioned-cache path", *_r26(_examples26))
-check("v2.12.26: deliverable_check is listed in the module's docstring, and no other function of the module gained a "
-     "code (cross_check's findings keep the three keys: the code enters by module, when each is revised)",
-     *_r26(lambda: ("deliverable_check(scripts)" in rp.__doc__
-              and list(rp.cross_check({"a": 1.0}, se=0.2, show=False)["warnings"][0]) == ["level", "message", "action"])))
+check("v2.12.26: deliverable_check is listed in the module's docstring (until v2.12.26 this check also fixed that "
+     "cross_check's findings had three keys; they have a code since v2.12.27, checked below)",
+     *_r26(lambda: "deliverable_check(scripts)" in rp.__doc__))
+
+# ---------------------------------------------------------------------------------------------------------------
+# v2.12.27: a finding is not silent with show=False (ENT-13), a line the output cannot encode does not stop the
+# function (ENT-06), and the findings of cross_check have a code (PRA-09). Until v2.12.26 study_card, run_manifest,
+# deliverable_check and cross_check printed nothing with show=False. The expected lines are written here from the
+# returned finding (level, message, action, code), in the three-line form the v2.12.26 block above fixes literally;
+# what saved sessions do with show=False is in claude/medicoes-v2.12.27.md of the development repository.
+# ---------------------------------------------------------------------------------------------------------------
+import subprocess as _sp27  # noqa: E402
+import warnings as _warnings27  # noqa: E402
+
+_t27 = Path(tempfile.mkdtemp())
+_n27 = [0]
+
+
+def _p27(ext=".json"):
+    _n27[0] += 1
+    return _t27 / f"f{_n27[0]:03d}{ext}"
+
+
+def _both27(f, *a, **k):
+    """(result, what was printed, how many Python warnings were emitted) of one call."""
+    buf = io.StringIO()
+    with _warnings27.catch_warnings(record=True) as w, contextlib.redirect_stdout(buf):
+        _warnings27.simplefilter("always")
+        out = f(*a, **k)
+    return out, buf.getvalue(), len(w)
+
+
+def _full27(ws):
+    return "".join(f"  {w['level'].upper()}: {w['message']}\n    action: {w['action']}\n"
+                   + (f"    code: {w['code']}\n" if w.get("code") else "") for w in ws)
+
+
+_CASES27 = {   # function: (a call with one finding, the code of that finding, a call with none)
+    "study_card": (lambda show: rp.study_card(_p27(), show=show, contorls=1, **_k26), "card_nonstandard_fields",
+                   lambda show: rp.study_card(_p27(), show=show, **_k26)),
+    "run_manifest": (lambda show: rp.run_manifest(files=[_t27 / "nope.csv"], show=show), "file_missing",
+                     lambda show: rp.run_manifest(simulated=True, show=show)),
+    "deliverable_check": (lambda show: rp.deliverable_check(_w26("print(1.5)\n"), show=show), "no_run_manifest",
+                          lambda show: rp.deliverable_check(_w26(_TAIL), show=show)),
+    "cross_check": (lambda show: rp.cross_check({"a": 1.0, "b": 3.0}, se=0.2, show=show), "routes_disagree",
+                    lambda show: rp.cross_check({"a": 1.0, "b": 1.03}, se=0.1, show=show)),
+}
+
+
+def _first27(fn):
+    finding, code, _ = _CASES27[fn]
+    rp._QUIET_SHOWN.clear()
+    r, out, nw = _both27(finding, False)
+    return (out == f"  {fn} (show=False): 1 finding(s): {code}\n" + _full27(r["warnings"]) and out.count("\n") == 4
+            and _codes26(r) == [code] and nw == 0, (out, nw))
+
+
+def _again27(fn):
+    finding, code, _ = _CASES27[fn]
+    rp._QUIET_SHOWN.clear()
+    r1, out1, _ = _both27(finding, False)
+    r2, out2, _ = _both27(finding, False)
+    r3, out3, _ = _both27(finding, False)
+    return (out2 == out3 == f"  {fn} (show=False): 1 finding(s): {code}\n" and out1 != out2
+            and _codes26(r2) == _codes26(r3) == [code] and len(r2["warnings"][0]["action"]) > 10, (out2, out3))
+
+
+def _none27(fn):
+    _, _, none = _CASES27[fn]
+    rp._QUIET_SHOWN.clear()
+    r, out, nw = _both27(none, False)
+    return (out == "" and r["warnings"] == [] and nw == 0 and rp._QUIET_SHOWN == set(), (out, r["warnings"]))
+
+
+def _true27(fn):
+    finding, code, _ = _CASES27[fn]
+    rp._QUIET_SHOWN.clear()
+    r0, out0, _ = _both27(finding, True)                 # show=True does not count as "already printed"
+    kept = rp._QUIET_SHOWN == set()
+    r1, out1, _ = _both27(finding, False)
+    r2, out2, _ = _both27(finding, True)                 # and it prints in full after a quiet call had
+    r3, out3, _ = _both27(finding, True)
+    return (kept and all(o.endswith(_full27(r["warnings"])) and "(show=False)" not in o and len(o.splitlines()) > 4
+                         for o, r in ((out0, r0), (out2, r2), (out3, r3)))
+            and out1 == f"  {fn} (show=False): 1 finding(s): {code}\n" + _full27(r1["warnings"])
+            and [(w["level"], w["code"]) for w in r1["warnings"]] == [(w["level"], w["code"]) for w in r2["warnings"]],
+            (kept, out1, out2))
+
+
+for _fn in _CASES27:
+    check(f"v2.12.27 {_fn}, show=False with a finding: one line with the function, the count and the code, then the "
+         "finding in full (level, action, code): four lines, and no Python warning is emitted", *_r26(lambda f=_fn: _first27(f)))
+    check(f"v2.12.27 {_fn}, show=False, the same code again in the process: the line only, the second and the third "
+         "time, and the finding is in 'warnings' each time", *_r26(lambda f=_fn: _again27(f)))
+    check(f"v2.12.27 {_fn}, show=False with no finding: nothing is printed and nothing is recorded as shown",
+         *_r26(lambda f=_fn: _none27(f)))
+    check(f"v2.12.27 {_fn}, show=True: the finding in full every time, also after a call with show=False printed it, "
+         "and never the line of show=False; a call with show=True does not count as the first time",
+         *_r26(lambda f=_fn: _true27(f)))
+
+
+def _exact_true27():
+    p = _p27()
+    r, out, _ = _both27(rp.study_card, p, contorls=1, **_k26)
+    want = (f"\nStudy card written: {p} (created {r['created_utc']}, sha256 {r['sha256'][:16]}…, 0 amendment(s))\n"
+            + "".join(f"  {k}: {v}\n" for k, v in r["fields"].items()) + _full27(r["warnings"]))
+    f = _t27 / "nope.csv"
+    m, out2, _ = _both27(rp.run_manifest, files=[f], seed=7)
+    want2 = (f"\nRun manifest (skill {rp.SKILL_VERSION}, Python {sys.version.split()[0]}, seed 7)\n"
+             f"  file {f}: sha256 missing…\n  packages: "
+             + ", ".join(f"{k} {v}" for k, v in m["packages"].items() if v) + "\n" + _full27(m["warnings"]))
+    return (out == want and out2 == want2 and list(r["fields"]) == ["contorls", "question", "estimand", "design"]
+            and "    code: card_nonstandard_fields\n" in out and "    code: file_missing\n" in out2, (out, out2))
+
+
+check("v2.12.27 study_card and run_manifest with show=True print the lines of v2.12.26, written here one by one: the "
+     "head, the fields or the file and the packages, and the finding with its code", *_r26(_exact_true27))
+
+
+def _several27():
+    a, b, c = _w26("print(1.5)\n", "um27.py"), _w26("print(2.5)\n", "dois27.py"), _w26("print(3.5)\n", "tres27.py")
+    rp._QUIET_SHOWN.clear()
+    r, out, _ = _both27(rp.deliverable_check, [a, b], show=False)
+    r2, out2, _ = _both27(rp.deliverable_check, c, show=False)
+    return (out == "  deliverable_check (show=False): 2 finding(s): no_run_manifest, no_run_manifest\n" + _full27(r["warnings"])
+            and out.count("um27.py") == 1 and out.count("dois27.py") == 1 and out.count("  WARNING: ") == 2
+            and out2 == "  deliverable_check (show=False): 1 finding(s): no_run_manifest\n" and "tres27.py" in r2["warnings"][0]["message"],
+            (out, out2))
+
+
+check("v2.12.27 show=False, two findings of one call with the same new code (two scripts without the manifest): both "
+     "in full, each script named once; the next call with that code prints the line only, and its script is named in "
+     "'warnings' and not on the screen", *_r26(_several27))
+
+
+def _per_function27():
+    p = _p27()
+    rp.study_card(p, show=False, **_k26)
+    card = json.loads(p.read_text(encoding="utf-8"))
+    card["fields"]["design"] = "changed by hand"
+    p.write_text(json.dumps(card), encoding="utf-8")
+    rp._QUIET_SHOWN.clear()
+    r1, out1, _ = _both27(rp.study_card, p, show=False, amend=True, reason="r", question="q", estimand="e", design="d3")
+    p2 = _p27()
+    rp.study_card(p2, show=False, **_k26)
+    card = json.loads(p2.read_text(encoding="utf-8"))
+    card["fields"]["design"] = "changed by hand"
+    p2.write_text(json.dumps(card), encoding="utf-8")
+    r2, out2, _ = _both27(rp.run_manifest, simulated=True, study_card=p2, show=False)
+    return (_codes26(r1) == _codes26(r2) == ["card_changed_by_hand"]
+            and out1 == "  study_card (show=False): 1 finding(s): card_changed_by_hand\n" + _full27(r1["warnings"])
+            and out2 == "  run_manifest (show=False): 1 finding(s): card_changed_by_hand\n" + _full27(r2["warnings"])
+            and rp._QUIET_SHOWN == {("study_card", "card_changed_by_hand"), ("run_manifest", "card_changed_by_hand")},
+            (out1, out2, rp._QUIET_SHOWN))
+
+
+check("v2.12.27 show=False: 'the first time' is by function: the code the two functions share, card_changed_by_hand, "
+     "printed in full by study_card, is printed in full by run_manifest too", *_r26(_per_function27))
+
+
+def _mixed27():
+    pa = _p27()
+    rp.study_card(pa, show=False, **_k26)
+    rp.study_card(pa, show=False, amend=True, reason="r1", question="q", estimand="e", design="d2")
+    pb = _p27()
+    rp.study_card(pb, show=False, **_k26)
+    card = json.loads(pb.read_text(encoding="utf-8"))
+    card["fields"]["design"] = "changed by hand"
+    pb.write_text(json.dumps(card), encoding="utf-8")
+    rp.study_card(pb, show=False, amend=True, reason="r2", question="q", estimand="e", design="d3")
+    rp._QUIET_SHOWN.clear()
+    r1, out1, _ = _both27(rp.run_manifest, simulated=True, study_card=pa, show=False)
+    r2, out2, _ = _both27(rp.run_manifest, simulated=True, study_card=pb, show=False)
+    return (_codes26(r1) == ["card_amended"] and _codes26(r2) == ["card_hand_edit_before_amendment", "card_amended"]
+            and out2 == "  run_manifest (show=False): 2 finding(s): card_hand_edit_before_amendment, card_amended\n"
+            + _full27(r2["warnings"][:1]) and "code: card_amended" in out1 and "code: card_amended" not in out2, (out1, out2))
+
+
+check("v2.12.27 show=False, a call with a code already printed and a new one: the line names both, in the order of "
+     "'warnings', and only the new one comes in full", *_r26(_mixed27))
+
+
+def _nocode27():
+    f3, f4, old = rp._finding("notice", "m", "a"), rp._finding("warning", "m2", "a2", code="k"), "old text"
+    rp._QUIET_SHOWN.clear()
+    outs = [quiet(rp._report_findings, "f", [f3, f4, old], False)[1] for _ in range(2)]
+    return (outs[0] == "  f (show=False): 3 finding(s): no code, k, no code\n  NOTICE: m\n    action: a\n  WARNING: m2\n"
+                       "    action: a2\n    code: k\n  WARNING: old text\n"
+            and outs[1] == "  f (show=False): 3 finding(s): no code, k, no code\n  NOTICE: m\n    action: a\n  WARNING: old text\n"
+            and quiet(rp._report_findings, "f", [f3, f4, old], True)[1] == quiet(rp._print_findings, [f3, f4, old])[1]
+            and quiet(rp._report_findings, "f", [], False)[1] == "" and quiet(rp._report_findings, "f", [], True)[1] == "", outs)
+
+
+check("v2.12.27 _report_findings: a finding without a code, or a plain string of an older function, is printed in "
+     "full every time and named 'no code' in the line; with show=True it prints what _print_findings prints; with "
+     "no finding it prints nothing either way", *_r26(_nocode27))
+
+
+def _loop27():
+    rp._QUIET_SHOWN.clear()
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        rs = [rp.cross_check({"a": 1.0, "b": 3.0 + i / 100}, se=0.2, show=False) for i in range(50)]
+    lines = buf.getvalue().splitlines()
+    return (len(lines) == 53 and lines.count("  cross_check (show=False): 1 finding(s): routes_disagree") == 50
+            and lines[1].startswith("  WARNING: Independent routes disagree") and lines[3] == "    code: routes_disagree"
+            and sum(l.startswith("  WARNING: ") for l in lines) == 1
+            and len({r["warnings"][0]["message"] for r in rs}) == 50, (len(lines), lines[:5]))
+
+
+check("v2.12.27 show=False in a loop: 50 calls of cross_check that disagree, each with other numbers in its message, "
+     "print 50 lines and the first finding once (53 lines); the 50 messages are in the 50 results", *_r26(_loop27))
+
+
+def _xc_codes27():
+    rp._QUIET_SHOWN.clear()
+    got = {c: _both27(rp.cross_check, show=True, **kw) for c, kw in (
+        ("routes_not_checked", dict(estimates={"a": 1.0}, se=0.2)), ("routes_disagree", dict(estimates={"a": 1.0, "b": 3.0}, se=0.2)),
+        ("agreement_uninformative", dict(estimates={"a": 0.10, "b": 0.12}, se=0.2)),
+        ("check_weak", dict(estimates={"a": 1.0, "b": 1.3}, se=0.5)))}
+    one_q = _both27(rp.cross_check, {"a": 1.0}, se=0.2, show=False)
+    return (all(_codes26(r) == [c] and out.endswith(_full27(r["warnings"])) and f"    code: {c}\n" in out
+                and list(r["warnings"][0]) == ["level", "message", "action", "code"] for c, (r, out, _) in got.items())
+            and got["routes_not_checked"][1].startswith("\n  WARNING: cross_check received 1 route(s)")
+            and one_q[1] == "  cross_check (show=False): 1 finding(s): routes_not_checked\n" + _full27(one_q[0]["warnings"])
+            and _finding_calls("cross_check")[0] == len(_finding_calls("cross_check")[1]) == 4
+            and set(_finding_calls("cross_check")[1]) == set(got)
+            and all(f'"{c}"' in rp.cross_check.__doc__ for c in got), {c: v[1] for c, v in got.items()})
+
+
+check("v2.12.27 cross_check: each of its four findings has a code, the four the docstring names and the source "
+     "passes, printed on a third line with show=True; with one route the finding comes after a blank line with "
+     "show=True and as the line and the finding with show=False", *_r26(_xc_codes27))
+
+
+class _Boom27(io.StringIO):
+    def write(self, text):
+        raise RuntimeError("the stream is closed")
+
+
+def _file_first27():
+    p, raised = _p27(), False
+    rp._QUIET_SHOWN.clear()
+    try:
+        with contextlib.redirect_stdout(_Boom27()):
+            rp.run_manifest(files=[_t27 / "nope.csv"], path=str(p), show=False)
+    except RuntimeError:
+        raised = True
+    with contextlib.redirect_stdout(_Boom27()):
+        quietly = rp.run_manifest(simulated=True, show=False)        # no finding: nothing is written to the stream
+    return (raised and [w["code"] for w in json.loads(p.read_text(encoding="utf-8"))["warnings"]] == ["file_missing"]
+            and quietly["warnings"] == [], raised)
+
+
+check("v2.12.27 run_manifest with show=False and a finding writes to the output (a stream that refuses every write "
+     "stops it) after the file of path= is written, with the finding in it; with no finding nothing is written to "
+     "the stream", *_r26(_file_first27))
+
+
+def _out27():
+    raw = io.BytesIO()
+    strict = io.TextIOWrapper(raw, encoding="ascii", errors="strict", newline="\n")
+    with contextlib.redirect_stdout(strict):
+        rp._out("pre\xe7o \u2192 an\udce1lise")
+        rp._out("plain")
+        rp._out()
+        strict.flush()
+    utf = io.BytesIO()
+    strict8 = io.TextIOWrapper(utf, encoding="utf-8", errors="strict", newline="\n")
+    with contextlib.redirect_stdout(strict8):
+        rp._out("pre\xe7o \u2192 an\udce1lise")
+        strict8.flush()
+    return (raw.getvalue() == b"pre\\xe7o \\u2192 an\\udce1lise\nplain\n\n"
+            and utf.getvalue() == "pre\xe7o \u2192 an".encode("utf-8") + b"\\udce1lise\n", (raw.getvalue(), utf.getvalue()))
+
+
+check("v2.12.27 _out: on a stream that raises, the characters it cannot encode come as escapes and the rest as "
+     "written (ASCII: the accent, the arrow and the lone surrogate; UTF-8: only the lone surrogate); a line it can "
+     "encode and an empty line print as print() prints them", *_r26(_out27))
+
+_HEAD27 = f"import sys\nsys.path.insert(0, {str(ROOT / 'econometrics' / 'scripts')!r})\nimport reporting as rp\n"
+
+
+def _sub27(code, enc, to_file=False):
+    """(exit code, stdout bytes, stderr bytes) of the code run in a new interpreter with PYTHONIOENCODING=enc, with
+    stdout in a pipe or in a file."""
+    env = {k: v for k, v in _os.environ.items() if k not in ("PYTHONUTF8", "PYTHONWARNINGS")}
+    env["PYTHONIOENCODING"] = enc
+    cmd = [sys.executable, "-B", "-c", _HEAD27 + code]
+    if not to_file:
+        p = _sp27.run(cmd, capture_output=True, env=env)
+        return p.returncode, p.stdout.replace(b"\r\n", b"\n"), p.stderr
+    f = _p27(".txt")
+    with open(f, "wb") as fo:
+        p = _sp27.run(cmd, stdout=fo, stderr=_sp27.PIPE, env=env)
+    return p.returncode, f.read_bytes().replace(b"\r\n", b"\n"), p.stderr
+
+
+_SURR27 = ('rp.run_manifest(files=["n\\udce3o.csv"], show=True)\nrp.run_manifest(files=["n\\udce3o.csv"], show=False)\n'
+           'rp.cross_check({"an\\udce1": 1.0, "b": 3.0}, se=0.2)\nrp.cross_check({"an\\udce1": 1.0, "b": 3.0}, se=0.2, show=False)\n'
+           'print("END")\n')
+
+
+def _strict27():
+    rc0, _, err0 = _sub27('print("n\\udce3o.csv")\n', "utf-8")              # the stream is the one where print() raises
+    rc, out, err = _sub27(_SURR27, "utf-8")
+    return (rc0 != 0 and b"UnicodeEncodeError" in err0 and rc == 0 and out.endswith(b"END\n")
+            and out.count(b"n\\udce3o.csv") == 3 and out.count(b"an\\udce1 1") == 3
+            and b"  run_manifest (show=False): 1 finding(s): file_missing\n" in out
+            and b"  cross_check (show=False): 1 finding(s): routes_disagree\n" in out, (rc0, rc, out[-300:], err[-300:]))
+
+
+check("v2.12.27 a name the output cannot encode (a lone surrogate, which is how Python holds a file name with a byte "
+     "that is not UTF-8) on a strict UTF-8 output, where print() of it raises: run_manifest and cross_check, with "
+     "show=True and with show=False, print it with the escape and reach the end (run in a new interpreter)",
+     *_r26(_strict27))
+
+
+def _badname27():
+    d = Path(tempfile.mkdtemp())
+    raw = _os.fsencode(str(d)) + _os.sep.encode() + b"an\xe1lise.py"
+    try:
+        with open(raw, "wb") as fh:
+            fh.write(b"print(1.5)\n")
+        name = _os.fsdecode(raw)
+    except (OSError, UnicodeError):
+        return None
+    code = (f"import os\nq = os.fsdecode({raw!r})\nr1 = rp.deliverable_check(q)\nr2 = rp.deliverable_check(q, show=False)\n"
+            "print('SAME', r1['scripts'][0]['script'] == q == r2['used']['scripts'][0], r1['passed'], r2['passed'])\n")
+    rc, out, err = _sub27(code, "utf-8")
+    return (rc == 0 and out.count(b"an\\udce1lise.py") >= 3 and out.endswith(b"SAME True False False\n")
+            and b"  deliverable_check (show=False): 1 finding(s): no_run_manifest\n" in out and "\udce1" in name,
+            (rc, out[-400:], err[-300:]))
+
+
+_bn27 = _badname27()
+if _bn27 is None:
+    print("SKIP v2.12.27 deliverable_check on a script whose file name has a byte that is not UTF-8: this file system "
+          "does not take such a name (the check runs where it does: Linux)")
+else:
+    check("v2.12.27 deliverable_check on a script whose file name has a byte that is not UTF-8, on a strict UTF-8 "
+         "output: with show=True and with show=False the name is printed with the escape and the call returns (it "
+         "raised UnicodeEncodeError with show=True until v2.12.26); the result keeps the path as given",
+         *_r26(lambda: _bn27))
+
+_ACC27 = ('rp.cross_check({"f\\xf3rmula": 1.0, "simula\\xe7\\xe3o": 3.0}, se=0.2, label="elasticidade \\u2192 pre\\xe7o", '
+          'show=False)\nprint("END")\n')
+_LINE27 = b"  cross_check (show=False): 1 finding(s): routes_disagree\n"
+for _enc, _dest, _want in (
+        ("cp1252", "pipe", (b"elasticidade ? pre\xe7o", b"f\xf3rmula 1")), ("ascii", "pipe", (b"elasticidade ? pre?o", b"f?rmula 1")),
+        ("cp1252", "file", ("elasticidade \u2192 pre\xe7o".encode("utf-8"), "f\xf3rmula 1".encode("utf-8")))):
+    check(f"v2.12.27 show=False with a finding, output in {_enc} to a {_dest} (a new interpreter): the line of "
+         "show=False and the finding are written and the run reaches the end; "
+         + ("the file is in UTF-8, accents and arrow whole" if _dest == "file" else
+            "what the encoding lacks is '?', as in every line this module prints"),
+         *_r26(lambda e=_enc, d=_dest, w=_want: (lambda rc, out, err: (
+             rc == 0 and out.startswith(_LINE27) and out.endswith(b"END\n") and all(x in out for x in w)
+             and out.count(b"\n") == 5, (rc, out, err[-200:])))(*_sub27(_ACC27, e, d == "file"))))
+
+
+def _doc27(fn, what):
+    doc = " ".join(getattr(rp, fn).__doc__.split())
+    finding, code, _ = _CASES27[fn]
+    rp._QUIET_SHOWN.clear()
+    _, out, _ = _both27(finding, False)
+    said = f"`{fn} (show=False): N finding(s): <codes>`"
+    return (doc.count("show (v2.12.27): True prints " + what + " and each finding. With show=False " + what + " is not "
+                      "printed and a finding is still not silent: the call prints one line, " + said) == 1
+            and doc.count("the first time its code comes from this function with show=False in the process; after that "
+                          "the code comes in the line only. Every finding is in `warnings` either way, and a call with no "
+                          "finding prints nothing. Until v2.12.26 show=False printed nothing.") == 1
+            and out.splitlines()[0] == "  " + said.strip("`").replace("N", "1").replace("<codes>", code), (out, said))
+
+
+for _fn, _what in (("study_card", "the card"), ("run_manifest", "the manifest"),
+                   ("deliverable_check", "the lines of the check"), ("cross_check", "the line of the check")):
+    check(f"v2.12.27 {_fn}: the docstring says what show does, once, with the line of show=False in the form the "
+         "function prints it (the line of a call is the docstring's with the count and the code filled in)",
+         *_r26(lambda f=_fn, w=_what: _doc27(f, w)))
+check("v2.12.27 docstrings: run_manifest says the file of path= is written before anything is printed, "
+     "deliverable_check says a name the output cannot encode is printed with an escape and the result keeps the "
+     "path, and cross_check names 'code' in the Returns block",
+     *_r26(lambda: ("The file of path= is written either way, before anything is printed." in " ".join(rp.run_manifest.__doc__.split())
+              and "is printed with that byte as an escape, where the call raised UnicodeEncodeError before v2.12.27; the "
+                  "result keeps the path as given." in " ".join(rp.deliverable_check.__doc__.split())
+              and 'and "code" since v2.12.27: "routes_not_checked" (fewer than two routes), "routes_disagree", '
+                  '"agreement_uninformative" or "check_weak"' in " ".join(rp.cross_check.__doc__.split()))))
+rp._QUIET_SHOWN.clear()
 
 print(f"\n{sum(results)}/{len(results)} checks passed")
 sys.exit(0 if all(results) else 1)
