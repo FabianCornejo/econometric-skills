@@ -769,10 +769,15 @@ check("VALIDATION.md: the rows of the four functions say what changed in v2.12.2
                and "(unchanged: no function was added)" in ef))
 check("the entry's sentences on the mutants and on the reviews are records of the development repository that this "
       "test cannot count: they are only required to be there, the mutants with the number caught equal to the number "
-      "run; so is its sentence on the 20 inputs compared with v2.12.26",
+      "run, the two reviews each with its head and its count of findings, and the sentence that the corrections of "
+      "the second had no review; so is its sentence on the 20 inputs compared with v2.12.26",
       lambda: (re.search(r"(\d+) mutants of the new code, \1 caught with a FAIL line", ef) is not None
                and re.search(r"\*\*Reviews:\*\* r1, on the first commits of this change \(head `556643e`\): no finding of the first "
                              r"severity, 5 of the second, 9 of the third", ef) is not None
+               and re.search(r"r2, on those corrections \(head `b9e8c9f`\): no finding of the first severity, 2 of the second, "
+                             r"12 of the third, each reproduced before it was accepted", ef) is not None
+               and ef.count("**The corrections of r2 have had no review.**") == 1
+               and re.search(r"The second reviewer wrote (\d+) more, of which (\d+) that are not equivalent passed", ef) is not None
                and "On the output of the four functions over 20 inputs, v2.12.26 and this release print the same with "
                    "`show=True` except the code line of `cross_check` and the message of `script_not_parsed`" in ef))
 _m = re.search(r"\*\*Checks:\*\* (\d+) in (\d+) files", entry)

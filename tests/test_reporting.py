@@ -2697,8 +2697,8 @@ def _once27():
 check("v2.12.27 _report_findings records a text once: when the same call is made again while the first is printing "
      "(a stream that calls it at its first write, in the place of a second thread), both print the finding and the "
      "record holds it once, so four more texts of the code still come in full and the one after them is the first "
-     "marked 'not in full' (with a list, 8 threads on an unbuffered output spent the five on one message: second "
-     "review, 125 of 200 runs)", *_r26(_once27))
+     "marked 'not in full' (with a list, as it was before the second review, 8 threads on an unbuffered output "
+     "recorded one text more than once in 125 of 200 runs, and five times or more in 37)", *_r26(_once27))
 
 
 def _codes_in_reach27():
