@@ -71,8 +71,11 @@ What it reports:
      file and read back (the large outputs Claude Code saves in tool-results/, or a file a command redirected to).
      One per line, from its first label. Not counted: a printed line of code that would print a warning (print(,
      warnings.warn(, an assignment of a string, a format string) and a label with nothing after it ("WARNING: none",
-     a table cell). Answers are often in another language than the warnings, so a missing number is a hint to read,
-     not a finding;
+     a table cell). Not seen either (v2.12.27): the line reporting prints for a call with show=False
+     ("run_manifest (show=False): 1 finding(s): file_missing"), also when it marks a finding that is not printed in
+     full under it ("(WARNING, not in full)", "(WARNING, same text in full earlier in this process)"): a finding that
+     is on the screen only as such a mark is not in this list, so read the lines with "(show=False):" by hand.
+     Answers are often in another language than the warnings, so a missing number is a hint to read, not a finding;
   4. notes when the audit may have looked at the wrong text: a text before the last tool call longer than the final
      answer, a final answer with no number, two or more requests typed in the session (the skill's injected text,
      task notifications, interruptions, a compaction summary and ! commands are not requests; the arguments of a

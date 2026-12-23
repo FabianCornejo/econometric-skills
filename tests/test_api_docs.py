@@ -66,11 +66,24 @@ import reporting as rp  # noqa: E402
 
 warnings.simplefilter("ignore")
 results = []
+# v2.12.27: study_card, run_manifest, deliverable_check and cross_check print a line (and the finding) also with
+# show=False. The calls this file makes outside a capture would put those lines between its PASS and FAIL lines: what a
+# check does not capture goes to this buffer, and the lines of the file go to the real output through say().
+# say() flushes each line: at exit Python flushes the stream that sys.stdout names, which is the buffer, and the real
+# output only when the object is released. Under `coverage run` it is not, and the last block of the lines of this
+# file was lost with exit code 0 (the CI job that measures coverage, second CI of this release's corrections).
+_STDOUT = sys.stdout
+sys.stdout = io.StringIO()
+
+
+def say(*a):
+    print(*a, file=_STDOUT, flush=True)
+
 
 
 def check(name, cond, detail=""):
     results.append(bool(cond))
-    print(("PASS " if cond else "FAIL ") + name + ("" if cond else f"  -> {detail}"))
+    say(("PASS " if cond else "FAIL ") + name + ("" if cond else f"  -> {detail}"))
 
 
 MAX_OFFSET = 12      # lines from the def to the "Returns" line (the shortest grep the agents used was -A12; -A30 typical)
@@ -1166,5 +1179,6 @@ check("v2.7.4 block length: iv_report's block (2998 characters in v2.7.3) now en
       ends.get("diagnostics.iv_report", 10 ** 9) <= MAX_CHARS, ends.get("diagnostics.iv_report"))
 
 states_check()
-print(f"\n{sum(results)}/{len(results)} checks passed")
+sys.stdout = _STDOUT          # at exit Python flushes the stream sys.stdout names: the real one again
+say(f"\n{sum(results)}/{len(results)} checks passed")
 sys.exit(0 if all(results) else 1)

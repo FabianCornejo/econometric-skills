@@ -13,6 +13,7 @@ import ast
 import hashlib
 import json
 import re
+import io
 import sys
 import tempfile
 import zipfile
@@ -26,6 +27,19 @@ import reporting  # noqa: E402
 import skillmd_changes as SC  # noqa: E402
 
 ok = []
+# v2.12.27: study_card, run_manifest, deliverable_check and cross_check print a line (and the finding) also with
+# show=False. The calls this file makes outside a capture would put those lines between its PASS and FAIL lines: what a
+# check does not capture goes to this buffer, and the lines of the file go to the real output through say().
+# say() flushes each line: at exit Python flushes the stream that sys.stdout names, which is the buffer, and the real
+# output only when the object is released. Under `coverage run` it is not, and the last block of the lines of this
+# file was lost with exit code 0 (the CI job that measures coverage, second CI of this release's corrections).
+_STDOUT = sys.stdout
+sys.stdout = io.StringIO()
+
+
+def say(*a):
+    print(*a, file=_STDOUT, flush=True)
+
 
 
 def check(name, cond, info=""):
@@ -37,7 +51,7 @@ def check(name, cond, info=""):
     if isinstance(cond, tuple):
         cond, info = cond
     ok.append(bool(cond))
-    print(("PASS " if cond else "FAIL ") + name, "" if cond else info)
+    say(("PASS " if cond else "FAIL ") + name, "" if cond else info)
 
 
 def read(rel):
@@ -292,7 +306,7 @@ _byte.write_bytes(b"x = 1\n# m\xe9dia\n")
 check("a script that is not parsed: the byte is said and not 'does not compile'; a script that does not compile is said "
       "to; the texts give the Python versions the difference was tried on",
       lambda: ([w["message"] for w in reporting.deliverable_check(_byte, show=False)["warnings"]]
-               == ["byte.py has a byte that is not valid utf-8 on line 2, so its calls were not read"]
+               == ["byte.py has a byte that is not valid utf-8 on line 2, so its calls were not read, and the call to run_manifest was asked of no script of this call"]
                and codes("x = 1\nreturn x\n" + END) == ["script_not_parsed"]
                and "tried on 3.10.20, 3.11.18, 3.12.3, 3.13.18 and 3.14.6" in ef
                and "a byte outside its declared encoding or a null byte" in sf
@@ -341,14 +355,17 @@ check("the entry names, function by function, the codes that are in the source o
                (_codes_named("study_card"), _codes_named("run_manifest"), _codes_in("deliverable_check"))))
 _others = [p for p in sorted((ROOT / "econometrics" / "scripts").glob("*.py")) if p.name != "reporting.py"]
 _calls = {p.name: _finding_calls(p) for p in _others}
-check("the functions of the other modules pass no code yet (the entry says so): every call to _finding outside "
-      "reporting.py, read by the syntax tree, has no code, by keyword or as a fourth argument (more than 100 calls "
-      "are read); this check goes when the first module is revised",
-      lambda: ("The other functions' findings get a code when their module is revised." in entry
-               and sum(len(v) for v in _calls.values()) > 100
-               and [(n, ln) for n, v in _calls.items() for ln, c in v if c is not None] == [],
-               (sum(len(v) for v in _calls.values()), [(n, ln) for n, v in _calls.items() for ln, c in v if c is not None][:5]))
-      if version(reporting.SKILL_VERSION) == (2, 12, 26) else True)
+if version(reporting.SKILL_VERSION) == (2, 12, 26):
+    check("the functions of the other modules pass no code yet (the entry says so): every call to _finding outside "
+          "reporting.py, read by the syntax tree, has no code, by keyword or as a fourth argument (more than 100 calls "
+          "are read); this check goes when the first module is revised",
+          lambda: ("The other functions' findings get a code when their module is revised." in entry
+                   and sum(len(v) for v in _calls.values()) > 100
+                   and [(n, ln) for n, v in _calls.items() for ln, c in v if c is not None] == [],
+                   (sum(len(v) for v in _calls.values()), [(n, ln) for n, v in _calls.items() for ln, c in v if c is not None][:5])))
+else:       # until v2.12.27 this was a check that passed as True in a later version, and counted (first review of v2.12.27)
+    say("SKIP the functions of the other modules pass no code yet: it holds only while 2.12.26 is the current version "
+        "(the release test of the current version has the check)")
 
 # ---- the examples named in the entry, VALIDATION.md and the README
 _ex = sorted(q for q in (ROOT / "examples").glob("*.py") if not q.name.startswith("_"))
@@ -389,7 +406,7 @@ if version(reporting.SKILL_VERSION) == (2, 12, 26):
                    and int(_m.group(2)) == len(list((ROOT / "tests").glob("test_*.py"))),
                    (_m and _m.groups(), _rc and _rc.group(1), _md and _md.group(1))))
 else:
-    print("SKIP the count of checks: it holds only while 2.12.26 is the current version")
+    say("SKIP the count of checks: it holds only while 2.12.26 is the current version")
 with zipfile.ZipFile(ROOT / "dist" / "econometrics.skill") as z:
     names = z.namelist()
     packed = z.read("econometrics/scripts/reporting.py").replace(b"\r\n", b"\n").decode("utf-8")
@@ -403,7 +420,8 @@ if version(reporting.SKILL_VERSION) == (2, 12, 26):
                    and not [x for x in names if x.startswith(("tools/", "tests/"))],
                    (packed == read("econometrics/scripts/reporting.py"), packed_rules == rules, packed_skill == skill)))
 else:
-    print("SKIP the package check: it holds only while 2.12.26 is the current version")
+    say("SKIP the package check: it holds only while 2.12.26 is the current version")
 
-print(f"\n{sum(ok)}/{len(ok)} checks passed")
+sys.stdout = _STDOUT          # at exit Python flushes the stream sys.stdout names: the real one again
+say(f"\n{sum(ok)}/{len(ok)} checks passed")
 sys.exit(0 if all(ok) else 1)

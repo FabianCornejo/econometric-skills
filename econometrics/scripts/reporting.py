@@ -48,7 +48,7 @@ import numpy as np
 import pandas as pd
 import _console  # noqa: F401  (Windows-safe console output, see _console.py)
 
-SKILL_VERSION = "2.12.26"
+SKILL_VERSION = "2.12.27"
 _PACKAGES = ("numpy", "pandas", "scipy", "statsmodels", "linearmodels", "arch", "scikit-learn")
 
 
@@ -77,17 +77,90 @@ def _finding(level: str, message: str, action: str, code: str | None = None) -> 
     return out
 
 
+def _out(text: str = "") -> None:
+    """print() for the functions of this module that report findings (v2.12.27). A line the output stream cannot
+    encode is printed with the characters it lacks as escapes instead of raising: a file name with a byte that is
+    not UTF-8, which Python holds as a lone surrogate, comes out as "an\\udce1lise.py" on a strict UTF-8 stream, where
+    print() raised UnicodeEncodeError and the function stopped before returning. Any other line prints as before. The
+    escapes are those of the stream's encoding (UTF-8 when the stream names none, ASCII when the name it gives is not
+    a codec). Where print() does not raise, nothing changes: with the C locale Python writes such a byte as it is. A
+    stream that copies to two places may get the line twice in the first, once cut and once escaped."""
+    try:
+        print(text)
+    except UnicodeEncodeError:
+        enc = getattr(sys.stdout, "encoding", None) or "utf-8"
+        try:
+            escaped = str(text).encode(enc, "backslashreplace").decode(enc)
+        except (LookupError, TypeError):        # the stream's `encoding` is not the name of a codec
+            escaped = str(text).encode("ascii", "backslashreplace").decode("ascii")
+        print(escaped)
+
+
 def _print_findings(warnings_: list, indent: str = "  ") -> None:
     """Print findings (dicts from `_finding`, or plain strings from older functions) with level and action, and the
     finding's code on a third line when it has one (v2.12.26; the first two lines are the ones of earlier versions)."""
     for w in warnings_ or []:
         if isinstance(w, dict):
-            print(f"{indent}{w['level'].upper()}: {w['message']}")
-            print(f"{indent}  action: {w['action']}")
+            _out(f"{indent}{w['level'].upper()}: {w['message']}")
+            _out(f"{indent}  action: {w['action']}")
             if w.get("code"):
-                print(f"{indent}  code: {w['code']}")
+                _out(f"{indent}  code: {w['code']}")
         else:
-            print(f"{indent}WARNING: {w}")
+            _out(f"{indent}WARNING: {w}")
+
+
+_QUIET_MAX = 5              # with show=False, the texts of one code that a function prints in full in a process
+_QUIET_SHOWN: dict = {}     # (function, code) -> {(message, action): None}: those texts, in the order they were printed
+if hasattr(os, "register_at_fork"):          # a process started by fork has printed nothing itself: it starts empty,
+    os.register_at_fork(after_in_child=_QUIET_SHOWN.clear)                   # as a new interpreter does
+
+
+def _report_findings(func: str, warnings_: list, show: bool, indent: str = "  ") -> None:
+    """What study_card, run_manifest, deliverable_check and cross_check print about their findings (v2.12.27). With
+    show=True, each finding in full, as before. With show=False a finding is not silent either: the call prints one
+    line with the function, the number of findings and the code of each, and under it, in full, each finding whose
+    text (message and action) this function had not yet printed in full with show=False in this process, up to
+    `_QUIET_MAX` different texts of one code. In the line, a finding whose text was already printed is marked with
+    its level and "same text in full earlier in this process", and one past that number with its level and "not in
+    full"; a line with a mark ends by saying where the finding is (the returned `warnings`) and what prints it (a
+    call with show=True). So three checks that disagree on three estimates print three findings, and a loop of 2000
+    calls prints 2000 lines and at most five findings of a code. The text is the message and the action because one
+    finding, `check_weak`, has the number of the call (the spread) in its action. The same text from another file of
+    the same name counts as printed: the mark speaks of the words. A finding without a code is always printed in
+    full. The texts are recorded after they were printed, each once (the record is the keys of a dict, so two threads
+    that print one text leave one entry). With no finding and show=False nothing is printed. Until v2.12.26
+    show=False printed nothing at all, and a finding was then only in the returned `warnings` (and in the manifest
+    file)."""
+    if show:
+        _print_findings(warnings_, indent)
+        return
+    if not warnings_:
+        return
+    full, parts, new, earlier, past = [], [], {}, False, False
+    for w in warnings_:
+        code = w.get("code") if isinstance(w, dict) else None
+        if code is None:
+            full.append(w)
+            parts.append("no code")
+            continue
+        key, text = (func, code), (w["message"], w["action"])
+        if text in _QUIET_SHOWN.get(key, ()):
+            earlier = True
+            parts.append(f"{code} ({w['level'].upper()}, same text in full earlier in this process)")
+        elif text in new.get(key, ()) or len(_QUIET_SHOWN.get(key, ())) + len(new.get(key, ())) < _QUIET_MAX:
+            full.append(w)
+            parts.append(code)
+            new.setdefault(key, {})[text] = None
+        else:
+            past = True
+            parts.append(f"{code} ({w['level'].upper()}, not in full)")
+    _out(f"{indent}{func} (show=False): {len(warnings_)} finding(s): " + ", ".join(parts)
+         + (f"; not in full: past the {_QUIET_MAX} texts of one code that a function prints in full in a process" if past else "")
+         + ("; a finding not in full here is in the returned warnings, and a call with show=True prints it"
+            if earlier or past else ""))
+    _print_findings(full, indent)
+    for key, texts in new.items():
+        _QUIET_SHOWN.setdefault(key, {}).update(texts)
 
 
 COEF_TABLE_ACCEPTS = ("a fitted statsmodels or linearmodels result (or statsmodels marginal effects), an arch result, "
@@ -565,6 +638,8 @@ def study_card(path: str = "study_card.json", amend: bool = False, reason: str |
     """Write the study card (references/workflow.md §0) to a file BEFORE any estimate, with the time and a
     sha256 of its content, so that "design before data" and "declare the family of tests" can be checked
     afterwards: run_manifest(study_card=path) records the hash next to the results.
+    show=False does not silence a finding (v2.12.27): the call prints one line with the code of each finding, and in full
+    each finding whose message and action it had not printed yet, up to 5 of a code in a process; the rest is in `warnings`.
 
     Returns a dict (v2.7.2: keys exact):
       "path"           str
@@ -575,7 +650,8 @@ def study_card(path: str = "study_card.json", amend: bool = False, reason: str |
       "amendments"     list of the amendments, each with its time and reason (run_manifest gives their count)
       "action"         str: "written", "unchanged" or "amended"
       "used"           dict, keys ["path", "action", "skill_version"]
-      "warnings"       list of dicts with keys ["level", "message", "action", "code"] (code since v2.12.26)
+      "warnings"       list of dicts with keys ["level", "message", "action", "code"] (code since v2.12.26); the codes
+                       are "card_nonstandard_fields", "card_changed_by_hand" and "card_amend_without_change"
 
     fields: question, estimand, design (required, not blank); assumption, y, treatment, X, W, Z, data,
     threats, robustness_plan, alpha, family_of_tests, mde; for a forecast, horizon, loss, benchmarks and
@@ -600,8 +676,18 @@ def study_card(path: str = "study_card.json", amend: bool = False, reason: str |
     a hash or delete the file). It is evidence of order for an honest workflow; for a third party, share
     the card (or commit it to version control) before estimating.
 
-    Returns path, sha256, created_utc, fields, amendments, `used` and `warnings` (level, message, action, code).
-    The codes (v2.12.26): "card_nonstandard_fields", "card_changed_by_hand" and "card_amend_without_change"."""
+    Returns path, sha256, created_utc, fields, amendments, `used` and `warnings` (level, message, action, code; the
+    three codes are in the block above).
+
+    show (v2.12.27): True prints the card and each finding. With show=False the card is not printed and a finding is
+    still not silent: the call prints one line, `study_card (show=False): N finding(s): <codes>`, and under it, in full
+    (level, message, action, code), each finding whose text (message and action) this function had not yet printed in
+    full with show=False in the process, up to 5 different texts of one code. In the line, a finding whose text was
+    already printed is marked with its level and "same text in full earlier in this process" (the same words: the mark
+    does not tell two files of one name apart), and one past the 5 with its level and "not in full"; the line then ends
+    by saying that such a finding is in the returned `warnings` and that a call with show=True prints it, as it prints
+    every finding every time. Every finding is in `warnings` either way, and a call with no finding prints nothing. A
+    process started by fork starts its own count. Until v2.12.26 show=False printed nothing."""
     p = Path(path)
     try:
         fields = _nfc(json.loads(json.dumps(fields, default=_plain, allow_nan=False)))
@@ -719,11 +805,11 @@ def study_card(path: str = "study_card.json", amend: bool = False, reason: str |
            "amendments": card.get("amendments", []), "action": action,
            "used": {"path": str(p), "action": action, "skill_version": SKILL_VERSION}, "warnings": warns}
     if show:
-        print(f"\nStudy card {action}: {p} (created {card['created_utc']}, sha256 {card['sha256'][:16]}…, "
-              f"{len(out['amendments'])} amendment(s))")
+        _out(f"\nStudy card {action}: {p} (created {card['created_utc']}, sha256 {card['sha256'][:16]}…, "
+             f"{len(out['amendments'])} amendment(s))")
         for k, v in card["fields"].items():
-            print(f"  {k}: {v}")
-        _print_findings(warns)
+            _out(f"  {k}: {v}")
+    _report_findings("study_card", warns, show)
     return out
 
 
@@ -735,6 +821,8 @@ def run_manifest(data: dict | pd.DataFrame | None = None, files: list | None = N
     skill, the random seed, the platform and the time, plus the headline results. Two runs that
     print the same hashes and versions should give the same numbers; if a number changes,
     compare manifests first. path='manifest.json' also writes it to disk.
+    show=False does not silence a finding (v2.12.27): the call prints one line with the code of each finding, and in full
+    each finding whose message and action it had not printed yet, up to 5 of a code in a process; the rest is in `warnings`.
 
     Returns a dict (v2.7.2: keys exact):
       "created_utc"    str, ISO time
@@ -752,7 +840,9 @@ def run_manifest(data: dict | pd.DataFrame | None = None, files: list | None = N
       "study_card"     dict with keys ["path", "sha256", "sha256_recomputed", "intact", "created_utc", "amendments",
                        "amendment_reasons", "edited_by_hand"] ("amendments" a count here) when study_card= names a
                        card that can be read, else None (a missing or unreadable card is also a warning)
-      "warnings"       list of dicts with keys ["level", "message", "action", "code"] (code since v2.12.26)
+      "warnings"       list of dicts with keys ["level", "message", "action", "code"] (code since v2.12.26); the codes
+                       are "card_missing", "card_unreadable", "card_changed_by_hand",
+                       "card_hand_edit_before_amendment", "card_amended", "file_missing" and "no_source_file"
 
     Since v2.7.0: study_card='study_card.json' records the card's hash, creation time and amendments
     (reporting.study_card), and a card edited by hand is a warning; data passed without the source file
@@ -760,9 +850,19 @@ def run_manifest(data: dict | pd.DataFrame | None = None, files: list | None = N
     what lets another person check they start from the same data; simulated=True says the data were
     simulated in the script (no file to hash: the seed reproduces them) and silences that notice. A path in
     files= that does not exist is recorded as "missing" and is a warning. A card that cannot be read is a
-    warning, not an error, so the manifest is still written. Findings are in `warnings`, each with a code
-    (v2.12.26): "card_missing", "card_unreadable", "card_changed_by_hand", "card_hand_edit_before_amendment",
-    "card_amended", "file_missing" and "no_source_file"."""
+    warning, not an error, so the manifest is still written. Every finding is in `warnings`, with one of the seven
+    codes of the block above (v2.12.26).
+
+    show (v2.12.27): True prints the manifest and each finding. With show=False the manifest is not printed and a
+    finding is still not silent: the call prints one line, `run_manifest (show=False): N finding(s): <codes>`, and under
+    it, in full (level, message, action, code), each finding whose text (message and action) this function had not yet
+    printed in full with show=False in the process, up to 5 different texts of one code. In the line, a finding whose
+    text was already printed is marked with its level and "same text in full earlier in this process" (the same words:
+    the mark does not tell two files of one name apart), and one past the 5 with its level and "not in full"; the line
+    then ends by saying that such a finding is in the returned `warnings` and that a call with show=True prints it, as
+    it prints every finding every time. Every finding is in `warnings` either way, and a call with no finding prints
+    nothing. A process started by fork starts its own count. Until v2.12.26 show=False printed nothing.
+    The file of path= is written either way, before anything is printed."""
     if not isinstance(simulated, (bool, np.bool_)):
         raise ValueError("simulated must be True or False")
     frames = {"data": data} if isinstance(data, pd.DataFrame) else (data or {})
@@ -846,17 +946,17 @@ def run_manifest(data: dict | pd.DataFrame | None = None, files: list | None = N
     if path:
         Path(path).write_text(json.dumps(man, indent=2))
     if show:
-        print(f"\nRun manifest (skill {SKILL_VERSION}, Python {man['python']}, seed {seed})")
+        _out(f"\nRun manifest (skill {SKILL_VERSION}, Python {man['python']}, seed {seed})")
         for k, v in man["data"].items():
-            print(f"  data {k}: {v['rows']}x{v['cols']}, sha256 {v['sha256'][:16]}…")
+            _out(f"  data {k}: {v['rows']}x{v['cols']}, sha256 {v['sha256'][:16]}…")
         for k, v in man["files"].items():
-            print(f"  file {k}: sha256 {v[:16]}…")
+            _out(f"  file {k}: sha256 {v[:16]}…")
         if man["study_card"]:
             sc = man["study_card"]
-            print(f"  study card {sc['path']}: sha256 {str(sc['sha256'])[:16]}…, created {sc['created_utc']}, "
-                  f"{sc['amendments']} amendment(s){'' if sc['intact'] else ', CHANGED BY HAND'}")
-        print("  packages: " + ", ".join(f"{k} {v}" for k, v in man["packages"].items() if v))
-        _print_findings(warns)
+            _out(f"  study card {sc['path']}: sha256 {str(sc['sha256'])[:16]}…, created {sc['created_utc']}, "
+                 f"{sc['amendments']} amendment(s){'' if sc['intact'] else ', CHANGED BY HAND'}")
+        _out("  packages: " + ", ".join(f"{k} {v}" for k, v in man["packages"].items() if v))
+    _report_findings("run_manifest", warns, show)
     return man
 
 
@@ -1026,6 +1126,8 @@ def deliverable_check(scripts, show: bool = True) -> dict:
     plugins/cache/<marketplace>/econometrics/<version>. It is a list, not every sandbox path. (2) A call to
     `run_manifest` in each script, except a script that another script of the same call imports (a module).
     `scripts` is one path or the list of the scripts of one delivery.
+    show=False does not silence a finding (v2.12.27): the call prints one line with the code of each finding, and in full
+    each finding whose message and action it had not printed yet, up to 5 of a code in a process; the rest is in `warnings`.
 
     Returns a dict (v2.12.26: keys exact):
       "passed"    bool, True when none of the three findings below was produced; it covers nothing else
@@ -1065,7 +1167,20 @@ def deliverable_check(scripts, show: bool = True) -> dict:
     scripts of one file name are named by the path as given. A script that was not parsed (it does not compile, or
     it has a byte outside its declared encoding or a null byte) is "script_not_parsed", and the call is then asked
     of no script of the call. A folder is refused: the function does not guess which of its files are the
-    delivery. What was measured, and on which scripts, is in references/interpretation-rules.md (v2.12.26)."""
+    delivery. What was measured, and on which scripts, is in references/interpretation-rules.md (v2.12.26).
+
+    show (v2.12.27): True prints the lines of the check and each finding. With show=False the lines of the check are not
+    printed and a finding is still not silent: the call prints one line, `deliverable_check (show=False): N finding(s):
+    <codes>`, and under it, in full (level, message, action, code), each finding whose text (message and action) this
+    function had not yet printed in full with show=False in the process, up to 5 different texts of one code. In the
+    line, a finding whose text was already printed is marked with its level and "same text in full earlier in this
+    process" (the same words: the mark does not tell two files of one name apart), and one past the 5 with its level and
+    "not in full"; the line then ends by saying that such a finding is in the returned `warnings` and that a call with
+    show=True prints it, as it prints every finding every time. Every finding is in `warnings` either way, and a call
+    with no finding prints nothing. A process started by fork starts its own count. Until v2.12.26 show=False printed
+    nothing.
+    A script whose file name the output cannot encode (a byte that is not UTF-8 in the name) is printed with that
+    byte as an escape, where the call raised UnicodeEncodeError before v2.12.27; the result keeps the path as given."""
     if isinstance(scripts, (str, os.PathLike)):
         scripts = [scripts]
     try:
@@ -1109,7 +1224,8 @@ def deliverable_check(scripts, show: bool = True) -> dict:
                 "environment ECONOMETRICS_SKILL_DIR names the skill folder. Then check the script again",
                 code="forbidden_path"))
         if tree is None:
-            warns.append(_finding("warning", f"{name} {why}, so its calls were not read", fix, code="script_not_parsed"))
+            warns.append(_finding("warning", f"{name} {why}, so its calls were not read, and the call to run_manifest was "
+                                  "asked of no script of this call", fix, code="script_not_parsed"))
     asked = all(r["parsed"] for r in rows)    # with a script not parsed its imports are unknown: the call is not asked
     if asked:
         imports = [_imported_modules(tree) for _, tree, _, _ in sources]
@@ -1129,22 +1245,22 @@ def deliverable_check(scripts, show: bool = True) -> dict:
            "used": {"scripts": [str(q) for q in paths], "python": sys.version.split()[0], "skill_version": SKILL_VERSION},
            "warnings": warns}
     if show:
-        print(f"\nDeliverable check (skill {SKILL_VERSION}): {len(rows)} script(s) read, none run")
-        print(f"  paths looked for: {_FORBIDDEN_LISTED}")
+        _out(f"\nDeliverable check (skill {SKILL_VERSION}): {len(rows)} script(s) read, none run")
+        _out(f"  paths looked for: {_FORBIDDEN_LISTED}")
         for name, r in zip(names, rows):
             n = r["run_manifest_calls"]
-            print(f"  {name}: "
-                  + (f"a listed path in {len(r['forbidden_paths'])} place(s)" if r["forbidden_paths"]
-                     else "none of the listed paths")
-                  + ("; not parsed" if n is None else f"; {n} call(s) to run_manifest")
-                  + (f"; imported by {', '.join(r['imported_by'])}" + ("" if n else ", so not asked for the call")
-                     if r["imported_by"] else ""))
-        print("  " + ("PASSED" if out["passed"] else f"FAILED: {len(warns)} finding(s)")
-              + (" on the two items read (the listed paths; a call to run_manifest in each script that no other "
-                 "imports)." if asked else " on the listed paths; the call to run_manifest was asked of no script, "
-                 "because one was not parsed.")
-              + " Not read: the study card, the numbers, the answer")
-        _print_findings(warns)
+            _out(f"  {name}: "
+                 + (f"a listed path in {len(r['forbidden_paths'])} place(s)" if r["forbidden_paths"]
+                    else "none of the listed paths")
+                 + ("; not parsed" if n is None else f"; {n} call(s) to run_manifest")
+                 + (f"; imported by {', '.join(r['imported_by'])}" + ("" if n else ", so not asked for the call")
+                    if r["imported_by"] else ""))
+        _out("  " + ("PASSED" if out["passed"] else f"FAILED: {len(warns)} finding(s)")
+             + (" on the two items read (the listed paths; a call to run_manifest in each script that no other "
+                "imports)." if asked else " on the listed paths; the call to run_manifest was asked of no script, "
+                "because one was not parsed.")
+             + " Not read: the study card, the numbers, the answer")
+    _report_findings("deliverable_check", warns, show)
     return out
 
 
@@ -1157,6 +1273,8 @@ def cross_check(estimates, se: float | None = None, tol_se: float = 1.0, rel_tol
     assumptions agree if they are within tol_se standard errors; without se, they must agree to
     rel_tol (two implementations of the same estimator). Disagreement is a finding: report it,
     do not pick the most convenient number.
+    show=False does not silence a finding (v2.12.27): the call prints one line with the code of each finding, and in full
+    each finding whose message and action it had not printed yet, up to 5 of a code in a process; the rest is in `warnings`.
 
     Returns a dict (v2.7.2: keys exact, the same with one route):
       "table"          DataFrame, one row per route, one column named by label (default: columns ["estimate"])
@@ -1167,7 +1285,9 @@ def cross_check(estimates, se: float | None = None, tol_se: float = 1.0, rel_tol
       "kind"           str: "method" (with a positive se) or "implementation" (without), or None
       "weak"           bool, the tolerance is a large share of the estimate
       "note"           str ("" when there is nothing to add)
-      "warnings"       list of findings, each {"level", "message", "action"} (since v2.12.17; a list of str before)
+      "warnings"       list of findings, each {"level", "message", "action"} (since v2.12.17; a list of str before),
+                       and "code" since v2.12.27: "routes_not_checked" (fewer than two routes), "routes_disagree",
+                       "agreement_uninformative" or "check_weak"
 
     estimates: a dict or a pandas Series of numbers, e.g. att_gt's res["cross_check"] passed as
     it is (a Series dr/reg/ipw). At least two routes are needed: with one, nothing was checked,
@@ -1191,7 +1311,18 @@ def cross_check(estimates, se: float | None = None, tol_se: float = 1.0, rel_tol
     Not independent routes (v2.12.8): estimators that share simulation draws (the same shocks or the same bootstrap
     draws), such as estimation.emm and estimation.indirect_inference run on the same simulator and the same shocks,
     or two bootstraps with the same draws; their agreement does not confirm a number. Simulate again with other shocks,
-    or add a route with a different method."""
+    or add a route with a different method.
+
+    show (v2.12.27): True prints the line of the check and each finding. With show=False the line of the check is not
+    printed and a finding is still not silent: the call prints one line, `cross_check (show=False): N finding(s):
+    <codes>`, and under it, in full (level, message, action, code), each finding whose text (message and action) this
+    function had not yet printed in full with show=False in the process, up to 5 different texts of one code. In the
+    line, a finding whose text was already printed is marked with its level and "same text in full earlier in this
+    process" (the same words: the mark does not tell two files of one name apart), and one past the 5 with its level and
+    "not in full"; the line then ends by saying that such a finding is in the returned `warnings` and that a call with
+    show=True prints it, as it prints every finding every time. Every finding is in `warnings` either way, and a call
+    with no finding prints nothing. A process started by fork starts its own count. Until v2.12.26 show=False printed
+    nothing."""
     if not 0 < alpha < 1:
         raise ValueError("alpha must be in (0, 1)")
     if isinstance(estimates, dict) and any(isinstance(v, dict) for v in estimates.values()):
@@ -1200,10 +1331,11 @@ def cross_check(estimates, se: float | None = None, tol_se: float = 1.0, rel_tol
     if len(s) < 2:
         msg = _finding("warning", f"cross_check received {len(s)} route(s) for the {label}: nothing was verified",
                        "pass at least two independent computations (for att_gt: "
-                       "reporting.cross_check(res['cross_check'], se=...)) and do not report an agreement")
+                       "reporting.cross_check(res['cross_check'], se=...)) and do not report an agreement",
+                       code="routes_not_checked")
         if show:
-            print()
-            _print_findings([msg])
+            _out()
+        _report_findings("cross_check", [msg], show)
         return {"table": s.rename(label).to_frame(), "spread": np.nan, "agree": None, "criterion": "not checked",
                 "kind": None, "weak": False, "null": False, "note": "", "warnings": [msg]}
     spread = float(s.max() - s.min())
@@ -1222,7 +1354,7 @@ def cross_check(estimates, se: float | None = None, tol_se: float = 1.0, rel_tol
         "report every route and the spread, find the assumption that separates them, and do not pick the most "
         "convenient number" if kind == "method" else
         "the same estimator computed twice should agree to numerical precision: look for a coding or data "
-        "difference between the two computations before reporting either number")]
+        "difference between the two computations before reporting either number", code="routes_disagree")]
     weak = False
     null = False
     size = float(s.abs().mean())
@@ -1235,7 +1367,7 @@ def cross_check(estimates, se: float | None = None, tol_se: float = 1.0, rel_tol
             "warning", f"uninformative agreement: every route is compatible with zero at alpha = {alpha:g} "
                        f"(|{label}| < {z:.3g} SE = {z * se:.4g}); the routes agree, but the effect itself is not measured",
             "do not report the agreement as a confirmation of the effect; report the interval and the effect the "
-            "test could have detected"))
+            "test could have detected", code="agreement_uninformative"))
     # weak only for an agreement on an estimate clearly away from zero: for a statistically null estimate
     # (|estimate| below the tolerance) the relative size of the tolerance means nothing
     if kind == "method" and agree and not null and size > tol_se * se and tol_se * se > weak_ratio * size:
@@ -1244,7 +1376,7 @@ def cross_check(estimates, se: float | None = None, tol_se: float = 1.0, rel_tol
             "warning", f"weak check: the tolerance ({tol_se:g} SE = {tol_se * se:.4g}) is {tol_se * se / size:.0%} of "
                        f"the {label}, so routes far apart in practice would still 'agree'",
             f"judge the spread ({spread:.4g}) against the difference that matters for the decision, and report the "
-            "spread, not the agreement"))
+            "spread, not the agreement", code="check_weak"))
     note = ("" if kind == "method" else
             "same estimator computed twice: this verifies the arithmetic, not the method, and is not an independent "
             "confirmation; for a headline number add a route with a different method (pass se=).")
@@ -1252,9 +1384,9 @@ def cross_check(estimates, se: float | None = None, tol_se: float = 1.0, rel_tol
            "kind": kind, "weak": weak, "note": note, "warnings": warns}
     if show:
         head = "Independent check (different methods)" if kind == "method" else "Implementation check"
-        print(f"\n{head} of the {label}: " + ", ".join(f"{k} {v:.6g}" for k, v in s.items())
-              + f" → {'agree' if agree else 'DISAGREE'} ({crit}; spread {spread:.4g})")
+        _out(f"\n{head} of the {label}: " + ", ".join(f"{k} {v:.6g}" for k, v in s.items())
+             + f" → {'agree' if agree else 'DISAGREE'} ({crit}; spread {spread:.4g})")
         if note:
-            print("  note: " + note)
-        _print_findings(warns)
+            _out("  note: " + note)
+    _report_findings("cross_check", warns, show)
     return out

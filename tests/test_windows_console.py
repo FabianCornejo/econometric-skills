@@ -5,7 +5,8 @@ log file), Python encodes stdout with the ANSI code page, usually cp1252, and pr
 raises UnicodeEncodeError in the middle of the run. The modules print such characters in their
 summaries. The fix is scripts/_console.py, imported by those modules.
 
-Checks: every module whose print() calls hold a character cp1252 cannot encode imports _console;
+Checks: every module whose print() calls (or calls of reporting._out, since v2.12.27) hold a character cp1252
+cannot encode imports _console;
 so does every test or worked example with such a character in its strings (directly, or through
 examples/_setup.py); with stdout forced to strict cp1252 (on any OS, so the Linux CI catches a regression too), each of
 those modules imports and prints an arrow without error, and causal.propensity_score prints its
@@ -34,11 +35,14 @@ def check(name, cond, info=""):
     print(("PASS " if cond else "FAIL ") + name, info)
 
 
+PRINTERS = ("print", "_out")   # _out: what reporting prints with since v2.12.27 (print, with an escape when the output cannot encode)
+
+
 def unencodable_in_prints(tree):
-    """Characters in print() string literals that cp1252 cannot encode."""
+    """Characters in the string literals of print() calls (and of reporting's _out) that cp1252 cannot encode."""
     found = set()
     for node in ast.walk(tree):
-        if isinstance(node, ast.Call) and getattr(node.func, "id", None) == "print":
+        if isinstance(node, ast.Call) and getattr(node.func, "id", None) in PRINTERS:
             for sub in ast.walk(node):
                 if isinstance(sub, ast.Constant) and isinstance(sub.value, str):
                     found |= {c for c in sub.value if c.encode("cp1252", "ignore") == b""}
@@ -77,6 +81,15 @@ for p in sorted(SCRIPTS.glob("*.py")):
             missing.append(p.name)
 check(f"modules that print characters cp1252 cannot encode import _console ({len(affected)} modules)",
       affected and not missing, ("missing: " + ", ".join(missing)) if missing else "")
+# v2.12.27: the list is written here. The scan finds a module by the calls to print() (and to reporting._out) in its
+# source: when the lines of reporting moved to _out, the module left the list, and the cp1252 check below, with nothing
+# failing; a module that printed through another name would leave it the same way. A module that comes in or goes out
+# now fails here until the list says so.
+PRINTING = ["causal", "data_prep", "diagnostics", "discrete_choice", "forecasting", "multivariate", "reporting",
+            "specification", "state_space", "systems", "ts_univariate", "volatility"]
+check(f"those modules are the {len(PRINTING)} listed in this file, reporting among them (a module that left the list "
+      "because its lines go out through another name would lose its cp1252 check below with no failure)",
+      affected == PRINTING, f"found: {affected}")
 
 
 def unencodable_strings(tree):

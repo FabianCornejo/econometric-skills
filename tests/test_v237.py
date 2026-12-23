@@ -34,11 +34,24 @@ import linear_models as lm
 import reporting as rp
 
 ok = []
+# v2.12.27: study_card, run_manifest, deliverable_check and cross_check print a line (and the finding) also with
+# show=False. The calls this file makes outside a capture would put those lines between its PASS and FAIL lines: what a
+# check does not capture goes to this buffer, and the lines of the file go to the real output through say().
+# say() flushes each line: at exit Python flushes the stream that sys.stdout names, which is the buffer, and the real
+# output only when the object is released. Under `coverage run` it is not, and the last block of the lines of this
+# file was lost with exit code 0 (the CI job that measures coverage, second CI of this release's corrections).
+_STDOUT = sys.stdout
+sys.stdout = io.StringIO()
+
+
+def say(*a):
+    print(*a, file=_STDOUT, flush=True)
+
 
 
 def check(name, cond, info=""):
     ok.append(bool(cond))
-    print(("PASS " if cond else "FAIL ") + name, info)
+    say(("PASS " if cond else "FAIL ") + name, info)
 
 
 def run(fn):
@@ -91,5 +104,6 @@ check("rules: a number from an estimator that did not converge is not reported",
 check("rules: the second route uses a different method; one estimator twice is an implementation check",
       "different method" in rules and "implementation check" in rules and "different method" in skill_md)
 
-print(f"\n{sum(ok)}/{len(ok)} checks passed")
+sys.stdout = _STDOUT          # at exit Python flushes the stream sys.stdout names: the real one again
+say(f"\n{sum(ok)}/{len(ok)} checks passed")
 sys.exit(0 if all(ok) else 1)
