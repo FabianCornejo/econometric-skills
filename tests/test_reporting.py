@@ -2208,12 +2208,16 @@ def _badname27():
         name = _os.fsdecode(raw)
     except (OSError, UnicodeError):
         return None
+    card = _os.fsencode(str(d)) + _os.sep.encode() + b"fich\xe1.json"
     code = (f"import os\nq = os.fsdecode({raw!r})\nr1 = rp.deliverable_check(q)\nr2 = rp.deliverable_check(q, show=False)\n"
-            "print('SAME', r1['scripts'][0]['script'] == q == r2['used']['scripts'][0], r1['passed'], r2['passed'])\n")
+            "print('SAME', r1['scripts'][0]['script'] == q == r2['used']['scripts'][0], r1['passed'], r2['passed'])\n"
+            f"c = rp.study_card(os.fsdecode({card!r}), question='q', estimand='e', design='d')\n"
+            f"print('CARD', c['action'], c['path'] == os.fsdecode({card!r}), os.path.isfile({card!r}))\n")
     rc, out, err = _sub27(code, "utf-8")
-    return (rc == 0 and out.count(b"an\\udce1lise.py") >= 3 and out.endswith(b"SAME True False False\n")
-            and b"  deliverable_check (show=False): 1 finding(s): no_run_manifest\n" in out and "\udce1" in name,
-            (rc, out[-400:], err[-300:]))
+    return (rc == 0 and out.count(b"an\\udce1lise.py") >= 3 and b"\nSAME True False False\n" in out
+            and b"  deliverable_check (show=False): 1 finding(s): no_run_manifest\n" in out and "\udce1" in name
+            and b"fich\\udce1.json (created " in out and out.endswith(b"CARD written True True\n"),
+            (rc, out[-500:], err[-300:]))
 
 
 _bn27 = _badname27()
@@ -2223,7 +2227,8 @@ if _bn27 is None:
 else:
     check("v2.12.27 deliverable_check on a script whose file name has a byte that is not UTF-8, on a strict UTF-8 "
          "output: with show=True and with show=False the name is printed with the escape and the call returns (it "
-         "raised UnicodeEncodeError with show=True until v2.12.26); the result keeps the path as given",
+         "raised UnicodeEncodeError with show=True until v2.12.26); the result keeps the path as given; study_card "
+         "writes a card at such a path and prints its head with the escape",
          *_r26(lambda: _bn27))
 
 _ACC27 = ('rp.cross_check({"f\\xf3rmula": 1.0, "simula\\xe7\\xe3o": 3.0}, se=0.2, label="elasticidade \\u2192 pre\\xe7o", '
