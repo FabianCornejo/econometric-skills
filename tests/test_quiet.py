@@ -949,24 +949,32 @@ check("stationarity_many called six times with another alpha (a real call): the 
       repr(outs[5][:400]))
 
 # what is no warning, and what is not read
+def said_or_raised(fn, *a, **k):
+    """said(), with an error of the call as the text printed (a check then fails with a FAIL line, not a traceback)."""
+    try:
+        return said(fn, *a, **k)
+    except Exception as e_:  # noqa: BLE001
+        return f"raised {type(e_).__name__}: {e_}", None
+
+
 fresh()
 empties = {"an empty text": "", "empty bytes": b"", "0": 0, "False": False, "0.0": 0.0, "NaN": float("nan"),
            "a numpy NaN": np.float64("nan"), "an empty dict": {}, "an empty tuple": (), "an empty array": np.array([]),
            "an empty list": [], "None": None, "a name with nothing": {"hist": ""}, "a name with an empty dict": {"hist": {}}}
-got = {k: said(_quiet.tell, {"warnings": v}, False, "mod.empty")[0] for k, v in empties.items()}
+got = {k: said_or_raised(_quiet.tell, {"warnings": v}, False, "mod.empty")[0] for k, v in empties.items()}
 check("None, an empty text or container, a zero, a False and a NaN where the warnings are kept are no warning: "
       "nothing is printed", all(v == "" for v in got.values()), {k: v for k, v in got.items() if v})
 fresh()
 gen = (x for x in ["from a generator 1", "from a generator 2"])
-o, back = said(_quiet.tell, {"warnings": gen}, False, "mod.gen")
-left = list(back["warnings"])
+o, back = said_or_raised(_quiet.tell, {"warnings": gen}, False, "mod.gen")
+left = list(back["warnings"]) if isinstance(back, dict) else None
 check("warnings kept in an iterator are not read (reading would empty it for the caller): one line says that an error "
       "stopped the printing, and the iterator still has its two texts",
       o == ("  mod.gen (show=False): an error (TypeError) stopped the printing of its warnings; they are in the "
             "returned object\n") and left == ["from a generator 1", "from a generator 2"], (o, left))
 fresh()
-o, _ = said(_quiet.tell, {"warnings": {"hist": {"h1": ["w"]}}}, False, "mod.nested")
-o2, _ = said(_quiet.tell, {"warnings": b"abc"}, False, "mod.bytes")
+o, _ = said_or_raised(_quiet.tell, {"warnings": {"hist": {"h1": ["w"]}}}, False, "mod.nested")
+o2, _ = said_or_raised(_quiet.tell, {"warnings": b"abc"}, False, "mod.bytes")
 check("a dict under a name that is not a finding is printed as it is written, not as an empty warning; bytes are one "
       "warning, not one for each byte",
       o == "  mod.nested (show=False) returned 1 warning:\n    WARNING: (hist) {'h1': ['w']}\n"
@@ -990,10 +998,7 @@ class _Closed:
 
 fresh()
 res_ = {"warnings": _BadIter(), "estimate": 2.0}
-try:
-    o, back = said(_quiet.tell, res_, False, "mod.badread")
-except RuntimeError as e_:
-    o, back = f"raised {e_}", None
+o, back = said_or_raised(_quiet.tell, res_, False, "mod.badread")
 check("an error while the warnings are READ does not reach the caller either: the same line, and the result is "
       "returned",
       back is res_ and o == ("  mod.badread (show=False): an error (RuntimeError) stopped the printing of its warnings; "
@@ -1003,8 +1008,8 @@ res_ = {"warnings": ["w"], "estimate": 2.0}
 try:
     with contextlib.redirect_stdout(_Closed()):
         back = _quiet.tell(res_, False, "mod.closed")
-except ValueError as e_:
-    back = f"raised {e_}"
+except Exception as e_:  # noqa: BLE001
+    back = f"raised {type(e_).__name__}: {e_}"
 check("an output that cannot be written to (a closed file): the line of the error cannot be printed either, and the "
       "call still returns the result", back is res_, repr(back))
 
