@@ -147,9 +147,9 @@ o, _ = said(_quiet.tell, {"warnings": ["skewness 0.5: report the median too.", "
 check("a call with one text printed before and one past the five: nothing more is printed", o == "", repr(o))
 o, _ = said(_quiet.tell, {"warnings": ["skewness 1.5: report the median too.", "new words here"]}, False, "mod.cap")
 check("a call with a text printed before and a new one: the line says how many it returned, how many are printed "
-      "below and how many have a text already printed, and where they all are",
-      o == ("  mod.cap (show=False) returned 2 warnings; 1 printed below, 1 with a text already printed; all are in "
-            "result[\"warnings\"]:\n    WARNING: new words here\n"), repr(o))
+      "below and how many repeat a text printed below or before, and where they all are",
+      o == ("  mod.cap (show=False) returned 2 warnings; 1 printed below, 1 repeats a text printed below or before; "
+            "all are in result[\"warnings\"]:\n    WARNING: new words here\n"), repr(o))
 
 fresh()
 codes = [{"level": "warning", "message": f"words {w}", "action": "act", "code": "same_code"} for w in "abcdefg"]
@@ -363,10 +363,25 @@ def is_tell(node):
             and isinstance(node.func.value, ast.Name) and node.func.value.id == "_quiet")
 
 
-def wiring(scripts_dir, scope):
+# the returns that hand tell() keywords, and what each hands (the value as ast.unparse writes it); a function that
+# is not here hands none, and each line written here must be the keywords of at least one of the function's returns
+KEYWORDS = {
+    "diagnostics.stationarity_many": [{"warnings_": "by_series",
+                                       "where": "'the column \"Warnings\" of the returned table'", "by_name": "True"}],
+    "risk.backtest_var": [{"by_name": "True"}],
+    "multivariate.svar_sign": [{}, {"warnings_": "[out['warning']]", "where": "'result[\"warning\"]'"}],
+}
+# a function without a `show` of its own that hands its keyword arguments, `show` among them, to a listed function
+# and returns that result (review r2): what it hands to tell() in the place of `show`
+ADAPTERS = {"did_sensitivity": {"honest_did_from": "kwargs.get('show', True)"}}
+
+
+def wiring(scripts_dir, scope, keywords=None, adapters=None):
     """Problems found in the source: a return of a listed function that does not hand its value to tell with `show`
-    and the right name, a call of tell anywhere else, a module of the list without the import (or one outside it,
-    or reporting, with it)."""
+    and the right name, or hands keywords that are not the ones written above; a call of tell anywhere else; a module
+    of the list without the import (or one outside it, or reporting, with it)."""
+    keywords = KEYWORDS if keywords is None else keywords
+    adapters = ADAPTERS if adapters is None else adapters
     bad = []
     for p in sorted(Path(scripts_dir).glob("*.py")):
         m = p.stem
@@ -376,13 +391,16 @@ def wiring(scripts_dir, scope):
             continue
         if imports != (m in scope):
             bad.append(f"{m}: import _quiet is {'there' if imports else 'missing'}")
-        listed = set(scope.get(m, []))
+        adapt = adapters.get(m, {})
+        listed = set(scope.get(m, [])) | set(adapt)
         tops = {n.name: n for n in tree.body if isinstance(n, ast.FunctionDef)}
         for fn in listed - set(tops):
             bad.append(f"{m}.{fn}: not a function of the module")
         allowed = set()
         for fn in sorted(listed & set(tops)):
             rets = direct_returns(tops[fn])
+            second = adapt.get(fn, "show")
+            handed = []
             if not rets:
                 bad.append(f"{m}.{fn}: no return")
             if any(isinstance(n, ast.Name) and n.id == "show" and isinstance(n.ctx, ast.Store)
@@ -393,11 +411,20 @@ def wiring(scripts_dir, scope):
                 # the value handed over is the result itself: a name, or a dict written at the return (not a call that
                 # makes another object, such as dict(out) or out.copy())
                 good = (is_tell(v) and len(v.args) == 3 and isinstance(v.args[0], (ast.Name, ast.Dict))
-                        and isinstance(v.args[1], ast.Name) and v.args[1].id == "show"
+                        and ast.unparse(v.args[1]) == second
                         and isinstance(v.args[2], ast.Constant) and v.args[2].value == f"{m}.{fn}")
                 allowed.add(id(v))
                 if not good:
-                    bad.append(f"{m}.{fn}: line {r.lineno} does not return _quiet.tell(<value>, show, \"{m}.{fn}\")")
+                    bad.append(f"{m}.{fn}: line {r.lineno} does not return _quiet.tell(<value>, {second}, \"{m}.{fn}\")")
+                    continue
+                kws = {k.arg: ast.unparse(k.value) for k in v.keywords}
+                handed.append(kws)
+                if kws not in keywords.get(f"{m}.{fn}", [{}]):
+                    bad.append(f"{m}.{fn}: line {r.lineno} hands _quiet.tell the keywords {kws}, which this test does "
+                               "not have for it")
+            for want in keywords.get(f"{m}.{fn}", []):
+                if want not in handed:
+                    bad.append(f"{m}.{fn}: no return hands _quiet.tell the keywords {want}")
         for n in ast.walk(tree):
             if is_tell(n) and id(n) not in allowed:
                 bad.append(f"{m}: line {n.lineno} calls _quiet.tell outside the return of a listed function")
@@ -405,8 +432,10 @@ def wiring(scripts_dir, scope):
 
 
 problems = wiring(SCRIPTS, SCOPE)
-check("each return of the 83 functions hands its value to _quiet.tell with `show` and its own name; nothing else "
-      "calls it; the 24 modules import _quiet, reporting and the others do not", not problems, "; ".join(problems[:6]))
+check("each return of the 83 functions hands its value to _quiet.tell with `show` and its own name, and no keyword "
+      "but the ones this file writes for three of them; the one adapter hands the `show` of its keyword arguments; "
+      "nothing else calls it; the 24 modules import _quiet, reporting and the others do not",
+      not problems, "; ".join(problems[:6]))
 
 # the same reading on broken copies must find the break (four ways of breaking it)
 import shutil  # noqa: E402
@@ -439,6 +468,40 @@ with tempfile.TemporaryDirectory() as tmp:
           len(b5) == 1 and "inference.normality" in b5[0], b5)
     check("a function that gives `show` another value before its return is found",
           len(b6) == 1 and "inference.normality: `show` is given another value" in b6[0], b6)
+    # review r2: the keywords of the call, and the adapter
+    b7 = broken("inference", 'return _quiet.tell(res, show, "inference.correlation_test")',
+                'return _quiet.tell(res, show, "inference.correlation_test", warnings_=[])')
+    b8 = broken("diagnostics", """warnings_=by_series,
+                       where='the column "Warnings" of the returned table', by_name=True)""",
+                "warnings_=by_series, by_name=True)")
+    b9 = broken("diagnostics", """where='the column "Warnings" of the returned table', by_name=True)""",
+                """where='result.attrs["warnings"]', by_name=True)""")
+    b10 = broken("multivariate", '    return _quiet.tell(out, show, "multivariate.svar_sign")\n',
+                 '    return _quiet.tell(out, show, "multivariate.svar_sign", warnings_=[out["warning"]], '
+                 'where=\'result["warning"]\')\n')
+    b11 = broken("multivariate", """warnings_=[out["warning"]], where='result["warning"]')""",
+                 """warnings_=[out["warning"]])""")
+    b12 = broken("risk", 'return _quiet.tell(tab, show, "risk.backtest_var", by_name=True)',
+                 'return _quiet.tell(tab, show, "risk.backtest_var")')
+    b13 = broken("did_sensitivity",
+                 'return _quiet.tell(out, kwargs.get("show", True), "did_sensitivity.honest_did_from")', "return out")
+    b14 = broken("did_sensitivity",
+                 'return _quiet.tell(out, kwargs.get("show", True), "did_sensitivity.honest_did_from")',
+                 'return _quiet.tell(out, True, "did_sensitivity.honest_did_from")')
+    check("a return that hands the helper an empty list in the place of the warnings (a keyword) is found",
+          len(b7) == 1 and "inference.correlation_test" in b7[0] and "keywords" in b7[0], b7)
+    check("stationarity_many without the words for the place of its warnings, or with other words, is found",
+          len(b8) == 2 and all("diagnostics.stationarity_many" in x for x in b8)
+          and len(b9) == 2 and all("diagnostics.stationarity_many" in x for x in b9), (b8, b9))
+    check("svar_sign handing its text of \"warning\" on the other path too, or without the words for its place, is "
+          "found", len(b10) == 1 and "no return hands" in b10[0] and "multivariate.svar_sign" in b10[0]
+          and len(b11) == 2 and all("multivariate.svar_sign" in x for x in b11), (b10, b11))
+    check("backtest_var without by_name (its warnings are a dict by model) is found",
+          len(b12) == 2 and all("risk.backtest_var" in x for x in b12), b12)
+    check("the adapter honest_did_from without tell, or handing True in the place of the `show` of its keyword "
+          "arguments, is found",
+          len(b13) == 1 and "did_sensitivity.honest_did_from" in b13[0]
+          and len(b14) == 1 and "did_sensitivity.honest_did_from" in b14[0], (b13, b14))
 
 
 def builds_warnings(fn):
@@ -504,7 +567,9 @@ def one_line(w):
 
 def same_result(a, b):
     """Whether two results of the same call hold the same things: a table by its values and its attrs, a dict key by
-    key (tables inside by their values), anything else by what it prints as."""
+    key (tables inside by their values), a list or a tuple item by item, anything else by what it prints as (so two
+    numpy numbers, two dates or two sets that differ are not the same); only an object that prints as its address
+    (a fitted model kept in a result) is compared by its type alone."""
     if type(a) is not type(b):
         return False
     if isinstance(a, (pd.DataFrame, pd.Series)):
@@ -513,7 +578,9 @@ def same_result(a, b):
         return list(a) == list(b) and all(same_result(a[k], b[k]) for k in a)
     if isinstance(a, np.ndarray):
         return a.shape == b.shape and bool(np.array_equal(a, b, equal_nan=a.dtype.kind == "f"))
-    return repr(a) == repr(b) or not isinstance(a, (str, int, float, bool, list, tuple, type(None)))
+    if isinstance(a, (list, tuple)):
+        return len(a) == len(b) and all(same_result(x, y) for x, y in zip(a, b))
+    return repr(a) == repr(b) or " object at 0x" in repr(a)
 
 
 def real(label, fn, get, *a, **k):
@@ -585,9 +652,10 @@ check("ONE call with seven texts of one kind: the line says 7 returned, 5 printe
       repr(o))
 fresh()
 o, _ = said(_quiet.tell, {"warnings": ["said twice", "said twice", "said once"]}, False, "mod.twice")
-check("the same text twice in one call is printed once, and the line counts it as already printed",
-      o == ("  mod.twice (show=False) returned 3 warnings; 2 printed below, 1 with a text already printed; all are in "
-            "result[\"warnings\"]:\n    WARNING: said twice\n    WARNING: said once\n"), repr(o))
+check("the same text twice in one call is printed once, and the line says that one repeats a text printed below or "
+      "before (it does not say 'already printed': the text is in the lines below)",
+      o == ("  mod.twice (show=False) returned 3 warnings; 2 printed below, 1 repeats a text printed below or before; "
+            "all are in result[\"warnings\"]:\n    WARNING: said twice\n    WARNING: said once\n"), repr(o))
 
 fresh()
 t7 = pd.DataFrame({"a": [1.0]})
@@ -609,9 +677,10 @@ KINDS = (("the bound is -0.25, as set", "the bound is 3.5, as set"),
          ("the p-value is 2e-16. Read it with care", "the p-value is 0.04. Read it with care"),
          ("95% of the rows", "7.5% of the rows"),
          ("fences [-0.92, 2.97] (1 beyond 3 IQR)", "fences [1, 1e+03] (10 beyond 3 IQR)"),
-         ("1,234 rows on 2025-01-31", "87 rows on 2024-12-01"))
+         ("1,234 rows on 2025-01-31", "87 rows on 2024-12-01"),
+         ("the shift is +0.5, as set", "the shift is -0.5, as set"))
 check("one sentence with other numbers is one kind: a negative number, scientific notation, a number before a comma "
-      "or a full stop, a percentage, thousands with a comma, a date",
+      "or a full stop, a percentage, thousands with a comma, a date, a plus sign and a minus sign",
       all(_quiet._NUM.sub("#", a) == _quiet._NUM.sub("#", b) for a, b in KINDS),
       [(_quiet._NUM.sub("#", a), _quiet._NUM.sub("#", b)) for a, b in KINDS if _quiet._NUM.sub("#", a) != _quiet._NUM.sub("#", b)])
 check("the punctuation after a number is not part of it, and a digit inside a name is not a number",
@@ -682,7 +751,7 @@ got = {}
 for label, (value, lines) in odd.items():
     res_ = {"warnings": value}
     o, back = said(_quiet.tell, res_, False, f"mod.odd{len(got)}")
-    got[label] = (back is res_ and o.partition("\n")[2] == "".join(lines) and "could not be printed" not in o, o)
+    got[label] = (back is res_ and o.partition("\n")[2] == "".join(lines) and "stopped the printing" not in o, o)
 check("warnings that are a lone text, a lone finding, a tuple, an array, a Series, a number, a finding with level "
       "None, a lone text under a name: each is printed as its warnings, and the result is returned",
       all(v[0] for v in got.values()), {k: v[1] for k, v in got.items() if not v[0]})
@@ -705,10 +774,10 @@ try:
     o, back = said(_quiet.tell, res_, False, "mod.bad")
 except RuntimeError as e_:                      # the error reached the caller: the check below fails
     o, back = f"raised {e_}", None
-check("an error while a warning is read does not reach the caller: one line says that the warnings could not be "
-      "printed and where they are, and the result is returned",
-      back is res_ and o == ("  mod.bad (show=False): its warnings could not be printed here (RuntimeError); they are "
-                             "in the returned object\n"), repr(o))
+check("an error while a warning is printed does not reach the caller: one line says that an error stopped the "
+      "printing and where the warnings are, and the result is returned",
+      back is res_ and o == ("  mod.bad (show=False): an error (RuntimeError) stopped the printing of its warnings; "
+                             "they are in the returned object\n"), repr(o))
 
 fresh()
 shows = {}
@@ -780,6 +849,233 @@ check("multivariate.svar_sign with restrictions no rotation satisfies (review r1
       r_sv["accepted"] == 0 and "warnings" not in r_sv
       and o_sv == "  multivariate.svar_sign (show=False) returned 1 warning:\n    WARNING: " + r_sv["warning"] + "\n",
       repr(o_sv))
+
+# ---------------------------------------------------------------- 6. after the second review
+import causal  # noqa: E402
+import did_sensitivity  # noqa: E402
+
+# the adapter without a `show` of its own (it hands its keyword arguments to honest_did)
+pan = pd.read_csv(ROOT / "tests" / "data" / "did_v250_panel.csv")
+HD = dict(restriction="smoothness", M=[0.0])
+with warnings.catch_warnings():
+    warnings.simplefilter("ignore")
+    _, u_ = said(causal.att_gt, pan, "id", "t", "y", "g", control="notyet", base_period="universal", n_boot=199,
+                 seed=1, show=False)
+    fresh()
+    o_a, r_a = said(did_sensitivity.honest_did_from, u_, show=False, **HD)
+    o_b, r_b = said(did_sensitivity.honest_did_from, u_, show=False, **HD)
+    o_c, r_c = said(did_sensitivity.honest_did_from, u_, **HD)
+    o_d, r_d = said(did_sensitivity.honest_did_from, u_, show=True, **HD)
+w_a = r_a["warnings"]
+n_a = len(w_a)
+check("did_sensitivity.honest_did_from: the call of this test returns a warning (the case of the review: one, with "
+      "the versions of the container)", n_a >= 1, w_a)
+check("honest_did_from with show=False among its keyword arguments prints the warnings it returns, each once and "
+      "under its own name (the call of honest_did inside it prints nothing); a second identical call prints nothing",
+      n_a >= 1 and o_a.startswith(f"  did_sensitivity.honest_did_from (show=False) returned {n_a} warning"
+                                  + ("s:" if n_a != 1 else ":") + "\n")
+      and all(o_a.count(one_line(w)) == 1 for w in w_a) and "did_sensitivity.honest_did (show=False)" not in o_a
+      and o_b == "", repr(o_a))
+labelled = [x for x in o_c.splitlines() if "WARNING" in x or "NOTICE" in x]
+check("honest_did_from without `show` and with show=True: what honest_did prints is printed, with its warnings, and "
+      "the line of show=False is not; the four calls return the same result",
+      o_c == o_d and len(labelled) >= 1 and "(show=False)" not in o_c
+      and same_result(r_a, r_b) and same_result(r_a, r_c) and same_result(r_a, r_d), repr(labelled))
+ad = " ".join((did_sensitivity.honest_did_from.__doc__ or "")[:2500].split())
+check("the docstring of honest_did_from says it, within its first 2,500 characters",
+      "with show=False among them, this function prints the warnings it returns (v2.12.28, _quiet.py)." in ad, ad[-200:])
+
+# a model or a series called "message"
+fresh()
+o1, _ = said(_quiet.tell, {"x": 1}, False, "mod.msg", warnings_={"message": [], "other": []}, by_name=True)
+o2, _ = said(_quiet.tell, {"x": 1}, False, "mod.msg", by_name=True,
+             warnings_={"message": ["w of message"], "other": ["w of other"]})
+fresh()
+o3, _ = said(_quiet.tell, {"warnings": {"level": "notice", "message": "alone", "action": "act"}}, False, "mod.msg")
+fresh()
+lone = {"message": "the text of the model called message", "other": "the text of the other"}
+o4, _ = said(_quiet.tell, {"x": 1}, False, "mod.msg", warnings_=lone, by_name=True)
+fresh()
+o5, _ = said(_quiet.tell, {"x": 1}, False, "mod.msg", warnings_={"message": [], "other": []})
+o6, _ = said(_quiet.tell, {"x": 1}, False, "mod.msg", warnings_={"message": ["w of message"], "other": ["w of other"]})
+check("warnings by name with a name \"message\": a function that says by_name is read by name (nothing printed "
+      "without a warning; each name's warning under its name, a lone text under that name too), and a dict with a "
+      "text as its \"message\" that no function declared as by name is still one finding",
+      o1 == "" and o2 == ("  mod.msg (show=False) returned 2 warnings:\n    WARNING: (message) w of message\n"
+                          "    WARNING: (other) w of other\n")
+      and o3 == "  mod.msg (show=False) returned 1 warning:\n    NOTICE: alone\n      action: act\n"
+      and o4 == ("  mod.msg (show=False) returned 2 warnings:\n    WARNING: (message) the text of the model called "
+                 "message\n    WARNING: (other) the text of the other\n"), repr((o1, o2, o3, o4)))
+check("the same dict by name from a function that does not say by_name: a \"message\" that is a list is a name, not "
+      "the message of one finding (nothing printed without a warning; each name's warning under its name)",
+      o5 == "" and o6 == o2, repr((o5, o6)))
+g2 = np.random.default_rng(1)
+days2 = pd.bdate_range("2020-01-01", periods=300)
+ret2 = pd.Series(g2.normal(0, 0.01, 300), days2)
+var_ok = ret2.rolling(50).std().bfill() * 2.33
+two = pd.DataFrame({"message": np.cumsum(g2.normal(size=80)), "calls": g2.normal(size=80)})
+with warnings.catch_warnings():
+    warnings.simplefilter("ignore")
+    fresh()
+    o_m0, t_m0 = said(risk.backtest_var, ret2, {"message": var_ok, "other": var_ok}, show=False)
+    fresh()
+    o_m1, t_m1 = said(risk.backtest_var, ret2, {"message": pd.Series(0.5, days2), "other": pd.Series(0.9, days2)},
+                      show=False)
+    fresh()
+    o_s0, t_s0 = said(diagnostics.stationarity_many, two, show=False)
+    fresh()
+    o_s1, t_s1 = said(diagnostics.stationarity_many, two, show=False, alpha=0.2)
+clean_s0 = all(x == "" for x in t_s0["Warnings"])
+check("the cases of this test: backtest_var with a model called \"message\", once without a warning and once with "
+      "one for each model; stationarity_many with a column of that name and a warning for each series",
+      [len(v) for v in t_m0.attrs["warnings"].values()] == [0, 0]
+      and [len(v) for v in t_m1.attrs["warnings"].values()] == [1, 1] and all(bool(x) for x in t_s1["Warnings"]),
+      (t_m0.attrs["warnings"], list(t_s1["Warnings"])))
+check("risk.backtest_var with a model called \"message\": a call without a warning prints nothing, and with one for "
+      "each model each is printed under its name",
+      o_m0 == "" and o_m1.startswith("  risk.backtest_var (show=False) returned 2 warnings:\n")
+      and "    NOTICE: (message) " in o_m1 and "    NOTICE: (other) " in o_m1, repr((o_m0, o_m1[:300])))
+check("diagnostics.stationarity_many with a column called \"message\": a call without a warning prints nothing (no "
+      "line 'WARNING: []' in any case), and with one for each series each is printed under its name",
+      (o_s0 == "") == clean_s0 and "WARNING: []" not in o_s0 and "WARNING: [" not in o_s1
+      and o_s1.startswith("  diagnostics.stationarity_many (show=False) returned ")
+      and "    WARNING: (message) alpha = 0.2" in o_s1 and "    WARNING: (calls) alpha = 0.2" in o_s1,
+      repr((clean_s0, o_s0, o_s1[:300])))
+fresh()
+six = pd.DataFrame({f"s{i}": np.cumsum(g2.normal(size=60)) for i in range(2)})
+with warnings.catch_warnings():
+    warnings.simplefilter("ignore")
+    outs = [said(diagnostics.stationarity_many, six, show=False, alpha=a_)[0] for a_ in (0.2, 0.3, 0.4, 0.5, 0.6, 0.7)]
+check("stationarity_many called six times with another alpha (a real call): the sixth prints, for each series, the "
+      "line of the kind with the words for where the warnings are",
+      outs[5].count('are in the column "Warnings" of the returned table. Kind: (s') == 2
+      and outs[0].startswith("  diagnostics.stationarity_many (show=False) returned ")
+      and all(f"    WARNING: (s{i}) alpha = 0.2" in outs[0] for i in range(2)), repr(outs[5][:400]))
+
+# what is no warning, and what is not read
+def said_or_raised(fn, *a, **k):
+    """said(), with an error of the call as the text printed (a check then fails with a FAIL line, not a traceback)."""
+    try:
+        return said(fn, *a, **k)
+    except Exception as e_:  # noqa: BLE001
+        return f"raised {type(e_).__name__}: {e_}", None
+
+
+fresh()
+empties = {"an empty text": "", "empty bytes": b"", "0": 0, "False": False, "0.0": 0.0, "NaN": float("nan"),
+           "a numpy NaN": np.float64("nan"), "an empty dict": {}, "an empty tuple": (), "an empty array": np.array([]),
+           "an empty list": [], "None": None, "a name with nothing": {"hist": ""}, "a name with an empty dict": {"hist": {}}}
+got = {k: said_or_raised(_quiet.tell, {"warnings": v}, False, "mod.empty")[0] for k, v in empties.items()}
+check("None, an empty text or container, a zero, a False and a NaN where the warnings are kept are no warning: "
+      "nothing is printed", all(v == "" for v in got.values()), {k: v for k, v in got.items() if v})
+fresh()
+gen = (x for x in ["from a generator 1", "from a generator 2"])
+o, back = said_or_raised(_quiet.tell, {"warnings": gen}, False, "mod.gen")
+left = list(back["warnings"]) if isinstance(back, dict) else None
+check("warnings kept in an iterator are not read (reading would empty it for the caller): one line says that an error "
+      "stopped the printing, and the iterator still has its two texts",
+      o == ("  mod.gen (show=False): an error (TypeError) stopped the printing of its warnings; they are in the "
+            "returned object\n") and left == ["from a generator 1", "from a generator 2"], (o, left))
+fresh()
+o, _ = said_or_raised(_quiet.tell, {"warnings": {"hist": {"h1": ["w"]}}}, False, "mod.nested")
+o2, _ = said_or_raised(_quiet.tell, {"warnings": b"abc"}, False, "mod.bytes")
+check("a dict under a name that is not a finding is printed as it is written, not as an empty warning; bytes are one "
+      "warning, not one for each byte",
+      o == "  mod.nested (show=False) returned 1 warning:\n    WARNING: (hist) {'h1': ['w']}\n"
+      and o2 == "  mod.bytes (show=False) returned 1 warning:\n    WARNING: b'abc'\n", repr((o, o2)))
+
+
+class _BadIter:
+    def __iter__(self):
+        raise RuntimeError("cannot be read")
+
+
+class _Closed:
+    encoding = "utf-8"
+
+    def write(self, text):
+        raise ValueError("I/O operation on closed file")
+
+    def flush(self):
+        pass
+
+
+fresh()
+res_ = {"warnings": _BadIter(), "estimate": 2.0}
+o, back = said_or_raised(_quiet.tell, res_, False, "mod.badread")
+check("an error while the warnings are READ does not reach the caller either: the same line, and the result is "
+      "returned",
+      back is res_ and o == ("  mod.badread (show=False): an error (RuntimeError) stopped the printing of its warnings; "
+                             "they are in the returned object\n"), repr(o))
+fresh()
+res_ = {"warnings": ["w"], "estimate": 2.0}
+try:
+    with contextlib.redirect_stdout(_Closed()):
+        back = _quiet.tell(res_, False, "mod.closed")
+except Exception as e_:  # noqa: BLE001
+    back = f"raised {type(e_).__name__}: {e_}"
+check("an output that cannot be written to (a closed file): the line of the error cannot be printed either, and the "
+      "call still returns the result", back is res_, repr(back))
+
+# the line of the call: singular and plural of the part that repeats
+fresh()
+said(_quiet.tell, {"warnings": ["first text"]}, False, "mod.rep")
+o, _ = said(_quiet.tell, {"warnings": ["first text", "second text", "second text", "first text"]}, False, "mod.rep")
+check("a call with one new text, the same text again and two of a text printed by an earlier call: '1 printed below, "
+      "3 repeat a text printed below or before'",
+      o == ("  mod.rep (show=False) returned 4 warnings; 1 printed below, 3 repeat a text printed below or before; all "
+            "are in result[\"warnings\"]:\n    WARNING: second text\n"), repr(o))
+
+# the kind: names, percent, labels
+check("a digit after an underscore or after a capital letter is part of a name (lag_1, HC3, AR1), and a percent sign "
+      "is not part of the number: '5% of the rows' and '5 of the rows' are two kinds",
+      _quiet._NUM.sub("#", "lag_1 and HC3 with AR1 on 3 rows") == "lag_1 and HC3 with AR1 on # rows"
+      and _quiet._NUM.sub("#", "5% of the rows") == "#% of the rows" and _quiet._NUM.sub("#", "5 of the rows") == "# of the rows",
+      (_quiet._NUM.sub("#", "lag_1 and HC3 with AR1 on 3 rows"), _quiet._NUM.sub("#", "5% of the rows")))
+fresh()
+ints = {"warnings": [{"level": "notice", "message": f"{i} ~ {j}: only 8 complete rows", "action": "collect more"}
+                     for i in range(6) for j in range(i + 1, 6)]}
+o, _ = said(_quiet.tell, ints, False, "mod.intnames")
+check("the limit the texts state: names that are numbers (the labels 0 to 5 of a table built from an array) are one "
+      "kind: of fifteen notices five are printed, and the line of the call says that ten are not",
+      o.startswith("  mod.intnames (show=False) returned 15 warnings; 5 printed below, 10 not printed (past the 5 texts "
+                   "of a kind); all are in result[\"warnings\"]:\n") and o.count("    NOTICE: ") == 5
+      and o.endswith("Kind: # ~ #: only # complete rows\n"), repr(o[:200]))
+fresh()
+many = {f"series{i:03d}": ["alpha = 0.2 is outside the range of the table"] for i in range(300)}
+o, _ = said(_quiet.tell, {"x": 1}, False, "mod.many", warnings_=many, by_name=True)
+check("what the texts state about warnings by name: one call prints the warnings of every name, however many (300 "
+      "names with one warning each: 301 lines, and no line of a kind)",
+      o.count("\n") == 301 and "texts of this kind" not in o, o.count("\n"))
+fresh()
+outs = [said(_quiet.tell, {"warnings": [f"WARNING: the fit stopped {i}.5 below, see the WARNING: line of step {i}"]},
+             False, "mod.lab2")[0] for i in range(6)]
+check("the line of a kind whose texts carry the label WARNING: (as volatility.garch_fit's do), twice in the text: no "
+      "label is left in it, so the audit tool does not read it as a warning line",
+      outs[5].endswith("Kind: the fit stopped # below, see the line of step #\n")
+      and not answer_audit._LABEL.search(outs[5]) and outs[0].startswith("  mod.lab2 (show=False) returned 1 warning:\n"
+                                                                         "    WARNING: the fit stopped 0.5 below"),
+      repr(outs[5]))
+
+# the docstrings that say more than the common sentence
+for fn_ in (specification.oster, specification.ovb_bounds):
+    d_ = " ".join((fn_.__doc__ or "").split())
+    check(f"the docstring of specification.{fn_.__name__} says that show=False is its default, so a call that does not "
+          "pass `show` prints the warnings too",
+          "show=False is the default of this function: a call that does not pass `show` prints them too." in d_)
+d_ = " ".join((multivariate.vecm_fit.__doc__ or "").split())
+check("the docstring of multivariate.vecm_fit says that with rank zero or full its reading is under \"message\" and "
+      "is not printed with show=False",
+      'With rank zero or full there is no "warnings": the reading is under "message", and show=False prints nothing '
+      'of it.' in d_)
+
+# the helper of this file that compares two results
+check("the comparison of two results used above tells apart two numpy numbers, two numpy flags, two dates and two "
+      "sets that differ, and two lists that differ in one item",
+      not same_result({"a": np.int64(1)}, {"a": np.int64(2)}) and not same_result(np.bool_(True), np.bool_(False))
+      and not same_result(np.float32(1.5), np.float32(2.5)) and not same_result(pd.Timestamp("2024-01-01"), pd.Timestamp("2024-01-02"))
+      and not same_result({1, 2}, {1, 3}) and not same_result([1, np.int64(2)], [1, np.int64(3)])
+      and same_result({"a": np.int64(1), "b": [np.float64("nan")]}, {"a": np.int64(1), "b": [np.float64("nan")]}))
 
 print(f"\n{sum(ok)}/{len(ok)} checks passed")
 sys.exit(0 if all(ok) else 1)
