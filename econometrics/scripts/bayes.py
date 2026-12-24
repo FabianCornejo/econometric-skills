@@ -164,6 +164,8 @@ def beta_binomial(k: int, n: int, prior=(1, 1), cred: float = CRED, threshold: f
       "used"              dict, keys ["prior", "cred", "threshold", "n_new", "n_priors", "skill_version"]
       "warnings"          list of dicts with keys ["level", "message", "action"]
 
+    show=False still prints a returned warning (v2.12.28, scripts/_quiet.py).
+
     Findings: a prior that weighs at least as much as the data (a + b >= n) is a warning; k = 0 or k = n is a
     notice (the posterior then leans on the prior's tail: report the one-sided bound and the sensitivity), with a
     second notice when the posterior mean falls outside the credible interval (a nearly improper prior); with several priors, a notice with the range of the posterior mean (and of P(theta > threshold)) across them.
@@ -387,6 +389,9 @@ def normal_mean(x=None, *, mean: float | None = None, sd: float | None = None, n
       "method"            str
       "used"              dict ["prior", "sigma_known", "data", "cred", "threshold", "n_priors", "skill_version"]
       "warnings"          list of dicts with keys ["level", "message", "action"]
+
+    show=False does not silence a warning (v2.12.28): a call from outside the skill prints each returned warning whose
+    text it had not yet printed in the process, up to five texts of a kind (scripts/_quiet.py).
 
     Known sigma (`sigma=`): prior "flat" or {"mean": m0, "sd": t0} (mu ~ N(m0, t0^2)); prior_weight sigma^2/t0^2.
     Unknown sigma (`sigma=None`): prior "reference" (p(mu, sigma^2) proportional to 1/sigma^2: its interval has the

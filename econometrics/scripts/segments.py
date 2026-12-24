@@ -196,6 +196,9 @@ def logit_leaf_model(df: pd.DataFrame, y: str, x: list[str], max_depth: int = 3,
                      show: bool = True) -> dict:
     """Fit a logit leaf model and compare it with a pooled logit and the tree alone on a holdout.
 
+    show=False does not silence a warning (v2.12.28): a call from outside the skill prints each returned warning whose
+    text it had not yet printed in the process, up to five texts of a kind (scripts/_quiet.py).
+
     df, y, x     data, binary outcome (0/1) and numeric regressors (encode categories beforehand)
     max_depth    tree depth (2-3 keeps the rules readable)
     min_leaf     minimum observations per leaf; each leaf must support a logit (the R package uses 100)

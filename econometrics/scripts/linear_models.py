@@ -156,6 +156,9 @@ def quantile_regression(df: pd.DataFrame, formula: str, taus=(0.1, 0.25, 0.5, 0.
                         show: bool = True) -> dict:
     """Linear quantile regressions (Koenker & Bassett 1978) across taus.
 
+    show=False does not silence a warning (v2.12.28): a call from outside the skill prints each returned warning whose
+    text it had not yet printed in the process, up to five texts of a kind (scripts/_quiet.py).
+
     Coefficients that change with tau mean the regressor shifts the spread or shape of the
     distribution, not only its center (e.g. scenario analysis: effect on the 10th and 90th
     percentiles of demand). Reports, for test_coef (default: the first slope), a bootstrap test

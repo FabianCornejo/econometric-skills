@@ -256,6 +256,9 @@ def dynamic_panel(df: pd.DataFrame, y: str, x: list | None = None, entity: str =
                   show: bool = True) -> dict:
     """Dynamic panel y_it = Σ ρ_L y_i,t−L + x_it'β + η_i + ε_it by GMM.
 
+    show=False does not silence a warning (v2.12.28): a call from outside the skill prints each returned warning whose
+    text it had not yet printed in the process, up to five texts of a kind (scripts/_quiet.py).
+
     method 'difference' (Arellano-Bond 1991): first differences remove η_i; Δy_i,t−1 is instrumented by
     y_i,t−2, y_i,t−3, ... (GMM-style, one column per period and lag unless collapse=True). 'system'
     (Blundell-Bond 1998) adds the level equation instrumented by Δy_i,t−1, valid when the deviations from

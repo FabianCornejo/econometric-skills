@@ -667,6 +667,8 @@ def honest_did(betahat, sigma, n_pre: int, n_post: int, restriction: str = "rela
       "warnings"     list of dicts with keys ["level", "message", "action"]
     Example (r = the result): r["breakdown"]["value"]; r["table"].loc[r["table"]["M"] == 1, ["lb", "ub"]]
 
+    show=False still prints a returned warning (v2.12.28, scripts/_quiet.py).
+
     betahat : event-study coefficients, the n_pre pre-period ones first (earliest first, the reference period left
               out) and then the n_post post-period ones; the coefficients must be relative to ONE reference period
               (a universal base, e.g. causal.att_gt(base_period="universal"); not the default short base).

@@ -339,6 +339,9 @@ def regime_summary(returns: pd.Series, labels: pd.Series, periods: int = 252, sh
                        True
     Example (t = the result): t.loc[0, "sharpe"]; t.attrs["warnings"]
 
+    show=False does not silence a warning (v2.12.28): a call from outside the skill prints each returned warning whose
+    text it had not yet printed in the process, up to five texts of a kind (scripts/_quiet.py).
+
     returns and labels are matched on their index (arrays and lists: by position) and rows with a missing value are
     dropped. periods is the number of rows in a year (252 daily, 12 monthly) and must be positive.
 

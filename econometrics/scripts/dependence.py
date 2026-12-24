@@ -124,6 +124,9 @@ def rank_correlations(df: pd.DataFrame, show: bool = True) -> pd.DataFrame:
       attrs["warnings"]  list of dicts with keys ["level", "message", "action"]
     Example (r = the result): r.loc["a ~ b", "kendall_p_hac"]; r.attrs["warnings"]
 
+    show=False does not silence a warning (v2.12.28): a call from outside the skill prints each returned warning whose
+    text it had not yet printed in the process, up to five texts of a kind (scripts/_quiet.py).
+
     kendall_p_hac (v2.12.6, replaces kendall_p) is the p-value of Kendall's tau under serial dependence: equal to the
     i.i.d. p when the rows show no positive dependence, larger when both series are persistent. With two independent
     AR(1) series of 0.5 the i.i.d. p rejected 10% to 15% at 5%, with 0.8 23% to 35%; this one about 5% to 7% from
@@ -520,6 +523,9 @@ def mi_permutation_test(x, y, n_perm: int = 200, k: int = 3, seed: int = 0, sche
       "used"      dict, keys ["n", "k", "seed", "lag1_x", "lag1_y", "skill_version"]
       "warnings"  list of dicts with keys ["level", "message", "action"]
     Example (r = the result): r["p"]; r["scheme"]; r["warnings"]
+
+    show=False does not silence a warning (v2.12.28): a call from outside the skill prints each returned warning whose
+    text it had not yet printed in the process, up to five texts of a kind (scripts/_quiet.py).
 
     scheme="circular" (default since v2.12.6) shifts y circularly by a random lag (all n - 1 lags when there are
     no more than n_perm): each series keeps its own serial dependence, so the test holds for autocorrelated

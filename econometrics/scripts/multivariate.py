@@ -184,6 +184,9 @@ def var_analysis(df, maxlags: int = 8, ic: str = "bic", lags: int | None = None,
                  whiteness_lags: int | None = None, alpha: float = ALPHA, show: bool = True) -> dict:
     """Fit a VAR and run the checks a VAR needs before any IRF is read.
 
+    show=False does not silence a warning (v2.12.28): a call from outside the skill prints each returned warning whose
+    text it had not yet printed in the process, up to five texts of a kind (scripts/_quiet.py).
+
     Lag order: AIC, BIC, HQ and FPE for p = 0..maxlags on a common sample (statsmodels select_order); ic picks
     one (BIC is consistent, AIC tends to choose more lags; if the residuals stay autocorrelated, add lags).
     Stability: the largest modulus of the companion eigenvalues must be below 1. Residuals: the adjusted
@@ -513,6 +516,9 @@ def svar_sign(res, signs: dict, h: int = 12, sign_horizons: int = 0, draws: int 
               seed: int = 0, show: bool = True) -> dict:
     """Sign-restricted structural shocks by random orthogonal rotations of the Cholesky factor.
 
+    show=False does not silence a warning (v2.12.28): a call from outside the skill prints each returned warning whose
+    text it had not yet printed in the process, up to five texts of a kind (scripts/_quiet.py).
+
     signs: {shock_name: {variable: +1 or -1, ...}, ...} imposed on the responses at horizons 0..sign_horizons;
     shocks are taken in the order given and assigned to the first columns of the rotation (a column may be
     flipped). Each draw: Q from the QR decomposition of a standard normal matrix (diag R > 0), impact = P Q;
@@ -732,6 +738,9 @@ def vecm_fit(df, k_ar_diff: int | None = None, rank: int | None = None, determin
       "warnings"       list of str, only with 0 < rank < k
       "method"         str, only with 0 < rank < k
     Example (r = the result): r["beta"].iloc[1, 0]; r["beta"].loc[r["beta"].index[1], "ect1"]; r.get("message")
+
+    show=False does not silence a warning (v2.12.28): a call from outside the skill prints each returned warning whose
+    text it had not yet printed in the process, up to five texts of a kind (scripts/_quiet.py).
 
     Lags of the differences by ic (statsmodels select_order) unless given; cointegration rank by the Johansen
     trace test at `alpha` for the deterministic case (johansen_trace) unless given (rank 0: no long-run

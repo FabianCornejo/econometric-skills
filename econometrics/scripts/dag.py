@@ -398,7 +398,11 @@ def test_implications(g, df: pd.DataFrame, alpha: float = 0.05, show: bool = Tru
 
 def adjustment_report(g, x: str, y: str, df: pd.DataFrame | None = None, show: bool = True) -> dict:
     """Minimal and optimal adjustment sets, the role of every variable and, with data, the tests
-    of the graph's implications. Use it before choosing the regression's controls."""
+    of the graph's implications. Use it before choosing the regression's controls.
+
+    show=False does not silence a warning (v2.12.28): a call from outside the skill prints each returned warning whose
+    text it had not yet printed in the process, up to five texts of a kind (scripts/_quiet.py).
+    """
     g = _as_dag(g)
     sets = adjustment_sets(g, x, y)
     O = optimal_adjustment_set(g, x, y)

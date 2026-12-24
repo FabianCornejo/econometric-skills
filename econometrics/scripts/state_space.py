@@ -300,6 +300,9 @@ def unobserved_components(y, trend: str = "local level", ar: int = 0, seasonal: 
       "warnings"          list of dicts with keys ["level", "message", "action"]
     Example (r = the result): r["states"]["level_filtered"].iloc[-1]; r["table"].loc["sigma2.level", "estimate"]
 
+    show=False does not silence a warning (v2.12.28): a call from outside the skill prints each returned warning whose
+    text it had not yet printed in the process, up to five texts of a kind (scripts/_quiet.py).
+
     y       : Series (or one-column DataFrame) with a regular frequency; NaN = missing (the update is skipped there).
     trend   : "local level" (random walk + noise), "local linear trend" (level and slope random walks), "local level
               with drift" (level moves, fixed slope), "smooth trend" (only the slope moves), "constant" (a fixed
@@ -801,6 +804,9 @@ def kalman_steady_state(A, C, G, H, var_lags: int | None = None, show: bool = Tr
       "warnings"          list of dicts with keys ["level", "message", "action"]
     Example (r = the result): r["Sigma"][0, 0]; r["K"][0, 0]
 
+    show=False does not silence a warning (v2.12.28): a call from outside the skill prints each returned warning whose
+    text it had not yet printed in the process, up to five texts of a kind (scripts/_quiet.py).
+
     A (n x n), C (n x k), G (m x n), H (m x j): Q = C C' and R = H H'. Scalars are accepted for a scalar system.
     var_lags: the observed y follows y_t = sum_j B_j y_{t-j} + a_t with B_j = G (A - K G)^(j-1) K (a VAR of infinite
     order when only part of the state is observed; interpretation-rules.md, v2.7.4): how many lags a finite VAR
@@ -914,6 +920,9 @@ def kalman_filter(y, A, C, G, H, x0=None, P0=None, state_names: list | None = No
                           "skill_version"] (x0 None with P0 = "diffuse")
       "warnings"          list of dicts with keys ["level", "message", "action"]
     Example (r = the result): r["filtered"].iloc[-1]; r["loglik"]
+
+    show=False does not silence a warning (v2.12.28): a call from outside the skill prints each returned warning whose
+    text it had not yet printed in the process, up to five texts of a kind (scripts/_quiet.py).
 
     y  : (T,) or (T, m) array, Series or DataFrame; NaN = missing value (the update is skipped for it).
     A, C, H as in kalman_steady_state; G is (m x n) or (m x n x T) for a time-varying design (a regression

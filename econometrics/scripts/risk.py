@@ -190,6 +190,9 @@ def var_garch(r: pd.Series, alpha: float = 0.01, window: int = 1000, refit_every
                          "n_default_failed", "max_start_gap", "starts_per_refit", "last_params", "skill_version"]
     Example (g = the result): g["VaR"]; g.attrs["warnings"]; g.attrs["used"]["n_not_converged"]
 
+    show=False does not silence a warning (v2.12.28): a call from outside the skill prints each returned warning whose
+    text it had not yet printed in the process, up to five texts of a kind (scripts/_quiet.py).
+
     Parameters are re-estimated every `refit_every` days on the last `window`
     returns (or all past returns if expanding=True); between refits the filter
     is run with fixed parameters, which is standard practice and ~20x faster than
@@ -652,6 +655,9 @@ def backtest_var(r: pd.Series, var_dict: dict[str, pd.Series], alpha: float = 0.
                  show: bool = True) -> pd.DataFrame:
     """Evaluate several VaR series on their common sample (fair comparison).
 
+    show=False does not silence a warning (v2.12.28): a call from outside the skill prints each returned warning whose
+    text it had not yet printed in the process, up to five texts of a kind (scripts/_quiet.py).
+
     Returns a DataFrame indexed by model, columns ["n", "violations", "expected", "rate", "p_uc", "p_ind", "p_cc", "p_dq",
     "P(viol | viol yesterday)", "avg_VaR", "traffic_light_last_250"]; p_uc, p_ind and p_cc are exact (v2.12.7);
     p_dq is dq_test's p simulated under H0 with seed 0 (v2.12.14; the chi2 p of earlier versions rejected a correct 99%
@@ -789,6 +795,9 @@ def gpd_fit(r: pd.Series, q: float = 0.95, alpha: float = 0.01, threshold: float
             stability_q=(0.90, 0.925, 0.95, 0.965, 0.975), show: bool = True) -> dict:
     """Peaks-over-threshold estimation of the loss tail (Balkema-de Haan-Pickands theorem).
 
+    show=False does not silence a warning (v2.12.28): a call from outside the skill prints each returned warning whose
+    text it had not yet printed in the process, up to five texts of a kind (scripts/_quiet.py).
+
     Losses L = -r above u (the q-quantile, or `threshold`) follow approximately a generalized
     Pareto distribution with shape xi (tail index; xi = 1/nu for a Student-t) and scale beta.
     Tail estimators (McNeil, Frey & Embrechts 2015, ch. 5), with zeta = N_u / n:
@@ -925,6 +934,9 @@ def es_backtest(r: pd.Series, var: pd.Series, es: pd.Series, alpha: float = 0.02
                 sigma: pd.Series | None = None, n_sim: int = 5000, n_boot: int = 5000,
                 seed: int = 0, show: bool = True) -> dict:
     """Backtests of Expected Shortfall forecasts (positive loss numbers, same dates as r).
+
+    show=False does not silence a warning (v2.12.28): a call from outside the skill prints each returned warning whose
+    text it had not yet printed in the process, up to five texts of a kind (scripts/_quiet.py).
 
     1. McNeil-Frey (2000) exceedance residuals: on violation days, e_t = (L_t - ES_t) / sigma_t
        (sigma_t optional; without it, unscaled). H0: E[e] = 0; one-sided (losses beyond VaR
