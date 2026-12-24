@@ -310,17 +310,44 @@ def _relay():
     words = ('Section 5 of `SKILL.md` says "Relay every entry of `warnings` to the user", and that is not changed: the '
              "printed lines are the first texts of each kind, not all the warnings.")
     rest = ("Past the five, or with a text already printed, a warning is only in the returned object; so is every "
-            "warning of the 17 functions that take no `show` and print in no call; the 18 functions named below print "
+            "warning of the 17 functions that take no `show` and print in no call; the 18 functions counted below print "
             "theirs only with `show=True` or return it under another key; and a warning of an inner call that the "
-            "calling function does not pass on is in no object the script holds.")
+            "calling function does not pass on is not in that function's `warnings`: the script holds it only where "
+            "the function keeps the inner result inside its own (`volatility.garch_fit` keeps that of "
+            "`sign_bias_test` under `\"sign_bias\"`).")
     return (sf.count(words) == 1 and ef.count(words) == 1 and sf.count(rest) == 1 and ef.count(rest) == 1
             and "Relay every entry of `warnings` to the user." in read("econometrics/SKILL.md"))
 
 
 check("both texts say that a warning that is not printed is still to be relayed, in the words of section 5 of "
       "SKILL.md, which has that sentence, and where such a warning is: in the returned object past the five or with "
-      "a text already printed, and for the 17 functions without `show`; in no object the script holds for an inner "
-      "call that does not pass it on", _relay)
+      "a text already printed, and for the 17 functions without `show`; and for an inner call that does not pass it "
+      "on, only where the calling function keeps the inner result inside its own", _relay)
+
+
+def _garch_keeps():
+    """The example of that sentence on a real call: a series with ARCH at lag 5 only, which a GARCH(1,1) leaves in
+    z², so that the inner call of sign_bias_test returns its warning."""
+    import volatility
+    g = np.random.default_rng(7)
+    n = 1500
+    e = g.normal(size=n + 50)
+    r = np.zeros(n + 50)
+    for t in range(5, n + 50):
+        r[t] = np.sqrt(0.2 + 0.7 * r[t - 5] ** 2) * e[t]
+    s = pd.Series(r[50:], index=pd.bdate_range("2015-01-01", periods=n))
+    fresh()
+    o, fit = said(volatility.garch_fit, s, "garch", show=False)
+    inner = [w["message"] if isinstance(w, dict) else str(w) for w in fit["sign_bias"]["warnings"]]
+    own = " ".join(str(w) for w in fit["warnings"])
+    return (len(inner) >= 1 and not any(m in own for m in inner) and not any(m[:40] in o for m in inner)
+            and "sign_bias_test (show=False)" not in o
+            and o.startswith("  volatility.garch_fit (show=False) returned "), (len(inner), o[:120]))
+
+
+check("the example of that sentence on a real call (review r3): volatility.garch_fit keeps the result of its inner "
+      "call of sign_bias_test under \"sign_bias\"; the warning of that call is there, and it is neither in "
+      "garch_fit's own warnings nor on the screen", _garch_keeps)
 
 
 def _default_show():
@@ -448,15 +475,17 @@ def _adapter():
 
 check("'honest_did_from takes no show of its own and hands the one among its keyword arguments to honest_did: called "
       "with show=False it prints the warnings it returns' (both texts): it hands its result to the helper, 84 "
-      "functions do (the 83 and this one), and no public function is left that returns what one of them returned "
-      "without handing its own result to the helper (read in the source)", _adapter)
+      "functions do (the 83 and this one), and no public function is left that returns the call of one of them, or "
+      "a name assigned from it, without handing its own result to the helper (read in the source; the scan does "
+      "not see other shapes of such a function)", _adapter)
 
 
 def _number_names():
-    words = ("unless the name is itself a number (the labels 0, 1, 2 of a table built from an array, a year) or has its "
-             "digits after a space or a hyphen (`sales-2019`, `Q1 2019`, and `2019Q1`): such names are one kind "
-             "(`dependence.rank_correlations` on six columns labelled 0 to 5 with too few rows returns 15 notices and "
-             "prints 5), and the line of the call says how many are not printed.")
+    words = ("unless the name is itself a number (the labels 0, 1, 2 of a table built from an array, a year) or has "
+             "digits that are not after an ASCII letter, an underscore, a digit or a full stop (`sales-2019`, "
+             "`Q1 2019`, `sales(2019)`, `2019Q1`, and `caf\u00e91`, where the letter before the digit has an accent): "
+             "such names are one kind (`dependence.rank_correlations` on six columns labelled 0 to 5 with too few rows "
+             "returns 15 notices and prints 5), and the line of the call says how many are not printed.")
     import dependence
     fresh()
     o, r = said(dependence.rank_correlations, pd.DataFrame(np.random.default_rng(3).normal(size=(8, 6))), show=False)
@@ -464,11 +493,13 @@ def _number_names():
     return (sf.count(words) == 1 and ef.count(words) == 1 and len(ws) == 15 and o.count("    NOTICE: ") == 5
             and o.startswith("  dependence.rank_correlations (show=False) returned 15 warnings; 5 printed below, 10 not "
                              "printed (past the 5 texts of a kind); all are in result.attrs[\"warnings\"]:\n")
-            and _quiet._NUM.sub("#", "sales-2019 ~ Q1 2019 ~ 2019Q1 ~ gdp.2020 ~ x1") == "sales-# ~ Q1 # ~ #Q1 ~ gdp.2020 ~ x1",
+            and _quiet._NUM.sub("#", "sales-2019 ~ Q1 2019 ~ 2019Q1 ~ gdp.2020 ~ x1") == "sales-# ~ Q1 # ~ #Q1 ~ gdp.2020 ~ x1"
+            and _quiet._NUM.sub("#", "sales(2019) ~ caf\u00e91 ~ pre\u00e7o1") == "sales(#) ~ caf\u00e9# ~ pre\u00e7o1",
             (len(ws), o[:160]))
 
 
-check("'unless the name is itself a number ... or has its digits after a space or a hyphen: such names are one kind "
+check("'unless the name is itself a number ... or has digits that are not after an ASCII letter, an underscore, a "
+      "digit or a full stop: such names are one kind "
       "(rank_correlations on six columns labelled 0 to 5 returns 15 notices and prints 5), and the line of the call "
       "says how many are not printed' (both texts), on that call and on the names the sentence gives", _number_names)
 
@@ -515,18 +546,20 @@ check("'its line says how many are printed below, how many repeat a text printed
 val = read("VALIDATION.md")
 check("VALIDATION.md says what of the new printing is tested and what is not, and the count of functions is unchanged "
       "(317, as the entry's line of levels says)",
-      lambda: (val.count("on 9 of them with a real call (`tests/test_quiet.py`); the other 74 are not called there with "
-                         "a warning") == 1 and "317 public functions" in val
+      lambda: (val.count("on 10 of them with a real call (`tests/test_quiet.py`); the other 73 are not called there "
+                         "with a warning") == 1 and "317 public functions" in val
                and "(317): A replicated against a fixed reference: 153" in ef
                and "(unchanged: no public function was added)" in ef
                and "`did_sensitivity.honest_did_from`, which takes no `show` of its own" in val
-               and ef.count("real calls with `show=False` of 9 of the 83 functions") == 1
-               and ef.count("for 5 of the 9 and for the adapter the result is compared with that of `show=True` value "
-                            "by value") == 1
-               and ef.count("The other 74 are not called there with a warning.") == 1))
+               and ef.count("real calls with `show=False` of 10 of the 83 functions") == 1
+               and ef.count("for 5 of the 10 and for the adapter the result is compared with that of `show=True` "
+                            "value by value") == 1
+               and ef.count("The other 73 are not called there with a warning.") == 1))
 check("the audit tool's docstring says which of the new lines it does not read, as the entry says",
       lambda: ("5 texts of this kind of warning were printed in full" in flat(read("tools/answer_audit.py"))
                and "reads the warnings printed in full and not the line of a kind (its docstring says so)" in ef))
+_M3 = re.search(r"She wrote 21 mutants, of which 13 passed the two test files: (\d+) are caught by a check now, and "
+                r"(\d+) are declared not covered", ef)
 _MUT = re.search(r"(\d+) mutants of the corrected helper and of its call sites \(the 65 of the second review, (\d+) of them "
                  r"rewritten for the lines its corrections changed, and (\d+) new ones\), (\d+) caught with a FAIL line "
                  r"\(a record of the development repository\); the (\d+) that pass are declared not covered", ef)
@@ -541,8 +574,13 @@ check("the entry's sentences on the mutants and on the reviews are records of th
                              r"each reproduced before it was accepted", ef) is not None
                and re.search(r"r2, focused on the corrections of r1 \(head `4539436`\): no finding of the first severity, "
                              r"2 of the second, 7 of the third, each reproduced before it was accepted", ef) is not None
-               and ef.count("**The corrections of r2 have had no review.**") == 1
-               and "The corrections of r1 have had no review" not in ef, _MUT and _MUT.groups()))
+               and re.search(r"r3, focused on the corrections of r2 \(head `708a26b`\): no finding of the first or "
+                             r"of the second severity, 6 of the third, each reproduced before it was accepted",
+                             ef) is not None
+               and _M3 is not None and int(_M3.group(1)) + int(_M3.group(2)) == 13
+               and ef.count("**The corrections of r3 have had no review.**") == 1
+               and "The corrections of r2 have had no review" not in ef
+               and "The corrections of r1 have had no review" not in ef, (_MUT and _MUT.groups(), _M3 and _M3.groups())))
 _m = re.search(r"\*\*Checks:\*\* (\d+) in (\d+) files", entry)
 _rc = re.search(r"\*\*(\d+) checks\*\* in `tests/`", read("README.md"))
 _md = re.search(r"(\d+) tested checks", mk["description"])

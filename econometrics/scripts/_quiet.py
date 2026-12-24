@@ -24,9 +24,10 @@ show=False and a call from the user's script, it prints:
     that many texts, one line says that the warnings of that kind are no longer printed in this process and where
     they are; that line is printed once for the function and the kind. A message that names its subject (a column,
     a pair of columns) is another kind for each name, so that number does not bound those, unless the name is
-    itself a number (the labels 0, 1, 2 of a table built from an array, a year) or has its digits after a space or
-    a hyphen ("sales-2019", "Q1 2019", and "2019Q1"): such names are one kind, and the line of the call says how
-    many warnings are not printed. For warnings kept by name (below) the name is part of the kind, so each model
+    itself a number (the labels 0, 1, 2 of a table built from an array, a year) or has digits that are not after
+    an ASCII letter, an underscore, a digit or a full stop ("sales-2019", "Q1 2019", "sales(2019)", "2019Q1", and
+    a name whose letter before the digit has an accent): such names are one kind, and the line of the call says
+    how many warnings are not printed. For warnings kept by name (below) the name is part of the kind, so each model
     or series has its own five, and one call prints the warnings of every name, however many (a table of 300
     series with a warning each: 301 lines): that number bounds the texts of one name across calls, not the lines
     of one call;
@@ -41,15 +42,16 @@ except a text that already starts with "NOTICE: " or "WARNING: ", which is print
 its warnings by name (risk.backtest_var by model, diagnostics.stationarity_many by series) has the name in front,
 and says so to tell() (by_name=True): every key is then a name, one called "message" too (without it, a dict
 whose "message" is a text is read as one finding). None, an empty text or
-container, and a zero, a False or a NaN kept where the warnings are, are no warning.
+container, and a zero, a False or a NaN kept where the warnings are (in the place of the list), are no warning;
+inside a list each of them is still printed ("WARNING: None").
 
-A call made by another function of the skill prints nothing here: the function the script called is the one that
-speaks, with the warnings it returns. tell() sees such a call by the files of the frames above the function: when one
-of them is a file of this folder, the call is internal (so a script kept in this folder counts as the skill, and its
-calls print nothing here; and so does a function of the user's that a function of the skill calls, such as an
-estimator handed to simulation.monte_carlo: a call it makes with show=False has a file of this folder above it).
-The warnings of an internal call that the calling function does not pass on in its own `warnings` are, as before,
-only in the result of the internal call.
+A call made by another function of the skill prints nothing here (but the line of an error, below): the function the
+script called is the one that speaks, with the warnings it returns. tell() sees such a call by the files of the frames
+above the function: when one of them is a file of this folder, the call is internal (so a script kept in this folder
+counts as the skill, and its calls print nothing here; and so does a function of the user's that a function of the
+skill calls, such as an estimator handed to simulation.monte_carlo: a call it makes with show=False has a file of this
+folder above it). The warnings of an internal call that the calling function does not pass on in its own `warnings`
+are, as before, only in the result of the internal call.
 
 The texts are recorded per process, after they were printed (the record is the keys of a dict). A process started
 by fork starts with an empty record, as a new interpreter does. With several threads calling at once a text can be
@@ -58,7 +60,9 @@ printed more than once, and more than QUIET_MAX texts of a kind (no lock is take
 An error while the warnings are read or printed here does not reach the caller: tell() prints one line that says
 so and returns the result, which the function had already built (warnings printed before the error stay on the
 screen, and are printed again by the next call). Warnings kept in an iterator are not read, since reading would
-empty it for the caller: that line is printed instead. What reporting prints for its own four functions is
+empty it for the caller: that line is printed instead, and for an internal call too, at each such call (the
+warnings are read before tell() looks at who called; no function of the skill keeps its warnings in an iterator,
+and the case is in the backlog since the third review). What reporting prints for its own four functions is
 described there (reporting._report_findings) and is not changed by this module: it prints one line per call.
 
 Four functions (causal.dml_sensitivity, causal.dml_bounds, specification.oster, specification.ovb_bounds) also pass
