@@ -406,11 +406,18 @@ check("VALIDATION.md says what of the new printing is tested and what is not, an
 check("the audit tool's docstring says which of the new lines it does not read, as the entry says",
       lambda: ("5 texts of this kind of warning were printed in full" in flat(read("tools/answer_audit.py"))
                and "reads the warnings printed in full and not the line of a kind (its docstring says so)" in ef))
-check("the entry's sentences on the mutants and on the reviews are records of the development repository that this "
-      "test cannot count: they are only required to be there, the mutants with the number caught equal to the number "
-      "run",
-      lambda: (re.search(r"(\d+) mutants of the helper, \1 caught with a FAIL line", ef) is not None
-               and ef.count("**Reviews:**") == 1))
+check("the entry's sentences on the mutants and on the review are records of the development repository that this "
+      "test cannot count: they are only required to be there, the mutants with one more run than caught and the one "
+      "that passes named, the review with its head and its count of findings, and the sentence that its corrections "
+      "had no review",
+      lambda: (re.search(r"(\d+) mutants of the corrected helper and of its call sites, (\d+) caught with a FAIL line "
+                         r"\(a record of the development repository\); the one that passes", ef) is not None
+               and int(re.search(r"(\d+) mutants of the corrected helper and of its call sites, (\d+) caught", ef).group(1))
+               == int(re.search(r"(\d+) mutants of the corrected helper and of its call sites, (\d+) caught", ef).group(2)) + 1
+               and ef.count("**Reviews:**") == 1
+               and re.search(r"r1, on head `3e74fe0`: no finding of the first severity, 4 of the second, 13 of the third, "
+                             r"each reproduced before it was accepted", ef) is not None
+               and ef.count("**The corrections of r1 have had no review.**") == 1))
 _m = re.search(r"\*\*Checks:\*\* (\d+) in (\d+) files", entry)
 _rc = re.search(r"\*\*(\d+) checks\*\* in `tests/`", read("README.md"))
 _md = re.search(r"(\d+) tested checks", mk["description"])

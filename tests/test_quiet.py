@@ -664,7 +664,7 @@ check("the line of a kind whose texts carry their own label does not repeat the 
       outs[5] == ("  mod.lab (show=False): 5 texts of this kind of warning were printed in full; the next ones are not "
                   "printed in this process and are in result[\"warnings\"]. Kind: the default start stopped # below "
                   "the best start\n")
-      and not answer_audit._LABEL.search(outs[5]) and all(answer_audit._LABEL.search(x.split("\n")[1]) for x in outs[:5]),
+      and not answer_audit._LABEL.search(outs[5]) and all(answer_audit._LABEL.search(x.partition("\n")[2]) for x in outs[:5]),
       repr(outs[5]))
 
 # values that are not a list of texts or findings
@@ -682,7 +682,7 @@ got = {}
 for label, (value, lines) in odd.items():
     res_ = {"warnings": value}
     o, back = said(_quiet.tell, res_, False, f"mod.odd{len(got)}")
-    got[label] = (back is res_ and o.split("\n", 1)[1] == "".join(lines) and "could not be printed" not in o, o)
+    got[label] = (back is res_ and o.partition("\n")[2] == "".join(lines) and "could not be printed" not in o, o)
 check("warnings that are a lone text, a lone finding, a tuple, an array, a Series, a number, a finding with level "
       "None, a lone text under a name: each is printed as its warnings, and the result is returned",
       all(v[0] for v in got.values()), {k: v[1] for k, v in got.items() if not v[0]})
@@ -701,7 +701,10 @@ class _Bad:
 
 fresh()
 res_ = {"warnings": [_Bad()], "estimate": 2.0}
-o, back = said(_quiet.tell, res_, False, "mod.bad")
+try:
+    o, back = said(_quiet.tell, res_, False, "mod.bad")
+except RuntimeError as e_:                      # the error reached the caller: the check below fails
+    o, back = f"raised {e_}", None
 check("an error while a warning is read does not reach the caller: one line says that the warnings could not be "
       "printed and where they are, and the result is returned",
       back is res_ and o == ("  mod.bad (show=False): its warnings could not be printed here (RuntimeError); they are "
@@ -737,8 +740,11 @@ class _NoCodec:
 
 fresh()
 nc = _NoCodec()
-with contextlib.redirect_stdout(nc):
-    back = _quiet.tell({"warnings": ["x \u2192 y"]}, False, "mod.codec")
+try:
+    with contextlib.redirect_stdout(nc):
+        back = _quiet.tell({"warnings": ["x \u2192 y"]}, False, "mod.codec")
+except (LookupError, UnicodeEncodeError):       # the check below then fails with what was written
+    pass
 check("an output whose encoding is not a codec: the line is printed with ASCII escapes and the call returns",
       "".join(nc.lines) == "  mod.codec (show=False) returned 1 warning:\n    WARNING: x \\u2192 y\n", nc.lines)
 

@@ -75,9 +75,9 @@ def _folder(name: str) -> str:
 
 _HERE = _folder(__file__)
 _IN_SKILL: dict = {}        # file name of a frame -> whether it is a file of this folder
-# a number: digits (with "." or "," inside), an exponent, a sign in front, a "%" after; it ends on a digit, so the
-# comma or the stop that follows stays, and it does not start inside a name or another number ("x1", "v2.12")
-_NUM = re.compile(r"(?<![A-Za-z_\d.])[-+]?\d(?:[\d.,]*\d)?(?:[eE][-+]?\d+)?%?")
+# a number: digits (with "." or "," inside), an exponent, a sign in front; it ends on a digit, so the comma, the stop
+# or the "%" that follows stays, and it does not start inside a name or another number ("x1", "v2.12")
+_NUM = re.compile(r"(?<![A-Za-z_\d.])[-+]?\d(?:[\d.,]*\d)?(?:[eE][-+]?\d+)?")
 _LABELS = ("NOTICE: ", "WARNING: ")
 _KIND_SHOWN = 70            # characters of the kind quoted in the line "no longer printed"
 
@@ -204,7 +204,7 @@ def _tell(func: str, place: str, entries: list, indent: str) -> None:
     for name, w in entries:
         message, action, code, _ = _text(w)
         kind = code if code else _NUM.sub("#", message)
-        key, text = (func, kind if name is None else f"({name}) {kind}"), (name, message, action)
+        key, text = (func, kind if name is None else f"({name}) {kind}"), (message, action)
         if text in _SHOWN.get(key, ()) or text in new.get(key, ()):
             seen += 1
         elif len(_SHOWN.get(key, ())) + len(new.get(key, ())) < QUIET_MAX:
