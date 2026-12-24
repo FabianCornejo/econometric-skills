@@ -742,6 +742,7 @@ def vecm_fit(df, k_ar_diff: int | None = None, rank: int | None = None, determin
 
     show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
     prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
+    With rank zero or full there is no "warnings": the reading is under "message", and show=False prints nothing of it.
 
     Lags of the differences by ic (statsmodels select_order) unless given; cointegration rank by the Johansen
     trace test at `alpha` for the deterministic case (johansen_trace) unless given (rank 0: no long-run

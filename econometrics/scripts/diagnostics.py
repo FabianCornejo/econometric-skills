@@ -526,7 +526,7 @@ def stationarity_many(df: pd.DataFrame, show: bool = True, alpha: float = ALPHA)
             print(f"Warning ({r_['Series']}): {r_['Warnings']}")
     # v2.12.28: the warnings are in the column "Warnings", joined by series, so they are handed to tell() by series
     return _quiet.tell(out, show, "diagnostics.stationarity_many", warnings_=by_series,
-                       where='the column "Warnings" of the returned table')
+                       where='the column "Warnings" of the returned table', by_name=True)
 
 
 # =============================================================================

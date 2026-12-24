@@ -1117,7 +1117,8 @@ def honest_did_from(res: dict, restriction: str = "relative_magnitude", e=0, M=N
     Refuses: att_gt with the default short ("varying") base, whose pre-period cells are one-period changes and
     cannot be compared with the post effects; event_study with binned endpoints (a binned coefficient mixes several
     periods) or with a window (leads, lags) that does not cover every event time of the treated units (those
-    periods would be pooled with the reference); non-consecutive event times. Other keyword arguments go to honest_did.
+    periods would be pooled with the reference); non-consecutive event times. Other keyword arguments go to honest_did;
+    with show=False among them, this function prints the warnings it returns (v2.12.28, _quiet.py).
     n_clusters (v2.10.1): att_gt -> min(resampled clusters, or units, and the draws of dynamic_vcov); event_study ->
     the number of units (its covariance is clustered by unit); an n_clusters you pass wins.
     pre_support (v2.10.1, att_gt only): the fewest treated or control clusters behind a pre-period effect
@@ -1229,4 +1230,6 @@ def honest_did_from(res: dict, restriction: str = "relative_magnitude", e=0, M=N
     out = honest_did(b, S, len(pre), T, restriction=restriction, M=M, l_vec=l_vec, alpha=alpha, **kwargs)
     out["used"]["event_times"] = {"pre": pre, "post": post, "reference": ref}
     out["used"]["n_clusters_from"] = n_from
-    return out
+    # v2.12.28: `show` reaches honest_did through kwargs, and that call is one made inside the skill, which prints no
+    # warning with show=False; this function is the one the script called, so it is the one that prints them
+    return _quiet.tell(out, kwargs.get("show", True), "did_sensitivity.honest_did_from")

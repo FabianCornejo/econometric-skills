@@ -309,12 +309,18 @@ check("the three modules both texts name import _console, and the texts name wha
 def _relay():
     words = ('Section 5 of `SKILL.md` says "Relay every entry of `warnings` to the user", and that is not changed: the '
              "printed lines are the first texts of each kind, not all the warnings.")
-    return (sf.count(words) == 1 and ef.count(words) == 1
+    rest = ("Past the five, or with a text already printed, a warning is only in the returned object; so is every "
+            "warning of the 17 functions that take no `show` and print in no call; the 18 functions named below print "
+            "theirs only with `show=True` or return it under another key; and a warning of an inner call that the "
+            "calling function does not pass on is in no object the script holds.")
+    return (sf.count(words) == 1 and ef.count(words) == 1 and sf.count(rest) == 1 and ef.count(rest) == 1
             and "Relay every entry of `warnings` to the user." in read("econometrics/SKILL.md"))
 
 
 check("both texts say that a warning that is not printed is still to be relayed, in the words of section 5 of "
-      "SKILL.md, which has that sentence", _relay)
+      "SKILL.md, which has that sentence, and where such a warning is: in the returned object past the five or with "
+      "a text already printed, and for the 17 functions without `show`; in no object the script holds for an inner "
+      "call that does not pass it on", _relay)
 
 
 def _default_show():
@@ -393,6 +399,115 @@ def _vecm_message():
 check("both texts name the path of vecm_fit that was not changed (its reading under \"message\" with rank 0 or full), "
       "as the function's docstring and code have it", _vecm_message)
 
+def _adapter():
+    """The sentence of both texts, and a scan of the source for the kind of function the second review found: a
+    public function that returns what a function wired to the helper returned (directly, or through a name it was
+    assigned to) and does not hand its own result to the helper. Such a function is silent when it is called with
+    show=False: the call it makes is one made inside the skill."""
+    words = ("`did_sensitivity.honest_did_from` takes no `show` of its own and hands the one among its keyword "
+             "arguments to `honest_did`: called with `show=False` it prints the warnings it returns, under its own "
+             "name (until the second review found it, it printed nothing).")
+    trees = {p_.stem: ast.parse(p_.read_text(encoding="utf-8")) for p_ in sorted(SCRIPTS.glob("*.py"))
+             if not p_.name.startswith("_") and p_.stem != "reporting"}
+
+    def tells(fn):
+        return any(isinstance(x, ast.Call) and isinstance(x.func, ast.Attribute) and x.func.attr == "tell"
+                   and isinstance(x.func.value, ast.Name) and x.func.value.id == "_quiet" for x in ast.walk(fn))
+    wired = {m: {n.name for n in t.body if isinstance(n, ast.FunctionDef) and tells(n)} for m, t in trees.items()}
+    silent = []
+    for m, t in trees.items():
+        module_of, from_import = {}, {}                 # the names a module gives to the others and to their functions
+        for x in ast.walk(t):
+            if isinstance(x, ast.Import):
+                module_of.update({a.asname or a.name: a.name for a in x.names})
+            if isinstance(x, ast.ImportFrom) and x.module:
+                from_import.update({a.asname or a.name: (x.module, a.name) for a in x.names})
+
+        def wired_call(c):
+            if not isinstance(c, ast.Call):
+                return False
+            f = c.func
+            if isinstance(f, ast.Name):
+                return f.id in wired[m] or (f.id in from_import
+                                            and from_import[f.id][1] in wired.get(from_import[f.id][0], ()))
+            return (isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name)
+                    and f.attr in wired.get(module_of.get(f.value.id, f.value.id), ()))
+        for n in t.body:
+            if not isinstance(n, ast.FunctionDef) or n.name.startswith("_") or n.name in wired[m]:
+                continue
+            got = {tg.id for x in ast.walk(n) if isinstance(x, ast.Assign) and wired_call(x.value)
+                   for tg in x.targets if isinstance(tg, ast.Name)}
+            if any(isinstance(x, ast.Return) and x.value is not None
+                   and (wired_call(x.value) or (isinstance(x.value, ast.Name) and x.value.id in got))
+                   for x in ast.walk(n)):
+                silent.append(f"{m}.{n.name}")
+    return (sf.count(words) == 1 and ef.count(words) == 1 and not silent
+            and "honest_did_from" in wired["did_sensitivity"] and sum(len(v) for v in wired.values()) == 84,
+            (silent, sum(len(v) for v in wired.values())))
+
+
+check("'honest_did_from takes no show of its own and hands the one among its keyword arguments to honest_did: called "
+      "with show=False it prints the warnings it returns' (both texts): it hands its result to the helper, 84 "
+      "functions do (the 83 and this one), and no public function is left that returns what one of them returned "
+      "without handing its own result to the helper (read in the source)", _adapter)
+
+
+def _number_names():
+    words = ("unless the name is itself a number (the labels 0, 1, 2 of a table built from an array, a year) or has its "
+             "digits after a space or a hyphen (`sales-2019`, `Q1 2019`, and `2019Q1`): such names are one kind "
+             "(`dependence.rank_correlations` on six columns labelled 0 to 5 with too few rows returns 15 notices and "
+             "prints 5), and the line of the call says how many are not printed.")
+    import dependence
+    fresh()
+    o, r = said(dependence.rank_correlations, pd.DataFrame(np.random.default_rng(3).normal(size=(8, 6))), show=False)
+    ws = r.attrs["warnings"]
+    return (sf.count(words) == 1 and ef.count(words) == 1 and len(ws) == 15 and o.count("    NOTICE: ") == 5
+            and o.startswith("  dependence.rank_correlations (show=False) returned 15 warnings; 5 printed below, 10 not "
+                             "printed (past the 5 texts of a kind); all are in result.attrs[\"warnings\"]:\n")
+            and _quiet._NUM.sub("#", "sales-2019 ~ Q1 2019 ~ 2019Q1 ~ gdp.2020 ~ x1") == "sales-# ~ Q1 # ~ #Q1 ~ gdp.2020 ~ x1",
+            (len(ws), o[:160]))
+
+
+check("'unless the name is itself a number ... or has its digits after a space or a hyphen: such names are one kind "
+      "(rank_correlations on six columns labelled 0 to 5 returns 15 notices and prints 5), and the line of the call "
+      "says how many are not printed' (both texts), on that call and on the names the sentence gives", _number_names)
+
+
+def _every_name():
+    words = ("and each name has its own five, so one call prints the warnings of every name, however many (a table of "
+             "300 series with a warning each prints 301 lines): the five bound the texts of one name across calls, not "
+             "the lines of one call. None of the 25 delivered scripts returned a warning by name, so this was measured "
+             "on none.")
+    import diagnostics
+    g = np.random.default_rng(5)
+    tab = pd.DataFrame({f"s{i:03d}": np.cumsum(g.normal(size=60)) for i in range(300)})
+    fresh()
+    o, r = said(diagnostics.stationarity_many, tab, show=False, alpha=0.2)
+    return (sf.count(words) == 1 and ef.count(words) == 1 and int((r["Warnings"] != "").sum()) == 300
+            and o.count("\n") == 301 and "texts of this kind" not in o, (int((r["Warnings"] != "").sum()), o.count("\n")))
+
+
+check("'each name has its own five, so one call prints the warnings of every name, however many (a table of 300 "
+      "series with a warning each prints 301 lines)' (both texts), on stationarity_many with 300 series", _every_name)
+
+
+def _repeats():
+    words = ("its line says how many are printed below, how many repeat a text printed below or before and how many "
+             "are past the five.")
+    fresh()
+    said(_quiet.tell, {"warnings": ["said before"]}, False, "mod.words")
+    o, _ = said(_quiet.tell, {"warnings": ["said before"] + [f"skewness {i}.5: report the median" for i in range(7)]},
+                False, "mod.words")
+    return (sf.count(words) == 1 and ef.count(words) == 1
+            and o.startswith("  mod.words (show=False) returned 8 warnings; 5 printed below, 1 repeats a text printed "
+                             "below or before, 2 not printed (past the 5 texts of a kind); all are in "
+                             "result[\"warnings\"]:\n"), o[:200])
+
+
+check("'its line says how many are printed below, how many repeat a text printed below or before and how many are "
+      "past the five' (both texts): the three parts in one line of the helper", _repeats)
+
+
 # ---- VALIDATION.md, the audit tool, counts and package
 val = read("VALIDATION.md")
 check("VALIDATION.md says what of the new printing is tested and what is not, and the count of functions is unchanged "
@@ -401,7 +516,10 @@ check("VALIDATION.md says what of the new printing is tested and what is not, an
                          "a warning") == 1 and "317 public functions" in val
                and "(317): A replicated against a fixed reference: 153" in ef
                and "(unchanged: no public function was added)" in ef
+               and "`did_sensitivity.honest_did_from`, which takes no `show` of its own" in val
                and ef.count("real calls with `show=False` of 9 of the 83 functions") == 1
+               and ef.count("for 5 of the 9 and for the adapter the result is compared with that of `show=True` value "
+                            "by value") == 1
                and ef.count("The other 74 are not called there with a warning.") == 1))
 check("the audit tool's docstring says which of the new lines it does not read, as the entry says",
       lambda: ("5 texts of this kind of warning were printed in full" in flat(read("tools/answer_audit.py"))

@@ -15,16 +15,21 @@ show=False and a call from the user's script, it prints:
 
   * one line with the function and the number of warnings it returned, and under it, in full, each warning whose
     text this function had not yet printed in full with show=False in this process. When the call returns more
-    than it prints, the line says how many are printed below, how many have a text already printed, and how many
-    are not printed because they are past the number below;
+    than it prints, the line says how many are printed below, how many repeat a text printed below or before, and
+    how many are not printed because they are past the number below;
   * at most QUIET_MAX different texts of one kind of warning per function. The kind is the warning's code when it
     has one, and otherwise its message with every number replaced by "#", so that the same sentence with another
     estimate is the same kind. A number is a run of digits that is not part of a name: "x1" and "lag2" keep their
     digit, and the comma or the full stop after a number is not part of it. When a warning of a kind arrives after
     that many texts, one line says that the warnings of that kind are no longer printed in this process and where
     they are; that line is printed once for the function and the kind. A message that names its subject (a column,
-    a pair of columns) is another kind for each name, so that number does not bound those; and for warnings kept
-    by name (below) the name is part of the kind, so each model or series has its own five;
+    a pair of columns) is another kind for each name, so that number does not bound those, unless the name is
+    itself a number (the labels 0, 1, 2 of a table built from an array, a year) or has its digits after a space or
+    a hyphen ("sales-2019", "Q1 2019", and "2019Q1"): such names are one kind, and the line of the call says how
+    many warnings are not printed. For warnings kept by name (below) the name is part of the kind, so each model
+    or series has its own five, and one call prints the warnings of every name, however many (a table of 300
+    series with a warning each: 301 lines): that number bounds the texts of one name across calls, not the lines
+    of one call;
   * nothing for a call whose warnings were all printed before or are all past that number. So a loop that refits a
     model 400 times with show=False prints the first texts and one line, not 400 lines. The lines do not say which
     call they belong to: in a loop over columns, a warning whose message does not name the column cannot be told
@@ -33,7 +38,9 @@ show=False and a call from the user's script, it prints:
 A warning that is a dict (level, message, action, and a code when there is one) is printed as reporting prints a
 finding: "LEVEL: message", "action: ..." and "code: ...". A warning that is a text is printed after "WARNING: ",
 except a text that already starts with "NOTICE: " or "WARNING: ", which is printed as it is. A function that keeps
-its warnings by name (risk.backtest_var by model, diagnostics.stationarity_many by series) has the name in front.
+its warnings by name (risk.backtest_var by model, diagnostics.stationarity_many by series) has the name in front,
+and says so to tell() (by_name=True): every key is then a name, one called "message" too. None, an empty text or
+container, and a zero, a False or a NaN kept where the warnings are, are no warning.
 
 A call made by another function of the skill prints nothing here: the function the script called is the one that
 speaks, with the warnings it returns. tell() sees such a call by the files of the frames above the function: when one
@@ -48,7 +55,9 @@ by fork starts with an empty record, as a new interpreter does. With several thr
 printed more than once, and more than QUIET_MAX texts of a kind (no lock is taken); no warning is lost by it.
 
 An error while the warnings are read or printed here does not reach the caller: tell() prints one line that says
-so and returns the result, which the function had already built. What reporting prints for its own four functions is
+so and returns the result, which the function had already built (warnings printed before the error stay on the
+screen, and are printed again by the next call). Warnings kept in an iterator are not read, since reading would
+empty it for the caller: that line is printed instead. What reporting prints for its own four functions is
 described there (reporting._report_findings) and is not changed by this module: it prints one line per call.
 
 Four functions (causal.dml_sensitivity, causal.dml_bounds, specification.oster, specification.ovb_bounds) also pass
@@ -116,19 +125,28 @@ def _internal(frame) -> bool:
 
 
 def _as_list(ws) -> list:
-    """The warnings of one place as a list: a text or a finding alone is one warning."""
+    """The warnings of one place as a list: a text or a finding alone is one warning; None, an empty text or
+    container, a zero, a False and a NaN are none. An iterator is not read (that would empty it for the caller)."""
     if ws is None:
         return []
     if isinstance(ws, (str, bytes, dict)):
-        return [ws]
+        return [ws] if ws else []
+    if hasattr(ws, "__next__"):
+        raise TypeError("the warnings are in an iterator, which is not read here")
     try:
         return list(ws)
-    except TypeError:
-        return [ws]
+    except TypeError:                           # one value that is not a container: a count or a flag is no warning
+        try:
+            nothing = (not ws) or bool(ws != ws)
+        except Exception:  # noqa: BLE001
+            nothing = False
+        return [] if nothing else [ws]
 
 
-def _entries(result, warnings_, where=None):
-    """(where the warnings are, [(name or None, warning), ...]) of a result, or of `warnings_` when it is given."""
+def _entries(result, warnings_, where=None, by_name=False):
+    """(where the warnings are, [(name or None, warning), ...]) of a result, or of `warnings_` when it is given.
+    A dict is read by name, {name: warnings}, when the function says so (by_name) or when it has no "message"; a
+    dict with a "message" that no function declared as by name is one finding."""
     place = "the returned object"
     if warnings_ is None:
         if isinstance(result, dict):
@@ -139,7 +157,7 @@ def _entries(result, warnings_, where=None):
                 warnings_, place = attrs.get("warnings"), 'result.attrs["warnings"]'
     if where is not None:
         place = where
-    if isinstance(warnings_, dict) and "message" not in warnings_:           # by name: {name: warnings}
+    if isinstance(warnings_, dict) and (by_name or "message" not in warnings_):
         return place, [(str(k), w) for k, ws in warnings_.items() for w in _as_list(ws)]
     return place, [(None, w) for w in _as_list(warnings_)]
 
@@ -148,7 +166,8 @@ def _text(w):
     """(message, action or None, code or None, level or None) of one warning."""
     if isinstance(w, dict):
         code = w.get("code")
-        return (str(w.get("message", "")), None if w.get("action") is None else str(w.get("action")),
+        message = str(w["message"]) if "message" in w else str(w)     # not a finding: printed as it is written
+        return (message, None if w.get("action") is None else str(w.get("action")),
                 None if code is None else str(code), str(w.get("level") or "warning"))
     return str(w), None, None, None
 
@@ -168,7 +187,8 @@ def _print_one(name, w, indent: str) -> None:
         _say(f"{indent}  code: {code}")
 
 
-def tell(result, show, func: str, warnings_=None, indent: str = "  ", where: str | None = None):
+def tell(result, show, func: str, warnings_=None, indent: str = "  ", where: str | None = None,
+         by_name: bool = False):
     """Print the warnings of `result` when the function `func` ("module.function") was called with show=False from
     outside the skill, as the text at the top of this module says, and return `result` unchanged.
 
@@ -179,11 +199,13 @@ def tell(result, show, func: str, warnings_=None, indent: str = "  ", where: str
     warnings_: the warnings, for a function that returns them in another place (diagnostics.stationarity_many
                returns them joined in a column; multivariate.svar_sign under "warning" when no rotation is kept).
     where:     that other place, in the words the printed lines use for it.
+    by_name:   True in a function that keeps its warnings in a dict by name, {name: warnings} (risk.backtest_var,
+               diagnostics.stationarity_many): every key is then a name.
     Call it in the function itself, at its `return`: the frame that calls tell() is taken as the function's."""
     if show:
         return result
     try:
-        place, entries = _entries(result, warnings_, where)
+        place, entries = _entries(result, warnings_, where, by_name)
         if not entries:
             return result
         getframe = getattr(sys, "_getframe", None)
@@ -192,8 +214,8 @@ def tell(result, show, func: str, warnings_=None, indent: str = "  ", where: str
         _tell(func, place, entries, indent)
     except Exception as e:  # noqa: BLE001  (the result is built: an error here must not cost the caller the result)
         try:
-            _say(f"{indent}{func} (show=False): its warnings could not be printed here ({type(e).__name__}); they "
-                 "are in the returned object")
+            _say(f"{indent}{func} (show=False): an error ({type(e).__name__}) stopped the printing of its warnings; "
+                 "they are in the returned object")
         except Exception:  # noqa: BLE001
             pass
     return result
@@ -220,7 +242,7 @@ def _tell(func: str, place: str, entries: list, indent: str) -> None:
             head = f"returned {n} warning{'s' if n != 1 else ''}:"
         else:
             head = (f"returned {n} warnings; {len(full)} printed below"
-                    + (f", {seen} with a text already printed" if seen else "")
+                    + (f", {seen} repeat{'s' if seen == 1 else ''} a text printed below or before" if seen else "")
                     + (f", {past} not printed (past the {QUIET_MAX} texts of a kind)" if past else "")
                     + f"; all are in {place}:")
         _say(f"{indent}{func} (show=False) {head}")
@@ -229,7 +251,7 @@ def _tell(func: str, place: str, entries: list, indent: str) -> None:
     for key in capped:
         kind = key[1]
         for lab in _LABELS:                      # a text with its own label: the line of a kind is not a warning line
-            kind = kind.replace(lab, "", 1)
+            kind = kind.replace(lab, "")
         _say(f"{indent}{func} (show=False): {QUIET_MAX} texts of this kind of warning were printed in full; the next "
              f"ones are not printed in this process and are in {place}. Kind: "
              + (kind if len(kind) <= _KIND_SHOWN else kind[:_KIND_SHOWN] + "..."))

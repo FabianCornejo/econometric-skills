@@ -736,7 +736,7 @@ def backtest_var(r: pd.Series, var_dict: dict[str, pd.Series], alpha: float = 0.
                 print(f"    {w_['level'].upper()}: {w_['message']}. Action: {w_['action']}")
         print("  Among models that pass, prefer the lower average VaR (less capital for the same coverage).")
     tab.attrs["warnings"] = {k_: list(r_["warnings"]) for k_, r_ in rows.items()}
-    return _quiet.tell(tab, show, "risk.backtest_var")
+    return _quiet.tell(tab, show, "risk.backtest_var", by_name=True)
 
 
 
