@@ -64,6 +64,7 @@ import numpy as np
 import pandas as pd
 from scipy import stats
 import _console  # noqa: F401  (Windows-safe console output, see _console.py)
+import _quiet
 
 ALPHA = 0.05
 
@@ -210,7 +211,7 @@ def monte_carlo(dgp, estimators: dict, R: int = 1000, truth: float | None = None
     tab.attrs["used"] = {"R": int(R), "seed": seed, "alpha": float(alpha), "critical_value": z, "truth": truth}
     if show and warns:
         _print_findings(warns)
-    return tab
+    return _quiet.tell(tab, show, "simulation.monte_carlo")
 
 
 def demo_omitted_variable(R: int = 500, n: int = 500, beta: float = 1.0, gamma: float = 0.8, delta: float = 0.5,

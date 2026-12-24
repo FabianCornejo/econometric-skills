@@ -39,6 +39,7 @@ from statsmodels.stats.diagnostic import acorr_ljungbox
 from statsmodels.tsa.stattools import adfuller, kpss
 from statsmodels.tsa.statespace.sarimax import SARIMAX
 import _console  # noqa: F401  (Windows-safe console output, see _console.py)
+import _quiet
 
 ALPHA = 0.05
 
@@ -543,7 +544,7 @@ def evaluate(actual: pd.Series, forecasts: dict[str, pd.Series], benchmark: str 
         # v2.7.3: every warning, the DM ones included (one text for the table and the printout)
         for w in warns:
             print("  Warning: " + w)
-    return tab
+    return _quiet.tell(tab, show, "forecasting.evaluate")
 
 
 # ---------------------------------------------------------------------------
@@ -893,7 +894,7 @@ def conformal_intervals(actual, forecast, alpha: float = ALPHA, method: str = "a
         if len(last):
             print(last[["actual", "forecast", "lower", "upper"]].to_string(float_format=lambda v: f"{v:.4g}"))
         _print_findings(warns)
-    return out
+    return _quiet.tell(out, show, "forecasting.conformal_intervals")
 
 
 if __name__ == "__main__":

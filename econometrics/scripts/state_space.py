@@ -46,6 +46,7 @@ import numpy as np
 import pandas as pd
 from scipy import optimize
 import _console  # noqa: F401  (Windows-safe console output, see _console.py)
+import _quiet
 
 
 def kalman_regression(y, x, delta: float = 1e-4, R: float | None = None, init: int = 20,
@@ -742,7 +743,7 @@ def unobserved_components(y, trend: str = "local level", ar: int = 0, seasonal: 
         print("Filtered states use data up to each date; smoothed states use the whole sample: describe the past "
               "with them, never trade or forecast with them.")
         _print_findings(warns)
-    return out
+    return _quiet.tell(out, show, "state_space.unobserved_components")
 
 
 def _pbh(A, B, rows: bool) -> bool:
@@ -893,7 +894,7 @@ def kalman_steady_state(A, C, G, H, var_lags: int | None = None, show: bool = Tr
             print("Lags until below 1% of lag 1: " + (str(out["var_lags_to_1pct"]) if out["var_lags_to_1pct"]
                                                       else f"more than {len(norms)}"))
         _print_findings(warns)
-    return out
+    return _quiet.tell(out, show, "state_space.kalman_steady_state")
 
 
 def kalman_filter(y, A, C, G, H, x0=None, P0=None, state_names: list | None = None, show: bool = True) -> dict:
@@ -1037,4 +1038,4 @@ def kalman_filter(y, A, C, G, H, x0=None, P0=None, state_names: list | None = No
         print("Last date:\n" + last.to_string(float_format=lambda x: f"{x:.4g}"))
         print("Filtered = data up to each date; smoothed = whole sample (never in a signal or a backtest).")
         _print_findings(warns)
-    return out
+    return _quiet.tell(out, show, "state_space.kalman_filter")

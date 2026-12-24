@@ -37,6 +37,7 @@ import numpy as np
 import pandas as pd
 from scipy import stats
 import _console  # noqa: F401  (Windows-safe console output, see _console.py)
+import _quiet
 
 ALPHA = 0.05
 
@@ -275,7 +276,7 @@ def var_analysis(df, maxlags: int = 8, ic: str = "bic", lags: int | None = None,
               "it: an omitted driver, measurement error, or filtered, adjusted or revised data can create or hide it.")
         for w in warn:
             print("Warning:", w)
-    return out
+    return _quiet.tell(out, show, "multivariate.var_analysis")
 
 
 # =============================================================================
@@ -561,7 +562,7 @@ def svar_sign(res, signs: dict, h: int = 12, sign_horizons: int = 0, draws: int 
         out["warning"] = "no rotation satisfies the restrictions: they are incompatible with the estimated VAR"
         if show:
             print("\nSign restrictions:", out["warning"])
-        return out
+        return _quiet.tell(out, show, "multivariate.svar_sign")
     K = np.array(kept)
     a = (1 - level) / 2
     med = np.median(K, axis=0)
@@ -588,7 +589,7 @@ def svar_sign(res, signs: dict, h: int = 12, sign_horizons: int = 0, draws: int 
             print(t.to_string(float_format=_fmt))
         for w in warn:
             print("Note:", w)
-    return out
+    return _quiet.tell(out, show, "multivariate.svar_sign")
 
 
 # =============================================================================
@@ -781,7 +782,7 @@ def vecm_fit(df, k_ar_diff: int | None = None, rank: int | None = None, determin
             print(f"\nJohansen trace test (case '{deterministic}', k_ar_diff = {k_ar_diff}):\n"
                   + trace.to_string(index=False, float_format=_fmt))
             print("→", msg)
-        return out
+        return _quiet.tell(out, show, "multivariate.vecm_fit")
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         res = VECM(d, k_ar_diff=k_ar_diff, coint_rank=r, deterministic=sm_det).fit()
@@ -864,4 +865,4 @@ def vecm_fit(df, k_ar_diff: int | None = None, rank: int | None = None, determin
               f"{out['largest_other_root']:.3f} → " + ("returns to equilibrium" if corrects else "does NOT return to equilibrium"))
         for w in warn:
             print("Warning:", w)
-    return out
+    return _quiet.tell(out, show, "multivariate.vecm_fit")

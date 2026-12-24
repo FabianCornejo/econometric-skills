@@ -27,6 +27,7 @@ import numpy as np
 import pandas as pd
 from scipy import stats
 import _console  # noqa: F401  (Windows-safe console output, see _console.py)
+import _quiet
 
 ALPHA = 0.05
 
@@ -401,4 +402,4 @@ def dynamic_panel(df: pd.DataFrame, y: str, x: list | None = None, entity: str =
         print(f"Bounds for {names[0]}: within {fe:.4f} < GMM {b[0]:.4f} < pooled OLS {ols:.4f}?")
         for w in warn:
             print("Warning:", w)
-    return out
+    return _quiet.tell(out, show, "systems.dynamic_panel")

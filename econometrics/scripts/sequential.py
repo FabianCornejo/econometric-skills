@@ -40,6 +40,7 @@ import numpy as np
 import pandas as pd
 from scipy import integrate, optimize, stats
 import _console  # noqa: F401  (Windows-safe console output, see _console.py)
+import _quiet
 
 ALPHA = 0.05
 _MAX_BLOCK = 2_000_000          # draws per simulation block (memory)
@@ -323,7 +324,7 @@ def divergence(p, q, show: bool = True) -> dict:
             if show:
                 print(f"\nDivergences ({kind}): not computed")
                 _print_findings(warns0)
-            return out
+            return _quiet.tell(out, show, "sequential.divergence")
     kl_pq, kl_qp = _kl_pair(p, q), _kl_pair(q, p)
     # Jensen-Shannon with the mixture m = (p + q)/2
     if kind == "vectors":
@@ -403,7 +404,7 @@ def divergence(p, q, show: bool = True) -> dict:
               f"(max log 2 = 0.6931)")
         print(f"Chernoff information C = {chern:.6g} at phi = {phi:.4f}; Bhattacharyya distance = {bhat:.6g}")
         _print_findings(warns)
-    return out
+    return _quiet.tell(out, show, "sequential.divergence")
 
 
 def _stationary(P):
@@ -515,7 +516,7 @@ def divergence_rate(P, Q, show: bool = True) -> dict:
     if show:
         print(f"\nKL divergence rate ({kind}, nats per step): P against Q = {r_pq:.6g}; Q against P = {r_qp:.6g}")
         _print_findings(warns)
-    return out
+    return _quiet.tell(out, show, "sequential.divergence_rate")
 
 
 # =============================================================================
@@ -632,7 +633,7 @@ def sprt_design(dist0, dist1, alpha: float = ALPHA, beta: float = 0.10, n_sim: i
               f"(MC SE {se_b:.4f}); mean N = {out['sim_en0']:.3g} under H0, {out['sim_en1']:.3g} under H1, "
               f"{out['sim_en']:.3g} overall; longest run {out['sim_max_n']}")
         _print_findings(warns)
-    return out
+    return _quiet.tell(out, show, "sequential.sprt_design")
 
 
 def sprt(x, dist0, dist1, alpha: float = ALPHA, beta: float = 0.10, show: bool = True) -> dict:
@@ -681,7 +682,7 @@ def sprt(x, dist0, dist1, alpha: float = ALPHA, beta: float = 0.10, show: bool =
         print(f"\nSPRT: {decision}" + (f" after {n_stop} observations" if n_stop else "")
               + f" (log A = {logA:.4f}, log B = {logB:.4f}; log L at the end = {path[-1]:.4f})")
         _print_findings(warns)
-    return out
+    return _quiet.tell(out, show, "sequential.sprt")
 
 
 # =============================================================================
@@ -760,7 +761,7 @@ def peeking_size(looks: int = 10, alpha: float = ALPHA, two_sided: bool = True, 
               f"overall type I error = {size:.4f}")
         print(f"Per-look level for overall {alpha} (Pocock): {per:.5f} (|z| > {zp:.4f})")
         _print_findings(warns)
-    return out
+    return _quiet.tell(out, show, "sequential.peeking_size")
 
 
 # =============================================================================
@@ -885,7 +886,7 @@ def n_for_error(dist0, dist1, alpha: float = ALPHA, beta: float = 0.10, simulate
         print(f"SPRT, Wald's approximate expected sample size: {en0:.3g} under H0, {en1:.3g} under H1")
         print(f"Exponents: KL(f0||f1) = {kl01:.4g}, KL(f1||f0) = {kl10:.4g}, Chernoff = {dv['chernoff']:.4g}")
         _print_findings(warns)
-    return out
+    return _quiet.tell(out, show, "sequential.n_for_error")
 
 
 def importance_tail_prob(dist0, dist1, n: int, threshold: float, error: str = "type1", draws: int = 10000,
@@ -953,4 +954,4 @@ def importance_tail_prob(dist0, dist1, n: int, threshold: float, error: str = "t
               f"plain simulation {naive:.4g} (SE {naive_se:.2g}, {int(hits.sum())} hits in {draws}); "
               f"variance ratio {vr:.3g}, effective draws {ess:.3g}")
         _print_findings(warns)
-    return out
+    return _quiet.tell(out, show, "sequential.importance_tail_prob")

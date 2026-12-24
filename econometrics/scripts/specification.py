@@ -33,6 +33,7 @@ import statsmodels.api as sm
 import statsmodels.formula.api as smf
 from scipy import stats
 import _console  # noqa: F401  (Windows-safe console output, see _console.py)
+import _quiet
 
 ALPHA = 0.05
 _INTERCEPT = ("Intercept", "const")
@@ -511,7 +512,7 @@ def oster(res_uncontrolled, res_controlled, focal: str, r_max: float | None = No
         print(f"δ needed for β = 0: {delta_zero:.2f} (approximation)"
               + (f"; {dz:.2f} (exact)" if "delta_for_zero_exact" in out else "")
               + (" (> 1: robust by Oster's criterion, for this R_max)" if abs(dz) > 1 else " (≤ 1: fragile)"))
-    return out
+    return _quiet.tell(out, show, "specification.oster")
 
 
 def _check_q(q):
@@ -1268,7 +1269,7 @@ def ovb_bounds(res, treatment: str, benchmarks, kd=None, ky=None, q: float = 1.0
                                                    and float(res.bse[treatment]) > 0)))   # v2.6.2
         for w in warns:
             print("  WARNING: " + w)
-    return out
+    return _quiet.tell(out, show, "specification.ovb_bounds")
 
 
 # =============================================================================
@@ -1360,7 +1361,7 @@ def linear_restriction_test(formula: str, data: pd.DataFrame, restrictions, cov_
                   f"CI [{th['ci_low']:.4f}, {th['ci_high']:.4f}]; t² = F")
         for w in warn:
             print("Warning:", w)
-    return out
+    return _quiet.tell(out, show, "specification.linear_restriction_test")
 
 
 def prais_winsten(formula: str, data: pd.DataFrame, method: str = "prais", max_iter: int = 100, tol: float = 1e-8,
@@ -1436,7 +1437,7 @@ def prais_winsten(formula: str, data: pd.DataFrame, method: str = "prais", max_i
         print(f"Durbin-Watson: OLS {out['dw_ols']:.3f} → transformed {out['dw_transformed']:.3f}")
         for w in warn:
             print("Warning:", w)
-    return out
+    return _quiet.tell(out, show, "specification.prais_winsten")
 
 
 def nonnested_test(formula1: str, formula2: str, data: pd.DataFrame, cov_type: str = "HC3", alpha: float = ALPHA,

@@ -32,6 +32,7 @@ import re
 import numpy as np
 import pandas as pd
 from scipy import stats
+import _quiet
 
 
 class DAG:
@@ -425,5 +426,5 @@ def adjustment_report(g, x: str, y: str, df: pd.DataFrame | None = None, show: b
         if tests is not None and len(tests):
             bad = tests.loc[~tests["consistent"], "implication"].tolist()
             print(f"  Data checks: {len(tests)} implications, " + (f"rejected: {bad}" if bad else "none rejected"))
-    return {"adjustment_sets": sets, "optimal_set": O, "roles": roles, "tests": tests, "mermaid": g.to_mermaid(),
-            "warnings": warns}
+    return _quiet.tell({"adjustment_sets": sets, "optimal_set": O, "roles": roles, "tests": tests, "mermaid": g.to_mermaid(),
+            "warnings": warns}, show, "dag.adjustment_report")

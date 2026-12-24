@@ -53,6 +53,7 @@ from statsmodels.stats.stattools import durbin_watson, jarque_bera
 from statsmodels.tsa.stattools import adfuller, coint, kpss
 from statsmodels.tsa.tsatools import add_trend
 import _console  # noqa: F401  (Windows-safe console output, see _console.py)
+import _quiet
 
 ALPHA = 0.05
 
@@ -494,7 +495,7 @@ def stationarity(series: pd.Series, name: str | None = None, show: bool = True,
         print(tab.drop(columns="Series").to_string(index=False, float_format=_fmt))
         for w in warns:
             print("Warning:", w)
-    return tab
+    return _quiet.tell(tab, show, "diagnostics.stationarity")
 
 
 def stationarity_many(df: pd.DataFrame, show: bool = True, alpha: float = ALPHA) -> pd.DataFrame:
@@ -506,17 +507,19 @@ def stationarity_many(df: pd.DataFrame, show: bool = True, alpha: float = ALPHA)
     The full table is not kept: call stationarity(df[c]) for one series' p-values.
     Example (r = the result): r.set_index("Series")["Suggested order"]
     """
-    summary = []
+    summary, by_series = [], {}
     for c in df.columns:
         t = stationarity(df[c], c, show=show, alpha=alpha)
         summary.append({"Series": c, "Suggested order": t.attrs["suggested_order"],
                         "Warnings": " | ".join(t.attrs["warnings"])})
+        by_series[c] = list(t.attrs["warnings"])
     out = pd.DataFrame(summary, columns=["Series", "Suggested order", "Warnings"])   # also with no column (v2.7.3)
     if show:
         print("\nSummary:\n" + out.drop(columns="Warnings").to_string(index=False))
         for _, r_ in out[out["Warnings"] != ""].iterrows():
             print(f"Warning ({r_['Series']}): {r_['Warnings']}")
-    return out
+    # v2.12.28: the warnings are in the column "Warnings", joined by series, so they are handed to tell() by series
+    return _quiet.tell(out, show, "diagnostics.stationarity_many", warnings_=by_series)
 
 
 # =============================================================================
@@ -1111,7 +1114,7 @@ def endogeneity_test(y, X_exog, x_endog, Z, cov_type: str = "HC3", show: bool = 
             verdict += joint
         print(f"Durbin-Wu-Hausman (control function, {cov_type}): F = {out['statistic']:.3f}, p = {out['p']:.4f} → "
               + verdict)
-    return out
+    return _quiet.tell(out, show, "diagnostics.endogeneity_test")
 
 
 def overid_test(resid_2sls, included_exog: pd.DataFrame | None, instruments: pd.DataFrame,
@@ -1694,7 +1697,7 @@ def iv_report(formula: str, data: pd.DataFrame, cov_type: str = "robust", alpha:
                   f"(valid with weak instruments{ar_note}); the confidence set is {ar['shape']}")
         for w in warn:
             print("Warning:", w)
-    return out
+    return _quiet.tell(out, show, "diagnostics.iv_report")
 
 
 def hausman(fe_res, re_res, show: bool = True) -> dict:

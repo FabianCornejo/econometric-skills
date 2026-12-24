@@ -34,6 +34,7 @@ import warnings
 import numpy as np
 import pandas as pd
 from scipy import stats
+import _quiet
 
 ALPHA = 0.05
 
@@ -222,8 +223,8 @@ def quantile_regression(df: pd.DataFrame, formula: str, taus=(0.1, 0.25, 0.5, 0.
     if show:
         for w in warns:
             print("  WARNING (quantile_regression): " + w)
-    return {"method": "quantile regression", "table": tab, "fits": fits, "converged": converged,
-            "equality_test": test, "warnings": warns}
+    return _quiet.tell({"method": "quantile regression", "table": tab, "fits": fits, "converged": converged,
+            "equality_test": test, "warnings": warns}, show, "linear_models.quantile_regression")
 
 
 def permutation_test(df: pd.DataFrame, formula: str, coef: str, n_perm: int = 4999, seed: int = 0) -> dict:

@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import numpy as np
 import pandas as pd
+import _quiet
 
 PERIODS = {"D": 252, "W": 52, "M": 12, "Q": 4}
 
@@ -422,7 +423,8 @@ def purged_kfold_splits(n: int, n_splits: int = 5, horizon: int = 1, embargo: in
         print(f"\nPurged K-fold: {n} rows, {n_splits} contiguous blocks, label horizon {horizon}, embargo {embargo}")
         print(table.to_string())
         _print_findings(warns)
-    return {"splits": splits, "table": table, "used": used, "warnings": warns}
+    return _quiet.tell({"splits": splits, "table": table, "used": used, "warnings": warns}, show,
+                       "backtest.purged_kfold_splits")
 
 
 def label_overlap(horizon: int, n: int, show: bool = True) -> dict:
@@ -481,7 +483,7 @@ def label_overlap(horizon: int, n: int, show: bool = True) -> dict:
         print(f"  independent labels: {out['independent_labels']}; average uniqueness {out['average_uniqueness']:.3f}; "
               f"naive SE too small by x{se_ratio:.2f}")
         _print_findings(warns)
-    return out
+    return _quiet.tell(out, show, "backtest.label_overlap")
 
 
 def tsmom_position(prices: pd.Series, lookback: int = 252, skip: int = 0,
@@ -680,4 +682,4 @@ def bootstrap_sharpe_ci(strategy_returns: pd.Series, freq: str = "D", n_boot: in
         print(f"  bootstrap {1 - alpha:.0%} interval, for comparison ({method} blocks, mean length {L:.1f}, {rule}; "
               f"with positive autocorrelation it covered less in simulations): [{lo:.3f}, {hi:.3f}]")
         _print_findings(warns)
-    return out
+    return _quiet.tell(out, show, "backtest.bootstrap_sharpe_ci")

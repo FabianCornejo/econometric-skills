@@ -73,6 +73,7 @@ import numpy as np
 import pandas as pd
 from scipy import optimize, stats
 import _console  # noqa: F401  (Windows-safe console output, see _console.py)
+import _quiet
 
 ALPHA = 0.05
 
@@ -406,7 +407,7 @@ def propensity_score(df: pd.DataFrame, treat: str, covs: list[str] | None = None
         print(f"  share with ps outside [0.1, 0.9]: {extreme:.1%} "
               + ("→ weak overlap: trim (Crump et al., 2009) or estimate the ATT only" if extreme > 0.05 else "→ overlap looks fine"))
         _print_findings(warn)
-    return ps
+    return _quiet.tell(ps, show, "causal.propensity_score")
 
 
 def _check_ps(ps, who: str) -> None:
@@ -779,7 +780,7 @@ def dml_sensitivity(res: dict, cf_y: float = 0.03, cf_d: float = 0.03, rho: floa
         print(f"  {rv_txt}; {rva_txt}.")
         print("  Benchmark these strengths against observed covariates with causal.dml_benchmark.")
         print(_dml_report_line(rho, "'bounds [a, b]'", rho_txt=f"{rho}", target="" if one else f"{target:.4f}"))
-    return out
+    return _quiet.tell(out, show, "causal.dml_sensitivity")
 
 
 def _split_mismatch(res: dict, rs: dict, n_long: int, n_short: int) -> str:
@@ -1026,7 +1027,7 @@ def dml_bounds(res: dict, bench: pd.DataFrame, kd=None, ky=None, rho="benchmark"
                                    rho_txt="" if rho == "benchmark" else _rho_g(rho)))
         for w in warns:
             print("  WARNING: " + w)
-    return out
+    return _quiet.tell(out, show, "causal.dml_bounds")
 
 
 # =============================================================================
@@ -1163,7 +1164,7 @@ def rdd(df: pd.DataFrame, y: str, x: str, cutoff: float = 0.0, h: float | None =
         print("  Conventional CI; for robust bias-corrected inference use rdrobust (Calonico, Cattaneo & Titiunik, 2014).")
         for w_ in rd_warns:
             print(f"  Warning: {w_}")
-    return out
+    return _quiet.tell(out, show, "causal.rdd")
 
 
 def density_test(x, cutoff: float = 0.0, bins: int | None = None, h: float | None = None) -> dict:
@@ -1483,7 +1484,7 @@ def did_design(df: pd.DataFrame, unit: str, time: str, d: str, cluster: str | No
             print("  WARNING: " + m)
         for m in ask:
             print("  ASK THE USER: " + m)
-    return out
+    return _quiet.tell(out, show, "causal.did_design")
 
 
 def event_study(df: pd.DataFrame, unit: str, time: str, y: str, event_time: str, leads: int = 4,
@@ -2119,7 +2120,7 @@ def att_gt(df: pd.DataFrame, unit: str, time: str, y: str, gvar: str, control: s
             print(f"  Cohorts dropped (base period g-{dlt}-1 outside the panel): {dropped}")
         for w in warns:
             print("  WARNING: " + w)
-    return out
+    return _quiet.tell(out, show, "causal.att_gt")
 
 
 def did_timing_sensitivity(df: pd.DataFrame, unit: str, time: str, y: str, gvar: str, max_shift: int = 2,
@@ -2504,7 +2505,7 @@ def did_imputation(df: pd.DataFrame, unit: str, time: str, y: str, gvar: str, an
                                                             "does not reject; this does not show parallel trends"))
         for w in warns:
             print("  WARNING: " + w)
-    return out
+    return _quiet.tell(out, show, "causal.did_imputation")
 
 
 def _bjs_cells(y: np.ndarray, ui: np.ndarray, ti: np.ndarray, tv: np.ndarray, gv: np.ndarray, n_u: int, n_t: int,
@@ -2627,7 +2628,7 @@ def did_compare(df: pd.DataFrame, unit: str, time: str, y: str, gvar: str, contr
                                                    f"no significant difference at alpha = {alpha:g}"))
         for w in warns:
             print("  WARNING: " + w)
-    return out
+    return _quiet.tell(out, show, "causal.did_compare")
 
 
 def _wald_block(b: np.ndarray, V: np.ndarray, R: np.ndarray):
@@ -2905,7 +2906,7 @@ def ccc_test(df: pd.DataFrame, y: str, covariates: list[str], group: str, time: 
         print(f"Selected: {sel} ({reason}). {advice}")
         for m_ in warns:
             print("  WARNING: " + m_)
-    return out
+    return _quiet.tell(out, show, "causal.ccc_test")
 
 
 def bacon_decomposition(df: pd.DataFrame, unit: str, time: str, y: str, gvar: str, show: bool = True) -> dict:
@@ -2994,7 +2995,7 @@ def bacon_decomposition(df: pd.DataFrame, unit: str, time: str, y: str, gvar: st
         print(by_type.to_string(float_format=lambda v: f"{v:.4f}"))
         for w_ in warns:
             print("  WARNING: " + w_)
-    return out
+    return _quiet.tell(out, show, "causal.bacon_decomposition")
 
 
 def twfe_weights(df: pd.DataFrame, unit: str, time: str, d: str, y: str | None = None, show: bool = True) -> dict:
@@ -3068,7 +3069,7 @@ def twfe_weights(df: pd.DataFrame, unit: str, time: str, d: str, y: str | None =
             print(f"  TWFE coefficient {beta:.4f}; sigma_fe {sigma_fe:.4f}")
         for m in warns:
             print("  WARNING: " + m)
-    return out
+    return _quiet.tell(out, show, "causal.twfe_weights")
 
 
 def twfe_covariate_diagnostic(df: pd.DataFrame, unit: str, time: str, y: str, gvar: str, covariates: list[str],
@@ -3223,7 +3224,7 @@ def twfe_covariate_diagnostic(df: pd.DataFrame, unit: str, time: str, y: str, gv
                              "no evidence against TWFE": "no evidence against TWFE on these checks (report both)."}[verdict])
         for m_ in warns:
             print("  WARNING: " + m_)
-    return out
+    return _quiet.tell(out, show, "causal.twfe_covariate_diagnostic")
 
 
 def synth(df: pd.DataFrame, unit: str, time: str, y: str, treated, t0, donors: list | None = None,
@@ -3936,7 +3937,7 @@ def did_single_treated(df: pd.DataFrame, unit: str, time: str, y: str, treated, 
         print("  HAC / Newey-West / Prais-Winsten p-values on this series over-reject with so few periods: not used.")
         for m in w:
             print("  " + m if m.startswith("NOTICE: ") else "  WARNING: " + m)
-    return out
+    return _quiet.tell(out, show, "causal.did_single_treated")
 
 
 # =============================================================================
@@ -4206,4 +4207,4 @@ def did_falsification(df: pd.DataFrame, unit: str, time: str, y: str, gvar: str,
         print("  Not rejecting a check never proves parallel trends or a valid design.")
         for m in warns:
             print("  " + m if m.startswith("NOTICE: ") else "  WARNING: " + m)
-    return out
+    return _quiet.tell(out, show, "causal.did_falsification")

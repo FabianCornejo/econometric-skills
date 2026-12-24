@@ -31,6 +31,7 @@ import numpy as np
 import pandas as pd
 from scipy import optimize, special, stats
 import _console  # noqa: F401  (Windows-safe console output, see _console.py)
+import _quiet
 
 ALPHA = 0.05
 
@@ -447,7 +448,7 @@ def sign_bias_test(z, show: bool = True, alpha: float = ALPHA, lags: int = 10) -
         if show:
             print("\nEngle-Ng sign-bias tests on standardized residuals: not computed")
             _print_findings(warns)
-        return out
+        return _quiet.tell(out, show, "volatility.sign_bias_test")
     fit = sm.OLS(y, X).fit()
     tab = pd.DataFrame({"coef": fit.params[1:], "t": fit.tvalues[1:], "p": fit.pvalues[1:]}, index=names)
     joint = float(len(y) * fit.rsquared)
@@ -473,7 +474,7 @@ def sign_bias_test(z, show: bool = True, alpha: float = ALPHA, lags: int = 10) -
         print(tab.to_string(float_format=_fmt))
         print(f"Joint n·R² = {joint:.3f}, p = {p_joint:.4f} → {out['verdict']}")
         _print_findings(warns)
-    return out
+    return _quiet.tell(out, show, "volatility.sign_bias_test")
 
 
 # =============================================================================
@@ -1632,7 +1633,7 @@ def garch_fit(r, vol: str = "garch", dist: str = "t", mean: str = "Constant", va
             print("Regressors in the variance:\n" + dummies.to_string(float_format=_fmt_sig))
         for w in warn:
             print("Warning:", w)
-    return out
+    return _quiet.tell(out, show, "volatility.garch_fit")
 
 
 # =============================================================================
@@ -1830,4 +1831,4 @@ def news_impact(fit: dict, shocks=(1.0, 2.0, 3.0), at="unconditional", alpha: fl
         elif vol == "egarch":
             print("every row has the same p: it is the Wald test of γ = 0")
         _print_findings(warns)
-    return out
+    return _quiet.tell(out, show, "volatility.news_impact")

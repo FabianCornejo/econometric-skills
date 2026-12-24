@@ -51,6 +51,7 @@ import pandas as pd
 from scipy import stats
 
 import _console  # noqa: F401  (Windows-safe console output, see _console.py)
+import _quiet
 
 ALPHA = 0.05
 _ALTS = ("two-sided", "less", "greater")
@@ -242,7 +243,7 @@ def describe_dist(x, name: str = "x", alpha: float = ALPHA, show: bool = True) -
         print("  kurtosis: moment ratio, normal = 3; excess_kurtosis: normal = 0 (Excel KURT, pandas .kurt())")
         for e in w:
             print(f"  WARNING: {e}")
-    return res
+    return _quiet.tell(res, show, "inference.describe_dist")
 
 
 # =============================================================================
@@ -304,7 +305,7 @@ def one_sample(x, mu0: float = 0.0, sigma: float | None = None, alternative: str
     if show:
         _print(res, [f"H0: mean {sym} {mu0:g}; statistic = {stat:.4g}" + (f", df = {df:g}" if np.isfinite(df) else "")
                      + f"; Cohen's d = {d:.3g} (Hedges' g = {g:.3g})"])
-    return res
+    return _quiet.tell(res, show, "inference.one_sample")
 
 
 def two_sample(x, y, paired: bool = False, equal_var: bool = False, alternative: str = "two-sided",
@@ -347,7 +348,7 @@ def two_sample(x, y, paired: bool = False, equal_var: bool = False, alternative:
         if show:
             _print(res, [f"t = {stat:.4g}, df = {df}; d_z = {dz:.3g}; correlation within pairs = {r:.3g} "
                          "(the higher it is, the more pairing gains over two independent samples)"])
-        return res
+        return _quiet.tell(res, show, "inference.two_sample")
 
     a, ma = _clean(x, labels[0])
     b, mb = _clean(y, labels[1])
@@ -390,7 +391,7 @@ def two_sample(x, y, paired: bool = False, equal_var: bool = False, alternative:
         _print(res, [f"means {m1:.4g} vs {m2:.4g}; SDs {np.sqrt(v1):.4g} vs {np.sqrt(v2):.4g}; n {n1} vs {n2}",
                      f"t = {stat:.4g}, df = {df:.4g}; Cohen's d = {d:.3g} (Hedges' g = {g:.3g}); "
                      f"Brown-Forsythe test of equal variances p = {bf.pvalue:.3g}"])
-    return res
+    return _quiet.tell(res, show, "inference.two_sample")
 
 
 # =============================================================================
@@ -417,7 +418,7 @@ def variance_test(x, y=None, sigma2: float | None = None, groups: list | None = 
         if show:
             _print(res, [f"Brown-Forsythe W = {bf.statistic:.4g} (p = {bf.pvalue:.3g}); Bartlett = {bt.statistic:.4g} "
                          f"(p = {bt.pvalue:.3g}, assumes normality)"])
-        return res
+        return _quiet.tell(res, show, "inference.variance_test")
 
     a, _ = _clean(x)
     n1 = a.size
@@ -475,7 +476,7 @@ def variance_test(x, y=None, sigma2: float | None = None, groups: list | None = 
                                "(two or more samples) or a bootstrap CI.")
     if show:
         _print(res, extra)
-    return res
+    return _quiet.tell(res, show, "inference.variance_test")
 
 
 # =============================================================================
@@ -549,7 +550,7 @@ def proportion_ci(count: int, nobs: int, method: str = "wilson", alpha: float = 
                                "unreliable here; use Wilson or Clopper-Pearson.")
     if show:
         _print(res, ["all methods:\n" + tab.to_string(float_format=lambda v: f"{v:.4f}")])
-    return res
+    return _quiet.tell(res, show, "inference.proportion_ci")
 
 
 def proportion_test(count, nobs, value: float | None = None, alternative: str = "two-sided",
@@ -585,7 +586,7 @@ def proportion_test(count, nobs, value: float | None = None, alternative: str = 
                       statistic=float(z), p_score=p_score, p_exact=p_exact)
         if show:
             _print(res, [f"x = {x} of {n}; score z = {z:.4g} (p = {p_score:.3g}); exact binomial p = {p_exact:.3g}"])
-        return res
+        return _quiet.tell(res, show, "inference.proportion_test")
 
     if not all(isinstance(v, (list, tuple, np.ndarray, pd.Series)) for v in (count, nobs)):
         cs, ns_ = [], []          # a set, a generator or a dict has no order (review r2 of v2.11.2)
@@ -622,7 +623,7 @@ def proportion_test(count, nobs, value: float | None = None, alternative: str = 
         res["warnings"].append(f"an expected count is below 5: use Fisher's exact p = {p_fisher:.3g} instead of the z test.")
     if show:
         _print(res, [f"proportions {p1:.4g} vs {p2:.4g}; z = {z:.4g}; Fisher exact p = {p_fisher:.3g}"])
-    return res
+    return _quiet.tell(res, show, "inference.proportion_test")
 
 
 def n_for_proportion(margin: float, p: float | None = None, alpha: float = ALPHA,
@@ -763,7 +764,7 @@ def chisq_fit(data=None, dist: str | None = None, observed=None, expected_probs=
         w.append("after pooling, more than 20% of cells still expect fewer than 5: the chi-square approximation is rough.")
     if show:
         _print(res, [table.to_string(float_format=lambda v: f"{v:.3f}"), f"chi2 = {stat:.4g}, df = {df}"])
-    return res
+    return _quiet.tell(res, show, "inference.chisq_fit")
 
 
 def normality(x, alpha: float = ALPHA, show: bool = True) -> dict:
@@ -811,7 +812,7 @@ def normality(x, alpha: float = ALPHA, show: bool = True) -> dict:
         _print(res, [tests.to_string(float_format=lambda v: f"{v:.4g}"),
                      f"skewness {res['skewness']:.3g}, excess kurtosis {res['excess_kurtosis']:.3g}; "
                      f"QQ correlation {r:.4f} (data in res['qq'] for the plot)"])
-    return res
+    return _quiet.tell(res, show, "inference.normality")
 
 
 # =============================================================================
@@ -907,7 +908,7 @@ def contingency(table=None, data: pd.DataFrame | None = None, row: str | None = 
                      f"{strat.oddsratio_pooled:.3g}; Breslow-Day (common odds ratio) p = {bd.pvalue:.3g}")
     if show:
         _print(res, extra)
-    return res
+    return _quiet.tell(res, show, "inference.contingency")
 
 
 # =============================================================================
@@ -997,7 +998,7 @@ def nonparametric(x, y=None, paired: bool = False, mu0: float = 0.0, alternative
         res["warnings"].append("one-sided test: the interval is a one-sided bound matching the alternative.")
     if show:
         _print(res, extra)
-    return res
+    return _quiet.tell(res, show, "inference.nonparametric")
 
 
 SERIAL_PRODUCT_MIN = 0.1   # v2.12.6, correlation_test: product of lag-1 autocorrelations from which it warns
@@ -1060,7 +1061,7 @@ def correlation_test(x, y, method: str = "pearson", alpha: float = ALPHA, show: 
     res["warnings"].append("a correlation is not an effect: confounders and reverse causation are not addressed.")
     if show:
         _print(res)
-    return res
+    return _quiet.tell(res, show, "inference.correlation_test")
 
 
 # =============================================================================

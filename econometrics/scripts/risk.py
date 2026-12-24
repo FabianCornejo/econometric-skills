@@ -44,6 +44,7 @@ import warnings
 import numpy as np
 import pandas as pd
 from scipy import special, stats
+import _quiet
 
 
 # ---------------------------------------------------------------------------
@@ -359,7 +360,7 @@ def var_garch(r: pd.Series, alpha: float = 0.01, window: int = 1000, refit_every
     if show and warns:
         print("var_garch:")
         _print_findings(warns)
-    return out
+    return _quiet.tell(out, show, "risk.var_garch")
 
 
 # ---------------------------------------------------------------------------
@@ -729,7 +730,7 @@ def backtest_var(r: pd.Series, var_dict: dict[str, pd.Series], alpha: float = 0.
                 print(f"    {w_['level'].upper()}: {w_['message']}. Action: {w_['action']}")
         print("  Among models that pass, prefer the lower average VaR (less capital for the same coverage).")
     tab.attrs["warnings"] = {k_: list(r_["warnings"]) for k_, r_ in rows.items()}
-    return tab
+    return _quiet.tell(tab, show, "risk.backtest_var")
 
 
 
@@ -860,7 +861,7 @@ def gpd_fit(r: pd.Series, q: float = 0.95, alpha: float = 0.01, threshold: float
             print(stab.to_string(index=False, float_format=lambda v: f"{v:.4f}"))
         for w in warn:
             print("  WARNING:", w)
-    return out
+    return _quiet.tell(out, show, "risk.gpd_fit")
 
 
 def var_evt(r: pd.Series, alpha: float = 0.01, window: int = 1000, q: float = 0.90,
@@ -1001,7 +1002,7 @@ def es_backtest(r: pd.Series, var: pd.Series, es: pd.Series, alpha: float = 0.02
         print("  " + ("; ".join(verdict) if verdict else "no evidence that ES is underestimated at 5%"))
         for w in warn:
             print("  WARNING:", w)
-    return out
+    return _quiet.tell(out, show, "risk.es_backtest")
 
 
 def fz_loss(r: pd.Series, var: pd.Series, es: pd.Series, alpha: float = 0.025) -> pd.Series:

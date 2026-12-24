@@ -40,6 +40,7 @@ import warnings
 
 import numpy as np
 import pandas as pd
+import _quiet
 
 
 def top_decile_lift(y, p, frac: float = 0.10) -> float:
@@ -355,7 +356,7 @@ def logit_leaf_model(df: pd.DataFrame, y: str, x: list[str], max_depth: int = 3,
             print("  WARNING: " + note)
         print("  Segments are data-driven hypotheses about heterogeneity; check that they are stable across seeds "
               "(leaf_model_stability).")
-    return out
+    return _quiet.tell(out, show, "segments.logit_leaf_model")
 
 
 def leaf_model_stability(df: pd.DataFrame, y: str, x: list[str], seeds=range(5), show: bool = True,

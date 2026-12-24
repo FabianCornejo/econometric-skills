@@ -42,6 +42,7 @@ import numpy as np
 import pandas as pd
 from scipy import optimize, special, stats
 import _console  # noqa: F401  (Windows-safe console output, see _console.py)
+import _quiet
 
 _RESTRICTIONS = ("relative_magnitude", "smoothness")
 _LP_OPTS = {"presolve": True}
@@ -918,7 +919,7 @@ def honest_did(betahat, sigma, n_pre: int, n_post: int, restriction: str = "rela
             print("M = 0: the violation is the linear extrapolation of the pre-trend; M bounds the change in its slope "
                   "per period.")
         _print_findings(warns)
-    return out
+    return _quiet.tell(out, show, "did_sensitivity.honest_did")
 
 
 def _sd_scale(b, sig, K, T, l, alpha, target_width):

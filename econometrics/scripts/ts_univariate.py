@@ -38,6 +38,7 @@ import numpy as np
 import pandas as pd
 from scipy import optimize, stats
 import _console  # noqa: F401  (Windows-safe console output, see _console.py)
+import _quiet
 
 ALPHA = 0.05
 
@@ -459,7 +460,7 @@ def ts_identify(y, nlags: int = 24, alpha: float = ALPHA, max_pq: int = 3, show:
             print("•", line)
         if best:
             print(f"• BIC grid (p, q ≤ {max_pq}) picks ARMA{best}")
-    return out
+    return _quiet.tell(out, show, "ts_univariate.ts_identify")
 
 
 # =============================================================================
@@ -568,7 +569,7 @@ def detrend(y, method: str = "hp", lamb: float | None = None, freq: str | None =
                   f"by about that much as data arrive")
         for w in warn:
             print("Note:", w)
-    return out
+    return _quiet.tell(out, show, "ts_univariate.detrend")
 
 
 # =============================================================================
@@ -726,7 +727,7 @@ def adf_bootstrap(y, trend: str = "c", lags: int | None = None, lag_rule: str = 
         print("→", out["verdict"])
         for w in warn:
             print("Warning:", w)
-    return out
+    return _quiet.tell(out, show, "ts_univariate.adf_bootstrap")
 
 
 # =============================================================================
@@ -1042,7 +1043,7 @@ def sup_wald(y, X=None, trim: float = 0.15, B: int = 499, ar_max: int = 4, seed:
         print("→", out["verdict"])
         for w in warn:
             print("Warning:", w)
-    return out
+    return _quiet.tell(out, show, "ts_univariate.sup_wald")
 
 
 # =============================================================================
@@ -1283,4 +1284,4 @@ def combine_forecasts(actual, forecasts: pd.DataFrame, method: str = "equal", tr
         print(tab.to_string(float_format=_fmt))
         for wn in warn:
             print("Warning:", wn)
-    return out
+    return _quiet.tell(out, show, "ts_univariate.combine_forecasts")

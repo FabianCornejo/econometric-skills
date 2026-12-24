@@ -26,6 +26,7 @@ import warnings
 
 import numpy as np
 import pandas as pd
+import _quiet
 
 
 def _relabel_by(values: pd.Series, labels: np.ndarray) -> tuple[np.ndarray, dict]:
@@ -400,7 +401,7 @@ def regime_summary(returns: pd.Series, labels: pd.Series, periods: int = 252, sh
     out.attrs["warnings"] = warns
     if show and warns:
         _print_findings(warns)
-    return out
+    return _quiet.tell(out, show, "regimes.regime_summary")
 
 
 def compare_labels(a: pd.Series, b: pd.Series) -> dict:

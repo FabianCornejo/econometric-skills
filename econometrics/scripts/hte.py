@@ -43,6 +43,7 @@ import warnings
 import numpy as np
 import pandas as pd
 from scipy import stats
+import _quiet
 
 ALPHA = 0.05
 METHODS = ("dr", "linear_dml", "forest", "t_learner", "s_learner", "x_learner")
@@ -590,4 +591,4 @@ def policy_value(res: dict, treat, cost: float = 0.0, idx=None, learned_on=None,
               f"rule treats {p_.mean():.1%})")
         print(out[["estimate", "se", "ci_low", "ci_high", "p"]].to_string(float_format=lambda v: f"{v:.4g}"))
         _print_findings(warn)
-    return out
+    return _quiet.tell(out, show, "hte.policy_value")

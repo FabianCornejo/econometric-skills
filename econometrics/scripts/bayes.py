@@ -33,6 +33,7 @@ import numpy as np
 import pandas as pd
 from scipy import stats
 import _console  # noqa: F401  (Windows-safe console output, see _console.py)
+import _quiet
 
 CRED = 0.95
 _SMALL_N_KNOWN_SIGMA = 30      # normal_mean: below this n, sigma equal to the sample SD is flagged
@@ -262,7 +263,7 @@ def beta_binomial(k: int, n: int, prior=(1, 1), cred: float = CRED, threshold: f
             print("Sensitivity to the prior:")
             print(table[cols].round(4).to_string())
         _print_findings(warns)
-    return out
+    return _quiet.tell(out, show, "bayes.beta_binomial")
 
 
 # =============================================================================
@@ -543,4 +544,4 @@ def normal_mean(x=None, *, mean: float | None = None, sd: float | None = None, n
             print("Sensitivity to the prior:")
             print(table[cols].round(6).to_string())
         _print_findings(warns)
-    return out
+    return _quiet.tell(out, show, "bayes.normal_mean")

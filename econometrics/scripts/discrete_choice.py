@@ -27,6 +27,7 @@ import statsmodels.api as sm
 import statsmodels.formula.api as smf
 from scipy import stats
 import _console  # noqa: F401  (Windows-safe console output, see _console.py)
+import _quiet
 
 ALPHA = 0.05
 _INTERCEPT = ("Intercept", "const")
@@ -216,7 +217,7 @@ def binary_effects(formula: str, data: pd.DataFrame, cov_type: str = "HC1", lpm_
         print(cls[["accuracy", "sensitivity", "specificity", "AUC"]].to_string(float_format=_fmt))
         for w in warn:
             print("Warning:", w)
-    return out
+    return _quiet.tell(out, show, "discrete_choice.binary_effects")
 
 
 def heckman(outcome: str, selection: str, data: pd.DataFrame, alpha: float = ALPHA, show: bool = True) -> dict:
@@ -310,4 +311,4 @@ def heckman(outcome: str, selection: str, data: pd.DataFrame, alpha: float = ALP
         print(comp.to_string(float_format=_fmt))
         for w in warn:
             print("Warning:", w)
-    return out
+    return _quiet.tell(out, show, "discrete_choice.heckman")
