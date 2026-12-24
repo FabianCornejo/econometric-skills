@@ -119,8 +119,8 @@ check("interpretation-rules.md has the section of v2.12.28 before the one of v2.
 SAMPLE = ("Of the 138 functions outside `reporting` that take `show`, 83 return warnings",
           "the test suite makes 73 of them return one, with no disagreement with the reading",
           "26 scripts delivered in saved Claude Code sessions", "25 were run again (one passed 15 minutes)",
-          "574 calls made by the script with `show=False`, 438 of which returned a warning, 1,699 warnings in 16 of the "
-          "scripts", "838 of them are in the script's own output", "488 from one function in one script, a bootstrap that "
+          "574 calls made by the script with `show=False`, 437 of which returned a warning, 1,698 warnings in 15 of the "
+          "scripts", "837 of them are in the script's own output", "488 from one function in one script, a bootstrap that "
           "refits a model 400 times, and 17 in 8 scripts and 5 functions (`inference.describe_dist` 11, "
           "`sequential.peeking_size` 3, `volatility.garch_fit`, `causal.att_gt` and `ts_univariate.ts_identify` 1 each)",
           "The answers of those sessions were not read", "804 warnings of the bootstrap",
@@ -147,10 +147,13 @@ import risk  # noqa: E402
 rng = np.random.default_rng(2122800)
 
 
+_base = np.exp(np.random.default_rng(2122800).normal(size=30))
+
+
 def skewed(k):
-    """A series with outliers, skewness and heavy tails: describe_dist returns three warnings, with other numbers
-    for each k."""
-    return pd.Series(np.r_[np.exp(rng.normal(size=24)), 300.0 + 10 * k], name="income")
+    """A series with outliers, skewness and heavy tails: describe_dist returns three warnings, one of each kind, with
+    other numbers as k changes (fixed data: the same series for the same k)."""
+    return pd.Series(np.r_[_base * (1 + 0.07 * k), 9.0 + 1.5 * k, 14.0 + 2.5 * k], name="income")
 
 
 def _example_line():
@@ -168,19 +171,28 @@ check("the line both texts give as the example is the line describe_dist prints 
 
 def _five_then_one_line():
     fresh()
-    outs = [said(inference.describe_dist, skewed(k), show=False)[0] for k in range(9)]
-    n = [o.count("\n") for o in outs]
-    kinds = [ln for ln in outs[5].split("\n") if ln]
-    return (n == [4, 4, 4, 4, 4, 3, 0, 0, 0]
-            and all("5 texts of this kind of warning were printed in full; the next ones are not printed in this process "
-                    'and are in result["warnings"]. Kind: ' in ln for ln in kinds)
-            and all("#" in ln.split("Kind: ")[1] for ln in kinds), (n, outs[5]))
+    runs = [said(inference.describe_dist, skewed(k), show=False) for k in range(9)]
+    screen = "".join(o for o, _ in runs)
+    good, seen = True, []
+    for word in ("outside Tukey's fences", "skewness", "excess kurtosis"):         # the three kinds
+        texts = []
+        for _, r in runs:
+            texts += [w for w in r["warnings"] if word in w and w not in texts]
+        seen.append(len(texts))
+        good = (good and len(texts) >= 6 and all(screen.count("    WARNING: " + t + "\n") == 1 for t in texts[:5])
+                and all(t not in screen for t in texts[5:]))
+    cap = [ln for ln in screen.split("\n")
+           if "5 texts of this kind of warning were printed in full; the next ones are not printed in this process "
+              'and are in result["warnings"]. Kind: ' in ln]
+    return (good and len(cap) == 3 and len(set(cap)) == 3 and all("#" in ln.split("Kind: ")[1] for ln in cap)
+            and runs[-1][0] == "" and all(len(r["warnings"]) == 3 for _, r in runs), (seen, len(cap), runs[-1][0]))
 
 
 check("'at most five texts of one kind', 'one line says that the next ones of that kind are not printed', 'that line "
       "is printed once' and 'a call whose warnings are all past the five prints nothing' (both texts), tried on nine "
-      "calls of describe_dist with other numbers: five calls in full, at the sixth one line for each of the three "
-      "kinds, with '#' for the numbers, then nothing", _five_then_one_line)
+      "calls of describe_dist, each with three warnings and six or more different texts of each kind in all: the "
+      "first five texts of each kind are on the screen once, the later ones are not, there is one line for each of "
+      "the three kinds, with '#' for the numbers, and the last call prints nothing", _five_then_one_line)
 
 
 def _printed_before():

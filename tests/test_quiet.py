@@ -163,7 +163,7 @@ check("the kind in the line is cut at 70 characters, with '...'", outs[5].endswi
 # a line the output cannot encode
 fresh()
 raw = io.BytesIO()
-stream = io.TextIOWrapper(raw, encoding="ascii", errors="strict")
+stream = io.TextIOWrapper(raw, encoding="ascii", errors="strict", newline="\n")   # "\n" also on Windows
 try:
     with contextlib.redirect_stdout(stream):
         back = _quiet.tell({"warnings": ["the bound β̃ → 0"]}, False, "mod.enc")
