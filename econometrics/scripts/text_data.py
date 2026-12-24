@@ -35,6 +35,7 @@ import warnings
 
 import numpy as np
 import pandas as pd
+import _console  # noqa: F401  (Windows-safe console output, see _console.py)
 
 PT_STOPWORDS = set("""
 a à ao aos aquela aquelas aquele aqueles aquilo as às até com como da das de dela delas dele deles depois do

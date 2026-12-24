@@ -63,6 +63,7 @@ import warnings
 import numpy as np
 import pandas as pd
 from scipy import stats
+import _console  # noqa: F401  (Windows-safe console output, see _console.py)
 
 ALPHA = 0.05
 

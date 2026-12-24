@@ -6,7 +6,8 @@ raises UnicodeEncodeError in the middle of the run. The modules print such chara
 summaries. The fix is scripts/_console.py, imported by those modules.
 
 Checks: every module whose print() calls (or calls of reporting._out, since v2.12.27) hold a character cp1252
-cannot encode imports _console;
+cannot encode imports _console; so does every module with such a character in any other string outside its docstrings
+(v2.12.28: a text it returns, which the caller's script prints);
 so does every test or worked example with such a character in its strings (directly, or through
 examples/_setup.py); with stdout forced to strict cp1252 (on any OS, so the Linux CI catches a regression too), each of
 those modules imports and prints an arrow without error, and causal.propensity_score prints its
@@ -118,8 +119,32 @@ for p in sorted([*(ROOT / "tests").glob("test_*.py"), *(ROOT / "examples").glob(
 check("tests and examples with such characters in their strings import _console (directly or via _setup)",
       not loose, ("missing: " + ", ".join(loose)) if loose else "")
 
+# v2.12.28: a module can hold such a character in a string that it returns and never prints (a lesson, a row label,
+# a column name): the scan of print() calls does not see it, and a script that imports only that module and prints
+# what the function returned stopped with UnicodeEncodeError on a strict cp1252 output (simulation, finance_empirics
+# and text_data, until v2.12.27). Every module with such a character in a string outside its docstrings imports
+# _console, and the list is written here, as the one above.
+holders, bare = [], []
+for p in sorted(SCRIPTS.glob("*.py")):
+    if p.name.startswith("_"):
+        continue
+    tree = ast.parse(p.read_text(encoding="utf-8"))
+    if unencodable_strings(tree):
+        holders.append(p.stem)
+        if not imports_console(tree):
+            bare.append(p.name)
+check(f"modules with such a character in any string outside their docstrings import _console ({len(holders)} modules)",
+      holders and not bare, ("missing: " + ", ".join(bare)) if bare else "")
+HOLDING = ["causal", "data_prep", "diagnostics", "discrete_choice", "finance_empirics", "forecasting", "multivariate",
+           "reporting", "simulation", "specification", "state_space", "systems", "text_data", "ts_univariate",
+           "volatility"]
+check(f"those modules are the {len(HOLDING)} listed in this file: the {len(PRINTING)} that print such a character and "
+      "finance_empirics, simulation and text_data, which return one",
+      holders == HOLDING and set(PRINTING) <= set(HOLDING)
+      and sorted(set(HOLDING) - set(PRINTING)) == ["finance_empirics", "simulation", "text_data"], f"found: {holders}")
+
 # ---------------------------------------------------------------- 2. strict cp1252 output
-for m in affected:
+for m in holders:
     r = run(f"import {m}\nprint('\\u2192 ok')\n", "cp1252")
     check(f"strict cp1252 stdout: import {m}, print an arrow, exit 0",
           r.returncode == 0 and b"? ok" in r.stdout, last_line(r.stderr))
@@ -138,6 +163,29 @@ for spec in ("cp1252", "cp1252:surrogateescape"):  # the second is what a PowerS
     r = run(real, spec)
     check(f"{spec} stdout: causal.propensity_score prints its overlap summary and exits 0",
           r.returncode == 0 and b"overlap" in r.stdout and b"done" in r.stdout, last_line(r.stderr))
+
+# v2.12.28: the three modules that return such a character. The script imports only that module and prints what the
+# function returned; before, each of these stopped with UnicodeEncodeError (exit code 1) at the print.
+RETURNED = {
+    "simulation": ("r = simulation.demo_multicollinearity(rhos=(0.0, 0.9), R=20, n=50)\nprint(r['lesson'])\n",
+                   "demo_multicollinearity: the lesson"),
+    "finance_empirics": ("import numpy as np, pandas as pd\nrng = np.random.default_rng(1)\n"
+                         "ix = pd.bdate_range('2024-01-01', periods=120)\n"
+                         "rm = pd.Series(rng.normal(0, .01, 120), ix)\n"
+                         "ri = 1.1 * rm + pd.Series(rng.normal(0, .01, 120), ix)\n"
+                         "r = finance_empirics.market_model(ri, rm)\nprint(r['tests'].to_string())\n",
+                         "market_model: the table of tests"),
+    "text_data": ("A = ['bom otimo gostei recomendo excelente', 'adorei perfeito bom produto otimo']\n"
+                  "B = ['ruim pessimo odiei defeito quebrado', 'horrivel ruim atraso pessimo devolvi']\n"
+                  "texts = [A[i % 2] + ' item%d' % i for i in range(40)] + [B[i % 2] + ' item%d' % i for i in range(40)]\n"
+                  "r = text_data.train_classifier(texts, ['pos'] * 40 + ['neg'] * 40, show=False)\n"
+                  "print(r['top_features'].head(3).to_string())\n", "train_classifier: the top features"),
+}
+for m, (body, what) in RETURNED.items():
+    r = run(f"import {m}\n{body}print('end')\n", "cp1252")
+    check(f"strict cp1252 stdout: a script that imports only {m} prints what it returned ({what}) and exits 0, with "
+          "'?' for the character cp1252 lacks",
+          r.returncode == 0 and b"?" in r.stdout and b"end" in r.stdout, last_line(r.stderr))
 
 # ---------------------------------------------------------------- 3. UTF-8 output is unchanged
 r = run("import causal\nprint('\\u2192 ok')\n", "utf-8")
