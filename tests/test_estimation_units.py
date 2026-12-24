@@ -877,11 +877,11 @@ UNDO += [('    if hac_lags is not None:\n        # v2.12.18: a rule by name ("an
          ('\n             A number only (v2.12.18): the rules "auto" and "andrews" of emm and indirect_inference do not exist\n             here, and a name is refused with a message that says so.', '')]
 # v2.12.28: four documented edits in gmm and lr_test: the sentence on show=False in each docstring and the result
 # handed to _quiet.tell at each return (with show=False a returned warning is printed). Undone here new -> old.
-UNDO += [('\n    show=False does not silence a warning (v2.12.28): a call from outside the skill prints each returned warning whose\n    text it had not yet printed in the process, up to five texts of a kind (scripts/_quiet.py).\n\n    moments(theta, *args) returns the n x m matrix of moment contributions g_i(theta), one row per',
+UNDO += [('\n    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)\n    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).\n\n    moments(theta, *args) returns the n x m matrix of moment contributions g_i(theta), one row per',
           '\n    moments(theta, *args) returns the n x m matrix of moment contributions g_i(theta), one row per'),
          ('        _print_findings(warns)\n    return _quiet.tell(out, show, "estimation.gmm")\n',
           '        _print_findings(warns)\n    return out\n'),
-         ('      "warnings"  list of dicts with keys ["level", "message", "action"]\n\n    show=False does not silence a warning (v2.12.28): a call from outside the skill prints each returned warning whose\n    text it had not yet printed in the process, up to five texts of a kind (scripts/_quiet.py).\n',
+         ('      "warnings"  list of dicts with keys ["level", "message", "action"]\n\n    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)\n    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).\n',
           '      "warnings"  list of dicts with keys ["level", "message", "action"]\n'),
          ('        _print_findings(warns)\n    return _quiet.tell(out, show, "estimation.lr_test")\n',
           '        _print_findings(warns)\n    return out\n')]
