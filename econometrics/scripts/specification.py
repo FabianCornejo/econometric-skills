@@ -331,8 +331,9 @@ def oster(res_uncontrolled, res_controlled, focal: str, r_max: float | None = No
           exact: bool = True, show: bool = False) -> dict:
     """Coefficient stability (Oster, 2019): the approximate estimator and, with exact=True, the exact one.
 
-    show=False does not silence a warning (v2.12.28): a call from outside the skill prints each returned warning whose
-    text it had not yet printed in the process, up to five texts of a kind (scripts/_quiet.py).
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
+    show=False is the default of this function: a call that does not pass `show` prints them too.
 
     res_uncontrolled: y on the focal variable alone (plus an intercept); res_controlled: adds the observed
     controls. Same sample, unweighted OLS (statsmodels). Both fits must have an intercept: without one
@@ -952,8 +953,9 @@ def ovb_bounds(res, treatment: str, benchmarks, kd=None, ky=None, q: float = 1.0
     covariate (or group of covariates) could do to the estimate of `treatment`. Replicates R's
     sensemakr::ovb_bounds (partial-R² bound, reduce = TRUE) and adds the k that would remove 100·q% of it.
 
-    show=False does not silence a warning (v2.12.28): a call from outside the skill prints each returned warning whose
-    text it had not yet printed in the process, up to five texts of a kind (scripts/_quiet.py).
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
+    show=False is the default of this function: a call that does not pass `show` prints them too.
 
     benchmarks  a regressor name, or a list whose items are regressor names, categorical names ("C(g)" or "g":
                 the group of its dummies, grouped as `sensitivity` groups them) or dicts {label: [terms]} for
@@ -1310,8 +1312,8 @@ def linear_restriction_test(formula: str, data: pd.DataFrame, restrictions, cov_
                             alpha: float = ALPHA, show: bool = True) -> dict:
     """Test H0: Rβ = r in an OLS model, with the restricted estimates (Wooldridge ch. 4.5; Greene ch. 5).
 
-    show=False does not silence a warning (v2.12.28): a call from outside the skill prints each returned warning whose
-    text it had not yet printed in the process, up to five texts of a kind (scripts/_quiet.py).
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
 
     restrictions: a string in the formula's names ("educ = exper", "x1 = 0, x2 = 0", "x1 + x2 = 1") or (R, r).
     Classical errors (default): F = [(SSR_r − SSR_ur)/q] / [SSR_ur/(n − k)], computed from the sums of
@@ -1377,8 +1379,8 @@ def prais_winsten(formula: str, data: pd.DataFrame, method: str = "prais", max_i
                   cov_type: str = "nonrobust", time: str | None = None, alpha: float = ALPHA, show: bool = True) -> dict:
     """Feasible GLS for AR(1) errors, u_t = ρu_{t−1} + e_t (Wooldridge ch. 12.3), iterated to convergence.
 
-    show=False does not silence a warning (v2.12.28): a call from outside the skill prints each returned warning whose
-    text it had not yet printed in the process, up to five texts of a kind (scripts/_quiet.py).
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
 
     method="prais" (Prais-Winsten) keeps the first observation, scaled by √(1 − ρ²); method="cochrane"
     (Cochrane-Orcutt) drops it. ρ̂ = Σû_tû_{t−1}/Σû²_{t−1} from the residuals of the current estimates,

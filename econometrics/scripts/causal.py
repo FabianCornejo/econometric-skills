@@ -263,8 +263,8 @@ def propensity_score(df: pd.DataFrame, treat: str, covs: list[str] | None = None
       .attrs["warnings"]  list of dicts with keys ["level", "message", "action"]
     Example: ps = propensity_score(df, "t", ["x1", "x2"]); ps.attrs["warnings"]
 
-    show=False does not silence a warning (v2.12.28): a call from outside the skill prints each returned warning whose
-    text it had not yet printed in the process, up to five texts of a kind (scripts/_quiet.py).
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
 
     Refuses (ValueError with the action to take, v2.12.5) when the logit has no estimate to report: separation
     (some covariate or combination predicts the treatment perfectly, complete or quasi-complete; decided before
@@ -651,8 +651,8 @@ def dml_sensitivity(res: dict, cf_y: float = 0.03, cf_d: float = 0.03, rho: floa
     """Omitted-variable sensitivity for DML-PLR (Chernozhukov, Cinelli, Newey, Sharma & Syrgkanis 2022,
     "Long Story Short"), the machine-learning analogue of Cinelli-Hazlett (2020).
 
-    show=False does not silence a warning (v2.12.28): a call from outside the skill prints each returned warning whose
-    text it had not yet printed in the process, up to five texts of a kind (scripts/_quiet.py).
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
 
     A latent confounder A, if added, would move theta by at most
         |theta_short - theta_long| <= |rho| * S * sqrt( cf_y * cf_d / (1 - cf_d) ),
@@ -896,8 +896,8 @@ def dml_bounds(res: dict, bench: pd.DataFrame, kd=None, ky=None, rho="benchmark"
     of arXiv 2112.13398v5, Appendix E in v6):
     the benchmark's gains are scaled by k, cf_y = ky * gain_y and cf_d = kd * gain_d.
 
-    show=False does not silence a warning (v2.12.28): a call from outside the skill prints each returned warning whose
-    text it had not yet printed in the process, up to five texts of a kind (scripts/_quiet.py).
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
 
     res    the dict of dml_plr (with its residuals); bench  the DataFrame of dml_benchmark (or any with columns
            gain_y, gain_d and rho, one row per benchmark).
@@ -1117,8 +1117,8 @@ def rdd(df: pd.DataFrame, y: str, x: str, cutoff: float = 0.0, h: float | None =
     is exact: "F" is inf and a warning says the fuzzy estimate is the sharp jump divided by the first-stage jump
     (before: an F of 1e31).
 
-    show=False does not silence a warning (v2.12.28): a call from outside the skill prints each returned warning whose
-    text it had not yet printed in the process, up to five texts of a kind (scripts/_quiet.py).
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
     """
     import statsmodels.api as sm
     d = df.dropna(subset=[y, x] + (covs or []) + ([fuzzy] if fuzzy else [])).copy()
@@ -1260,8 +1260,8 @@ def did_design(df: pd.DataFrame, unit: str, time: str, d: str, cluster: str | No
     fit it? Classifies the panel into the five designs of de Chaisemartin & D'Haultfœuille's guide "Which
     difference-in-differences estimator should I use?" (Credible Answers):
 
-    show=False does not silence a warning (v2.12.28): a call from outside the skill prints each returned warning whose
-    text it had not yet printed in the process, up to five texts of a kind (scripts/_quiet.py).
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
 
       canonical               binary, absorbing, every treated unit starts at the same date, never-treated units
       staggered               binary, absorbing, adoption at different dates
@@ -1874,8 +1874,8 @@ def att_gt(df: pd.DataFrame, unit: str, time: str, y: str, gvar: str, control: s
     takes effect): post cells (t >= g-δ) use base g-δ-1, not-yet controls must be untreated
     until t+δ. Pre-period cells use the short (t-1) base.
 
-    show=False does not silence a warning (v2.12.28): a call from outside the skill prints each returned warning whose
-    text it had not yet printed in the process, up to five texts of a kind (scripts/_quiet.py).
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
 
     Covariates (parallel trends that hold only conditional on X; Caetano & Callaway 2024):
     covariates = columns entered in LEVELS, never differenced away (that is what removes
@@ -2323,8 +2323,8 @@ def did_imputation(df: pd.DataFrame, unit: str, time: str, y: str, gvar: str, an
     staggered adoption next to att_gt (v2.5.0). gvar = first treated period (0 or NaN = never treated); a binary,
     absorbing treatment (check with did_design). The panel may be unbalanced.
 
-    show=False does not silence a warning (v2.12.28): a call from outside the skill prints each returned warning whose
-    text it had not yet printed in the process, up to five texts of a kind (scripts/_quiet.py).
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
 
     1. Unit and period fixed effects are fitted by OLS on the untreated observations only (never-treated units, and
        treated units before g − anticipation), so treated outcomes never enter the counterfactual model.
@@ -2547,8 +2547,8 @@ def did_compare(df: pd.DataFrame, unit: str, time: str, y: str, gvar: str, contr
     the two families are always close except where pre-trend tests reject, so a significant gap is a finding that
     points to the pre-trends, not a choice between two numbers.
 
-    show=False does not silence a warning (v2.12.28): a call from outside the skill prints each returned warning whose
-    text it had not yet printed in the process, up to five texts of a kind (scripts/_quiet.py).
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
 
     Same target: both are averaged over the post-period (cohort, period) cells that both define, with the cohort sizes
     of att_gt as weights (its simple aggregation); cells that only one route estimates (a cohort without a base period
@@ -2687,8 +2687,8 @@ def ccc_test(df: pd.DataFrame, y: str, covariates: list[str], group: str, time: 
     common causal covariates (CCC) assumption of Karim & Webb (2024, "Good Controls Gone Bad"),
     written from the method's description (no code from the authors' restricted-license ccctest).
 
-    show=False does not silence a warning (v2.12.28): a call from outside the skill prints each returned warning whose
-    text it had not yet printed in the process, up to five texts of a kind (scripts/_quiet.py).
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
 
     Uses only untreated observations (never treated, and treated units before g - anticipation),
     so treatment cannot contaminate the covariate slopes. group = the level at which treatment
@@ -2943,8 +2943,8 @@ def bacon_decomposition(df: pd.DataFrame, unit: str, time: str, y: str, gvar: st
     its weight. gvar = first treated period; 0/NaN or a date after the panel = never treated;
     a date at or before the first period = always treated (acts only as a control).
 
-    show=False does not silence a warning (v2.12.28): a call from outside the skill prints each returned warning whose
-    text it had not yet printed in the process, up to five texts of a kind (scripts/_quiet.py).
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
 
     Three kinds of 2x2:
       'treated vs never'            clean;
@@ -3033,8 +3033,8 @@ def twfe_weights(df: pd.DataFrame, unit: str, time: str, d: str, y: str | None =
     """Weights behind a two-way fixed-effects coefficient (de Chaisemartin & D'Haultfœuille 2020, AER; R/Stata
     twowayfeweights, type "feTR"), for a binary or a non-binary treatment (v2.5.0).
 
-    show=False does not silence a warning (v2.12.28): a call from outside the skill prints each returned warning whose
-    text it had not yet printed in the process, up to five texts of a kind (scripts/_quiet.py).
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
 
     Under parallel trends, the TWFE coefficient of y on d with unit and period effects is a weighted sum of the
     treatment effects of the treated cells: β_fe = Σ_{d ≠ 0} w_it Δ_it, with Δ_it the effect per unit of treatment
@@ -3115,8 +3115,8 @@ def twfe_covariate_diagnostic(df: pd.DataFrame, unit: str, time: str, y: str, gv
     Caetano & Callaway (2024), "Difference-in-differences when parallel trends holds conditional
     on covariates", on a balanced panel.
 
-    show=False does not silence a warning (v2.12.28): a call from outside the skill prints each returned warning whose
-    text it had not yet printed in the process, up to five texts of a kind (scripts/_quiet.py).
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
 
     1. Hidden linearity: unit fixed effects difference the covariates too, so TWFE uses only
        their CHANGES. Among untreated observations, first differences of y are regressed on
@@ -3678,8 +3678,8 @@ def did_single_treated(df: pd.DataFrame, unit: str, time: str, y: str, treated, 
     information is in the time series of the gap g_t = mean(y of treated) − mean(y of controls), and inference has to
     account for its serial correlation with few periods.
 
-    show=False does not silence a warning (v2.12.28): a call from outside the skill prints each returned warning whose
-    text it had not yet printed in the process, up to five texts of a kind (scripts/_quiet.py).
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
 
     Estimand: mean of g over the post periods (t ≥ t0) minus its mean over the pre periods; with one treated and one
     control unit this is the 2×2 DiD of means. Identifying assumption: without treatment the gap would have stayed at
@@ -4025,8 +4025,8 @@ def did_falsification(df: pd.DataFrame, unit: str, time: str, y: str, gvar: str,
     (permutation, timing: a finding when they contradict the headline significance at alpha, e.g. att_gt
     significant and the permutation p above alpha).
 
-    show=False does not silence a warning (v2.12.28): a call from outside the skill prints each returned warning whose
-    text it had not yet printed in the process, up to five texts of a kind (scripts/_quiet.py).
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
 
     Rows (many treated units or clusters):
       pre-trends (Callaway-Sant'Anna)   joint Wald test of the pre-period cells of att_gt

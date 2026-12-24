@@ -108,11 +108,12 @@ rules = read("econometrics/references/interpretation-rules.md")
 sec = rules.split("## Rules added in v2.12.28\n", 1)[1].split("\n## Rules added in ", 1)[0] \
     if "## Rules added in v2.12.28\n" in rules else ""
 sf = flat(sec)
-check("interpretation-rules.md has the section of v2.12.28 before the one of v2.12.27, with its four bullets and no "
+check("interpretation-rules.md has the section of v2.12.28 before the one of v2.12.27, with its five bullets and no "
       "placeholder",
       lambda: (rules.index("## Rules added in v2.12.28\n") < rules.index("## Rules added in v2.12.27\n")
                and "@@" not in sec and re.findall(r"^- \*\*([^*]+)\*\*", sec, re.M)
                == ["With `show=False` a returned warning is still printed, outside `reporting` too.",
+                   "A warning that is not printed is still an entry of `warnings`.",
                    "A call made inside the skill prints nothing.", "What was measured, and what was not.",
                    "`simulation`, `finance_empirics` and `text_data` on a cp1252 output."],
                re.findall(r"^- \*\*([^*]+)\*\*", sec, re.M)))
@@ -123,10 +124,12 @@ SAMPLE = ("Of the 138 functions outside `reporting` that take `show`, 83 return 
           "scripts", "837 of them are in the script's own output", "488 from one function in one script, a bootstrap that "
           "refits a model 400 times, and 17 in 8 scripts and 5 functions (`inference.describe_dist` 11, "
           "`sequential.peeking_size` 3, `volatility.garch_fit`, `causal.att_gt` and `ts_univariate.ts_identify` 1 each)",
-          "The answers of those sessions were not read", "804 warnings of the bootstrap",
+          "The answers of those sessions were not read", "812 warnings of the bootstrap",
+          "356 more are there only by their first 50 characters",
+          "17 functions that take no `show`, return warnings and print nothing in any call",
           "the sixth warning of one kind from `describe_dist` called on six columns",
-          "the script with the bootstrap prints 152 lines", "at most 16 lines in each of the other scripts",
-          "in 14 of the 17 pairs of functions where the inner one returned a warning",
+          "the script with the bootstrap prints 120 lines", "at most 16 lines in each of the other scripts",
+          "in 12 of the 16 pairs of functions where the inner one returned a warning",
           "18 functions that take `show` and only print a warning with `show=True`, or return it under another key")
 check("the section and the CHANGELOG entry give the sample once each, in the same words (the numbers are those of the "
       "record of the development repository, which this test cannot count)",
@@ -302,16 +305,104 @@ def _console_three():
 check("the three modules both texts name import _console, and the texts name what each returns (the run on a cp1252 "
       "output is in tests/test_windows_console.py)", _console_three)
 
+# ---- statements that entered after the first review
+def _relay():
+    words = ('Section 5 of `SKILL.md` says "Relay every entry of `warnings` to the user", and that is not changed: the '
+             "printed lines are the first texts of each kind, not all the warnings.")
+    return (sf.count(words) == 1 and ef.count(words) == 1
+            and "Relay every entry of `warnings` to the user." in read("econometrics/SKILL.md"))
+
+
+check("both texts say that a warning that is not printed is still to be relayed, in the words of section 5 of "
+      "SKILL.md, which has that sentence", _relay)
+
+
+def _default_show():
+    import specification
+    import statsmodels.api as sm
+    g = np.random.default_rng(5)
+    X = pd.DataFrame({"d": g.normal(size=120), "c": g.normal(size=120)})
+    yv = 1.0 + 0.5 * X["d"] + 0.8 * X["c"] + g.normal(size=120)
+    m0 = sm.OLS(yv, sm.add_constant(X[["d"]])).fit()
+    m1 = sm.OLS(yv.iloc[:100], sm.add_constant(X.iloc[:100])).fit()        # another sample: a warning
+    fresh()
+    out, r = said(specification.oster, m0, m1, "d")                         # `show` is not passed
+    words = ("`specification.oster` and `specification.ovb_bounds` have `show=False` as their default: a call that "
+             "does not pass `show` prints these lines too.")
+    import inspect
+    defaults = [inspect.signature(f).parameters["show"].default for f in (specification.oster, specification.ovb_bounds)]
+    return (defaults == [False, False] and len(r["warnings"]) >= 1
+            and out.startswith("  specification.oster (show=False) returned ") and sf.count(words) == 1
+            and ef.count(words) == 1, (defaults, out[:120]))
+
+
+check("'oster and ovb_bounds have show=False as their default: a call that does not pass show prints these lines too' "
+      "(both texts), tried on oster with two samples", _default_show)
+
+
+def _nine_more():
+    nine = ["backtest", "dag", "dependence", "estimation", "hte", "linear_models", "regimes", "risk", "segments"]
+    words = ("because the helper of this version imports `_console` (`backtest`, `dag`, `dependence`, `estimation`, "
+             "`hte`, `linear_models`, `regimes`, `risk`, `segments`)")
+
+    def imports(module, name):
+        tree = ast.parse(read(f"econometrics/scripts/{module}.py"))
+        return any(isinstance(n, ast.Import) and any(a.name == name for a in n.names) for n in tree.body)
+    return (all(imports(m, "_quiet") and not imports(m, "_console") for m in nine) and imports("_quiet", "_console")
+            and sf.count(words) == 1 and ef.count(words) == 1, [m for m in nine if imports(m, "_console")])
+
+
+check("the nine modules both texts name get _console through the helper: each imports _quiet and not _console "
+      "itself, and _quiet imports _console", _nine_more)
+
+
+def _no_show():
+    found = []
+    for p_ in sorted(SCRIPTS.glob("*.py")):
+        if p_.name.startswith("_") or p_.stem == "reporting":
+            continue
+        for n in ast.parse(p_.read_text(encoding="utf-8")).body:
+            if not isinstance(n, ast.FunctionDef) or n.name.startswith("_"):
+                continue
+            if "show" in [a.arg for a in n.args.args + n.args.kwonlyargs]:
+                continue
+            doc = n.body[0].value if (isinstance(n.body[0], ast.Expr) and isinstance(n.body[0].value, ast.Constant)) else None
+            writes = any((isinstance(x, ast.Constant) and x.value == "warnings" and x is not doc)
+                         or (isinstance(x, ast.keyword) and x.arg == "warnings") for x in ast.walk(n))
+            prints = any(isinstance(x, ast.Call) and isinstance(x.func, ast.Name) and x.func.id in ("print", "_print_findings")
+                         for x in ast.walk(n))
+            if writes and not prints:
+                found.append(f"{p_.stem}.{n.name}")
+    named = ["estimation.mle", "estimation.nls", "estimation.bootstrap", "causal.aipw", "risk.christoffersen",
+             "risk.dq_test"]
+    return (len(found) == 17 and all(f in found for f in named), found)
+
+
+check("'17 functions that take no show, return warnings and print nothing in any call' (both texts), counted in the "
+      "source: public functions without `show` that write a \"warnings\" entry and call neither print nor "
+      "_print_findings, the six named among them", _no_show)
+
+
+def _vecm_message():
+    words = ('so is `multivariate.vecm_fit` when the rank is zero or full (its reading is under `"message"`)')
+    src_ = read("econometrics/scripts/multivariate.py")
+    return (sf.count(words) == 1 and ef.count(words) == 1 and 'out["message"] = msg' in src_
+            and '"message"        str, only with rank 0 or k' in src_)
+
+
+check("both texts name the path of vecm_fit that was not changed (its reading under \"message\" with rank 0 or full), "
+      "as the function's docstring and code have it", _vecm_message)
+
 # ---- VALIDATION.md, the audit tool, counts and package
 val = read("VALIDATION.md")
 check("VALIDATION.md says what of the new printing is tested and what is not, and the count of functions is unchanged "
       "(317, as the entry's line of levels says)",
-      lambda: (val.count("on 8 of them with a real call (`tests/test_quiet.py`); the other 75 are not called there with "
+      lambda: (val.count("on 9 of them with a real call (`tests/test_quiet.py`); the other 74 are not called there with "
                          "a warning") == 1 and "317 public functions" in val
                and "(317): A replicated against a fixed reference: 153" in ef
                and "(unchanged: no public function was added)" in ef
-               and ef.count("real calls with `show=False` of 8 of the 83 functions") == 1
-               and ef.count("The other 75 are not called there with a warning.") == 1))
+               and ef.count("real calls with `show=False` of 9 of the 83 functions") == 1
+               and ef.count("The other 74 are not called there with a warning.") == 1))
 check("the audit tool's docstring says which of the new lines it does not read, as the entry says",
       lambda: ("5 texts of this kind of warning were printed in full" in flat(read("tools/answer_audit.py"))
                and "reads the warnings printed in full and not the line of a kind (its docstring says so)" in ef))

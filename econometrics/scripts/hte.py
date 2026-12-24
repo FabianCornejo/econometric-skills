@@ -513,8 +513,8 @@ def policy_value(res: dict, treat, cost: float = 0.0, idx=None, learned_on=None,
     mean(pi_i * (psi_i - cost)). Also the gain over treating everyone. Evaluate on units not used
     to learn the rule (policy_tree does this for you).
 
-    show=False does not silence a warning (v2.12.28): a call from outside the skill prints each returned warning whose
-    text it had not yet printed in the process, up to five texts of a kind (scripts/_quiet.py).
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
 
     treat: 0/1 or boolean, one value per unit of res (positions as in res["psi"]), or the result of policy_tree
     (then learned_on defaults to its train_idx and idx to its test_idx). idx, learned_on: positions 0..n-1 of the

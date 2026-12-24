@@ -454,8 +454,8 @@ def evaluate(actual: pd.Series, forecasts: dict[str, pd.Series], benchmark: str 
              show: bool = True) -> pd.DataFrame:
     """Compare several forecasts over the common sample; DM test of each vs `benchmark`.
 
-    show=False does not silence a warning (v2.12.28): a call from outside the skill prints each returned warning whose
-    text it had not yet printed in the process, up to five texts of a kind (scripts/_quiet.py).
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
 
     Returns a DataFrame (v2.7.2), one row per forecast (the dict's names); of the columns
     ["RMSE", "MAE", "bias(mean error)", "MAPE_%", "Theil_U(RMSE/RMSE_naive)", "directional_accuracy", "PT_p_value",
@@ -586,8 +586,8 @@ def conformal_intervals(actual, forecast, alpha: float = ALPHA, method: str = "a
                        "min_calib_errors", "coverage_ci_level", "ljung_box_level", "skill_version"]
       "warnings"       list of dicts with keys ["level", "message", "action"]
 
-    show=False does not silence a warning (v2.12.28): a call from outside the skill prints each returned warning whose
-    text it had not yet printed in the process, up to five texts of a kind (scripts/_quiet.py).
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
 
     actual, forecast : series indexed by TARGET date in time order, one row per consecutive target, as
                        rolling_origin returns them; the forecast of row i was made at origin i - h. To get

@@ -405,8 +405,8 @@ def sign_bias_test(z, show: bool = True, alpha: float = ALPHA, lags: int = 10) -
     (sign bias, negative and positive size bias) describe where an asymmetry is and are not adjusted for being
     three.
 
-    show=False does not silence a warning (v2.12.28): a call from outside the skill prints each returned warning whose
-    text it had not yet printed in the process, up to five texts of a kind (scripts/_quiet.py).
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
 
     Measured (v2.12.2, symmetric GARCH(1,1) with normal, t(6) and skewed innovations, n = 500 to 5000, 1000
     samples per cell, residuals of the fitted GARCH-t): the joint test rejected 3.1% to 4.7% at 5%, and the verdict
@@ -1168,8 +1168,8 @@ def garch_fit(r, vol: str = "garch", dist: str = "t", mean: str = "Constant", va
               lags: int = 10, alpha: float = ALPHA, show: bool = True) -> dict:
     """GARCH(1,1), GJR-GARCH(1,1) or EGARCH(1,1,1) with the diagnostics that decide whether it is usable.
 
-    show=False does not silence a warning (v2.12.28): a call from outside the skill prints each returned warning whose
-    text it had not yet printed in the process, up to five texts of a kind (scripts/_quiet.py).
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
 
     vol: 'garch', 'gjr' (threshold: γ adds to α after negative shocks) or 'egarch' (log-variance; γ < 0 is
     the leverage effect). Persistence: α + β (GARCH), α + κγ + β (GJR, κ = E[z²·1(z<0)]: 1/2 for symmetric errors,
@@ -1700,8 +1700,8 @@ def news_impact(fit: dict, shocks=(1.0, 2.0, 3.0), at="unconditional", alpha: fl
                         "skill_version"]
       "warnings"        list of dicts with keys ["level", "message", "action"]
 
-    show=False does not silence a warning (v2.12.28): a call from outside the skill prints each returned warning whose
-    text it had not yet printed in the process, up to five texts of a kind (scripts/_quiet.py).
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
 
     fit: the dict returned by garch_fit (vol 'garch', 'gjr' or 'egarch'; not with variance_dummies). A shock of k
     SDs is r - mean = ∓k·sqrt(start variance). at: "unconditional" (GARCH/GJR: ω/(1 - persistence); EGARCH: the

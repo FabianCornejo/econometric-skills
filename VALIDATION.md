@@ -67,7 +67,7 @@ For the level-A rows whose reference is outside the Python scientific stack the 
 ## What this validation does not cover
 
 - The text that `show=True` prints is tested for the sensitivity functions (v2.5.3) and for 20 functions with interpretation sentences (`tests/test_show_text.py`, v2.6.7); the other functions with `show` are not.
-- What a function prints about its warnings with `show=False` (v2.12.28, `scripts/_quiet.py`) is tested on the helper with constructed results, on the source of the 83 functions that call it (each `return` hands its value to it) and on 8 of them with a real call (`tests/test_quiet.py`); the other 75 are not called there with a warning.
+- What a function prints about its warnings with `show=False` (v2.12.28, `scripts/_quiet.py`) is tested on the helper with constructed results, on the source of the 83 functions that call it (each `return` hands its value to it) and on 9 of them with a real call (`tests/test_quiet.py`); the other 74 are not called there with a warning.
 - Only the designs in the tests. A function can be right on them and wrong elsewhere.
 - Dependency versions outside the CI jobs (minimum versions on Python 3.12, latest on 3.13 and 3.14, Windows).
 - Rules of thumb in warnings and verdicts (thresholds such as F > 10 or 1.2x excess zeros) are checked for what they print on each side of the threshold, not for being the right threshold.

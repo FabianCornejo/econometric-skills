@@ -367,8 +367,8 @@ def purged_kfold_splits(n: int, n_splits: int = 5, horizon: int = 1, embargo: in
                         show: bool = True) -> dict:
     """K-fold cross-validation for labels that look ahead (López de Prado 2018, §7.4: purging and embargo).
 
-    show=False does not silence a warning (v2.12.28): a call from outside the skill prints each returned warning whose
-    text it had not yet printed in the process, up to five texts of a kind (scripts/_quiet.py).
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
 
     The rows are cut into n_splits contiguous blocks, never shuffled; each block is the test set once.
     The label of row i uses periods i, ..., i + horizon - 1. A training row is dropped when its label
@@ -444,8 +444,8 @@ def label_overlap(horizon: int, n: int, show: bool = True) -> dict:
       "used"           dict, keys ["n", "horizon", "skill_version"]
       "warnings"       list of dicts with keys ["level", "message", "action"]
 
-    show=False does not silence a warning (v2.12.28): a call from outside the skill prints each returned warning whose
-    text it had not yet printed in the process, up to five texts of a kind (scripts/_quiet.py).
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
 
     The label of row i uses periods i, ..., i + horizon - 1, so neighbouring labels share horizon - 1
     periods: monthly returns computed every day from daily prices are 21-day overlapping sums. Returns
@@ -606,8 +606,8 @@ def bootstrap_sharpe_ci(strategy_returns: pd.Series, freq: str = "D", n_boot: in
       "warnings"      list of dicts with keys ["level", "message", "action"]
     Example (r = the result): r["ci_low"], r["ci_high"]; r["hac_ci_low"]; r["warnings"]
 
-    show=False does not silence a warning (v2.12.28): a call from outside the skill prints each returned warning whose
-    text it had not yet printed in the process, up to five texts of a kind (scripts/_quiet.py).
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
 
     Quote the delta-method interval (hac_ci_low, hac_ci_high) and show the bootstrap one for comparison (v2.12.6):
     with the function as delivered, 1000 samples per cell, n 30 to 250, the delta-method interval covered more than

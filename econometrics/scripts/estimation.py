@@ -890,8 +890,8 @@ def delta_method(g, theta, cov, names=None, alpha=ALPHA, df=None, show: bool = T
     one and show is True.
     Example (d = the result): d.loc["g0", "ci_low"]; d.attrs["warnings"]
 
-    show=False does not silence a warning (v2.12.28): a call from outside the skill prints each returned warning whose
-    text it had not yet printed in the process, up to five texts of a kind (scripts/_quiet.py).
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
 
     v2.12.18: a NaN row and column of cov (a parameter without a standard error) makes NaN only the functions whose
     derivative with respect to that parameter is not zero; a function of the other parameters keeps its standard error.
@@ -1765,8 +1765,8 @@ def gmm(moments, theta0, args=(), names=None, steps: str = "two-step", weight=No
                    "iterations", "converged", "rank_test_cov", "rank_test_ac1", "skill_version"]
       "warnings"   list of dicts with keys ["level", "message", "action"]
 
-    show=False does not silence a warning (v2.12.28): a call from outside the skill prints each returned warning whose
-    text it had not yet printed in the process, up to five texts of a kind (scripts/_quiet.py).
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
 
     moments(theta, *args) returns the n x m matrix of moment contributions g_i(theta), one row per
     observation (not their mean), e.g. for an Euler equation with instruments z_t:
@@ -2158,8 +2158,8 @@ def lr_test(unrestricted: dict, restricted: dict, df: int | None = None, boundar
       "used"      dict, keys ["df", "boundary", "n", "alpha", "skill_version"]
       "warnings"  list of dicts with keys ["level", "message", "action"]
 
-    show=False does not silence a warning (v2.12.28): a call from outside the skill prints each returned warning whose
-    text it had not yet printed in the process, up to five texts of a kind (scripts/_quiet.py).
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
 
     unrestricted, restricted : results of `mle` (they carry "loglik", "n", "k", "converged"). Both
     log-likelihoods must be evaluated on the same observations: an LR between different effective samples
@@ -2654,7 +2654,7 @@ def emm(simulate, shocks, y, aux_loglik, rho0, theta0=None, theta=None, aux_scor
                    "andrews_rho", "band_check_lags", "rank_test_alpha", "skill_version"]
       "warnings"   list of dicts with keys ["level", "message", "action"]
 
-    show=False still prints a returned warning (v2.12.28, scripts/_quiet.py).
+    show=False: a warning returned to the script's own call is still printed (_quiet.py).
 
     Use it only when the likelihood of the structural model cannot be written (stochastic volatility, latent
     states, structural models solved numerically): with a likelihood, `mle` is simpler and efficient.
@@ -3080,7 +3080,7 @@ def indirect_inference(simulate, shocks, y, statistic, rho0, cov=None, influence
                    "band_check_lags", "cov_shocks_factor", "skill_version"]
       "warnings"   list of dicts with keys ["level", "message", "action"]
 
-    show=False still prints a returned warning (v2.12.28, scripts/_quiet.py).
+    show=False: a warning returned to the script's own call is still printed (_quiet.py).
 
     statistic(y, *stat_args) returns a vector: the estimates of an auxiliary model (an AR fitted by least
     squares, a regression), or chosen moments (variance, autocorrelations, kurtosis), which is the simulated
@@ -3566,8 +3566,8 @@ def sim_bootstrap(estimator, args: dict, draw_data, draw_sim, B: int = 399, seed
                    "rank_test_in_refits", "cov_in_refits", "skill_version"]
       "warnings"   list of dicts with keys ["level", "message", "action"]
 
-    show=False does not silence a warning (v2.12.28): a call from outside the skill prints each returned warning whose
-    text it had not yet printed in the process, up to five texts of a kind (scripts/_quiet.py).
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
 
     estimator is estimation.emm or estimation.indirect_inference, and args the dict of the arguments of the call
     (by name: simulate, shocks, y, aux_loglik or statistic, rho0 and the others). The function makes that call itself

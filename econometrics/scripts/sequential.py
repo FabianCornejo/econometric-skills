@@ -258,8 +258,8 @@ def divergence(p, q, show: bool = True) -> dict:
       "used"             dict, keys ["kind", "skill_version"]
       "warnings"         list of dicts with keys ["level", "message", "action"]
 
-    show=False does not silence a warning (v2.12.28): a call from outside the skill prints each returned warning whose
-    text it had not yet printed in the process, up to five texts of a kind (scripts/_quiet.py).
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
 
     p, q : two scipy frozen distributions of the same kind (both continuous or both discrete), or two probability
            vectors over the same categories. Continuous KL and JS are expectations computed in the quantile scale
@@ -462,8 +462,8 @@ def divergence_rate(P, Q, show: bool = True) -> dict:
       "used"                dict, keys ["kind", "skill_version"]
       "warnings"            list of dicts with keys ["level", "message", "action"]
 
-    show=False does not silence a warning (v2.12.28): a call from outside the skill prints each returned warning whose
-    text it had not yet printed in the process, up to five texts of a kind (scripts/_quiet.py).
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
 
     Markov: P and Q are square transition matrices (rows sum to 1); the rate is sum_i pi_i sum_j P_ij log(P_ij/Q_ij)
     with pi the stationary distribution of P (QuantEcon, "Likelihood Ratio Processes"). VAR(1): x_t+1 = A x_t + C w_t+1
@@ -577,8 +577,8 @@ def sprt_design(dist0, dist1, alpha: float = ALPHA, beta: float = 0.10, n_sim: i
       "used"                dict, keys ["alpha", "beta", "n_sim", "max_n", "seed", "skill_version"]
       "warnings"            list of dicts with keys ["level", "message", "action"]
 
-    show=False does not silence a warning (v2.12.28): a call from outside the skill prints each returned warning whose
-    text it had not yet printed in the process, up to five texts of a kind (scripts/_quiet.py).
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
 
     n_sim runs, half with data from dist0 and half from dist1 (as in QuantEcon, "A Problem that Stumped Milton
     Friedman", where Beta(2,5) against Beta(5,2) with alpha 0.05, beta 0.10 stops after 1.59 draws on average).
@@ -657,8 +657,8 @@ def sprt(x, dist0, dist1, alpha: float = ALPHA, beta: float = 0.10, show: bool =
       "used"       dict, keys ["alpha", "beta", "skill_version"]
       "warnings"   list of dicts with keys ["level", "message", "action"]
 
-    show=False does not silence a warning (v2.12.28): a call from outside the skill prints each returned warning whose
-    text it had not yet printed in the process, up to five texts of a kind (scripts/_quiet.py).
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
 
     x: observations in the order they arrived (missing values are refused). The decision is the first crossing;
     observations after it do not change it (they are reported in n_seen). "continue" means no decision: keep
@@ -739,8 +739,8 @@ def peeking_size(looks: int = 10, alpha: float = ALPHA, two_sided: bool = True, 
       "used"            dict, keys ["looks", "alpha", "two_sided", "method", "skill_version"]
       "warnings"        list of dicts with keys ["level", "message", "action"]
 
-    show=False does not silence a warning (v2.12.28): a call from outside the skill prints each returned warning whose
-    text it had not yet printed in the process, up to five texts of a kind (scripts/_quiet.py).
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
 
     Under H0 the z statistics at information fractions k/K are a scaled Brownian motion (corr(Z_i, Z_j) =
     sqrt(i/j), i < j). The size is computed exactly by the recursion of Armitage, McPherson and Rowe (1969): the
@@ -820,8 +820,8 @@ def n_for_error(dist0, dist1, alpha: float = ALPHA, beta: float = 0.10, simulate
       "used"         dict, keys ["alpha", "beta", "simulate", "n_sim", "seed", "skill_version"]
       "warnings"     list of dicts with keys ["level", "message", "action"]
 
-    show=False does not silence a warning (v2.12.28): a call from outside the skill prints each returned warning whose
-    text it had not yet printed in the process, up to five texts of a kind (scripts/_quiet.py).
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
 
     The SPRT stops, on average, after far fewer observations than the fixed-sample test with the same errors
     (Wald 1947): that saving is the reason to test sequentially, and the price is a random sample size."""
@@ -922,8 +922,8 @@ def importance_tail_prob(dist0, dist1, n: int, threshold: float, error: str = "t
       "used"       dict, keys ["error", "n", "threshold", "draws", "seed", "skill_version"]
       "warnings"   list of dicts with keys ["level", "message", "action"]
 
-    show=False does not silence a warning (v2.12.28): a call from outside the skill prints each returned warning whose
-    text it had not yet printed in the process, up to five texts of a kind (scripts/_quiet.py).
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
 
     log L_n = sum of n terms log f1(x_i)/f0(x_i). Type I error P0(log L_n >= c) = E1[exp(-log L_n) 1{log L_n >= c}]:
     draw from f1, where the event is common, and weight by f0/f1 (Wald's change of measure; QuantEcon, "Mean of a

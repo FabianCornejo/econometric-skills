@@ -194,8 +194,8 @@ _ZERO_SHARE_MAX = 0.75     # skewness² / sqrt(n) and the share of exact zeros a
 def ts_identify(y, nlags: int = 24, alpha: float = ALPHA, max_pq: int = 3, show: bool = True) -> dict:
     """Correlogram of a (stationary) series with the bands that make it readable.
 
-    show=False does not silence a warning (v2.12.28): a call from outside the skill prints each returned warning whose
-    text it had not yet printed in the process, up to five texts of a kind (scripts/_quiet.py).
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
 
     A lag is flagged ("acf_flag", "pacf_flag") when it is outside BOTH its classical band and a band that does
     not assume a constant variance (v2.12.3); the flags decide the cutoffs and the suggestion, and the robust
@@ -474,8 +474,8 @@ def detrend(y, method: str = "hp", lamb: float | None = None, freq: str | None =
             h: int | None = None, show: bool = True) -> dict:
     """Split a series into trend and cycle, and say what the filter does at the end of the sample.
 
-    show=False does not silence a warning (v2.12.28): a call from outside the skill prints each returned warning whose
-    text it had not yet printed in the process, up to five texts of a kind (scripts/_quiet.py).
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
 
     method: 'poly' (polynomial in time, OLS), 'hp' (Hodrick-Prescott; lamb 1600 quarterly, 129600 monthly,
     6.25 annual by Ravn-Uhlig; one_sided=True recomputes the filter at each date with data up to that date, the
@@ -669,8 +669,8 @@ def adf_bootstrap(y, trend: str = "c", lags: int | None = None, lag_rule: str = 
       "method"         str
     Example (r = the result): r["p_bootstrap"]; r["bootstrap_critical_values"]["5%"]
 
-    show=False does not silence a warning (v2.12.28): a call from outside the skill prints each returned warning whose
-    text it had not yet printed in the process, up to five texts of a kind (scripts/_quiet.py).
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
 
     The statistic is the usual t of γ in Δy_t = [c (+ δt)] + γ y_{t−1} + Σ φ_i Δy_{t−i} + e_t (lags by the
     AIC over a common sample unless given; lag_rule 't16', 'maic' or 'bic' as in adf_lags). Bootstrap under H0 (Park 2003; Chang-Park 2003): fit an AR(p) to Δy, resample
@@ -916,8 +916,8 @@ def sup_wald(y, X=None, trim: float = 0.15, B: int = 499, ar_max: int = 4, seed:
       "method"         str
     Example (r = the result): r["p_bootstrap"]; r["break_date"]; r["cusum"]["p"]
 
-    show=False does not silence a warning (v2.12.28): a call from outside the skill prints each returned warning whose
-    text it had not yet printed in the process, up to five texts of a kind (scripts/_quiet.py).
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
 
     Andrews (1993) sup-F: the Chow F for a change in all coefficients at each date in the middle 1 − 2·trim of
     the sample; its maximum has a non-standard distribution, so the p-value comes from a sieve bootstrap under
@@ -1235,8 +1235,8 @@ def arfima(y, order=(1, 0), d: float | None = None, show: bool = True) -> dict:
 def combine_forecasts(actual, forecasts: pd.DataFrame, method: str = "equal", train_end=None, show: bool = True) -> dict:
     """Combine competing forecasts of the same target and evaluate the combination out of sample.
 
-    show=False does not silence a warning (v2.12.28): a call from outside the skill prints each returned warning whose
-    text it had not yet printed in the process, up to five texts of a kind (scripts/_quiet.py).
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
 
     forecasts: one column per model, aligned with actual (target-dated). Weights are estimated on the rows up
     to train_end (default: first half) and the RMSE/MAE of every model and of the combination are reported on

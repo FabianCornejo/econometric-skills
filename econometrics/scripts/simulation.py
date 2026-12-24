@@ -103,8 +103,8 @@ def monte_carlo(dgp, estimators: dict, R: int = 1000, truth: float | None = None
     attrs["used"]      dict with keys ["R", "seed", "alpha", "critical_value", "truth"]
     Example (t = the result): t.loc["OLS", "coverage"]; t.loc["OLS", "coverage_mcse"]; t.attrs["warnings"]
 
-    show=False does not silence a warning (v2.12.28): a call from outside the skill prints each returned warning whose
-    text it had not yet printed in the process, up to five texts of a kind (scripts/_quiet.py).
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
 
     Read a coverage with its Monte Carlo error: with R = 200 a true 95% is usually seen between 92% and 98% (two
     standard errors of 0.015; about 3% of runs fall outside). The interval uses the normal critical value whatever the
