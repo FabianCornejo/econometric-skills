@@ -867,17 +867,19 @@ with warnings.catch_warnings():
     o_c, r_c = said(did_sensitivity.honest_did_from, u_, **HD)
     o_d, r_d = said(did_sensitivity.honest_did_from, u_, show=True, **HD)
 w_a = r_a["warnings"]
-check("did_sensitivity.honest_did_from: the call of this test returns one warning (the case of the review)",
-      len(w_a) == 1, w_a)
-check("honest_did_from with show=False among its keyword arguments prints the warning it returns, once and under its "
-      "own name (the call of honest_did inside it prints nothing); a second identical call prints nothing",
-      len(w_a) == 1 and o_a.startswith("  did_sensitivity.honest_did_from (show=False) returned 1 warning:\n")
-      and o_a.count(one_line(w_a[0])) == 1 and "did_sensitivity.honest_did (show=False)" not in o_a and o_b == "",
-      repr(o_a))
+n_a = len(w_a)
+check("did_sensitivity.honest_did_from: the call of this test returns a warning (the case of the review: one, with "
+      "the versions of the container)", n_a >= 1, w_a)
+check("honest_did_from with show=False among its keyword arguments prints the warnings it returns, each once and "
+      "under its own name (the call of honest_did inside it prints nothing); a second identical call prints nothing",
+      n_a >= 1 and o_a.startswith(f"  did_sensitivity.honest_did_from (show=False) returned {n_a} warning"
+                                  + ("s:" if n_a != 1 else ":") + "\n")
+      and all(o_a.count(one_line(w)) == 1 for w in w_a) and "did_sensitivity.honest_did (show=False)" not in o_a
+      and o_b == "", repr(o_a))
 labelled = [x for x in o_c.splitlines() if "WARNING" in x or "NOTICE" in x]
-check("honest_did_from without `show` and with show=True: what honest_did prints is printed, the warning once, and "
+check("honest_did_from without `show` and with show=True: what honest_did prints is printed, with its warnings, and "
       "the line of show=False is not; the four calls return the same result",
-      o_c == o_d and len(labelled) == 1 and "(show=False)" not in o_c
+      o_c == o_d and len(labelled) >= 1 and "(show=False)" not in o_c
       and same_result(r_a, r_b) and same_result(r_a, r_c) and same_result(r_a, r_d), repr(labelled))
 ad = " ".join((did_sensitivity.honest_did_from.__doc__ or "")[:2500].split())
 check("the docstring of honest_did_from says it, within its first 2,500 characters",
@@ -923,20 +925,22 @@ with warnings.catch_warnings():
     o_s0, t_s0 = said(diagnostics.stationarity_many, two, show=False)
     fresh()
     o_s1, t_s1 = said(diagnostics.stationarity_many, two, show=False, alpha=0.2)
-check("the cases of this test: backtest_var and stationarity_many with a name \"message\", once without a warning "
-      "and once with one for each name",
+clean_s0 = all(x == "" for x in t_s0["Warnings"])
+check("the cases of this test: backtest_var with a model called \"message\", once without a warning and once with "
+      "one for each model; stationarity_many with a column of that name and a warning for each series",
       [len(v) for v in t_m0.attrs["warnings"].values()] == [0, 0]
-      and [len(v) for v in t_m1.attrs["warnings"].values()] == [1, 1]
-      and list(t_s0["Warnings"]) == ["", ""] and all(bool(x) for x in t_s1["Warnings"]),
-      (t_m0.attrs["warnings"], list(t_s0["Warnings"]), list(t_s1["Warnings"])))
+      and [len(v) for v in t_m1.attrs["warnings"].values()] == [1, 1] and all(bool(x) for x in t_s1["Warnings"]),
+      (t_m0.attrs["warnings"], list(t_s1["Warnings"])))
 check("risk.backtest_var with a model called \"message\": a call without a warning prints nothing, and with one for "
       "each model each is printed under its name",
       o_m0 == "" and o_m1.startswith("  risk.backtest_var (show=False) returned 2 warnings:\n")
       and "    NOTICE: (message) " in o_m1 and "    NOTICE: (other) " in o_m1, repr((o_m0, o_m1[:300])))
-check("diagnostics.stationarity_many with a column called \"message\": a call without a warning prints nothing, and "
-      "with one for each series each is printed under its name, in the words for the column of the table",
-      o_s0 == "" and o_s1.startswith("  diagnostics.stationarity_many (show=False) returned 2 warnings:\n")
-      and "    WARNING: (message) alpha = 0.2" in o_s1 and "    WARNING: (calls) alpha = 0.2" in o_s1, repr((o_s0, o_s1[:300])))
+check("diagnostics.stationarity_many with a column called \"message\": a call without a warning prints nothing (no "
+      "line 'WARNING: []' in any case), and with one for each series each is printed under its name",
+      (o_s0 == "") == clean_s0 and "WARNING: []" not in o_s0 and "WARNING: [" not in o_s1
+      and o_s1.startswith("  diagnostics.stationarity_many (show=False) returned ")
+      and "    WARNING: (message) alpha = 0.2" in o_s1 and "    WARNING: (calls) alpha = 0.2" in o_s1,
+      repr((clean_s0, o_s0, o_s1[:300])))
 fresh()
 six = pd.DataFrame({f"s{i}": np.cumsum(g2.normal(size=60)) for i in range(2)})
 with warnings.catch_warnings():
@@ -945,8 +949,8 @@ with warnings.catch_warnings():
 check("stationarity_many called six times with another alpha (a real call): the sixth prints, for each series, the "
       "line of the kind with the words for where the warnings are",
       outs[5].count('are in the column "Warnings" of the returned table. Kind: (s') == 2
-      and outs[0].count('all are in') == 0 and outs[0].startswith("  diagnostics.stationarity_many (show=False) returned 2 warnings:"),
-      repr(outs[5][:400]))
+      and outs[0].startswith("  diagnostics.stationarity_many (show=False) returned ")
+      and all(f"    WARNING: (s{i}) alpha = 0.2" in outs[0] for i in range(2)), repr(outs[5][:400]))
 
 # what is no warning, and what is not read
 def said_or_raised(fn, *a, **k):

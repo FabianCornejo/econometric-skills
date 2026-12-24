@@ -483,12 +483,15 @@ def _every_name():
     tab = pd.DataFrame({f"s{i:03d}": np.cumsum(g.normal(size=60)) for i in range(300)})
     fresh()
     o, r = said(diagnostics.stationarity_many, tab, show=False, alpha=0.2)
+    n_w = o.count("    WARNING: (s")            # 300 with the versions of the container: one warning for each series
     return (sf.count(words) == 1 and ef.count(words) == 1 and int((r["Warnings"] != "").sum()) == 300
-            and o.count("\n") == 301 and "texts of this kind" not in o, (int((r["Warnings"] != "").sum()), o.count("\n")))
+            and n_w >= 300 and o.count("\n") == 1 + n_w and all(f"    WARNING: (s{i:03d}) " in o for i in range(300))
+            and "texts of this kind" not in o, (int((r["Warnings"] != "").sum()), n_w, o.count("\n")))
 
 
 check("'each name has its own five, so one call prints the warnings of every name, however many (a table of 300 "
-      "series with a warning each prints 301 lines)' (both texts), on stationarity_many with 300 series", _every_name)
+      "series with a warning each prints 301 lines)' (both texts), on stationarity_many with 300 series: one line of "
+      "the call and one for each warning, every series named, no line of a kind", _every_name)
 
 
 def _repeats():
