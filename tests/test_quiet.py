@@ -200,28 +200,42 @@ src = ("import _quiet\n"
        "def inner(show):\n    return _quiet.tell({'warnings': ['from inner']}, show, 'fake.inner')\n"
        "def outer(show):\n    r = inner(False)\n    return _quiet.tell({'warnings': ['from outer'], 'n': len(r)}, show, "
        "'fake.outer')\n")
-inside, outside = {}, {}
-exec(compile(src, str(SCRIPTS / "fake_module_of_the_test.py"), "exec"), inside)      # as a file of the scripts folder
-exec(compile(src, str(ROOT / "tests" / "fake_script_of_the_test.py"), "exec"), outside)   # as a script of the user
-o, _ = said(inside["outer"], False)
-check("a function of the scripts folder called with show=False calls another with show=False: only the outer one "
-      "speaks", o == "  fake.outer (show=False) returned 1 warning:\n    WARNING: from outer\n", repr(o))
-fresh()
-o, _ = said(inside["outer"], True)
-check("with show=True outside and show=False inside, nothing is printed by tell", o == "", repr(o))
-fresh()
-o, _ = said(outside["outer"], False)
-check("the same two functions in a file outside the scripts folder both speak (they are the user's code)",
-      o == ("  fake.inner (show=False) returned 1 warning:\n    WARNING: from inner\n"
-            "  fake.outer (show=False) returned 1 warning:\n    WARNING: from outer\n"), repr(o))
+# The code below is compiled under file names of a temporary folder, and for these checks that folder stands for the
+# scripts folder (_quiet._HERE). The names are not of files that exist in econometrics/scripts: under `coverage run
+# --source=econometrics/scripts` a code object named as a missing file there made `coverage json` stop ("No source for
+# code") in the CI job that measures coverage, with every test file passing (first form of this file).
+import tempfile  # noqa: E402
 
-fresh()
-handed = {}
-exec(compile("def run(estimator):\n    return estimator()\n", str(SCRIPTS / "fake_runner_of_the_test.py"), "exec"), handed)
-o, r = said(handed["run"], lambda: outside["inner"](False))
-check("a function of the user's that a function of the scripts folder calls (an estimator handed to the skill): the "
+inside, outside = {}, {}
+_real_here = _quiet._HERE
+with tempfile.TemporaryDirectory() as _stand_in:
+    exec(compile(src, str(Path(_stand_in) / "fake_module_of_the_test.py"), "exec"), inside)        # a file of that folder
+    exec(compile(src, str(ROOT / "tests" / "fake_script_of_the_test.py"), "exec"), outside)       # a script of the user
+    handed = {}
+    exec(compile("def run(estimator):\n    return estimator()\n", str(Path(_stand_in) / "fake_runner_of_the_test.py"),
+                 "exec"), handed)
+    try:
+        _quiet._HERE = _quiet._folder(str(Path(_stand_in) / "x.py"))
+        _quiet._IN_SKILL.clear()
+        o1, _ = said(inside["outer"], False)
+        fresh()
+        o2, _ = said(inside["outer"], True)
+        fresh()
+        o3, _ = said(outside["outer"], False)
+        fresh()
+        o4, r4 = said(handed["run"], lambda: outside["inner"](False))
+    finally:
+        _quiet._HERE = _real_here
+        _quiet._IN_SKILL.clear()
+check("a function of the skill's folder called with show=False calls another with show=False: only the outer one "
+      "speaks", o1 == "  fake.outer (show=False) returned 1 warning:\n    WARNING: from outer\n", repr(o1))
+check("with show=True outside and show=False inside, nothing is printed by tell", o2 == "", repr(o2))
+check("the same two functions in a file outside that folder both speak (they are the user's code)",
+      o3 == ("  fake.inner (show=False) returned 1 warning:\n    WARNING: from inner\n"
+             "  fake.outer (show=False) returned 1 warning:\n    WARNING: from outer\n"), repr(o3))
+check("a function of the user's that a function of the skill's folder calls (an estimator handed to the skill): the "
       "call it makes with show=False has the skill above it, prints nothing and still returns the warning",
-      o == "" and r["warnings"] == ["from inner"], repr(o))
+      o4 == "" and r4["warnings"] == ["from inner"], repr(o4))
 
 fresh()
 typed = {}
@@ -238,6 +252,25 @@ check("code that is not a file (\"<stdin>\") is the user's, also when the curren
 import bayes  # noqa: E402
 import diagnostics  # noqa: E402
 import inference  # noqa: E402
+import simulation  # noqa: E402
+
+fresh()
+kept = []
+
+
+def _estimator(data):                        # the user's estimator: it calls the skill with show=False, and warns
+    r = inference.proportion_ci(3, 40, show=False)
+    kept.append(len(r["warnings"]))
+    return r["estimate"]
+
+
+with warnings.catch_warnings():
+    warnings.simplefilter("ignore")
+    o_mc, _ = said(simulation.monte_carlo, lambda g: g.normal(size=5), {"p": _estimator}, R=20, truth=0.075, seed=1,
+                   show=False)
+check("the real case of that: an estimator handed to simulation.monte_carlo calls inference.proportion_ci with "
+      "show=False in each of 20 replications; the warning is returned to it each time and its line is not printed",
+      kept == [1] * 20 and "inference.proportion_ci (show=False)" not in o_mc, repr(o_mc[:300]))
 
 fresh()
 o_in, r_in = said(inference.proportion_ci, 3, 40, show=False)
@@ -363,7 +396,6 @@ check("each return of the 83 functions hands its value to _quiet.tell with `show
 
 # the same reading on broken copies must find the break (four ways of breaking it)
 import shutil  # noqa: E402
-import tempfile  # noqa: E402
 
 with tempfile.TemporaryDirectory() as tmp:
     def broken(module, old, new):
