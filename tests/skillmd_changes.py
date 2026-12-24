@@ -159,11 +159,23 @@ V21225 = (
      "never recommend a step and show code that does something else; " + OWN_CODE_OLD),
 )
 
+# v2.12.29 (CHANGELOG v2.12.29): one sentence at the end of "Deliver code, not only a plan" of section 4 tells the
+# session to run the delivery gate of v2.12.26 and says of which scripts the manifest is asked (ENT-01 and ENT-02 of
+# the backlog; measured in sessions with and without it). No sentence of the section left or changed.
+GATE_ANCHOR = "Test the script on data that include the awkward cases (skipped events, missing values, repeated units)."
+GATE_SENTENCE = (" After its last edit and before the answer, run `reporting.deliverable_check` on all the scripts of "
+                 "the delivery in one call and fix each finding; the manifest is asked of every script whose numbers "
+                 "answer a question about the user's data, a quick calculation included, and not of a teaching "
+                 "example.")
+V21229 = (
+    (GATE_ANCHOR + GATE_SENTENCE, GATE_ANCHOR),
+)
+
 # Every documented change, per file (path under econometrics/) and version. A new release appends its pairs here and
 # the tests that pin an older hash keep working through undo_since (v2.8.2, S3-8 of review r1 of v2.8.1).
 CHANGES = {
     "SKILL.md": (("2.8.1", V281), ("2.9.0", V290), ("2.10.0", V2100), ("2.11.0", V2110), ("2.12.0", V2120),
-                 ("2.12.9", V2129), ("2.12.17", V21217), ("2.12.25", V21225)),
+                 ("2.12.9", V2129), ("2.12.17", V21217), ("2.12.25", V21225), ("2.12.29", V21229)),
     "statistics/SKILL.md": (("2.8.2", STAT_V282), ("2.11.0", STAT_V2110), ("2.11.2", STAT_V2112)),
 }
 

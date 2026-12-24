@@ -93,6 +93,8 @@ def rule_names(text):
 
 
 s4 = section4(skill)
+# v2.12.29 added a sentence to another rule of section 4: the growth below is measured on the file as v2.12.25 left it
+at25, bad25 = SC.undo_since(skill, "SKILL.md", "2.12.25")
 check("the clause is in section 4, once, in the rule 'Advice must match the tools', written here and not read from "
       "the registry; the clause it replaces is gone",
       lambda: skill.count(NEW) == 1 and s4.count(NEW) == 1 and OLD not in skill
@@ -101,8 +103,8 @@ check("the clause is in section 4, once, in the rule 'Advice must match the tool
 check("no rule of section 4 left or changed its name (the list of rule names is the one of v2.12.24, in the same "
       "order), and the section grew by the length of the change and nothing else",
       lambda: rule_names(skill) == rule_names(undone) and len(rule_names(skill)) >= 10
-      and len(s4) - len(section4(undone)) == len(NEW) - len(OLD) == len(skill) - len(undone),
-      (len(rule_names(skill)), len(s4) - len(section4(undone))))
+      and bad25 == [] and len(section4(at25)) - len(section4(undone)) == len(NEW) - len(OLD) == len(at25) - len(undone),
+      (len(rule_names(skill)), len(section4(at25)) - len(section4(undone)), bad25))
 _line = [ln for ln in s4.splitlines() if ln.startswith("- **Advice must match the tools**")]
 _old_line = [ln for ln in section4(undone).splitlines() if ln.startswith("- **Advice must match the tools**")]
 check("the rule read from SKILL.md (not from this file) keeps the two duties of the clause of v2.12.24 (write the "
