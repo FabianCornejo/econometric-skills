@@ -524,18 +524,22 @@ check("VALIDATION.md says what of the new printing is tested and what is not, an
 check("the audit tool's docstring says which of the new lines it does not read, as the entry says",
       lambda: ("5 texts of this kind of warning were printed in full" in flat(read("tools/answer_audit.py"))
                and "reads the warnings printed in full and not the line of a kind (its docstring says so)" in ef))
-check("the entry's sentences on the mutants and on the review are records of the development repository that this "
-      "test cannot count: they are only required to be there, the mutants with one more run than caught and the one "
-      "that passes named, the review with its head and its count of findings, and the sentence that its corrections "
-      "had no review",
-      lambda: (re.search(r"(\d+) mutants of the corrected helper and of its call sites, (\d+) caught with a FAIL line "
-                         r"\(a record of the development repository\); the one that passes", ef) is not None
-               and int(re.search(r"(\d+) mutants of the corrected helper and of its call sites, (\d+) caught", ef).group(1))
-               == int(re.search(r"(\d+) mutants of the corrected helper and of its call sites, (\d+) caught", ef).group(2)) + 1
+_MUT = re.search(r"(\d+) mutants of the corrected helper and of its call sites \(the 65 of the second review, (\d+) of them "
+                 r"rewritten for the lines its corrections changed, and (\d+) new ones\), (\d+) caught with a FAIL line "
+                 r"\(a record of the development repository\); the (\d+) that pass are declared not covered", ef)
+check("the entry's sentences on the mutants and on the reviews are records of the development repository that this "
+      "test cannot count: they are only required to be there and to add up (the mutants: 65 and the new ones are the "
+      "total, and the caught and the ones that pass are the total), each review with its head and its count of "
+      "findings, and the sentence that the corrections of the last review had no review",
+      lambda: (_MUT is not None and int(_MUT.group(1)) == 65 + int(_MUT.group(3))
+               and int(_MUT.group(4)) + int(_MUT.group(5)) == int(_MUT.group(1))
                and ef.count("**Reviews:**") == 1
                and re.search(r"r1, on head `3e74fe0`: no finding of the first severity, 4 of the second, 13 of the third, "
                              r"each reproduced before it was accepted", ef) is not None
-               and ef.count("**The corrections of r1 have had no review.**") == 1))
+               and re.search(r"r2, focused on the corrections of r1 \(head `4539436`\): no finding of the first severity, "
+                             r"2 of the second, 7 of the third, each reproduced before it was accepted", ef) is not None
+               and ef.count("**The corrections of r2 have had no review.**") == 1
+               and "The corrections of r1 have had no review" not in ef, _MUT and _MUT.groups()))
 _m = re.search(r"\*\*Checks:\*\* (\d+) in (\d+) files", entry)
 _rc = re.search(r"\*\*(\d+) checks\*\* in `tests/`", read("README.md"))
 _md = re.search(r"(\d+) tested checks", mk["description"])

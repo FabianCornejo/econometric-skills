@@ -39,7 +39,8 @@ A warning that is a dict (level, message, action, and a code when there is one) 
 finding: "LEVEL: message", "action: ..." and "code: ...". A warning that is a text is printed after "WARNING: ",
 except a text that already starts with "NOTICE: " or "WARNING: ", which is printed as it is. A function that keeps
 its warnings by name (risk.backtest_var by model, diagnostics.stationarity_many by series) has the name in front,
-and says so to tell() (by_name=True): every key is then a name, one called "message" too. None, an empty text or
+and says so to tell() (by_name=True): every key is then a name, one called "message" too (without it, a dict
+whose "message" is a text is read as one finding). None, an empty text or
 container, and a zero, a False or a NaN kept where the warnings are, are no warning.
 
 A call made by another function of the skill prints nothing here: the function the script called is the one that
@@ -143,10 +144,15 @@ def _as_list(ws) -> list:
         return [] if nothing else [ws]
 
 
+def _container(v) -> bool:
+    return not isinstance(v, (str, bytes)) and (hasattr(v, "__len__") or hasattr(v, "__next__"))
+
+
 def _entries(result, warnings_, where=None, by_name=False):
     """(where the warnings are, [(name or None, warning), ...]) of a result, or of `warnings_` when it is given.
-    A dict is read by name, {name: warnings}, when the function says so (by_name) or when it has no "message"; a
-    dict with a "message" that no function declared as by name is one finding."""
+    A dict is read by name, {name: warnings}, when the function says so (by_name), when it has no "message", or when
+    what it has under "message" is itself a list or another container (a model or a series of that name); a dict
+    whose "message" is a text or a number, and that no function declared as by name, is one finding."""
     place = "the returned object"
     if warnings_ is None:
         if isinstance(result, dict):
@@ -157,7 +163,7 @@ def _entries(result, warnings_, where=None, by_name=False):
                 warnings_, place = attrs.get("warnings"), 'result.attrs["warnings"]'
     if where is not None:
         place = where
-    if isinstance(warnings_, dict) and (by_name or "message" not in warnings_):
+    if isinstance(warnings_, dict) and (by_name or "message" not in warnings_ or _container(warnings_["message"])):
         return place, [(str(k), w) for k, ws in warnings_.items() for w in _as_list(ws)]
     return place, [(None, w) for w in _as_list(warnings_)]
 

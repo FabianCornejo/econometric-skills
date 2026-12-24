@@ -890,12 +890,23 @@ o2, _ = said(_quiet.tell, {"x": 1}, False, "mod.msg", by_name=True,
              warnings_={"message": ["w of message"], "other": ["w of other"]})
 fresh()
 o3, _ = said(_quiet.tell, {"warnings": {"level": "notice", "message": "alone", "action": "act"}}, False, "mod.msg")
+fresh()
+lone = {"message": "the text of the model called message", "other": "the text of the other"}
+o4, _ = said(_quiet.tell, {"x": 1}, False, "mod.msg", warnings_=lone, by_name=True)
+fresh()
+o5, _ = said(_quiet.tell, {"x": 1}, False, "mod.msg", warnings_={"message": [], "other": []})
+o6, _ = said(_quiet.tell, {"x": 1}, False, "mod.msg", warnings_={"message": ["w of message"], "other": ["w of other"]})
 check("warnings by name with a name \"message\": a function that says by_name is read by name (nothing printed "
-      "without a warning; each name's warning under its name), and a dict with a \"message\" that no function "
-      "declared as by name is still one finding",
+      "without a warning; each name's warning under its name, a lone text under that name too), and a dict with a "
+      "text as its \"message\" that no function declared as by name is still one finding",
       o1 == "" and o2 == ("  mod.msg (show=False) returned 2 warnings:\n    WARNING: (message) w of message\n"
                           "    WARNING: (other) w of other\n")
-      and o3 == "  mod.msg (show=False) returned 1 warning:\n    NOTICE: alone\n      action: act\n", repr((o1, o2, o3)))
+      and o3 == "  mod.msg (show=False) returned 1 warning:\n    NOTICE: alone\n      action: act\n"
+      and o4 == ("  mod.msg (show=False) returned 2 warnings:\n    WARNING: (message) the text of the model called "
+                 "message\n    WARNING: (other) the text of the other\n"), repr((o1, o2, o3, o4)))
+check("the same dict by name from a function that does not say by_name: a \"message\" that is a list is a name, not "
+      "the message of one finding (nothing printed without a warning; each name's warning under its name)",
+      o5 == "" and o6 == o2, repr((o5, o6)))
 g2 = np.random.default_rng(1)
 days2 = pd.bdate_range("2020-01-01", periods=300)
 ret2 = pd.Series(g2.normal(0, 0.01, 300), days2)
