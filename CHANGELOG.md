@@ -16,7 +16,7 @@ Origin: ENT-01 (the delivery check of v2.12.26, `reporting.deliverable_check`, w
 - **Routing round:** not run yet when this entry was written: `SKILL.md` changed in section 4 only (the description is the same), and the round is run after the last review of the release.
 - **Reviews:** none yet when this entry was written.
 - **Checks:** 7502 in 135 files (7488 in 134 in v2.12.28; `test_v21229.py`, new, 17; and `test_v21228.py` from 31 to 28: three of its checks hold only while 2.12.28 is the current version and are SKIP lines now).
-- **Levels in `VALIDATION.md` after this release** (317): A replicated against a fixed reference: 153; B known truth: 149; C execution only: 9; D no test: 6 (unchanged: no public function was added or changed).
+- **Levels in `VALIDATION.md` after this release** (317): A replicated against a fixed reference: 153; B known truth: 149; C execution only: 9; D no test: 6 (unchanged: no public function was added or changed). For the 46 level-A functions whose reference is outside the Python scientific stack, `tools/validation_diffs.json` is the file of v2.12.23, not measured again: the closest is still `causal.did_imputation`'s state-clustered SE against R, 9.9e-9 of 1e-8 (the measurement of 11 December, not repeated).
 
 ## v2.12.28 — with `show=False` the functions of the other modules that return warnings print them too (each new text once, up to five of a kind, then one line), and `simulation`, `finance_empirics` and `text_data` no longer stop a script on a cp1252 output
 
