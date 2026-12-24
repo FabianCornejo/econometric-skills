@@ -728,8 +728,20 @@ vr, _ = shown(hte.policy_value, res, tree["assignment"], idx=np.r_[part, part[:2
               show=False)
 check("a position repeated in idx counts once (the documented rule)",
       np.allclose(vr.to_numpy(float), vp.to_numpy(float), rtol=0, atol=0))
-_, qtxt = shown(hte.policy_value, res, tree["assignment"], show=False)
-check("show=False prints nothing", qtxt == "")
+import _quiet  # noqa: E402  (v2.12.28: with show=False a returned warning is printed, each text once in a process)
+_quiet._SHOWN.clear()
+_quiet._CAPPED.clear()
+vq, qtxt = shown(hte.policy_value, res, tree["assignment"], show=False)
+def _lines_of_quiet(func, ws):
+    """What a call with show=False prints for these findings since v2.12.28 (scripts/_quiet.py), written from the
+    findings: the line of the call, then level and message, and the action, of each."""
+    return (f"  {func} (show=False) returned {len(ws)} warning{'s' if len(ws) != 1 else ''}:\n"
+            + "".join(f"    {w['level'].upper()}: {w['message']}\n      action: {w['action']}\n" for w in ws))
+
+
+check("show=False prints the line of the call and the findings the table returns, and no table (v2.12.28; nothing "
+      "until v2.12.27)",
+      len(vq.attrs["warnings"]) >= 1 and qtxt == _lines_of_quiet("hte.policy_value", vq.attrs["warnings"]), qtxt)
 errs = [refusal(hte.policy_value, res, tree["assignment"][:-1]),
         refusal(hte.policy_value, res, np.where(tree["assignment"], 2, 0)),
         refusal(hte.policy_value, res, tree["assignment"], learned_on=[0, 600]),

@@ -625,11 +625,21 @@ check("news_impact refuses: something that is not a garch_fit result; a fit with
       and np.isfinite(quiet(vol.news_impact, integrated, at="last")["table"]["estimate"]).all())
 out_j, out_gg = shown(vol.news_impact, fj, at="last"), shown(vol.news_impact, fg)
 check("news_impact prints the method, the table, what the estimate is, and each finding with its level and action; "
-      "show=False prints nothing",
+      "with show=False and no finding it prints nothing",
       "news impact of GJR-GARCH(1,1)" in out_j and "var_fall" in out_j and "variance after a fall / after a rise" in out_j
       and "NOTICE: the shocks start from the last fitted variance" in out_j and "action: use at='unconditional'" in out_j
       and "NOTICE: a symmetric GARCH" in out_gg and "action: fit vol='gjr'" in out_gg
-      and shown(vol.news_impact, fj, show=False) == "", out_j)
+      and quiet(vol.news_impact, fj, show=False)["warnings"] == [] and shown(vol.news_impact, fj, show=False) == "", out_j)
+import _quiet  # noqa: E402  (v2.12.28: with show=False a returned warning is printed, each text once in a process)
+_quiet._SHOWN.clear()
+_quiet._CAPPED.clear()
+out_q = shown(vol.news_impact, fj, at="last", show=False)
+w_q = quiet(vol.news_impact, fj, at="last", show=False)["warnings"]
+check("news_impact with show=False and a finding (at='last'): the line of the call and the finding with its level and "
+      "action, and no table (v2.12.28; nothing until v2.12.27)",
+      len(w_q) == 1 and out_q == ("  volatility.news_impact (show=False) returned 1 warning:\n    "
+                                  + w_q[0]["level"].upper() + ": " + w_q[0]["message"] + "\n      action: "
+                                  + w_q[0]["action"] + "\n"), out_q)
 f_sk = quiet(vol.garch_fit, x2, "gjr", dist="skewt", show=False)
 r_sk = quiet(vol.news_impact, f_sk)
 check("news_impact with the skewed t: the unconditional start is garch_fit's unconditional variance (its kappa, not "

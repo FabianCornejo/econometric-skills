@@ -45,6 +45,7 @@ import warnings
 import numpy as np
 import pandas as pd
 from scipy import optimize, stats
+import _quiet
 
 ALPHA = 0.05
 
@@ -889,6 +890,9 @@ def delta_method(g, theta, cov, names=None, alpha=ALPHA, df=None, show: bool = T
     one and show is True.
     Example (d = the result): d.loc["g0", "ci_low"]; d.attrs["warnings"]
 
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
+
     v2.12.18: a NaN row and column of cov (a parameter without a standard error) makes NaN only the functions whose
     derivative with respect to that parameter is not zero; a function of the other parameters keeps its standard error.
     The derivative is a central difference: a function that is flat in that parameter at the estimate, is symmetric
@@ -988,7 +992,7 @@ def delta_method(g, theta, cov, names=None, alpha=ALPHA, df=None, show: bool = T
     out.attrs["warnings"] = warns
     if show and warns:
         _print_findings(warns)
-    return out
+    return _quiet.tell(out, show, "estimation.delta_method")
 
 
 # =============================================================================
@@ -1761,6 +1765,9 @@ def gmm(moments, theta0, args=(), names=None, steps: str = "two-step", weight=No
                    "iterations", "converged", "rank_test_cov", "rank_test_ac1", "skill_version"]
       "warnings"   list of dicts with keys ["level", "message", "action"]
 
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
+
     moments(theta, *args) returns the n x m matrix of moment contributions g_i(theta), one row per
     observation (not their mean), e.g. for an Euler equation with instruments z_t:
     (beta * c_growth**(-gamma) * R - 1)[:, None] * Z. jacobian(theta, *args), optional, returns the
@@ -2132,7 +2139,7 @@ def gmm(moments, theta0, args=(), names=None, steps: str = "two-step", weight=No
         print(f"Identification (rank of the Jacobian): Cragg-Donald minimum Wald = {rank_stat:.4g}, df = {rank_df}, "
               f"p = {rank_p:.4g} (tests rank < {k} only; a rejection does not rule out weak identification)")
         _print_findings(warns)
-    return out
+    return _quiet.tell(out, show, "estimation.gmm")
 
 
 def lr_test(unrestricted: dict, restricted: dict, df: int | None = None, boundary: bool = False,
@@ -2150,6 +2157,9 @@ def lr_test(unrestricted: dict, restricted: dict, df: int | None = None, boundar
       "reject"    bool, p < alpha
       "used"      dict, keys ["df", "boundary", "n", "alpha", "skill_version"]
       "warnings"  list of dicts with keys ["level", "message", "action"]
+
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
 
     unrestricted, restricted : results of `mle` (they carry "loglik", "n", "k", "converged"). Both
     log-likelihoods must be evaluated on the same observations: an LR between different effective samples
@@ -2216,7 +2226,7 @@ def lr_test(unrestricted: dict, restricted: dict, df: int | None = None, boundar
     if show:
         print(f"\nLR = {lr:.4f}, df = {df}, p (right tail) = {p:.4f}   [chi2 CDF = {cdf:.4f}: not the p-value]")
         _print_findings(warns)
-    return out
+    return _quiet.tell(out, show, "estimation.lr_test")
 
 
 # =============================================================================
@@ -2644,6 +2654,8 @@ def emm(simulate, shocks, y, aux_loglik, rho0, theta0=None, theta=None, aux_scor
                    "andrews_rho", "band_check_lags", "rank_test_alpha", "skill_version"]
       "warnings"   list of dicts with keys ["level", "message", "action"]
 
+    show=False: a warning returned to the script's own call is still printed (_quiet.py).
+
     Use it only when the likelihood of the structural model cannot be written (stochastic volatility, latent
     states, structural models solved numerically): with a likelihood, `mle` is simpler and efficient.
     simulate(rho, shocks, *sim_args) returns the simulated series for structural parameters rho from FIXED shocks:
@@ -2728,8 +2740,9 @@ def emm(simulate, shocks, y, aux_loglik, rho0, theta0=None, theta=None, aux_scor
     largest J p-value in 119 of 119 samples). Refitting with a feature added can pass J for a wrong feature too (an
     MA(1) did in 49 of 119, the missing lag in 116): compare the candidates, do not stop at the first that passes. emm and indirect_inference run on the same simulator and the same shocks are not independent
     routes: their agreement does not confirm a number (reporting.cross_check takes routes that can disagree)."""
-    return _emm(simulate, shocks, y, aux_loglik, rho0, theta0, theta, aux_score, sim_args, aux_args, names, aux_names,
-                hac_lags, kernel, starts, bounds, alpha, show)
+    out = _emm(simulate, shocks, y, aux_loglik, rho0, theta0, theta, aux_score, sim_args, aux_args, names, aux_names,
+               hac_lags, kernel, starts, bounds, alpha, show)
+    return _quiet.tell(out, show, "estimation.emm")
 
 
 def _emm(simulate, shocks, y, aux_loglik, rho0, theta0, theta, aux_score, sim_args, aux_args, names, aux_names,
@@ -3066,6 +3079,8 @@ def indirect_inference(simulate, shocks, y, statistic, rho0, cov=None, influence
                    "starts", "bounds", "hac_rule", "andrews_bandwidth", "andrews_lags", "andrews_rho",
                    "band_check_lags", "cov_shocks_factor", "skill_version"]
       "warnings"   list of dicts with keys ["level", "message", "action"]
+
+    show=False: a warning returned to the script's own call is still printed (_quiet.py).
 
     statistic(y, *stat_args) returns a vector: the estimates of an auxiliary model (an AR fitted by least
     squares, a regression), or chosen moments (variance, autocorrelations, kurtosis), which is the simulated
@@ -3452,7 +3467,7 @@ def indirect_inference(simulate, shocks, y, statistic, rho0, cov=None, influence
                 print(line)
         print(f"Searches: {len(rows)} starting values, {sum(r[3] for r in rows)} converged")
         _print_findings(warns)
-    return out
+    return _quiet.tell(out, show, "estimation.indirect_inference")
 
 
 # --- v2.12.20: bootstrap from the simulator for emm and indirect_inference ---------------------------------------
@@ -3550,6 +3565,9 @@ def sim_bootstrap(estimator, args: dict, draw_data, draw_sim, B: int = 399, seed
       "used"       dict, keys ["estimator", "B", "B_kept", "seed", "alpha", "interval", "procs", "refit_starts",
                    "rank_test_in_refits", "cov_in_refits", "skill_version"]
       "warnings"   list of dicts with keys ["level", "message", "action"]
+
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
 
     estimator is estimation.emm or estimation.indirect_inference, and args the dict of the arguments of the call
     (by name: simulate, shocks, y, aux_loglik or statistic, rho0 and the others). The function makes that call itself
@@ -3767,4 +3785,4 @@ def sim_bootstrap(estimator, args: dict, draw_data, draw_sim, B: int = 399, seed
         print(f"\n{method}: {len(kept)} of {B} refits kept; seed {seed}")
         print(tab.to_string(float_format=lambda v: f"{v:.6g}"))
         _print_findings(warns)
-    return out
+    return _quiet.tell(out, show, "estimation.sim_bootstrap")

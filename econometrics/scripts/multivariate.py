@@ -37,6 +37,7 @@ import numpy as np
 import pandas as pd
 from scipy import stats
 import _console  # noqa: F401  (Windows-safe console output, see _console.py)
+import _quiet
 
 ALPHA = 0.05
 
@@ -183,6 +184,9 @@ def var_analysis(df, maxlags: int = 8, ic: str = "bic", lags: int | None = None,
                  whiteness_lags: int | None = None, alpha: float = ALPHA, show: bool = True) -> dict:
     """Fit a VAR and run the checks a VAR needs before any IRF is read.
 
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
+
     Lag order: AIC, BIC, HQ and FPE for p = 0..maxlags on a common sample (statsmodels select_order); ic picks
     one (BIC is consistent, AIC tends to choose more lags; if the residuals stay autocorrelated, add lags).
     Stability: the largest modulus of the companion eigenvalues must be below 1. Residuals: the adjusted
@@ -275,7 +279,7 @@ def var_analysis(df, maxlags: int = 8, ic: str = "bic", lags: int | None = None,
               "it: an omitted driver, measurement error, or filtered, adjusted or revised data can create or hide it.")
         for w in warn:
             print("Warning:", w)
-    return out
+    return _quiet.tell(out, show, "multivariate.var_analysis")
 
 
 # =============================================================================
@@ -512,6 +516,9 @@ def svar_sign(res, signs: dict, h: int = 12, sign_horizons: int = 0, draws: int 
               seed: int = 0, show: bool = True) -> dict:
     """Sign-restricted structural shocks by random orthogonal rotations of the Cholesky factor.
 
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
+
     signs: {shock_name: {variable: +1 or -1, ...}, ...} imposed on the responses at horizons 0..sign_horizons;
     shocks are taken in the order given and assigned to the first columns of the rotation (a column may be
     flipped). Each draw: Q from the QR decomposition of a standard normal matrix (diag R > 0), impact = P Q;
@@ -561,7 +568,8 @@ def svar_sign(res, signs: dict, h: int = 12, sign_horizons: int = 0, draws: int 
         out["warning"] = "no rotation satisfies the restrictions: they are incompatible with the estimated VAR"
         if show:
             print("\nSign restrictions:", out["warning"])
-        return out
+        # v2.12.28: on this path the text is under "warning" (singular), so it is handed to tell() from there
+        return _quiet.tell(out, show, "multivariate.svar_sign", warnings_=[out["warning"]], where='result["warning"]')
     K = np.array(kept)
     a = (1 - level) / 2
     med = np.median(K, axis=0)
@@ -588,7 +596,7 @@ def svar_sign(res, signs: dict, h: int = 12, sign_horizons: int = 0, draws: int 
             print(t.to_string(float_format=_fmt))
         for w in warn:
             print("Note:", w)
-    return out
+    return _quiet.tell(out, show, "multivariate.svar_sign")
 
 
 # =============================================================================
@@ -732,6 +740,10 @@ def vecm_fit(df, k_ar_diff: int | None = None, rank: int | None = None, determin
       "method"         str, only with 0 < rank < k
     Example (r = the result): r["beta"].iloc[1, 0]; r["beta"].loc[r["beta"].index[1], "ect1"]; r.get("message")
 
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
+    With rank zero or full there is no "warnings": the reading is under "message", and show=False prints nothing of it.
+
     Lags of the differences by ic (statsmodels select_order) unless given; cointegration rank by the Johansen
     trace test at `alpha` for the deterministic case (johansen_trace) unless given (rank 0: no long-run
     relation, use a VAR in differences; rank = k: the series are stationary, use a VAR in levels). beta is
@@ -781,7 +793,7 @@ def vecm_fit(df, k_ar_diff: int | None = None, rank: int | None = None, determin
             print(f"\nJohansen trace test (case '{deterministic}', k_ar_diff = {k_ar_diff}):\n"
                   + trace.to_string(index=False, float_format=_fmt))
             print("→", msg)
-        return out
+        return _quiet.tell(out, show, "multivariate.vecm_fit")
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         res = VECM(d, k_ar_diff=k_ar_diff, coint_rank=r, deterministic=sm_det).fit()
@@ -864,4 +876,4 @@ def vecm_fit(df, k_ar_diff: int | None = None, rank: int | None = None, determin
               f"{out['largest_other_root']:.3f} → " + ("returns to equilibrium" if corrects else "does NOT return to equilibrium"))
         for w in warn:
             print("Warning:", w)
-    return out
+    return _quiet.tell(out, show, "multivariate.vecm_fit")

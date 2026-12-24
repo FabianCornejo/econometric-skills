@@ -30,6 +30,7 @@ import warnings
 import numpy as np
 import pandas as pd
 from scipy import optimize, special, stats
+import _quiet
 
 EPS = 1e-10
 _trapz = getattr(np, "trapezoid", None) or np.trapz
@@ -123,6 +124,9 @@ def rank_correlations(df: pd.DataFrame, show: bool = True) -> pd.DataFrame:
       attrs["warnings"]  list of dicts with keys ["level", "message", "action"]
     Example (r = the result): r.loc["a ~ b", "kendall_p_hac"]; r.attrs["warnings"]
 
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
+
     kendall_p_hac (v2.12.6, replaces kendall_p) is the p-value of Kendall's tau under serial dependence: equal to the
     i.i.d. p when the rows show no positive dependence, larger when both series are persistent. With two independent
     AR(1) series of 0.5 the i.i.d. p rejected 10% to 15% at 5%, with 0.8 23% to 35%; this one about 5% to 7% from
@@ -204,7 +208,7 @@ def rank_correlations(df: pd.DataFrame, show: bool = True) -> pd.DataFrame:
               "rows independent)")
         print(tab.to_string(float_format=lambda v: f"{v:.3f}"))
         _print_findings(warns)
-    return tab
+    return _quiet.tell(tab, show, "dependence.rank_correlations")
 
 
 def empirical_tail_dependence(x, y, q: float = 0.05) -> dict:
@@ -520,6 +524,9 @@ def mi_permutation_test(x, y, n_perm: int = 200, k: int = 3, seed: int = 0, sche
       "warnings"  list of dicts with keys ["level", "message", "action"]
     Example (r = the result): r["p"]; r["scheme"]; r["warnings"]
 
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
+
     scheme="circular" (default since v2.12.6) shifts y circularly by a random lag (all n - 1 lags when there are
     no more than n_perm): each series keeps its own serial dependence, so the test holds for autocorrelated
     stationary series: with 49 shifts (exact level 4% at 5%) it rejected 4.6% with independent i.i.d. series (n 250,
@@ -566,7 +573,7 @@ def mi_permutation_test(x, y, n_perm: int = 200, k: int = 3, seed: int = 0, sche
     if show:
         print(f"\nMutual information {out['MI']:.4f} nats, p = {out['p']:.3f} ({scheme}, {out['n_perm']} draws, n = {n})")
         _print_findings(warns)
-    return out
+    return _quiet.tell(out, show, "dependence.mi_permutation_test")
 
 
 def dependence_table(df: pd.DataFrame, k: int = 3, show: bool = True) -> pd.DataFrame:

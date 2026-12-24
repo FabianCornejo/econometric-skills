@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import numpy as np
 import pandas as pd
+import _quiet
 
 PERIODS = {"D": 252, "W": 52, "M": 12, "Q": 4}
 
@@ -366,6 +367,9 @@ def purged_kfold_splits(n: int, n_splits: int = 5, horizon: int = 1, embargo: in
                         show: bool = True) -> dict:
     """K-fold cross-validation for labels that look ahead (López de Prado 2018, §7.4: purging and embargo).
 
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
+
     The rows are cut into n_splits contiguous blocks, never shuffled; each block is the test set once.
     The label of row i uses periods i, ..., i + horizon - 1. A training row is dropped when its label
     shares a period with a test label (purging) and, after each test block, the `embargo` rows that
@@ -422,7 +426,8 @@ def purged_kfold_splits(n: int, n_splits: int = 5, horizon: int = 1, embargo: in
         print(f"\nPurged K-fold: {n} rows, {n_splits} contiguous blocks, label horizon {horizon}, embargo {embargo}")
         print(table.to_string())
         _print_findings(warns)
-    return {"splits": splits, "table": table, "used": used, "warnings": warns}
+    return _quiet.tell({"splits": splits, "table": table, "used": used, "warnings": warns}, show,
+                       "backtest.purged_kfold_splits")
 
 
 def label_overlap(horizon: int, n: int, show: bool = True) -> dict:
@@ -438,6 +443,9 @@ def label_overlap(horizon: int, n: int, show: bool = True) -> dict:
       "uniqueness"     array, one value per label
       "used"           dict, keys ["n", "horizon", "skill_version"]
       "warnings"       list of dicts with keys ["level", "message", "action"]
+
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
 
     The label of row i uses periods i, ..., i + horizon - 1, so neighbouring labels share horizon - 1
     periods: monthly returns computed every day from daily prices are 21-day overlapping sums. Returns
@@ -481,7 +489,7 @@ def label_overlap(horizon: int, n: int, show: bool = True) -> dict:
         print(f"  independent labels: {out['independent_labels']}; average uniqueness {out['average_uniqueness']:.3f}; "
               f"naive SE too small by x{se_ratio:.2f}")
         _print_findings(warns)
-    return out
+    return _quiet.tell(out, show, "backtest.label_overlap")
 
 
 def tsmom_position(prices: pd.Series, lookback: int = 252, skip: int = 0,
@@ -598,6 +606,9 @@ def bootstrap_sharpe_ci(strategy_returns: pd.Series, freq: str = "D", n_boot: in
       "warnings"      list of dicts with keys ["level", "message", "action"]
     Example (r = the result): r["ci_low"], r["ci_high"]; r["hac_ci_low"]; r["warnings"]
 
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
+
     Quote the delta-method interval (hac_ci_low, hac_ci_high) and show the bootstrap one for comparison (v2.12.6):
     with the function as delivered, 1000 samples per cell, n 30 to 250, the delta-method interval covered more than
     the bootstrap in every cell (i.i.d. n 30: 94% against 92%; AR(1) 0.5, n 50: 93% against 84%; AR(1) 0.8, n 100:
@@ -680,4 +691,4 @@ def bootstrap_sharpe_ci(strategy_returns: pd.Series, freq: str = "D", n_boot: in
         print(f"  bootstrap {1 - alpha:.0%} interval, for comparison ({method} blocks, mean length {L:.1f}, {rule}; "
               f"with positive autocorrelation it covered less in simulations): [{lo:.3f}, {hi:.3f}]")
         _print_findings(warns)
-    return out
+    return _quiet.tell(out, show, "backtest.bootstrap_sharpe_ci")

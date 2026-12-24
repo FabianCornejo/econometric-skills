@@ -27,6 +27,7 @@ import numpy as np
 import pandas as pd
 from scipy import stats
 import _console  # noqa: F401  (Windows-safe console output, see _console.py)
+import _quiet
 
 ALPHA = 0.05
 
@@ -255,6 +256,9 @@ def dynamic_panel(df: pd.DataFrame, y: str, x: list | None = None, entity: str =
                   show: bool = True) -> dict:
     """Dynamic panel y_it = Σ ρ_L y_i,t−L + x_it'β + η_i + ε_it by GMM.
 
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
+
     method 'difference' (Arellano-Bond 1991): first differences remove η_i; Δy_i,t−1 is instrumented by
     y_i,t−2, y_i,t−3, ... (GMM-style, one column per period and lag unless collapse=True). 'system'
     (Blundell-Bond 1998) adds the level equation instrumented by Δy_i,t−1, valid when the deviations from
@@ -401,4 +405,4 @@ def dynamic_panel(df: pd.DataFrame, y: str, x: list | None = None, entity: str =
         print(f"Bounds for {names[0]}: within {fe:.4f} < GMM {b[0]:.4f} < pooled OLS {ols:.4f}?")
         for w in warn:
             print("Warning:", w)
-    return out
+    return _quiet.tell(out, show, "systems.dynamic_panel")

@@ -39,6 +39,7 @@ from statsmodels.stats.diagnostic import acorr_ljungbox
 from statsmodels.tsa.stattools import adfuller, kpss
 from statsmodels.tsa.statespace.sarimax import SARIMAX
 import _console  # noqa: F401  (Windows-safe console output, see _console.py)
+import _quiet
 
 ALPHA = 0.05
 
@@ -453,6 +454,9 @@ def evaluate(actual: pd.Series, forecasts: dict[str, pd.Series], benchmark: str 
              show: bool = True) -> pd.DataFrame:
     """Compare several forecasts over the common sample; DM test of each vs `benchmark`.
 
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
+
     Returns a DataFrame (v2.7.2), one row per forecast (the dict's names); of the columns
     ["RMSE", "MAE", "bias(mean error)", "MAPE_%", "Theil_U(RMSE/RMSE_naive)", "directional_accuracy", "PT_p_value",
     "DM_vs_<benchmark>", "DM_p"], in this order, "MAPE_%" only with direction="level" and no actual equal to 0;
@@ -543,7 +547,7 @@ def evaluate(actual: pd.Series, forecasts: dict[str, pd.Series], benchmark: str 
         # v2.7.3: every warning, the DM ones included (one text for the table and the printout)
         for w in warns:
             print("  Warning: " + w)
-    return tab
+    return _quiet.tell(tab, show, "forecasting.evaluate")
 
 
 # ---------------------------------------------------------------------------
@@ -581,6 +585,9 @@ def conformal_intervals(actual, forecast, alpha: float = ALPHA, method: str = "a
       "used"           dict, keys ["method", "alpha", "h", "calib_size", "gamma", "n_rows", "n_future", "warm_up_rows",
                        "min_calib_errors", "coverage_ci_level", "ljung_box_level", "skill_version"]
       "warnings"       list of dicts with keys ["level", "message", "action"]
+
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
 
     actual, forecast : series indexed by TARGET date in time order, one row per consecutive target, as
                        rolling_origin returns them; the forecast of row i was made at origin i - h. To get
@@ -893,7 +900,7 @@ def conformal_intervals(actual, forecast, alpha: float = ALPHA, method: str = "a
         if len(last):
             print(last[["actual", "forecast", "lower", "upper"]].to_string(float_format=lambda v: f"{v:.4g}"))
         _print_findings(warns)
-    return out
+    return _quiet.tell(out, show, "forecasting.conformal_intervals")
 
 
 if __name__ == "__main__":

@@ -32,6 +32,7 @@ import re
 import numpy as np
 import pandas as pd
 from scipy import stats
+import _quiet
 
 
 class DAG:
@@ -397,7 +398,11 @@ def test_implications(g, df: pd.DataFrame, alpha: float = 0.05, show: bool = Tru
 
 def adjustment_report(g, x: str, y: str, df: pd.DataFrame | None = None, show: bool = True) -> dict:
     """Minimal and optimal adjustment sets, the role of every variable and, with data, the tests
-    of the graph's implications. Use it before choosing the regression's controls."""
+    of the graph's implications. Use it before choosing the regression's controls.
+
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
+    """
     g = _as_dag(g)
     sets = adjustment_sets(g, x, y)
     O = optimal_adjustment_set(g, x, y)
@@ -425,5 +430,5 @@ def adjustment_report(g, x: str, y: str, df: pd.DataFrame | None = None, show: b
         if tests is not None and len(tests):
             bad = tests.loc[~tests["consistent"], "implication"].tolist()
             print(f"  Data checks: {len(tests)} implications, " + (f"rejected: {bad}" if bad else "none rejected"))
-    return {"adjustment_sets": sets, "optimal_set": O, "roles": roles, "tests": tests, "mermaid": g.to_mermaid(),
-            "warnings": warns}
+    return _quiet.tell({"adjustment_sets": sets, "optimal_set": O, "roles": roles, "tests": tests, "mermaid": g.to_mermaid(),
+            "warnings": warns}, show, "dag.adjustment_report")

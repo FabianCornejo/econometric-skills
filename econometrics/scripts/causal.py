@@ -73,6 +73,7 @@ import numpy as np
 import pandas as pd
 from scipy import optimize, stats
 import _console  # noqa: F401  (Windows-safe console output, see _console.py)
+import _quiet
 
 ALPHA = 0.05
 
@@ -262,6 +263,9 @@ def propensity_score(df: pd.DataFrame, treat: str, covs: list[str] | None = None
       .attrs["warnings"]  list of dicts with keys ["level", "message", "action"]
     Example: ps = propensity_score(df, "t", ["x1", "x2"]); ps.attrs["warnings"]
 
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
+
     Refuses (ValueError with the action to take, v2.12.5) when the logit has no estimate to report: separation
     (some covariate or combination predicts the treatment perfectly, complete or quasi-complete; decided before
     the fit by a linear program, see _separation) or a fit that does not converge. The logit is fitted on an
@@ -406,7 +410,7 @@ def propensity_score(df: pd.DataFrame, treat: str, covs: list[str] | None = None
         print(f"  share with ps outside [0.1, 0.9]: {extreme:.1%} "
               + ("→ weak overlap: trim (Crump et al., 2009) or estimate the ATT only" if extreme > 0.05 else "→ overlap looks fine"))
         _print_findings(warn)
-    return ps
+    return _quiet.tell(ps, show, "causal.propensity_score")
 
 
 def _check_ps(ps, who: str) -> None:
@@ -647,6 +651,9 @@ def dml_sensitivity(res: dict, cf_y: float = 0.03, cf_d: float = 0.03, rho: floa
     """Omitted-variable sensitivity for DML-PLR (Chernozhukov, Cinelli, Newey, Sharma & Syrgkanis 2022,
     "Long Story Short"), the machine-learning analogue of Cinelli-Hazlett (2020).
 
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
+
     A latent confounder A, if added, would move theta by at most
         |theta_short - theta_long| <= |rho| * S * sqrt( cf_y * cf_d / (1 - cf_d) ),
     S^2 = E[(Y - theta D - l(X))^2] * E[alpha^2],  alpha = (D - m(X)) / E[(D - m(X))^2], where
@@ -779,7 +786,7 @@ def dml_sensitivity(res: dict, cf_y: float = 0.03, cf_d: float = 0.03, rho: floa
         print(f"  {rv_txt}; {rva_txt}.")
         print("  Benchmark these strengths against observed covariates with causal.dml_benchmark.")
         print(_dml_report_line(rho, "'bounds [a, b]'", rho_txt=f"{rho}", target="" if one else f"{target:.4f}"))
-    return out
+    return _quiet.tell(out, show, "causal.dml_sensitivity")
 
 
 def _split_mismatch(res: dict, rs: dict, n_long: int, n_short: int) -> str:
@@ -888,6 +895,9 @@ def dml_bounds(res: dict, bench: pd.DataFrame, kd=None, ky=None, rho="benchmark"
     specification.ovb_bounds, following Chernozhukov, Cinelli, Newey, Sharma & Syrgkanis (2022; Appendix F, eq. 22-23,
     of arXiv 2112.13398v5, Appendix E in v6):
     the benchmark's gains are scaled by k, cf_y = ky * gain_y and cf_d = kd * gain_d.
+
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
 
     res    the dict of dml_plr (with its residuals); bench  the DataFrame of dml_benchmark (or any with columns
            gain_y, gain_d and rho, one row per benchmark).
@@ -1026,7 +1036,7 @@ def dml_bounds(res: dict, bench: pd.DataFrame, kd=None, ky=None, rho="benchmark"
                                    rho_txt="" if rho == "benchmark" else _rho_g(rho)))
         for w in warns:
             print("  WARNING: " + w)
-    return out
+    return _quiet.tell(out, show, "causal.dml_bounds")
 
 
 # =============================================================================
@@ -1105,7 +1115,11 @@ def rdd(df: pd.DataFrame, y: str, x: str, cutoff: float = 0.0, h: float | None =
     (then the estimate is the local Wald/2SLS ratio). Bandwidth: IK if None.
     v2.6.13: with perfect compliance inside the bandwidth (the treatment equals the cutoff indicator) the first stage
     is exact: "F" is inf and a warning says the fuzzy estimate is the sharp jump divided by the first-stage jump
-    (before: an F of 1e31)."""
+    (before: an F of 1e31).
+
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
+    """
     import statsmodels.api as sm
     d = df.dropna(subset=[y, x] + (covs or []) + ([fuzzy] if fuzzy else [])).copy()
     d["_xc"] = d[x] - cutoff
@@ -1163,7 +1177,7 @@ def rdd(df: pd.DataFrame, y: str, x: str, cutoff: float = 0.0, h: float | None =
         print("  Conventional CI; for robust bias-corrected inference use rdrobust (Calonico, Cattaneo & Titiunik, 2014).")
         for w_ in rd_warns:
             print(f"  Warning: {w_}")
-    return out
+    return _quiet.tell(out, show, "causal.rdd")
 
 
 def density_test(x, cutoff: float = 0.0, bins: int | None = None, h: float | None = None) -> dict:
@@ -1245,6 +1259,9 @@ def did_design(df: pd.DataFrame, unit: str, time: str, d: str, cluster: str | No
     """First step of any difference-in-differences (v2.5.0): what kind of treatment is this, and which estimators
     fit it? Classifies the panel into the five designs of de Chaisemartin & D'Haultfœuille's guide "Which
     difference-in-differences estimator should I use?" (Credible Answers):
+
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
 
       canonical               binary, absorbing, every treated unit starts at the same date, never-treated units
       staggered               binary, absorbing, adoption at different dates
@@ -1483,7 +1500,7 @@ def did_design(df: pd.DataFrame, unit: str, time: str, d: str, cluster: str | No
             print("  WARNING: " + m)
         for m in ask:
             print("  ASK THE USER: " + m)
-    return out
+    return _quiet.tell(out, show, "causal.did_design")
 
 
 def event_study(df: pd.DataFrame, unit: str, time: str, y: str, event_time: str, leads: int = 4,
@@ -1857,6 +1874,9 @@ def att_gt(df: pd.DataFrame, unit: str, time: str, y: str, gvar: str, control: s
     takes effect): post cells (t >= g-δ) use base g-δ-1, not-yet controls must be untreated
     until t+δ. Pre-period cells use the short (t-1) base.
 
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
+
     Covariates (parallel trends that hold only conditional on X; Caetano & Callaway 2024):
     covariates = columns entered in LEVELS, never differenced away (that is what removes
     hidden linearity bias from a TWFE regression). est_method = 'dr' (doubly robust,
@@ -2119,7 +2139,7 @@ def att_gt(df: pd.DataFrame, unit: str, time: str, y: str, gvar: str, control: s
             print(f"  Cohorts dropped (base period g-{dlt}-1 outside the panel): {dropped}")
         for w in warns:
             print("  WARNING: " + w)
-    return out
+    return _quiet.tell(out, show, "causal.att_gt")
 
 
 def did_timing_sensitivity(df: pd.DataFrame, unit: str, time: str, y: str, gvar: str, max_shift: int = 2,
@@ -2302,6 +2322,9 @@ def did_imputation(df: pd.DataFrame, unit: str, time: str, y: str, gvar: str, an
     """Imputation estimator of Borusyak, Jaravel & Spiess (2024, Review of Economic Studies), the second route for
     staggered adoption next to att_gt (v2.5.0). gvar = first treated period (0 or NaN = never treated); a binary,
     absorbing treatment (check with did_design). The panel may be unbalanced.
+
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
 
     1. Unit and period fixed effects are fitted by OLS on the untreated observations only (never-treated units, and
        treated units before g − anticipation), so treated outcomes never enter the counterfactual model.
@@ -2504,7 +2527,7 @@ def did_imputation(df: pd.DataFrame, unit: str, time: str, y: str, gvar: str, an
                                                             "does not reject; this does not show parallel trends"))
         for w in warns:
             print("  WARNING: " + w)
-    return out
+    return _quiet.tell(out, show, "causal.did_imputation")
 
 
 def _bjs_cells(y: np.ndarray, ui: np.ndarray, ti: np.ndarray, tv: np.ndarray, gv: np.ndarray, n_u: int, n_t: int,
@@ -2523,6 +2546,9 @@ def did_compare(df: pd.DataFrame, unit: str, time: str, y: str, gvar: str, contr
     with a different method for a staggered DiD (v2.5.0). The guide of de Chaisemartin & D'Haultfœuille reports that
     the two families are always close except where pre-trend tests reject, so a significant gap is a finding that
     points to the pre-trends, not a choice between two numbers.
+
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
 
     Same target: both are averaged over the post-period (cohort, period) cells that both define, with the cohort sizes
     of att_gt as weights (its simple aggregation); cells that only one route estimates (a cohort without a base period
@@ -2627,7 +2653,7 @@ def did_compare(df: pd.DataFrame, unit: str, time: str, y: str, gvar: str, contr
                                                    f"no significant difference at alpha = {alpha:g}"))
         for w in warns:
             print("  WARNING: " + w)
-    return out
+    return _quiet.tell(out, show, "causal.did_compare")
 
 
 def _wald_block(b: np.ndarray, V: np.ndarray, R: np.ndarray):
@@ -2660,6 +2686,9 @@ def ccc_test(df: pd.DataFrame, y: str, covariates: list[str], group: str, time: 
     """Do covariates affect the outcome the same way in every group and period? A test of the
     common causal covariates (CCC) assumption of Karim & Webb (2024, "Good Controls Gone Bad"),
     written from the method's description (no code from the authors' restricted-license ccctest).
+
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
 
     Uses only untreated observations (never treated, and treated units before g - anticipation),
     so treatment cannot contaminate the covariate slopes. group = the level at which treatment
@@ -2905,7 +2934,7 @@ def ccc_test(df: pd.DataFrame, y: str, covariates: list[str], group: str, time: 
         print(f"Selected: {sel} ({reason}). {advice}")
         for m_ in warns:
             print("  WARNING: " + m_)
-    return out
+    return _quiet.tell(out, show, "causal.ccc_test")
 
 
 def bacon_decomposition(df: pd.DataFrame, unit: str, time: str, y: str, gvar: str, show: bool = True) -> dict:
@@ -2913,6 +2942,9 @@ def bacon_decomposition(df: pd.DataFrame, unit: str, time: str, y: str, gvar: st
     covariates, balanced panel, absorbing binary treatment) into every 2x2 comparison and
     its weight. gvar = first treated period; 0/NaN or a date after the panel = never treated;
     a date at or before the first period = always treated (acts only as a control).
+
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
 
     Three kinds of 2x2:
       'treated vs never'            clean;
@@ -2994,12 +3026,15 @@ def bacon_decomposition(df: pd.DataFrame, unit: str, time: str, y: str, gvar: st
         print(by_type.to_string(float_format=lambda v: f"{v:.4f}"))
         for w_ in warns:
             print("  WARNING: " + w_)
-    return out
+    return _quiet.tell(out, show, "causal.bacon_decomposition")
 
 
 def twfe_weights(df: pd.DataFrame, unit: str, time: str, d: str, y: str | None = None, show: bool = True) -> dict:
     """Weights behind a two-way fixed-effects coefficient (de Chaisemartin & D'Haultfœuille 2020, AER; R/Stata
     twowayfeweights, type "feTR"), for a binary or a non-binary treatment (v2.5.0).
+
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
 
     Under parallel trends, the TWFE coefficient of y on d with unit and period effects is a weighted sum of the
     treatment effects of the treated cells: β_fe = Σ_{d ≠ 0} w_it Δ_it, with Δ_it the effect per unit of treatment
@@ -3068,7 +3103,7 @@ def twfe_weights(df: pd.DataFrame, unit: str, time: str, d: str, y: str | None =
             print(f"  TWFE coefficient {beta:.4f}; sigma_fe {sigma_fe:.4f}")
         for m in warns:
             print("  WARNING: " + m)
-    return out
+    return _quiet.tell(out, show, "causal.twfe_weights")
 
 
 def twfe_covariate_diagnostic(df: pd.DataFrame, unit: str, time: str, y: str, gvar: str, covariates: list[str],
@@ -3079,6 +3114,9 @@ def twfe_covariate_diagnostic(df: pd.DataFrame, unit: str, time: str, y: str, gv
     """Is a TWFE regression with covariates trustworthy here? Diagnostics in the spirit of
     Caetano & Callaway (2024), "Difference-in-differences when parallel trends holds conditional
     on covariates", on a balanced panel.
+
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
 
     1. Hidden linearity: unit fixed effects difference the covariates too, so TWFE uses only
        their CHANGES. Among untreated observations, first differences of y are regressed on
@@ -3223,7 +3261,7 @@ def twfe_covariate_diagnostic(df: pd.DataFrame, unit: str, time: str, y: str, gv
                              "no evidence against TWFE": "no evidence against TWFE on these checks (report both)."}[verdict])
         for m_ in warns:
             print("  WARNING: " + m_)
-    return out
+    return _quiet.tell(out, show, "causal.twfe_covariate_diagnostic")
 
 
 def synth(df: pd.DataFrame, unit: str, time: str, y: str, treated, t0, donors: list | None = None,
@@ -3640,6 +3678,9 @@ def did_single_treated(df: pd.DataFrame, unit: str, time: str, y: str, treated, 
     information is in the time series of the gap g_t = mean(y of treated) − mean(y of controls), and inference has to
     account for its serial correlation with few periods.
 
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
+
     Estimand: mean of g over the post periods (t ≥ t0) minus its mean over the pre periods; with one treated and one
     control unit this is the 2×2 DiD of means. Identifying assumption: without treatment the gap would have stayed at
     its pre-period level (parallel trends between the treated and the controls), with the same dynamics before and
@@ -3936,7 +3977,7 @@ def did_single_treated(df: pd.DataFrame, unit: str, time: str, y: str, treated, 
         print("  HAC / Newey-West / Prais-Winsten p-values on this series over-reject with so few periods: not used.")
         for m in w:
             print("  " + m if m.startswith("NOTICE: ") else "  WARNING: " + m)
-    return out
+    return _quiet.tell(out, show, "causal.did_single_treated")
 
 
 # =============================================================================
@@ -3983,6 +4024,9 @@ def did_falsification(df: pd.DataFrame, unit: str, time: str, y: str, gvar: str,
     Two kinds of rows: falsification checks (a finding when they reject) and inference checks on the effect itself
     (permutation, timing: a finding when they contradict the headline significance at alpha, e.g. att_gt
     significant and the permutation p above alpha).
+
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
 
     Rows (many treated units or clusters):
       pre-trends (Callaway-Sant'Anna)   joint Wald test of the pre-period cells of att_gt
@@ -4206,4 +4250,4 @@ def did_falsification(df: pd.DataFrame, unit: str, time: str, y: str, gvar: str,
         print("  Not rejecting a check never proves parallel trends or a valid design.")
         for m in warns:
             print("  " + m if m.startswith("NOTICE: ") else "  WARNING: " + m)
-    return out
+    return _quiet.tell(out, show, "causal.did_falsification")

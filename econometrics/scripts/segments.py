@@ -40,6 +40,7 @@ import warnings
 
 import numpy as np
 import pandas as pd
+import _quiet
 
 
 def top_decile_lift(y, p, frac: float = 0.10) -> float:
@@ -194,6 +195,9 @@ def logit_leaf_model(df: pd.DataFrame, y: str, x: list[str], max_depth: int = 3,
                      segment_by: list[str] | None = None, time_col: str | None = None,
                      show: bool = True) -> dict:
     """Fit a logit leaf model and compare it with a pooled logit and the tree alone on a holdout.
+
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
 
     df, y, x     data, binary outcome (0/1) and numeric regressors (encode categories beforehand)
     max_depth    tree depth (2-3 keeps the rules readable)
@@ -355,7 +359,7 @@ def logit_leaf_model(df: pd.DataFrame, y: str, x: list[str], max_depth: int = 3,
             print("  WARNING: " + note)
         print("  Segments are data-driven hypotheses about heterogeneity; check that they are stable across seeds "
               "(leaf_model_stability).")
-    return out
+    return _quiet.tell(out, show, "segments.logit_leaf_model")
 
 
 def leaf_model_stability(df: pd.DataFrame, y: str, x: list[str], seeds=range(5), show: bool = True,

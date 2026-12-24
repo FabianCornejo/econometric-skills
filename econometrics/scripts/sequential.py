@@ -40,6 +40,7 @@ import numpy as np
 import pandas as pd
 from scipy import integrate, optimize, stats
 import _console  # noqa: F401  (Windows-safe console output, see _console.py)
+import _quiet
 
 ALPHA = 0.05
 _MAX_BLOCK = 2_000_000          # draws per simulation block (memory)
@@ -257,6 +258,9 @@ def divergence(p, q, show: bool = True) -> dict:
       "used"             dict, keys ["kind", "skill_version"]
       "warnings"         list of dicts with keys ["level", "message", "action"]
 
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
+
     p, q : two scipy frozen distributions of the same kind (both continuous or both discrete), or two probability
            vectors over the same categories. Continuous KL and JS are expectations computed in the quantile scale
            of the distribution they are taken under (scipy quad); the Chernoff coefficient is integrated in pieces
@@ -323,7 +327,7 @@ def divergence(p, q, show: bool = True) -> dict:
             if show:
                 print(f"\nDivergences ({kind}): not computed")
                 _print_findings(warns0)
-            return out
+            return _quiet.tell(out, show, "sequential.divergence")
     kl_pq, kl_qp = _kl_pair(p, q), _kl_pair(q, p)
     # Jensen-Shannon with the mixture m = (p + q)/2
     if kind == "vectors":
@@ -403,7 +407,7 @@ def divergence(p, q, show: bool = True) -> dict:
               f"(max log 2 = 0.6931)")
         print(f"Chernoff information C = {chern:.6g} at phi = {phi:.4f}; Bhattacharyya distance = {bhat:.6g}")
         _print_findings(warns)
-    return out
+    return _quiet.tell(out, show, "sequential.divergence")
 
 
 def _stationary(P):
@@ -457,6 +461,9 @@ def divergence_rate(P, Q, show: bool = True) -> dict:
       "stationary_p", "stationary_q"  ndarray, stationary distribution (Markov) or stationary covariance (VAR)
       "used"                dict, keys ["kind", "skill_version"]
       "warnings"            list of dicts with keys ["level", "message", "action"]
+
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
 
     Markov: P and Q are square transition matrices (rows sum to 1); the rate is sum_i pi_i sum_j P_ij log(P_ij/Q_ij)
     with pi the stationary distribution of P (QuantEcon, "Likelihood Ratio Processes"). VAR(1): x_t+1 = A x_t + C w_t+1
@@ -515,7 +522,7 @@ def divergence_rate(P, Q, show: bool = True) -> dict:
     if show:
         print(f"\nKL divergence rate ({kind}, nats per step): P against Q = {r_pq:.6g}; Q against P = {r_qp:.6g}")
         _print_findings(warns)
-    return out
+    return _quiet.tell(out, show, "sequential.divergence_rate")
 
 
 # =============================================================================
@@ -569,6 +576,9 @@ def sprt_design(dist0, dist1, alpha: float = ALPHA, beta: float = 0.10, n_sim: i
       "sim_max_n"           int, the longest simulated run
       "used"                dict, keys ["alpha", "beta", "n_sim", "max_n", "seed", "skill_version"]
       "warnings"            list of dicts with keys ["level", "message", "action"]
+
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
 
     n_sim runs, half with data from dist0 and half from dist1 (as in QuantEcon, "A Problem that Stumped Milton
     Friedman", where Beta(2,5) against Beta(5,2) with alpha 0.05, beta 0.10 stops after 1.59 draws on average).
@@ -632,7 +642,7 @@ def sprt_design(dist0, dist1, alpha: float = ALPHA, beta: float = 0.10, n_sim: i
               f"(MC SE {se_b:.4f}); mean N = {out['sim_en0']:.3g} under H0, {out['sim_en1']:.3g} under H1, "
               f"{out['sim_en']:.3g} overall; longest run {out['sim_max_n']}")
         _print_findings(warns)
-    return out
+    return _quiet.tell(out, show, "sequential.sprt_design")
 
 
 def sprt(x, dist0, dist1, alpha: float = ALPHA, beta: float = 0.10, show: bool = True) -> dict:
@@ -646,6 +656,9 @@ def sprt(x, dist0, dist1, alpha: float = ALPHA, beta: float = 0.10, show: bool =
       "log_A", "log_B"  float, thresholds
       "used"       dict, keys ["alpha", "beta", "skill_version"]
       "warnings"   list of dicts with keys ["level", "message", "action"]
+
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
 
     x: observations in the order they arrived (missing values are refused). The decision is the first crossing;
     observations after it do not change it (they are reported in n_seen). "continue" means no decision: keep
@@ -681,7 +694,7 @@ def sprt(x, dist0, dist1, alpha: float = ALPHA, beta: float = 0.10, show: bool =
         print(f"\nSPRT: {decision}" + (f" after {n_stop} observations" if n_stop else "")
               + f" (log A = {logA:.4f}, log B = {logB:.4f}; log L at the end = {path[-1]:.4f})")
         _print_findings(warns)
-    return out
+    return _quiet.tell(out, show, "sequential.sprt")
 
 
 # =============================================================================
@@ -726,6 +739,9 @@ def peeking_size(looks: int = 10, alpha: float = ALPHA, two_sided: bool = True, 
       "used"            dict, keys ["looks", "alpha", "two_sided", "method", "skill_version"]
       "warnings"        list of dicts with keys ["level", "message", "action"]
 
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
+
     Under H0 the z statistics at information fractions k/K are a scaled Brownian motion (corr(Z_i, Z_j) =
     sqrt(i/j), i < j). The size is computed exactly by the recursion of Armitage, McPherson and Rowe (1969): the
     density of the running sum is carried from look to look by numerical integration (up to
@@ -760,7 +776,7 @@ def peeking_size(looks: int = 10, alpha: float = ALPHA, two_sided: bool = True, 
               f"overall type I error = {size:.4f}")
         print(f"Per-look level for overall {alpha} (Pocock): {per:.5f} (|z| > {zp:.4f})")
         _print_findings(warns)
-    return out
+    return _quiet.tell(out, show, "sequential.peeking_size")
 
 
 # =============================================================================
@@ -803,6 +819,9 @@ def n_for_error(dist0, dist1, alpha: float = ALPHA, beta: float = 0.10, simulate
       "kl_01", "kl_10", "chernoff"  float, the exponents: Stein (the other error falls like exp(-n KL)) and Chernoff
       "used"         dict, keys ["alpha", "beta", "simulate", "n_sim", "seed", "skill_version"]
       "warnings"     list of dicts with keys ["level", "message", "action"]
+
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
 
     The SPRT stops, on average, after far fewer observations than the fixed-sample test with the same errors
     (Wald 1947): that saving is the reason to test sequentially, and the price is a random sample size."""
@@ -885,7 +904,7 @@ def n_for_error(dist0, dist1, alpha: float = ALPHA, beta: float = 0.10, simulate
         print(f"SPRT, Wald's approximate expected sample size: {en0:.3g} under H0, {en1:.3g} under H1")
         print(f"Exponents: KL(f0||f1) = {kl01:.4g}, KL(f1||f0) = {kl10:.4g}, Chernoff = {dv['chernoff']:.4g}")
         _print_findings(warns)
-    return out
+    return _quiet.tell(out, show, "sequential.n_for_error")
 
 
 def importance_tail_prob(dist0, dist1, n: int, threshold: float, error: str = "type1", draws: int = 10000,
@@ -902,6 +921,9 @@ def importance_tail_prob(dist0, dist1, n: int, threshold: float, error: str = "t
       "n", "draws"  int
       "used"       dict, keys ["error", "n", "threshold", "draws", "seed", "skill_version"]
       "warnings"   list of dicts with keys ["level", "message", "action"]
+
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
 
     log L_n = sum of n terms log f1(x_i)/f0(x_i). Type I error P0(log L_n >= c) = E1[exp(-log L_n) 1{log L_n >= c}]:
     draw from f1, where the event is common, and weight by f0/f1 (Wald's change of measure; QuantEcon, "Mean of a
@@ -953,4 +975,4 @@ def importance_tail_prob(dist0, dist1, n: int, threshold: float, error: str = "t
               f"plain simulation {naive:.4g} (SE {naive_se:.2g}, {int(hits.sum())} hits in {draws}); "
               f"variance ratio {vr:.3g}, effective draws {ess:.3g}")
         _print_findings(warns)
-    return out
+    return _quiet.tell(out, show, "sequential.importance_tail_prob")

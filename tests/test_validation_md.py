@@ -1,7 +1,7 @@
 """VALIDATION.md stays in sync with the code, the tests and tools/validation_diffs.json (v2.6.7).
 
 What is checked:
-  1. every public function of econometrics/scripts/ (AST; _console, setup_env and workspace left out) has exactly one
+  1. every public function of econometrics/scripts/ (AST; _console, _quiet, setup_env and workspace left out) has exactly one
      row, and no row names a function that does not exist;
   2. levels are A, B, C or D, and the summary counts (overall and per module) are those of the rows;
   3. level D if and only if no test refers to the function: a test refers to it through `alias.function`, where alias
@@ -36,7 +36,7 @@ def check(name, cond, info=""):
     print(("PASS " if cond else "FAIL ") + name + ("" if cond else f"  [{info}]"))
 
 
-SKIP = {"_console.py", "setup_env.py", "workspace.py"}
+SKIP = {"_console.py", "_quiet.py", "setup_env.py", "workspace.py"}
 funcs = []
 for f in sorted((ROOT / "econometrics" / "scripts").glob("*.py")):
     if f.name in SKIP:

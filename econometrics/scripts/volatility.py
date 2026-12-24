@@ -31,6 +31,7 @@ import numpy as np
 import pandas as pd
 from scipy import optimize, special, stats
 import _console  # noqa: F401  (Windows-safe console output, see _console.py)
+import _quiet
 
 ALPHA = 0.05
 
@@ -404,6 +405,9 @@ def sign_bias_test(z, show: bool = True, alpha: float = ALPHA, lags: int = 10) -
     (sign bias, negative and positive size bias) describe where an asymmetry is and are not adjusted for being
     three.
 
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
+
     Measured (v2.12.2, symmetric GARCH(1,1) with normal, t(6) and skewed innovations, n = 500 to 5000, 1000
     samples per cell, residuals of the fitted GARCH-t): the joint test rejected 3.1% to 4.7% at 5%, and the verdict
     of v2.12.1 (the joint test or any of the three terms) 9.0% to 13.4%. Its power is low: against a GJR with
@@ -447,7 +451,7 @@ def sign_bias_test(z, show: bool = True, alpha: float = ALPHA, lags: int = 10) -
         if show:
             print("\nEngle-Ng sign-bias tests on standardized residuals: not computed")
             _print_findings(warns)
-        return out
+        return _quiet.tell(out, show, "volatility.sign_bias_test")
     fit = sm.OLS(y, X).fit()
     tab = pd.DataFrame({"coef": fit.params[1:], "t": fit.tvalues[1:], "p": fit.pvalues[1:]}, index=names)
     joint = float(len(y) * fit.rsquared)
@@ -473,7 +477,7 @@ def sign_bias_test(z, show: bool = True, alpha: float = ALPHA, lags: int = 10) -
         print(tab.to_string(float_format=_fmt))
         print(f"Joint n·R² = {joint:.3f}, p = {p_joint:.4f} → {out['verdict']}")
         _print_findings(warns)
-    return out
+    return _quiet.tell(out, show, "volatility.sign_bias_test")
 
 
 # =============================================================================
@@ -1164,6 +1168,9 @@ def garch_fit(r, vol: str = "garch", dist: str = "t", mean: str = "Constant", va
               lags: int = 10, alpha: float = ALPHA, show: bool = True) -> dict:
     """GARCH(1,1), GJR-GARCH(1,1) or EGARCH(1,1,1) with the diagnostics that decide whether it is usable.
 
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
+
     vol: 'garch', 'gjr' (threshold: γ adds to α after negative shocks) or 'egarch' (log-variance; γ < 0 is
     the leverage effect). Persistence: α + β (GARCH), α + κγ + β (GJR, κ = E[z²·1(z<0)]: 1/2 for symmetric errors,
     from the fitted η and λ for 'skewt'), β (EGARCH), with a delta-method SE and a (1 - alpha) CI
@@ -1632,7 +1639,7 @@ def garch_fit(r, vol: str = "garch", dist: str = "t", mean: str = "Constant", va
             print("Regressors in the variance:\n" + dummies.to_string(float_format=_fmt_sig))
         for w in warn:
             print("Warning:", w)
-    return out
+    return _quiet.tell(out, show, "volatility.garch_fit")
 
 
 # =============================================================================
@@ -1692,6 +1699,9 @@ def news_impact(fit: dict, shocks=(1.0, 2.0, 3.0), at="unconditional", alpha: fl
       "used"            dict, keys ["vol", "dist", "at", "start_variance", "shocks", "level", "n",
                         "skill_version"]
       "warnings"        list of dicts with keys ["level", "message", "action"]
+
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
 
     fit: the dict returned by garch_fit (vol 'garch', 'gjr' or 'egarch'; not with variance_dummies). A shock of k
     SDs is r - mean = ∓k·sqrt(start variance). at: "unconditional" (GARCH/GJR: ω/(1 - persistence); EGARCH: the
@@ -1830,4 +1840,4 @@ def news_impact(fit: dict, shocks=(1.0, 2.0, 3.0), at="unconditional", alpha: fl
         elif vol == "egarch":
             print("every row has the same p: it is the Wald test of γ = 0")
         _print_findings(warns)
-    return out
+    return _quiet.tell(out, show, "volatility.news_impact")

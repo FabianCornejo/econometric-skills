@@ -33,6 +33,7 @@ import numpy as np
 import pandas as pd
 from scipy import stats
 import _console  # noqa: F401  (Windows-safe console output, see _console.py)
+import _quiet
 
 CRED = 0.95
 _SMALL_N_KNOWN_SIGMA = 30      # normal_mean: below this n, sigma equal to the sample SD is flagged
@@ -163,6 +164,8 @@ def beta_binomial(k: int, n: int, prior=(1, 1), cred: float = CRED, threshold: f
       "used"              dict, keys ["prior", "cred", "threshold", "n_new", "n_priors", "skill_version"]
       "warnings"          list of dicts with keys ["level", "message", "action"]
 
+    show=False: a warning returned to the script's own call is still printed (_quiet.py).
+
     Findings: a prior that weighs at least as much as the data (a + b >= n) is a warning; k = 0 or k = n is a
     notice (the posterior then leans on the prior's tail: report the one-sided bound and the sensitivity), with a
     second notice when the posterior mean falls outside the credible interval (a nearly improper prior); with several priors, a notice with the range of the posterior mean (and of P(theta > threshold)) across them.
@@ -262,7 +265,7 @@ def beta_binomial(k: int, n: int, prior=(1, 1), cred: float = CRED, threshold: f
             print("Sensitivity to the prior:")
             print(table[cols].round(4).to_string())
         _print_findings(warns)
-    return out
+    return _quiet.tell(out, show, "bayes.beta_binomial")
 
 
 # =============================================================================
@@ -386,6 +389,9 @@ def normal_mean(x=None, *, mean: float | None = None, sd: float | None = None, n
       "method"            str
       "used"              dict ["prior", "sigma_known", "data", "cred", "threshold", "n_priors", "skill_version"]
       "warnings"          list of dicts with keys ["level", "message", "action"]
+
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
 
     Known sigma (`sigma=`): prior "flat" or {"mean": m0, "sd": t0} (mu ~ N(m0, t0^2)); prior_weight sigma^2/t0^2.
     Unknown sigma (`sigma=None`): prior "reference" (p(mu, sigma^2) proportional to 1/sigma^2: its interval has the
@@ -543,4 +549,4 @@ def normal_mean(x=None, *, mean: float | None = None, sd: float | None = None, n
             print("Sensitivity to the prior:")
             print(table[cols].round(6).to_string())
         _print_findings(warns)
-    return out
+    return _quiet.tell(out, show, "bayes.normal_mean")

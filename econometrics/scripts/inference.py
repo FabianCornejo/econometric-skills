@@ -38,7 +38,8 @@ Planning and many tests
 Conventions (SKILL.md section 5): a test returns a dict with estimand, estimate, se, ci_low, ci_high, p, n,
 method, warnings and a plain-language verdict. A test that does not reject never says that H0 is true:
 the verdict says the data are compatible with it and points to the interval (and to power_curve).
-Every function prints a short summary unless show=False.
+Every function prints a short summary unless show=False. With show=False a returned warning is still printed
+(v2.12.28, _quiet.py).
 """
 from __future__ import annotations
 
@@ -51,6 +52,7 @@ import pandas as pd
 from scipy import stats
 
 import _console  # noqa: F401  (Windows-safe console output, see _console.py)
+import _quiet
 
 ALPHA = 0.05
 _ALTS = ("two-sided", "less", "greater")
@@ -195,6 +197,9 @@ def describe_dist(x, name: str = "x", alpha: float = ALPHA, show: bool = True) -
       "outlier_values" array of the values outside the fences
       "fences"         tuple (low, high)
 
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
+
     kurtosis is the moment ratio b2 = m4 / m2^2 (3 for a normal). excess_kurtosis is the bias-adjusted
     G2 (0 for a normal), which is what Excel's KURT and pandas' .kurt() return: a value near 2 there is
     already heavy tails, not "lighter than normal". skewness is the adjusted G1 (Excel's SKEW).
@@ -242,7 +247,7 @@ def describe_dist(x, name: str = "x", alpha: float = ALPHA, show: bool = True) -
         print("  kurtosis: moment ratio, normal = 3; excess_kurtosis: normal = 0 (Excel KURT, pandas .kurt())")
         for e in w:
             print(f"  WARNING: {e}")
-    return res
+    return _quiet.tell(res, show, "inference.describe_dist")
 
 
 # =============================================================================
@@ -257,6 +262,9 @@ def _cohen_d_ci(d, n_eff, alpha):
 def one_sample(x, mu0: float = 0.0, sigma: float | None = None, alternative: str = "two-sided",
                alpha: float = ALPHA, show: bool = True) -> dict:
     """Test H0: mean = mu0 and give a CI for the mean.
+
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
 
     t test with the sample SD (df = n - 1); z test only when the population sigma is truly known.
     The CI matches the alternative: two-sided, or a one-sided bound for 'greater'/'less'.
@@ -304,12 +312,15 @@ def one_sample(x, mu0: float = 0.0, sigma: float | None = None, alternative: str
     if show:
         _print(res, [f"H0: mean {sym} {mu0:g}; statistic = {stat:.4g}" + (f", df = {df:g}" if np.isfinite(df) else "")
                      + f"; Cohen's d = {d:.3g} (Hedges' g = {g:.3g})"])
-    return res
+    return _quiet.tell(res, show, "inference.one_sample")
 
 
 def two_sample(x, y, paired: bool = False, equal_var: bool = False, alternative: str = "two-sided",
                alpha: float = ALPHA, labels: tuple = ("x", "y"), show: bool = True) -> dict:
     """Difference of two means: mean(x) - mean(y).
+
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
 
     Independent samples: Welch's t by default (no equal-variance assumption, Satterthwaite df); the pooled
     t only with equal_var=True, and then a Brown-Forsythe test warns when the variances differ. The other
@@ -347,7 +358,7 @@ def two_sample(x, y, paired: bool = False, equal_var: bool = False, alternative:
         if show:
             _print(res, [f"t = {stat:.4g}, df = {df}; d_z = {dz:.3g}; correlation within pairs = {r:.3g} "
                          "(the higher it is, the more pairing gains over two independent samples)"])
-        return res
+        return _quiet.tell(res, show, "inference.two_sample")
 
     a, ma = _clean(x, labels[0])
     b, mb = _clean(y, labels[1])
@@ -390,7 +401,7 @@ def two_sample(x, y, paired: bool = False, equal_var: bool = False, alternative:
         _print(res, [f"means {m1:.4g} vs {m2:.4g}; SDs {np.sqrt(v1):.4g} vs {np.sqrt(v2):.4g}; n {n1} vs {n2}",
                      f"t = {stat:.4g}, df = {df:.4g}; Cohen's d = {d:.3g} (Hedges' g = {g:.3g}); "
                      f"Brown-Forsythe test of equal variances p = {bf.pvalue:.3g}"])
-    return res
+    return _quiet.tell(res, show, "inference.two_sample")
 
 
 # =============================================================================
@@ -399,6 +410,9 @@ def two_sample(x, y, paired: bool = False, equal_var: bool = False, alternative:
 def variance_test(x, y=None, sigma2: float | None = None, groups: list | None = None,
                   alternative: str = "two-sided", alpha: float = ALPHA, show: bool = True) -> dict:
     """Inference on variances.
+
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
 
     One sample: CI for sigma^2 (and sigma) from (n-1) s^2 / sigma^2 ~ chi2(n-1); with sigma2, tests H0: sigma^2 = sigma2.
     Two samples: F = s_x^2 / s_y^2 ~ F(n_x-1, n_y-1), with a CI for the ratio, plus the Brown-Forsythe
@@ -417,7 +431,7 @@ def variance_test(x, y=None, sigma2: float | None = None, groups: list | None = 
         if show:
             _print(res, [f"Brown-Forsythe W = {bf.statistic:.4g} (p = {bf.pvalue:.3g}); Bartlett = {bt.statistic:.4g} "
                          f"(p = {bt.pvalue:.3g}, assumes normality)"])
-        return res
+        return _quiet.tell(res, show, "inference.variance_test")
 
     a, _ = _clean(x)
     n1 = a.size
@@ -475,7 +489,7 @@ def variance_test(x, y=None, sigma2: float | None = None, groups: list | None = 
                                "(two or more samples) or a bootstrap CI.")
     if show:
         _print(res, extra)
-    return res
+    return _quiet.tell(res, show, "inference.variance_test")
 
 
 # =============================================================================
@@ -531,6 +545,9 @@ def _prop_intervals(x, n, alpha):
 def proportion_ci(count: int, nobs: int, method: str = "wilson", alpha: float = ALPHA, show: bool = True) -> dict:
     """Confidence interval for a proportion, with every common method side by side.
 
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
+
     wilson (default): inverts the score test, good coverage even for small n or p near 0 or 1; its limits are 0 and 1
     exactly at count = 0 and count = nobs (v2.11.1).
     clopper_pearson: exact, conservative (coverage at least 1 - alpha). agresti_coull: 'add z^2/2 successes
@@ -549,13 +566,16 @@ def proportion_ci(count: int, nobs: int, method: str = "wilson", alpha: float = 
                                "unreliable here; use Wilson or Clopper-Pearson.")
     if show:
         _print(res, ["all methods:\n" + tab.to_string(float_format=lambda v: f"{v:.4f}")])
-    return res
+    return _quiet.tell(res, show, "inference.proportion_ci")
 
 
 def proportion_test(count, nobs, value: float | None = None, alternative: str = "two-sided",
                     alpha: float = ALPHA, labels: tuple = ("group 1", "group 2"), show: bool = True) -> dict:
     """One proportion (count, nobs scalars; H0: p = value) or the difference of two (count, nobs of length 2;
     H0: p1 = p2).
+
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
 
     One sample: score z test (SE under H0) and the exact binomial p-value; Wilson CI. Two samples: pooled z
     test, Newcombe's hybrid score CI for p1 - p2 and Fisher's exact p-value (use it when counts are small)."""
@@ -585,7 +605,7 @@ def proportion_test(count, nobs, value: float | None = None, alternative: str = 
                       statistic=float(z), p_score=p_score, p_exact=p_exact)
         if show:
             _print(res, [f"x = {x} of {n}; score z = {z:.4g} (p = {p_score:.3g}); exact binomial p = {p_exact:.3g}"])
-        return res
+        return _quiet.tell(res, show, "inference.proportion_test")
 
     if not all(isinstance(v, (list, tuple, np.ndarray, pd.Series)) for v in (count, nobs)):
         cs, ns_ = [], []          # a set, a generator or a dict has no order (review r2 of v2.11.2)
@@ -622,7 +642,7 @@ def proportion_test(count, nobs, value: float | None = None, alternative: str = 
         res["warnings"].append(f"an expected count is below 5: use Fisher's exact p = {p_fisher:.3g} instead of the z test.")
     if show:
         _print(res, [f"proportions {p1:.4g} vs {p2:.4g}; z = {z:.4g}; Fisher exact p = {p_fisher:.3g}"])
-    return res
+    return _quiet.tell(res, show, "inference.proportion_test")
 
 
 def n_for_proportion(margin: float, p: float | None = None, alpha: float = ALPHA,
@@ -674,6 +694,9 @@ def chisq_fit(data=None, dist: str | None = None, observed=None, expected_probs=
               n_trials: int | None = None, bins: int | None = None, min_expected: float = 5.0,
               alpha: float = ALPHA, show: bool = True) -> dict:
     """Chi-square goodness of fit: does a probability model describe the data?
+
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
 
     Either observed counts with expected_probs (categories; n_params = parameters estimated from the data,
     default 0), or raw data with dist in {'poisson', 'binomial' (needs n_trials), 'normal', 'exponential'},
@@ -763,12 +786,15 @@ def chisq_fit(data=None, dist: str | None = None, observed=None, expected_probs=
         w.append("after pooling, more than 20% of cells still expect fewer than 5: the chi-square approximation is rough.")
     if show:
         _print(res, [table.to_string(float_format=lambda v: f"{v:.3f}"), f"chi2 = {stat:.4g}, df = {df}"])
-    return res
+    return _quiet.tell(res, show, "inference.chisq_fit")
 
 
 def normality(x, alpha: float = ALPHA, show: bool = True) -> dict:
     """Is a variable (or a residual) normal? Shapiro-Wilk (n <= 5000), Lilliefors (KS with estimated mean and
     SD), Jarque-Bera (skewness and kurtosis, asymptotic) and D'Agostino-Pearson (n >= 20), plus QQ-plot data.
+
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
 
     Read the tests with the sample size: with thousands of observations trivial departures reject; with a
     few dozen, large ones do not. Look at the QQ plot and the size of skewness and kurtosis. Normality
@@ -811,7 +837,7 @@ def normality(x, alpha: float = ALPHA, show: bool = True) -> dict:
         _print(res, [tests.to_string(float_format=lambda v: f"{v:.4g}"),
                      f"skewness {res['skewness']:.3g}, excess kurtosis {res['excess_kurtosis']:.3g}; "
                      f"QQ correlation {r:.4f} (data in res['qq'] for the plot)"])
-    return res
+    return _quiet.tell(res, show, "inference.normality")
 
 
 # =============================================================================
@@ -830,6 +856,9 @@ def _odds_ratio_ci(t, alpha):
 def contingency(table=None, data: pd.DataFrame | None = None, row: str | None = None, col: str | None = None,
                 strata: str | None = None, correction: bool = False, alpha: float = ALPHA, show: bool = True) -> dict:
     """Association between two categorical variables.
+
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
 
     Pass a table of counts (array or DataFrame) or data with row and col. Chi-square test of independence,
     Cramer's V (0 = none, 1 = perfect), expected counts and adjusted standardized residuals (beyond +/-2 marks
@@ -907,7 +936,7 @@ def contingency(table=None, data: pd.DataFrame | None = None, row: str | None = 
                      f"{strat.oddsratio_pooled:.3g}; Breslow-Day (common odds ratio) p = {bd.pvalue:.3g}")
     if show:
         _print(res, extra)
-    return res
+    return _quiet.tell(res, show, "inference.contingency")
 
 
 # =============================================================================
@@ -916,6 +945,9 @@ def contingency(table=None, data: pd.DataFrame | None = None, row: str | None = 
 def nonparametric(x, y=None, paired: bool = False, mu0: float = 0.0, alternative: str = "two-sided",
                   alpha: float = ALPHA, show: bool = True) -> dict:
     """Rank tests that do not assume normality.
+
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
 
     One sample (y=None) or paired: Wilcoxon signed-rank on x - mu0 (or x - y), with the Hodges-Lehmann
     pseudo-median (median of Walsh averages) and its distribution-free CI. Two independent samples:
@@ -997,7 +1029,7 @@ def nonparametric(x, y=None, paired: bool = False, mu0: float = 0.0, alternative
         res["warnings"].append("one-sided test: the interval is a one-sided bound matching the alternative.")
     if show:
         _print(res, extra)
-    return res
+    return _quiet.tell(res, show, "inference.nonparametric")
 
 
 SERIAL_PRODUCT_MIN = 0.1   # v2.12.6, correlation_test: product of lag-1 autocorrelations from which it warns
@@ -1005,6 +1037,9 @@ SERIAL_PRODUCT_MIN = 0.1   # v2.12.6, correlation_test: product of lag-1 autocor
 
 def correlation_test(x, y, method: str = "pearson", alpha: float = ALPHA, show: bool = True) -> dict:
     """Correlation with a test of H0: rho = 0 and a CI by Fisher's z transform.
+
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
 
     pearson: linear association (SE of z: 1/sqrt(n-3)); spearman: monotone association on ranks
     (Bonett-Wright SE sqrt((1 + r^2/2)/(n-3))); kendall: concordance (Fieller SE sqrt(0.437/(n-4))).
@@ -1060,7 +1095,7 @@ def correlation_test(x, y, method: str = "pearson", alpha: float = ALPHA, show: 
     res["warnings"].append("a correlation is not an effect: confounders and reverse causation are not addressed.")
     if show:
         _print(res)
-    return res
+    return _quiet.tell(res, show, "inference.correlation_test")
 
 
 # =============================================================================

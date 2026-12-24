@@ -75,6 +75,10 @@ What it reports:
      ("run_manifest (show=False): 1 finding(s): file_missing"), also when it marks a finding that is not printed in
      full under it ("(WARNING, not in full)", "(WARNING, same text in full earlier in this process)"): a finding that
      is on the screen only as such a mark is not in this list, so read the lines with "(show=False):" by hand.
+     The functions of the other modules (v2.12.28) print their warnings with show=False as labelled lines, which are
+     read; after five texts of one kind they print one line without a label ("inference.describe_dist (show=False):
+     5 texts of this kind of warning were printed in full; ...") and the later warnings of that kind are only in the
+     returned object, so that line is read by hand too.
      Answers are often in another language than the warnings, so a missing number is a hint to read, not a finding;
   4. notes when the audit may have looked at the wrong text: a text before the last tool call longer than the final
      answer, a final answer with no number, two or more requests typed in the session (the skill's injected text,

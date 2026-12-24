@@ -557,13 +557,25 @@ out_f = buf_f.getvalue()
 got_extra.clear()
 vol._multi_start_fit = fake_msf
 buf_q = io.StringIO()
+import _quiet  # noqa: E402  (v2.12.28: with show=False a returned warning is printed, each text once in a process)
+_quiet._SHOWN.clear()
+_quiet._CAPPED.clear()
 try:
     with contextlib.redirect_stdout(buf_q):
         gq = risk.var_garch(x14.iloc[:1080], 0.01, window=1000, refit_every=20, show=False)
 finally:
     vol._multi_start_fit = _orig_msf
-check("show=False prints nothing, with the same findings in attrs['warnings']",
-      buf_q.getvalue() == "" and [w["level"] for w in gq.attrs["warnings"]] == ["warning", "notice"], buf_q.getvalue())
+def _lines_of_quiet(func, ws):
+    """What a call with show=False prints for these findings since v2.12.28 (scripts/_quiet.py), written from the
+    findings: the line of the call, then level and message, and the action, of each."""
+    return (f"  {func} (show=False) returned {len(ws)} warning{'s' if len(ws) != 1 else ''}:\n"
+            + "".join(f"    {w['level'].upper()}: {w['message']}\n      action: {w['action']}\n" for w in ws))
+
+
+check("show=False prints the line of the call and the two findings, with level and action, and nothing else "
+      "(v2.12.28; nothing until v2.12.27), with the same findings in attrs['warnings']",
+      buf_q.getvalue() == _lines_of_quiet("risk.var_garch", gq.attrs["warnings"])
+      and [w["level"] for w in gq.attrs["warnings"]] == ["warning", "notice"], buf_q.getvalue())
 # the start from the previous refit when the scale changes between two refits: a window with SD just above 1 (scale
 # 1), and the next, where 20 returns at the mean replace 20 of the old ones, with SD just below 1 (scale 10)
 zc = np.random.default_rng(2121405).standard_t(8, 1000)
@@ -588,7 +600,7 @@ else:
 check("when the scale goes from 1 to 10 between two refits (window SD just above 1, then just below), the start from the "
       "previous refit is its parameters in the new unit: mu times 10, omega times 100, the rest unchanged",
       sc_ok, [(c_["sd"], len(c_["extra"])) for c_ in calls])
-check("show=True prints the findings with level and action (and show=False prints nothing)",
+check("show=True prints the findings with level and action (what show=False prints is checked above)",
       out_f.startswith("var_garch:") and out_f.count("WARNING: 1 of the 4 refits did not converge") == 1
       and out_f.count("NOTICE: in 1 of the 4 refits") == 1 and out_f.lower().count("action:") == 2, out_f)
 

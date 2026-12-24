@@ -257,11 +257,18 @@ check("v2.12.15 regime_summary: arrays and lists are taken by position; regimes 
       and abs(_t.loc[0, "ann_mean"] - 0.015 * 252) < 1e-12 and len(_t.attrs.get("warnings", _NOATTR)) == 1
       and _t.attrs.get("warnings", _NOATTR)[0]["level"] == "notice" and "regime(s) 1, 2: one row only" in _t.attrs.get("warnings", _NOATTR)[0]["message"]
       and _o.count("NOTICE: regime(s) 1, 2: one row only") == 1, (_t, _o))
+import _quiet  # noqa: E402  (v2.12.28: with show=False a returned warning is printed, each text once in a process)
+_quiet._SHOWN.clear()
+_quiet._CAPPED.clear()
 _t, _o = _out(rg.regime_summary, pd.Series([0.01, -0.02, 0.015, 0.001, 0.001, 0.001], index=_i15[:6]),
               pd.Series([0, 0, 0, 1, 1, 1], index=_i15[:6]), show=False)
-check("v2.12.15 regime_summary: show=False prints nothing and keeps the finding in attrs; a table without findings "
-      "prints nothing either; the columns are the documented ones",
-      _o == "" and len(_t.attrs.get("warnings", _NOATTR)) == 1
+_f15 = (_t.attrs.get("warnings", _NOATTR) or [{"level": "", "message": "", "action": ""}])[0]
+check("v2.12.15 regime_summary: show=False prints the line of the call and the finding, and no table (v2.12.28; "
+      "nothing until v2.12.27), and keeps the finding in attrs; a table without findings prints nothing; the columns "
+      "are the documented ones",
+      _o == ("  regimes.regime_summary (show=False) returned 1 warning:\n    " + _f15["level"].upper() + ": "
+             + _f15["message"] + "\n      action: " + _f15["action"] + "\n")
+      and len(_t.attrs.get("warnings", _NOATTR)) == 1
       and _out(rg.regime_summary, pd.Series(_r0 + _r0), pd.Series([0] * 5 + [1] * 5))[1] == ""
       and list(_t.columns) == ["share_time", "ann_mean", "ann_vol", "sharpe", "avg_duration"] and _t.index.name == "s",
       (_o, _t.attrs))

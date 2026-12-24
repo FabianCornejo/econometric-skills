@@ -53,6 +53,7 @@ from statsmodels.stats.stattools import durbin_watson, jarque_bera
 from statsmodels.tsa.stattools import adfuller, coint, kpss
 from statsmodels.tsa.tsatools import add_trend
 import _console  # noqa: F401  (Windows-safe console output, see _console.py)
+import _quiet
 
 ALPHA = 0.05
 
@@ -436,6 +437,9 @@ def stationarity(series: pd.Series, name: str | None = None, show: bool = True,
                                 values between its first and last valid value (v2.7.4)
     Example (r = the result): r.attrs["suggested_order"]; r.loc[0, "p ADF"]; r["Verdict"].iloc[2]
 
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
+
     The verdict uses DF-GLS (more power) + KPSS (opposite null), both at level alpha (v2.4.7.2; default 0.05).
     The KPSS p-value is interpolated from a table bounded at [0.01, 0.10]: values at the bounds mean '≤0.01' or
     '≥0.10', so the KPSS decision is only exact for alpha in [0.01, 0.10]; outside that range a warning is
@@ -494,11 +498,14 @@ def stationarity(series: pd.Series, name: str | None = None, show: bool = True,
         print(tab.drop(columns="Series").to_string(index=False, float_format=_fmt))
         for w in warns:
             print("Warning:", w)
-    return tab
+    return _quiet.tell(tab, show, "diagnostics.stationarity")
 
 
 def stationarity_many(df: pd.DataFrame, show: bool = True, alpha: float = ALPHA) -> pd.DataFrame:
     """stationarity() on each column of df; with show=True it prints each table and then the summary.
+
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
 
     Returns a DataFrame (v2.7.4: columns exact), one row per column of df in its order, index 0..k-1 (not the names):
       columns ["Series", "Suggested order", "Warnings"]; "Suggested order" is stationarity()'s
@@ -506,17 +513,20 @@ def stationarity_many(df: pd.DataFrame, show: bool = True, alpha: float = ALPHA)
     The full table is not kept: call stationarity(df[c]) for one series' p-values.
     Example (r = the result): r.set_index("Series")["Suggested order"]
     """
-    summary = []
+    summary, by_series = [], {}
     for c in df.columns:
         t = stationarity(df[c], c, show=show, alpha=alpha)
         summary.append({"Series": c, "Suggested order": t.attrs["suggested_order"],
                         "Warnings": " | ".join(t.attrs["warnings"])})
+        by_series[c] = list(t.attrs["warnings"])
     out = pd.DataFrame(summary, columns=["Series", "Suggested order", "Warnings"])   # also with no column (v2.7.3)
     if show:
         print("\nSummary:\n" + out.drop(columns="Warnings").to_string(index=False))
         for _, r_ in out[out["Warnings"] != ""].iterrows():
             print(f"Warning ({r_['Series']}): {r_['Warnings']}")
-    return out
+    # v2.12.28: the warnings are in the column "Warnings", joined by series, so they are handed to tell() by series
+    return _quiet.tell(out, show, "diagnostics.stationarity_many", warnings_=by_series,
+                       where='the column "Warnings" of the returned table', by_name=True)
 
 
 # =============================================================================
@@ -842,6 +852,9 @@ def endogeneity_test(y, X_exog, x_endog, Z, cov_type: str = "HC3", show: bool = 
       "high_leverage_rows"  list of index labels with leverage 1
       "perfect_first_stage" list of the endogenous columns with an exact first stage
 
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
+
     1) x_endog ~ X_exog + Z (reduced form) → residuals v̂
     2) y ~ x_endog + X_exog + v̂ by OLS; v̂ significant ⇒ x_endog is endogenous.
     y: named Series; X_exog: DataFrame (no constant) or None; x_endog: DataFrame with 1+ columns;
@@ -1111,7 +1124,7 @@ def endogeneity_test(y, X_exog, x_endog, Z, cov_type: str = "HC3", show: bool = 
             verdict += joint
         print(f"Durbin-Wu-Hausman (control function, {cov_type}): F = {out['statistic']:.3f}, p = {out['p']:.4f} → "
               + verdict)
-    return out
+    return _quiet.tell(out, show, "diagnostics.endogeneity_test")
 
 
 def overid_test(resid_2sls, included_exog: pd.DataFrame | None, instruments: pd.DataFrame,
@@ -1300,6 +1313,8 @@ def iv_report(formula: str, data: pd.DataFrame, cov_type: str = "robust", alpha:
       "warnings"       list of str
       "high_leverage_rows"  list of row labels with leverage 1 from the instruments (robust cov_type)
       "endogeneity_linearmodels"  dict, keys ["test", "statistic", "p"] (robust cov_type), else None
+
+    show=False: a warning returned to the script's own call is still printed (_quiet.py).
 
     More on the keys (v2.7.4: moved out of the block, which ends within the first 2500 characters of the docstring):
     "partial F (HC3)" is added to first_stage (before "strength") when a row has leverage from
@@ -1694,7 +1709,7 @@ def iv_report(formula: str, data: pd.DataFrame, cov_type: str = "robust", alpha:
                   f"(valid with weak instruments{ar_note}); the confidence set is {ar['shape']}")
         for w in warn:
             print("Warning:", w)
-    return out
+    return _quiet.tell(out, show, "diagnostics.iv_report")
 
 
 def hausman(fe_res, re_res, show: bool = True) -> dict:

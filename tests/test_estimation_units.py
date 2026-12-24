@@ -875,6 +875,16 @@ UNDO += [('    if hac_lags is not None:\n        # v2.12.18: a rule by name ("an
          ('Andrews 1999); an interval that passes a bound the estimate is not near (a notice, v2.12.18: the normal interval\n    does not know the bound); a Jacobian',
           'Andrews 1999); a Jacobian'),
          ('\n             A number only (v2.12.18): the rules "auto" and "andrews" of emm and indirect_inference do not exist\n             here, and a name is refused with a message that says so.', '')]
+# v2.12.28: four documented edits in gmm and lr_test: the sentence on show=False in each docstring and the result
+# handed to _quiet.tell at each return (with show=False a returned warning is printed). Undone here new -> old.
+UNDO += [('\n    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)\n    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).\n\n    moments(theta, *args) returns the n x m matrix of moment contributions g_i(theta), one row per',
+          '\n    moments(theta, *args) returns the n x m matrix of moment contributions g_i(theta), one row per'),
+         ('        _print_findings(warns)\n    return _quiet.tell(out, show, "estimation.gmm")\n',
+          '        _print_findings(warns)\n    return out\n'),
+         ('      "warnings"  list of dicts with keys ["level", "message", "action"]\n\n    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)\n    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).\n',
+          '      "warnings"  list of dicts with keys ["level", "message", "action"]\n'),
+         ('        _print_findings(warns)\n    return _quiet.tell(out, show, "estimation.lr_test")\n',
+          '        _print_findings(warns)\n    return out\n')]
 once = tail_once and all(part.count(a) == 1 for a, _ in UNDO)
 for a, b in UNDO:
     part = part.replace(a, b)
@@ -883,7 +893,8 @@ check("gmm: from _gmm_S to the end of estimation.py the source is the v2.11.2 te
       "line, three docstring lines, the block appended after lr_test; v2.12.8: gmm's last paragraph and lr_test's "
       "boundary texts; v2.12.15: the finding and the se type after gmm's table, and the bound test through "
       "_near_bound; v2.12.18: the check of hac_lags, the notice for an interval past a bound and two docstring "
-      "sentences) (SHA-256 of that text)",
+      "sentences; v2.12.28: the sentence on show=False in the docstrings of gmm and lr_test and their results handed "
+      "to _quiet.tell) (SHA-256 of that text)",
       once and hashlib.sha256(part.encode()).hexdigest()
       == "a8d15105c1cbbe6d1d624fc1d44b018e8e15328eb74d12f1d6f3bbe1a02d527c", once)
 check("gmm: _gmm_steps is _stable_steps (one function), and the fixed step is the same number as before",

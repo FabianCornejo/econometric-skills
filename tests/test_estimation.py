@@ -1481,11 +1481,18 @@ check("v2.12.15 delta_method, covariance not PSD (Var(g) = -0.02): NaN se, z, p 
       and _w15[0]["level"] == "warning" and "variance of a-b is zero or negative" in _w15[0]["message"]
       and "do not report a p-value" in _w15[0]["action"] and _o15.count("WARNING: the estimated variance of a-b") == 1
       and _o15.count("action: do not report") == 1, (_d15, _o15))
+import _quiet  # noqa: E402  (v2.12.28: with show=False a returned warning is printed, each text once in a process)
+_quiet._SHOWN.clear()
+_quiet._CAPPED.clear()
 _d15b, _o15b = _out15(est.delta_method, lambda t: [3.0 + 0 * t[0], t[0]], [2.0, 1.0], np.eye(2), names=["const", "a"],
                       show=False)
+_f15b = _d15b.attrs.get("warnings", _NOW15)[0]
 check("v2.12.15 delta_method, a function that does not depend on theta: its row is NaN, the other row is untouched "
-      "(se 1), the warning names only the first; show=False prints nothing",
-      _d15b.loc["const", _nan_cols].isna().all() and abs(_d15b.loc["a", "se"] - 1) < 1e-9 and _o15b == ""
+      "(se 1), the warning names only the first; show=False prints the line of the call and that warning, and no "
+      "table (v2.12.28; nothing until v2.12.27)",
+      _d15b.loc["const", _nan_cols].isna().all() and abs(_d15b.loc["a", "se"] - 1) < 1e-9
+      and _o15b == ("  estimation.delta_method (show=False) returned 1 warning:\n    WARNING: " + _f15b["message"]
+                    + "\n      action: " + _f15b["action"] + "\n")
       and len(_d15b.attrs.get("warnings", _NOW15)) == 1 and "of const is zero" in _d15b.attrs.get("warnings", _NOW15)[0]["message"],
       (_d15b, _o15b))
 _d15c, _ = _out15(est.delta_method, lambda t: [t[0] - t[1]], [2.0, 1.0], [[1.0, 1.01], [1.01, 1.0]], df=10)

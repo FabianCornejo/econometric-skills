@@ -27,6 +27,7 @@ import statsmodels.api as sm
 import statsmodels.formula.api as smf
 from scipy import stats
 import _console  # noqa: F401  (Windows-safe console output, see _console.py)
+import _quiet
 
 ALPHA = 0.05
 _INTERCEPT = ("Intercept", "const")
@@ -127,6 +128,9 @@ def binary_effects(formula: str, data: pd.DataFrame, cov_type: str = "HC1", lpm_
                    cutoff="base_rate", alpha: float = ALPHA, show: bool = True) -> dict:
     """Linear probability model, probit and logit for a 0/1 outcome, compared on the probability scale.
 
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
+
     Coefficients of probit and logit are not effects on the probability and differ in scale (logit ≈ 1.6
     probit): the table compares the LPM slopes with the average marginal effects (AME) of the two, which
     should agree in sign and roughly in size. Effects are per variable, not per column: the variable is changed
@@ -216,11 +220,14 @@ def binary_effects(formula: str, data: pd.DataFrame, cov_type: str = "HC1", lpm_
         print(cls[["accuracy", "sensitivity", "specificity", "AUC"]].to_string(float_format=_fmt))
         for w in warn:
             print("Warning:", w)
-    return out
+    return _quiet.tell(out, show, "discrete_choice.binary_effects")
 
 
 def heckman(outcome: str, selection: str, data: pd.DataFrame, alpha: float = ALPHA, show: bool = True) -> dict:
     """Heckman (1979) two-step estimator for an outcome observed only in a selected sample.
+
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
 
     selection: formula of the selection probit, with the 0/1 selection indicator on the left
     ("inlf ~ educ + exper + nwifeinc + kidslt6"). outcome: formula of the outcome equation ("lwage ~ educ
@@ -310,4 +317,4 @@ def heckman(outcome: str, selection: str, data: pd.DataFrame, alpha: float = ALP
         print(comp.to_string(float_format=_fmt))
         for w in warn:
             print("Warning:", w)
-    return out
+    return _quiet.tell(out, show, "discrete_choice.heckman")

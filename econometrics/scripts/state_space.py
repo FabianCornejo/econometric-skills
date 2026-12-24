@@ -46,6 +46,7 @@ import numpy as np
 import pandas as pd
 from scipy import optimize
 import _console  # noqa: F401  (Windows-safe console output, see _console.py)
+import _quiet
 
 
 def kalman_regression(y, x, delta: float = 1e-4, R: float | None = None, init: int = 20,
@@ -298,6 +299,9 @@ def unobserved_components(y, trend: str = "local level", ar: int = 0, seasonal: 
                           "skill_version"]
       "warnings"          list of dicts with keys ["level", "message", "action"]
     Example (r = the result): r["states"]["level_filtered"].iloc[-1]; r["table"].loc["sigma2.level", "estimate"]
+
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
 
     y       : Series (or one-column DataFrame) with a regular frequency; NaN = missing (the update is skipped there).
     trend   : "local level" (random walk + noise), "local linear trend" (level and slope random walks), "local level
@@ -742,7 +746,7 @@ def unobserved_components(y, trend: str = "local level", ar: int = 0, seasonal: 
         print("Filtered states use data up to each date; smoothed states use the whole sample: describe the past "
               "with them, never trade or forecast with them.")
         _print_findings(warns)
-    return out
+    return _quiet.tell(out, show, "state_space.unobserved_components")
 
 
 def _pbh(A, B, rows: bool) -> bool:
@@ -799,6 +803,9 @@ def kalman_steady_state(A, C, G, H, var_lags: int | None = None, show: bool = Tr
       "used"              dict, keys ["n_states", "n_obs_vars", "method", "var_lags", "skill_version"]
       "warnings"          list of dicts with keys ["level", "message", "action"]
     Example (r = the result): r["Sigma"][0, 0]; r["K"][0, 0]
+
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
 
     A (n x n), C (n x k), G (m x n), H (m x j): Q = C C' and R = H H'. Scalars are accepted for a scalar system.
     var_lags: the observed y follows y_t = sum_j B_j y_{t-j} + a_t with B_j = G (A - K G)^(j-1) K (a VAR of infinite
@@ -893,7 +900,7 @@ def kalman_steady_state(A, C, G, H, var_lags: int | None = None, show: bool = Tr
             print("Lags until below 1% of lag 1: " + (str(out["var_lags_to_1pct"]) if out["var_lags_to_1pct"]
                                                       else f"more than {len(norms)}"))
         _print_findings(warns)
-    return out
+    return _quiet.tell(out, show, "state_space.kalman_steady_state")
 
 
 def kalman_filter(y, A, C, G, H, x0=None, P0=None, state_names: list | None = None, show: bool = True) -> dict:
@@ -913,6 +920,9 @@ def kalman_filter(y, A, C, G, H, x0=None, P0=None, state_names: list | None = No
                           "skill_version"] (x0 None with P0 = "diffuse")
       "warnings"          list of dicts with keys ["level", "message", "action"]
     Example (r = the result): r["filtered"].iloc[-1]; r["loglik"]
+
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
 
     y  : (T,) or (T, m) array, Series or DataFrame; NaN = missing value (the update is skipped for it).
     A, C, H as in kalman_steady_state; G is (m x n) or (m x n x T) for a time-varying design (a regression
@@ -1037,4 +1047,4 @@ def kalman_filter(y, A, C, G, H, x0=None, P0=None, state_names: list | None = No
         print("Last date:\n" + last.to_string(float_format=lambda x: f"{x:.4g}"))
         print("Filtered = data up to each date; smoothed = whole sample (never in a signal or a backtest).")
         _print_findings(warns)
-    return out
+    return _quiet.tell(out, show, "state_space.kalman_filter")

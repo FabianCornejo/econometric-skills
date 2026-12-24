@@ -42,6 +42,7 @@ import numpy as np
 import pandas as pd
 from scipy import optimize, special, stats
 import _console  # noqa: F401  (Windows-safe console output, see _console.py)
+import _quiet
 
 _RESTRICTIONS = ("relative_magnitude", "smoothness")
 _LP_OPTS = {"presolve": True}
@@ -666,6 +667,8 @@ def honest_did(betahat, sigma, n_pre: int, n_post: int, restriction: str = "rela
       "warnings"     list of dicts with keys ["level", "message", "action"]
     Example (r = the result): r["breakdown"]["value"]; r["table"].loc[r["table"]["M"] == 1, ["lb", "ub"]]
 
+    show=False: a warning returned to the script's own call is still printed (_quiet.py).
+
     betahat : event-study coefficients, the n_pre pre-period ones first (earliest first, the reference period left
               out) and then the n_post post-period ones; the coefficients must be relative to ONE reference period
               (a universal base, e.g. causal.att_gt(base_period="universal"); not the default short base).
@@ -918,7 +921,7 @@ def honest_did(betahat, sigma, n_pre: int, n_post: int, restriction: str = "rela
             print("M = 0: the violation is the linear extrapolation of the pre-trend; M bounds the change in its slope "
                   "per period.")
         _print_findings(warns)
-    return out
+    return _quiet.tell(out, show, "did_sensitivity.honest_did")
 
 
 def _sd_scale(b, sig, K, T, l, alpha, target_width):
@@ -1114,7 +1117,8 @@ def honest_did_from(res: dict, restriction: str = "relative_magnitude", e=0, M=N
     Refuses: att_gt with the default short ("varying") base, whose pre-period cells are one-period changes and
     cannot be compared with the post effects; event_study with binned endpoints (a binned coefficient mixes several
     periods) or with a window (leads, lags) that does not cover every event time of the treated units (those
-    periods would be pooled with the reference); non-consecutive event times. Other keyword arguments go to honest_did.
+    periods would be pooled with the reference); non-consecutive event times. Other keyword arguments go to honest_did;
+    with show=False among them, this function prints the warnings it returns (v2.12.28, _quiet.py).
     n_clusters (v2.10.1): att_gt -> min(resampled clusters, or units, and the draws of dynamic_vcov); event_study ->
     the number of units (its covariance is clustered by unit); an n_clusters you pass wins.
     pre_support (v2.10.1, att_gt only): the fewest treated or control clusters behind a pre-period effect
@@ -1226,4 +1230,6 @@ def honest_did_from(res: dict, restriction: str = "relative_magnitude", e=0, M=N
     out = honest_did(b, S, len(pre), T, restriction=restriction, M=M, l_vec=l_vec, alpha=alpha, **kwargs)
     out["used"]["event_times"] = {"pre": pre, "post": post, "reference": ref}
     out["used"]["n_clusters_from"] = n_from
-    return out
+    # v2.12.28: `show` reaches honest_did through kwargs, and that call is one made inside the skill, which prints no
+    # warning with show=False; this function is the one the script called, so it is the one that prints them
+    return _quiet.tell(out, kwargs.get("show", True), "did_sensitivity.honest_did_from")

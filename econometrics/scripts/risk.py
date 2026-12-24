@@ -44,6 +44,7 @@ import warnings
 import numpy as np
 import pandas as pd
 from scipy import special, stats
+import _quiet
 
 
 # ---------------------------------------------------------------------------
@@ -188,6 +189,9 @@ def var_garch(r: pd.Series, alpha: float = 0.01, window: int = 1000, refit_every
                          "scale", "scales", "n_refits", "n_not_converged", "not_converged_at", "n_start_switched",
                          "n_default_failed", "max_start_gap", "starts_per_refit", "last_params", "skill_version"]
     Example (g = the result): g["VaR"]; g.attrs["warnings"]; g.attrs["used"]["n_not_converged"]
+
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
 
     Parameters are re-estimated every `refit_every` days on the last `window`
     returns (or all past returns if expanding=True); between refits the filter
@@ -359,7 +363,7 @@ def var_garch(r: pd.Series, alpha: float = 0.01, window: int = 1000, refit_every
     if show and warns:
         print("var_garch:")
         _print_findings(warns)
-    return out
+    return _quiet.tell(out, show, "risk.var_garch")
 
 
 # ---------------------------------------------------------------------------
@@ -651,6 +655,9 @@ def backtest_var(r: pd.Series, var_dict: dict[str, pd.Series], alpha: float = 0.
                  show: bool = True) -> pd.DataFrame:
     """Evaluate several VaR series on their common sample (fair comparison).
 
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
+
     Returns a DataFrame indexed by model, columns ["n", "violations", "expected", "rate", "p_uc", "p_ind", "p_cc", "p_dq",
     "P(viol | viol yesterday)", "avg_VaR", "traffic_light_last_250"]; p_uc, p_ind and p_cc are exact (v2.12.7);
     p_dq is dq_test's p simulated under H0 with seed 0 (v2.12.14; the chi2 p of earlier versions rejected a correct 99%
@@ -729,7 +736,7 @@ def backtest_var(r: pd.Series, var_dict: dict[str, pd.Series], alpha: float = 0.
                 print(f"    {w_['level'].upper()}: {w_['message']}. Action: {w_['action']}")
         print("  Among models that pass, prefer the lower average VaR (less capital for the same coverage).")
     tab.attrs["warnings"] = {k_: list(r_["warnings"]) for k_, r_ in rows.items()}
-    return tab
+    return _quiet.tell(tab, show, "risk.backtest_var", by_name=True)
 
 
 
@@ -787,6 +794,9 @@ def _gpd_tail(u, xi, b, zeta, alpha):
 def gpd_fit(r: pd.Series, q: float = 0.95, alpha: float = 0.01, threshold: float | None = None,
             stability_q=(0.90, 0.925, 0.95, 0.965, 0.975), show: bool = True) -> dict:
     """Peaks-over-threshold estimation of the loss tail (Balkema-de Haan-Pickands theorem).
+
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
 
     Losses L = -r above u (the q-quantile, or `threshold`) follow approximately a generalized
     Pareto distribution with shape xi (tail index; xi = 1/nu for a Student-t) and scale beta.
@@ -860,7 +870,7 @@ def gpd_fit(r: pd.Series, q: float = 0.95, alpha: float = 0.01, threshold: float
             print(stab.to_string(index=False, float_format=lambda v: f"{v:.4f}"))
         for w in warn:
             print("  WARNING:", w)
-    return out
+    return _quiet.tell(out, show, "risk.gpd_fit")
 
 
 def var_evt(r: pd.Series, alpha: float = 0.01, window: int = 1000, q: float = 0.90,
@@ -924,6 +934,9 @@ def es_backtest(r: pd.Series, var: pd.Series, es: pd.Series, alpha: float = 0.02
                 sigma: pd.Series | None = None, n_sim: int = 5000, n_boot: int = 5000,
                 seed: int = 0, show: bool = True) -> dict:
     """Backtests of Expected Shortfall forecasts (positive loss numbers, same dates as r).
+
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
 
     1. McNeil-Frey (2000) exceedance residuals: on violation days, e_t = (L_t - ES_t) / sigma_t
        (sigma_t optional; without it, unscaled). H0: E[e] = 0; one-sided (losses beyond VaR
@@ -1001,7 +1014,7 @@ def es_backtest(r: pd.Series, var: pd.Series, es: pd.Series, alpha: float = 0.02
         print("  " + ("; ".join(verdict) if verdict else "no evidence that ES is underestimated at 5%"))
         for w in warn:
             print("  WARNING:", w)
-    return out
+    return _quiet.tell(out, show, "risk.es_backtest")
 
 
 def fz_loss(r: pd.Series, var: pd.Series, es: pd.Series, alpha: float = 0.025) -> pd.Series:

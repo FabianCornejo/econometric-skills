@@ -38,6 +38,7 @@ import numpy as np
 import pandas as pd
 from scipy import optimize, stats
 import _console  # noqa: F401  (Windows-safe console output, see _console.py)
+import _quiet
 
 ALPHA = 0.05
 
@@ -192,6 +193,9 @@ _ZERO_SHARE_MAX = 0.75     # skewness² / sqrt(n) and the share of exact zeros a
 
 def ts_identify(y, nlags: int = 24, alpha: float = ALPHA, max_pq: int = 3, show: bool = True) -> dict:
     """Correlogram of a (stationary) series with the bands that make it readable.
+
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
 
     A lag is flagged ("acf_flag", "pacf_flag") when it is outside BOTH its classical band and a band that does
     not assume a constant variance (v2.12.3); the flags decide the cutoffs and the suggestion, and the robust
@@ -459,7 +463,7 @@ def ts_identify(y, nlags: int = 24, alpha: float = ALPHA, max_pq: int = 3, show:
             print("•", line)
         if best:
             print(f"• BIC grid (p, q ≤ {max_pq}) picks ARMA{best}")
-    return out
+    return _quiet.tell(out, show, "ts_univariate.ts_identify")
 
 
 # =============================================================================
@@ -469,6 +473,9 @@ def detrend(y, method: str = "hp", lamb: float | None = None, freq: str | None =
             degree: int = 1, low: float | None = None, high: float | None = None, K: int | None = None,
             h: int | None = None, show: bool = True) -> dict:
     """Split a series into trend and cycle, and say what the filter does at the end of the sample.
+
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
 
     method: 'poly' (polynomial in time, OLS), 'hp' (Hodrick-Prescott; lamb 1600 quarterly, 129600 monthly,
     6.25 annual by Ravn-Uhlig; one_sided=True recomputes the filter at each date with data up to that date, the
@@ -568,7 +575,7 @@ def detrend(y, method: str = "hp", lamb: float | None = None, freq: str | None =
                   f"by about that much as data arrive")
         for w in warn:
             print("Note:", w)
-    return out
+    return _quiet.tell(out, show, "ts_univariate.detrend")
 
 
 # =============================================================================
@@ -662,6 +669,9 @@ def adf_bootstrap(y, trend: str = "c", lags: int | None = None, lag_rule: str = 
       "method"         str
     Example (r = the result): r["p_bootstrap"]; r["bootstrap_critical_values"]["5%"]
 
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
+
     The statistic is the usual t of γ in Δy_t = [c (+ δt)] + γ y_{t−1} + Σ φ_i Δy_{t−i} + e_t (lags by the
     AIC over a common sample unless given; lag_rule 't16', 'maic' or 'bic' as in adf_lags). Bootstrap under H0 (Park 2003; Chang-Park 2003): fit an AR(p) to Δy, resample
     its centred residuals, rebuild Δy* and y* = cumulated, recompute the statistic B times; p = share of
@@ -726,7 +736,7 @@ def adf_bootstrap(y, trend: str = "c", lags: int | None = None, lag_rule: str = 
         print("→", out["verdict"])
         for w in warn:
             print("Warning:", w)
-    return out
+    return _quiet.tell(out, show, "ts_univariate.adf_bootstrap")
 
 
 # =============================================================================
@@ -906,6 +916,9 @@ def sup_wald(y, X=None, trim: float = 0.15, B: int = 499, ar_max: int = 4, seed:
       "method"         str
     Example (r = the result): r["p_bootstrap"]; r["break_date"]; r["cusum"]["p"]
 
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
+
     Andrews (1993) sup-F: the Chow F for a change in all coefficients at each date in the middle 1 − 2·trim of
     the sample; its maximum has a non-standard distribution, so the p-value comes from a sieve bootstrap under
     H0 (no break): fit an AR(p) by BIC to the residuals of the full-sample regression, rebuild errors from
@@ -1042,7 +1055,7 @@ def sup_wald(y, X=None, trim: float = 0.15, B: int = 499, ar_max: int = 4, seed:
         print("→", out["verdict"])
         for w in warn:
             print("Warning:", w)
-    return out
+    return _quiet.tell(out, show, "ts_univariate.sup_wald")
 
 
 # =============================================================================
@@ -1222,6 +1235,9 @@ def arfima(y, order=(1, 0), d: float | None = None, show: bool = True) -> dict:
 def combine_forecasts(actual, forecasts: pd.DataFrame, method: str = "equal", train_end=None, show: bool = True) -> dict:
     """Combine competing forecasts of the same target and evaluate the combination out of sample.
 
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
+
     forecasts: one column per model, aligned with actual (target-dated). Weights are estimated on the rows up
     to train_end (default: first half) and the RMSE/MAE of every model and of the combination are reported on
     the rows after it. method: 'equal' (default; the "forecast combination puzzle": hard to beat because
@@ -1283,4 +1299,4 @@ def combine_forecasts(actual, forecasts: pd.DataFrame, method: str = "equal", tr
         print(tab.to_string(float_format=_fmt))
         for wn in warn:
             print("Warning:", wn)
-    return out
+    return _quiet.tell(out, show, "ts_univariate.combine_forecasts")

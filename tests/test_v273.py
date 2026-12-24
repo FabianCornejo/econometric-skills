@@ -87,14 +87,32 @@ cases = (("overflow, two forecasts", a_ov, {"a": fa, "b": fb}, {"a": OVER, "b": 
          ("identical forecasts", pd.Series(np.arange(10.0)), {"a": pd.Series(np.arange(10.0) + 1),
                                                               "b": pd.Series(np.arange(10.0) + 1)},
           {"b": "no positive variance"}))
+import _quiet  # noqa: E402  (v2.12.28: with show=False a returned warning is printed, each text once in a process)
+
+
+def _lines_of_quiet(func, ws):
+    """What a call with show=False prints for these warnings (texts) since v2.12.28 (scripts/_quiet.py), written
+    from the warnings: the line of the call, then each text after "WARNING: "."""
+    return (f"  {func} (show=False) returned {len(ws)} warning{'s' if len(ws) != 1 else ''}:\n"
+            + "".join(f"    WARNING: {w}\n" for w in ws))
+
+
+def _forget_quiet():
+    """A text is printed once in a process: start each case with nothing printed."""
+    _quiet._SHOWN.clear()
+    _quiet._CAPPED.clear()
+
+
 for case, act_, fs, want in cases:
+    _forget_quiet()
     tab_q, out_q = run(fc.evaluate, act_, fs, show=False)
     tab_s, out_s = run(fc.evaluate, act_, fs)
     w = tab_q.attrs.get("warnings")
     got = {x.split(": ", 1)[0]: x for x in (w or [])}
-    check(f"evaluate ({case}), show=False: one warning per model named, with the right cause, and nothing printed",
-          isinstance(w, list) and set(got) == set(want) and all(want[k] in got[k] for k in want) and out_q == "",
-          (w, out_q[:100]))
+    check(f"evaluate ({case}), show=False: one warning per model named, with the right cause; on the screen the line "
+          "of the call and those warnings, and no table (v2.12.28; nothing until v2.12.27)",
+          isinstance(w, list) and set(got) == set(want) and all(want[k] in got[k] for k in want)
+          and out_q == _lines_of_quiet("forecasting.evaluate", w), (w, out_q[:300]))
     check(f"evaluate ({case}): the same warnings with show=True, and the same table",
           tab_s.attrs["warnings"] == w and tab_s.equals(tab_q))
     bench = list(fs)[0]

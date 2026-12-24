@@ -63,6 +63,8 @@ import warnings
 import numpy as np
 import pandas as pd
 from scipy import stats
+import _console  # noqa: F401  (Windows-safe console output, see _console.py)
+import _quiet
 
 ALPHA = 0.05
 
@@ -100,6 +102,9 @@ def monte_carlo(dgp, estimators: dict, R: int = 1000, truth: float | None = None
                        True
     attrs["used"]      dict with keys ["R", "seed", "alpha", "critical_value", "truth"]
     Example (t = the result): t.loc["OLS", "coverage"]; t.loc["OLS", "coverage_mcse"]; t.attrs["warnings"]
+
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
 
     Read a coverage with its Monte Carlo error: with R = 200 a true 95% is usually seen between 92% and 98% (two
     standard errors of 0.015; about 3% of runs fall outside). The interval uses the normal critical value whatever the
@@ -209,7 +214,7 @@ def monte_carlo(dgp, estimators: dict, R: int = 1000, truth: float | None = None
     tab.attrs["used"] = {"R": int(R), "seed": seed, "alpha": float(alpha), "critical_value": z, "truth": truth}
     if show and warns:
         _print_findings(warns)
-    return tab
+    return _quiet.tell(tab, show, "simulation.monte_carlo")
 
 
 def demo_omitted_variable(R: int = 500, n: int = 500, beta: float = 1.0, gamma: float = 0.8, delta: float = 0.5,

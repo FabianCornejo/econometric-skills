@@ -26,6 +26,7 @@ import warnings
 
 import numpy as np
 import pandas as pd
+import _quiet
 
 
 def _relabel_by(values: pd.Series, labels: np.ndarray) -> tuple[np.ndarray, dict]:
@@ -338,6 +339,9 @@ def regime_summary(returns: pd.Series, labels: pd.Series, periods: int = 252, sh
                        True
     Example (t = the result): t.loc[0, "sharpe"]; t.attrs["warnings"]
 
+    show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
+    prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
+
     returns and labels are matched on their index (arrays and lists: by position) and rows with a missing value are
     dropped. periods is the number of rows in a year (252 daily, 12 monthly) and must be positive.
 
@@ -400,7 +404,7 @@ def regime_summary(returns: pd.Series, labels: pd.Series, periods: int = 252, sh
     out.attrs["warnings"] = warns
     if show and warns:
         _print_findings(warns)
-    return out
+    return _quiet.tell(out, show, "regimes.regime_summary")
 
 
 def compare_labels(a: pd.Series, b: pd.Series) -> dict:
