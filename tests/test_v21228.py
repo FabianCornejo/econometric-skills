@@ -1,0 +1,348 @@
+"""v2.12.28: with show=False the functions outside reporting that return warnings print them; simulation,
+finance_empirics and text_data import _console: the release's own checks.
+
+The behaviour is tested in tests/test_quiet.py and tests/test_windows_console.py. This file holds what belongs to the
+release: the version in its three places, that SKILL.md is still the file of v2.12.25, the section of
+interpretation-rules.md and the CHANGELOG entry with each measured number once and in the same words in both (the
+measurement is in claude/medicoes-v2.12.28.md and claude/scripts/v21228 of the development repository), each
+statement of the two texts about what the functions do tried on the functions, and the package. A check that finds
+a sentence of the entry can say that the sentence is there, not that it is true: what the records say is for a
+reader of the development repository.
+
+Run from the repository root:  python3 tests/test_v21228.py
+"""
+import ast
+import contextlib
+import hashlib
+import io
+import json
+import re
+import subprocess
+import sys
+import warnings
+import zipfile
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPTS = ROOT / "econometrics" / "scripts"
+sys.path.insert(0, str(SCRIPTS))
+sys.path.insert(0, str(ROOT / "tests"))
+import _console  # noqa: E402,F401
+import _quiet  # noqa: E402
+import reporting  # noqa: E402
+import skillmd_changes as SC  # noqa: E402
+
+ok = []
+
+
+def check(name, cond, info=""):
+    if callable(cond):
+        try:
+            cond = cond()
+        except Exception as e:  # noqa: BLE001
+            cond, info = False, f"{type(e).__name__}: {e}"
+    if isinstance(cond, tuple):
+        cond, info = cond
+    ok.append(bool(cond))
+    print(("PASS " if cond else "FAIL ") + name, "" if cond else info)
+
+
+def read(rel):
+    return (ROOT / rel).read_bytes().replace(b"\r\n", b"\n").decode("utf-8")
+
+
+def flat(text):
+    return " ".join((text or "").split())
+
+
+def missing(text, words, n=1):
+    return [w for w in words if text.count(w) != n]
+
+
+def version(v):
+    return tuple(int(x) for x in v.split("."))
+
+
+def sha(text):
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def said(fn, *a, **k):
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf), warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        r = fn(*a, **k)
+    return buf.getvalue(), r
+
+
+def fresh():
+    _quiet._SHOWN.clear()
+    _quiet._CAPPED.clear()
+
+
+mk = json.loads(read(".claude-plugin/marketplace.json"))["plugins"][0]
+cl = read("CHANGELOG.md")
+entry = cl.split("## v2.12.28 — ", 1)[1].split("\n## v2.12.27 — ", 1)[0] if "## v2.12.28 — " in cl else ""
+ef = flat(entry)
+check("version 2.12.28 or later in reporting.py and the marketplace; the v2.12.28 entry of the CHANGELOG exists, before "
+      "v2.12.27's, with no placeholder left in it",
+      lambda: (version(reporting.SKILL_VERSION) >= (2, 12, 28) and version(mk["version"]) >= (2, 12, 28)
+               and entry != "" and "@@" not in entry and cl.index("## v2.12.28 — ") < cl.index("## v2.12.27 — "),
+               (reporting.SKILL_VERSION, mk["version"], entry.count("@@"))))
+
+# ---- SKILL.md is still the file of v2.12.25
+skill = read("econometrics/SKILL.md")
+undone, bad = SC.undo_since(skill, "SKILL.md", "2.12.25")
+check("SKILL.md did not change in v2.12.28: with every later documented change undone it is the file of v2.12.25 "
+      "(SHA-256, line ends as LF), tests/skillmd_changes.py registers no change for 2.12.26 to 2.12.28, and the entry "
+      "says so",
+      lambda: (bad == [] and sha(undone) == "6bb6110d0b4c398ebbfaabbe6b4787ca14fe457fac88bca1c9f426b8a5c35b82"
+               and not {"2.12.26", "2.12.27", "2.12.28"} & {v for v, _ in SC.CHANGES["SKILL.md"]}
+               and "`SKILL.md` did not change, so no routing round was run." in ef, (bad, sha(undone))))
+
+# ---- the section of interpretation-rules.md and the CHANGELOG entry
+rules = read("econometrics/references/interpretation-rules.md")
+sec = rules.split("## Rules added in v2.12.28\n", 1)[1].split("\n## Rules added in ", 1)[0] \
+    if "## Rules added in v2.12.28\n" in rules else ""
+sf = flat(sec)
+check("interpretation-rules.md has the section of v2.12.28 before the one of v2.12.27, with its four bullets and no "
+      "placeholder",
+      lambda: (rules.index("## Rules added in v2.12.28\n") < rules.index("## Rules added in v2.12.27\n")
+               and "@@" not in sec and re.findall(r"^- \*\*([^*]+)\*\*", sec, re.M)
+               == ["With `show=False` a returned warning is still printed, outside `reporting` too.",
+                   "A call made inside the skill prints nothing.", "What was measured, and what was not.",
+                   "`simulation`, `finance_empirics` and `text_data` on a cp1252 output."],
+               re.findall(r"^- \*\*([^*]+)\*\*", sec, re.M)))
+SAMPLE = ("Of the 138 functions outside `reporting` that take `show`, 83 return warnings",
+          "the test suite makes 73 of them return one, with no disagreement with the reading",
+          "26 scripts delivered in saved Claude Code sessions", "25 were run again (one passed 15 minutes)",
+          "574 calls made by the script with `show=False`, 438 of which returned a warning, 1,699 warnings in 16 of the "
+          "scripts", "838 of them are in the script's own output", "488 from one function in one script, a bootstrap that "
+          "refits a model 400 times, and 17 in 8 scripts and 5 functions (`inference.describe_dist` 11, "
+          "`sequential.peeking_size` 3, `volatility.garch_fit`, `causal.att_gt` and `ts_univariate.ts_identify` 1 each)",
+          "The answers of those sessions were not read", "804 warnings of the bootstrap",
+          "the sixth warning of one kind from `describe_dist` called on six columns",
+          "the script with the bootstrap prints 152 lines", "at most 16 lines in each of the other scripts",
+          "in 14 of the 17 pairs of functions where the inner one returned a warning",
+          "18 functions that take `show` and only print a warning with `show=True`, or return it under another key")
+check("the section and the CHANGELOG entry give the sample once each, in the same words (the numbers are those of the "
+      "record of the development repository, which this test cannot count)",
+      lambda: (not missing(sf, SAMPLE) and not missing(ef, SAMPLE), (missing(sf, SAMPLE), missing(ef, SAMPLE))))
+LIMITS = ("Not measured: Windows; sessions of the Claude app; Jupyter; what a session does with these lines.",
+          "Measured in a Linux container with the output set to cp1252, not on Windows.")
+check("both texts say what was not measured, each limit once",
+      lambda: (not missing(sf, LIMITS) and not missing(ef, LIMITS), (missing(sf, LIMITS), missing(ef, LIMITS))))
+check("the entry says who added the form released and when (after the bootstrap was seen), and that the user chose it",
+      lambda: (ef.count("The form released was added by the author after he saw the bootstrap, and is said so here") == 1
+               and ef.count("The user chose it, with five.") == 1 and ef.count("the user took it") == 1))
+
+# ---- the statements of the two texts, tried on the functions
+import diagnostics  # noqa: E402
+import inference  # noqa: E402
+import risk  # noqa: E402
+
+rng = np.random.default_rng(2122800)
+
+
+def skewed(k):
+    """A series with outliers, skewness and heavy tails: describe_dist returns three warnings, with other numbers
+    for each k."""
+    return pd.Series(np.r_[np.exp(rng.normal(size=24)), 300.0 + 10 * k], name="income")
+
+
+def _example_line():
+    fresh()
+    out, r = said(inference.describe_dist, skewed(0), show=False)
+    line = "inference.describe_dist (show=False) returned 3 warnings:"
+    return (len(r["warnings"]) == 3 and out.split("\n")[0] == "  " + line and sf.count(f"`{line}`") == 1
+            and ef.count(f"`{line}`") == 1 and [ln for ln in out.split("\n")[1:4]] == ["    WARNING: " + w for w in r["warnings"]],
+            out)
+
+
+check("the line both texts give as the example is the line describe_dist prints for a series with three warnings, "
+      "with each warning in full under it, after 'WARNING: '", _example_line)
+
+
+def _five_then_one_line():
+    fresh()
+    outs = [said(inference.describe_dist, skewed(k), show=False)[0] for k in range(9)]
+    n = [o.count("\n") for o in outs]
+    kinds = [ln for ln in outs[5].split("\n") if ln]
+    return (n == [4, 4, 4, 4, 4, 3, 0, 0, 0]
+            and all("5 texts of this kind of warning were printed in full; the next ones are not printed in this process "
+                    'and are in result["warnings"]. Kind: ' in ln for ln in kinds)
+            and all("#" in ln.split("Kind: ")[1] for ln in kinds), (n, outs[5]))
+
+
+check("'at most five texts of one kind', 'one line says that the next ones of that kind are not printed', 'that line "
+      "is printed once' and 'a call whose warnings are all past the five prints nothing' (both texts), tried on nine "
+      "calls of describe_dist with other numbers: five calls in full, at the sixth one line for each of the three "
+      "kinds, with '#' for the numbers, then nothing", _five_then_one_line)
+
+
+def _printed_before():
+    fresh()
+    x = skewed(0)
+    first, _ = said(inference.describe_dist, x, show=False)
+    again, r = said(inference.describe_dist, x, show=False)
+    with_show, _ = said(inference.describe_dist, x, show=True)
+    return (first != "" and again == "" and len(r["warnings"]) == 3 and "(show=False)" not in with_show
+            and all(w in with_show for w in r["warnings"]), (again, with_show[:200]))
+
+
+check("'a call whose warnings were all printed before prints nothing' and 'with show=True nothing changed' (both "
+      "texts): the second identical call is silent and still returns the three warnings; show=True prints them and "
+      "no line of show=False", _printed_before)
+
+
+def _no_warning():
+    fresh()
+    out, r = said(inference.describe_dist, pd.Series(np.linspace(-1.0, 1.0, 40), name="flat"), show=False)
+    return (r["warnings"] == [] and out == "", (out, r["warnings"]))
+
+
+check("'a call without a warning prints nothing' and 'the summary is not printed' (both texts), on describe_dist",
+      _no_warning)
+
+
+def _by_name():
+    fresh()
+    days = pd.bdate_range("2024-01-01", periods=300)
+    ret = pd.Series(rng.normal(0, 0.01, 300), days)
+    out, t = said(risk.backtest_var, ret, {"hist": pd.Series(0.5, days)}, show=False)
+    two = pd.DataFrame({"a": np.cumsum(rng.normal(size=60)), "b": rng.normal(size=60)})
+    out2, t2 = said(diagnostics.stationarity_many, two, show=False, alpha=0.2)
+    return ("    NOTICE: (hist) " in out and sf.count("`NOTICE: (hist) ...`") == 1 and ef.count("`NOTICE: (hist) ...`") == 1
+            and "    WARNING: (a) " in out2 and "    WARNING: (b) " in out2
+            and out2.count("(show=False)") == 1, (out, out2))
+
+
+check("'risk.backtest_var and diagnostics.stationarity_many keep their warnings by model and by series: the name "
+      "comes in front' (both texts), tried: a model named hist, and two series, with one line of the call for the two",
+      _by_name)
+
+
+def _inner_call():
+    import bayes
+    fresh()
+    direct, r1 = said(inference.proportion_ci, 3, 40, show=False)
+    fresh()
+    through, r2 = said(bayes.beta_binomial, 3, 40, show=False)
+    return (len(r1["warnings"]) == 1 and direct.count("WARNING: ") == 1 and through == "" and r2["warnings"] == [],
+            (direct, through))
+
+
+check("'a call made inside the skill prints nothing' and 'a warning of an inner call that the calling function does "
+      "not pass on is still only in the result of the inner call' (both texts), tried: proportion_ci(3, 40) warns when "
+      "called here, and beta_binomial(3, 40), which calls it, prints nothing and returns no warning", _inner_call)
+
+
+def _warn_too():
+    names = {"causal": ["dml_sensitivity", "dml_bounds"], "specification": ["oster", "ovb_bounds"]}
+    found = []
+    for m, fns in names.items():
+        tree = ast.parse(read(f"econometrics/scripts/{m}.py"))
+        for n in tree.body:
+            if isinstance(n, ast.FunctionDef) and n.name in fns:
+                calls = [c for c in ast.walk(n) if isinstance(c, ast.Call) and isinstance(c.func, ast.Attribute)
+                         and c.func.attr == "warn" and isinstance(c.func.value, ast.Name) and c.func.value.id == "warnings"]
+                tells = [c for c in ast.walk(n) if isinstance(c, ast.Call) and isinstance(c.func, ast.Attribute)
+                         and c.func.attr == "tell"]
+                found.append((n.name, bool(calls), bool(tells)))
+    words = ("Four functions (`causal.dml_sensitivity`, `causal.dml_bounds`, `specification.oster`, "
+             "`specification.ovb_bounds`) also pass each warning to `warnings.warn`")
+    return (sorted(found) == [("dml_bounds", True, True), ("dml_sensitivity", True, True), ("oster", True, True),
+                              ("ovb_bounds", True, True)] and sf.count(words) == 1 and ef.count(words) == 1, found)
+
+
+check("the four functions both texts name call warnings.warn and hand their result to the helper (read in the source; "
+      "tests/test_quiet.py calls one of them)", _warn_too)
+
+
+def _new_interpreter():
+    code = ("import sys\nsys.path.insert(0, %r)\nimport numpy as np, pandas as pd, inference\n"
+            "x = pd.Series(np.r_[np.ones(24), 40.0], name='x')\n"
+            "inference.describe_dist(x, show=False)\ninference.describe_dist(x, show=False)\n" % str(SCRIPTS))
+    outs = [subprocess.run([sys.executable, "-c", code], capture_output=True, text=True).stdout for _ in range(2)]
+    return (outs[0] == outs[1] and outs[0].count("(show=False) returned") == 1
+            and ef.count('"In the process" is the interpreter') == 1, outs)
+
+
+check("'in the process is the interpreter' (the entry): each of two new interpreters prints the warnings of two "
+      "identical calls once", _new_interpreter)
+
+
+def _console_three():
+    words = ("the lesson of `demo_multicollinearity`, a row label of the tests of `market_model`, a column of the top "
+             "features of `train_classifier`")
+    imports = []
+    for m in ("simulation", "finance_empirics", "text_data"):
+        tree = ast.parse(read(f"econometrics/scripts/{m}.py"))
+        imports.append(any(isinstance(n, ast.Import) and any(a.name == "_console" for a in n.names) for n in tree.body))
+    return (imports == [True, True, True] and sf.count(words) == 1 and ef.count(words) == 1
+            and "fixes the list of the 15 modules found (the 12 that print such a character and these three)" in ef,
+            imports)
+
+
+check("the three modules both texts name import _console, and the texts name what each returns (the run on a cp1252 "
+      "output is in tests/test_windows_console.py)", _console_three)
+
+# ---- VALIDATION.md, the audit tool, counts and package
+val = read("VALIDATION.md")
+check("VALIDATION.md says what of the new printing is tested and what is not, and the count of functions is unchanged "
+      "(317, as the entry's line of levels says)",
+      lambda: (val.count("on 8 of them with a real call (`tests/test_quiet.py`); the other 75 are not called there with "
+                         "a warning") == 1 and "317 public functions" in val
+               and "(317): A replicated against a fixed reference: 153" in ef
+               and "(unchanged: no public function was added)" in ef
+               and ef.count("real calls with `show=False` of 8 of the 83 functions") == 1
+               and ef.count("The other 75 are not called there with a warning.") == 1))
+check("the audit tool's docstring says which of the new lines it does not read, as the entry says",
+      lambda: ("5 texts of this kind of warning were printed in full" in flat(read("tools/answer_audit.py"))
+               and "reads the warnings printed in full and not the line of a kind (its docstring says so)" in ef))
+check("the entry's sentences on the mutants and on the reviews are records of the development repository that this "
+      "test cannot count: they are only required to be there, the mutants with the number caught equal to the number "
+      "run",
+      lambda: (re.search(r"(\d+) mutants of the helper, \1 caught with a FAIL line", ef) is not None
+               and ef.count("**Reviews:**") == 1))
+_m = re.search(r"\*\*Checks:\*\* (\d+) in (\d+) files", entry)
+_rc = re.search(r"\*\*(\d+) checks\*\* in `tests/`", read("README.md"))
+_md = re.search(r"(\d+) tested checks", mk["description"])
+_nq = re.search(r"`tests/test_quiet.py`, new, (\d+) checks", ef)
+if version(reporting.SKILL_VERSION) == (2, 12, 28):
+    check("the number of checks is the same in the CHANGELOG entry, the README and the marketplace description (read "
+          "from the files, not fixed here), and the number of test files is the one on disk",
+          lambda: (_m.group(1) == _rc.group(1) == _md.group(1)
+                   and int(_m.group(2)) == len(list((ROOT / "tests").glob("test_*.py"))),
+                   (_m and _m.groups(), _rc and _rc.group(1), _md and _md.group(1))))
+    _run = subprocess.run([sys.executable, str(ROOT / "tests" / "test_quiet.py")], capture_output=True, text=True)
+    _last = re.findall(r"^(\d+)/(\d+) checks passed", _run.stdout, re.M)
+    check("the number of checks the entry gives for tests/test_quiet.py is the number that file prints in its last "
+          "line when it is run here",
+          lambda: (_run.returncode == 0 and _last and _last[-1][0] == _last[-1][1] == _nq.group(1),
+                   (_run.returncode, _last, _nq and _nq.group(1))))
+else:
+    print("SKIP the counts of checks: they hold only while 2.12.28 is the current version")
+with zipfile.ZipFile(ROOT / "dist" / "econometrics.skill") as z:
+    names = z.namelist()
+    packed = {n: z.read(n).replace(b"\r\n", b"\n").decode("utf-8")
+              for n in ("econometrics/scripts/_quiet.py", "econometrics/scripts/inference.py",
+                        "econometrics/references/interpretation-rules.md", "econometrics/SKILL.md")
+              if n in names}
+if version(reporting.SKILL_VERSION) == (2, 12, 28):
+    check("the package has this release's _quiet.py, inference.py (which hands its results to it), "
+          "interpretation-rules.md and SKILL.md (the same text as the repository's), and nothing of tools/ or tests/",
+          lambda: (packed.get("econometrics/scripts/_quiet.py") == read("econometrics/scripts/_quiet.py")
+                   and packed.get("econometrics/scripts/inference.py") == read("econometrics/scripts/inference.py")
+                   and "_quiet.tell(res, show, \"inference.describe_dist\")" in packed["econometrics/scripts/inference.py"]
+                   and packed.get("econometrics/references/interpretation-rules.md") == rules
+                   and packed.get("econometrics/SKILL.md") == skill
+                   and not [x for x in names if x.startswith(("tools/", "tests/"))], sorted(packed)))
+else:
+    print("SKIP the package check: it holds only while 2.12.28 is the current version")
+
+print(f"\n{sum(ok)}/{len(ok)} checks passed")
+sys.exit(0 if all(ok) else 1)

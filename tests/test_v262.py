@@ -109,8 +109,28 @@ for fn, args in ((sp.sensitivity, ("d",)), (sp.ovb_bounds, ("d", "x"))):
     lu = [s_ for s_ in tu.splitlines() if REPORT in s_]
     check(f"report line, {fn.__name__} with an unusable robust SE: says so and never 'show your HC3 CI' (review)",
           len(lu) == 1 and "not usable" in lu[0] and "show your" not in lu[0], lu)
-_, t_q, _ = run(sp.ovb_bounds, fits["HC3"], "d", "x", show=False)
-check("report sentence: nothing printed with show=False", t_q == "", repr(t_q[:80]))
+import _quiet  # noqa: E402  (v2.12.28: with show=False a returned warning is printed, each text once in a process)
+
+
+def _lines_of_quiet(func, ws):
+    """What a call with show=False prints for these warnings (texts) since v2.12.28 (scripts/_quiet.py), written
+    from the warnings: the line of the call, then each text after "WARNING: "."""
+    return (f"  {func} (show=False) returned {len(ws)} warning{'s' if len(ws) != 1 else ''}:\n"
+            + "".join(f"    WARNING: {w}\n" for w in ws))
+
+
+def _forget_quiet():
+    """A text is printed once in a process: start each case with nothing printed."""
+    _quiet._SHOWN.clear()
+    _quiet._CAPPED.clear()
+
+
+_forget_quiet()
+o_q, t_q, _ = run(sp.ovb_bounds, fits["HC3"], "d", "x", show=False)
+check("report sentence: not printed with show=False; what is printed is the line of the call and the returned warnings "
+      "(v2.12.28; nothing until v2.12.27)",
+      REPORT not in t_q and len(o_q["warnings"]) >= 1
+      and t_q == _lines_of_quiet("specification.ovb_bounds", o_q["warnings"]), repr(t_q[:200]))
 
 
 # --- 2. k_needed beyond the cap ---------------------------------------------------------------------------------

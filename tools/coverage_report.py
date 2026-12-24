@@ -13,7 +13,7 @@ What it shows:
 
 What it does not show: whether the numbers are right (line coverage is not validation), lines run only in a child
 process (tests that call a script through subprocess are not traced unless COVERAGE_PROCESS_START is set), and the
-modules VALIDATION.md leaves out (_console, setup_env, workspace). There is no threshold: the script never fails the
+modules VALIDATION.md leaves out (_console, _quiet, setup_env, workspace). There is no threshold: the script never fails the
 build on a percentage.
 
 Public functions are found the way tests/test_validation_md.py finds them: top-level `def` without a leading
@@ -32,7 +32,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "econometrics" / "scripts"
-SKIP = {"_console.py", "setup_env.py", "workspace.py"}
+SKIP = {"_console.py", "_quiet.py", "setup_env.py", "workspace.py"}
 
 
 def public_functions():

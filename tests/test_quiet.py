@@ -215,6 +215,18 @@ check("the same two functions in a file outside the scripts folder both speak (t
       o == ("  fake.inner (show=False) returned 1 warning:\n    WARNING: from inner\n"
             "  fake.outer (show=False) returned 1 warning:\n    WARNING: from outer\n"), repr(o))
 
+fresh()
+typed = {}
+exec(compile(src, "<stdin>", "exec"), typed)                      # code typed at the prompt, or passed with -c
+here = os.getcwd()
+try:
+    os.chdir(SCRIPTS)                                             # ... even when the scripts folder is the current one
+    o, _ = said(typed["outer"], False)
+finally:
+    os.chdir(here)
+check("code that is not a file (\"<stdin>\") is the user's, also when the current folder is the scripts folder",
+      o.count("(show=False) returned 1 warning:") == 2, repr(o))
+
 import bayes  # noqa: E402
 import diagnostics  # noqa: E402
 import inference  # noqa: E402

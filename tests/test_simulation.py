@@ -164,8 +164,19 @@ check("two findings of level warning name the estimator and the counts (3 of 600
       and outf.count("action:") == 2 and not any(w["message"].startswith("ok:") for w in wf)
       and tf.loc["ok", "n_valid"] == 600 and tf.loc["ok", "n_ci"] == 600
       and abs(tf.loc["ok", "coverage"] - hit2.mean()) < 1e-15, (wf, outf))
-_, outq = run(dgp, {"fragile": fragile()}, R=R2, truth=MU, seed=5, show=False)
-check("show=False prints nothing", outq == "", outq)
+import _quiet  # noqa: E402  (v2.12.28: with show=False a returned warning is printed, each text once in a process)
+_quiet._SHOWN.clear()
+_quiet._CAPPED.clear()
+tq, outq = run(dgp, {"fragile": fragile()}, R=R2, truth=MU, seed=5, show=False)
+def _lines_of_quiet(func, ws):
+    """What a call with show=False prints for these findings since v2.12.28 (scripts/_quiet.py), written from the
+    findings: the line of the call, then level and message, and the action, of each."""
+    return (f"  {func} (show=False) returned {len(ws)} warning{'s' if len(ws) != 1 else ''}:\n"
+            + "".join(f"    {w['level'].upper()}: {w['message']}\n      action: {w['action']}\n" for w in ws))
+
+
+check("show=False prints the line of the call and the two findings, and no table (v2.12.28; nothing until v2.12.27)",
+      len(tq.attrs["warnings"]) == 2 and outq == _lines_of_quiet("simulation.monte_carlo", tq.attrs["warnings"]), outq)
 tz, _ = run(dgp, {"never": lambda d: (np.nan, 1.0)}, R=20, truth=MU)
 check("an estimator that never gives an estimate: n_valid 0, NaN statistics, n_ci 0, and the warning says 20 of 20",
       tz.loc["never", "n_valid"] == 0 and tz.loc["never", "n_ci"] == 0 and np.isnan(tz.loc["never", "mean"])

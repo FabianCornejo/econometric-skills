@@ -196,12 +196,31 @@ DD = pd.DataFrame(X, columns=["x1", "x2", "x3"]).assign(d=Dv, y=Yv)
 RES = causal.dml_plr(DD, "y", "d", ["x1", "x2", "x3"], n_folds=5, n_rep=3, seed=3, **LIN)
 
 # ------------------------------------------------------------------ 3. zero bias bound with show=False
+import _quiet  # noqa: E402  (v2.12.28: with show=False a returned warning is printed, each text once in a process)
+
+
+def _lines_of_quiet(func, ws):
+    """What a call with show=False prints for these warnings (texts) since v2.12.28 (scripts/_quiet.py), written
+    from the warnings: the line of the call, then each text after "WARNING: "."""
+    return (f"  {func} (show=False) returned {len(ws)} warning{'s' if len(ws) != 1 else ''}:\n"
+            + "".join(f"    WARNING: {w}\n" for w in ws))
+
+
+def _forget_quiet():
+    """A text is printed once in a process: start each case with nothing printed."""
+    _quiet._SHOWN.clear()
+    _quiet._CAPPED.clear()
+
+
 for kw in ({"cf_y": 0.0}, {"cf_d": 0.0}, {"rho": 0.0}):
+    _forget_quiet()
     o, txt, w = run(causal.dml_sensitivity, RES, show=False, **kw)
     zw = [s for s in o["warnings"] if "bias bound is zero" in s]
-    check(f"show=False, {kw}: bias bound 0, one warning in out['warnings'] and one through warnings.warn, no stdout",
+    check(f"show=False, {kw}: bias bound 0, one warning in out['warnings'] and one through warnings.warn; on the "
+          "screen the line of the call and that warning, and nothing else (v2.12.28; nothing until v2.12.27)",
           o["bias_bound"] == 0 and len(zw) == 1 and len(o["warnings"]) == 1
-          and sum("bias bound is zero" in s for s in w) == 1 and txt == "", (o["warnings"], w))
+          and sum("bias bound is zero" in s for s in w) == 1
+          and txt == _lines_of_quiet("causal.dml_sensitivity", o["warnings"]), (o["warnings"], w, txt))
 o, txt, w = run(causal.dml_sensitivity, RES, cf_y=1e-300, show=False)
 check("show=False, cf_y = 1e-300: bias bound > 0, no warning (the other side of the zero)",
       o["bias_bound"] > 0 and o["warnings"] == [] and not any("bias bound" in s for s in w), o["bias_bound"])
@@ -230,9 +249,11 @@ check("cf_d = 1: infinite bound, one warning (out and warnings.warn) and the sen
       isinstance(o, dict) and o["bias_bound"] == np.inf and len(o["warnings"]) == 1
       and "infinite" in o["warnings"][0] and any("infinite" in s for s in w)
       and "cf_d = 100% leaves no residual variation in the treatment" in txt, o["warnings"] if isinstance(o, dict) else o)
+_forget_quiet()
 o, txt, w = run(causal.dml_sensitivity, RES, cf_d=1.0, show=False)
-check("cf_d = 1 with show=False: the warning is in out['warnings'], nothing printed",
-      len(o["warnings"]) == 1 and txt == "", o["warnings"])
+check("cf_d = 1 with show=False: the warning is in out['warnings'], and on the screen under the line of the call "
+      "(v2.12.28; nothing until v2.12.27)",
+      len(o["warnings"]) == 1 and txt == _lines_of_quiet("causal.dml_sensitivity", o["warnings"]), (o["warnings"], txt))
 for kw in ({"rho": 0.0}, {"cf_y": 0.0}):
     o, txt, w = run(causal.dml_sensitivity, RES, cf_d=1.0, show=True, **kw)
     check(f"cf_d = 1 with {kw}: the bound is its limit, zero (was inf): the zero warning only, no 'infinite' text",
@@ -378,7 +399,7 @@ check(f"dml_sensitivity q = 0.5: the reporting line judges the confidence bounds
       f"say whether the target value {tgt} is inside them" in txt.strip().splitlines()[-1]
       and "include zero" not in txt.strip().splitlines()[-1] and f"theta to {tgt}" in txt, txt.strip().splitlines()[-1])
 o, txt, _ = run(causal.dml_sensitivity, RES, show=False)
-check("dml_sensitivity show=False: nothing printed", txt == "")
+check("dml_sensitivity show=False, with no warning: nothing printed", o["warnings"] == [] and txt == "")
 for v in (True, np.True_, "1", None):
     o, _, _ = run(causal.dml_sensitivity, RES, rho=v, show=False)
     check(f"dml_sensitivity rho = {v!r} refused (TypeError; a bool printed 'rho = True')",
@@ -399,8 +420,12 @@ for rho, want in (("benchmark", "state each line's rho next to it (the benchmark
     check(f"dml_bounds rho = {rho!r}: one reporting line, after the 'Worst cases' line and before any WARNING, with "
           "the rho and 'theta between a and b' named as the bias bound ('worst case' only for rho = 1)",
           good, lines[rep[0]] if rep else txt)
+_forget_quiet()
 o, txt, _ = run(causal.dml_bounds, RES, BENCH, show=False)
-check("dml_bounds show=False: nothing printed", txt == "")
+check("dml_bounds show=False: no table and no reporting line; the line of the call and the returned warnings "
+      "(v2.12.28; nothing until v2.12.27)",
+      len(o["warnings"]) >= 1 and "In a report" not in txt
+      and txt == _lines_of_quiet("causal.dml_bounds", o["warnings"]), txt)
 empty = pd.DataFrame({"gain_y": [0.0], "gain_d": [0.1], "rho": [0.5]}, index=["z"])
 o, txt, _ = run(causal.dml_bounds, RES, empty, show=True)
 check("dml_bounds with no line computed: no reporting line (nothing to report)",

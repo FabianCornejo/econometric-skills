@@ -19,7 +19,8 @@ show=False and a call from the user's script, it prints:
     has one, and otherwise its message with every number replaced by "#", so that the same sentence with another
     estimate is the same kind. When a warning of a kind arrives after that many texts, one line says that the
     warnings of that kind are no longer printed in this process and where they are; that line is printed once for
-    the function and the kind;
+    the function and the kind. A message that names its subject (a column, a pair of columns) is another kind for
+    each name, so that number does not bound those;
   * nothing for a call whose warnings were all printed before or are all past that number. So a loop that refits a
     model 400 times with show=False prints the first texts and one line, not 400 lines.
 
@@ -30,8 +31,9 @@ its warnings by name (risk.backtest_var by model, diagnostics.stationarity_many 
 
 A call made by another function of the skill prints nothing here: the function the script called is the one that
 speaks, with the warnings it returns. tell() sees such a call by the files of the frames above the function: when one
-of them is a file of this folder, the call is internal. The warnings of an internal call that the calling function
-does not pass on in its own `warnings` are, as before, only in the result of the internal call.
+of them is a file of this folder, the call is internal (so a script kept in this folder counts as the skill, and its
+calls print nothing here). The warnings of an internal call that the calling function does not pass on in its own
+`warnings` are, as before, only in the result of the internal call.
 
 The texts are recorded per process, after they were printed (the record is the keys of a dict). A process started
 by fork starts with an empty record, as a new interpreter does. What reporting prints for its own four functions is
@@ -55,7 +57,11 @@ _CAPPED: dict = {}          # (function, kind) -> None: the kinds whose line "no
 if hasattr(os, "register_at_fork"):          # a process started by fork has printed nothing itself
     os.register_at_fork(after_in_child=lambda: (_SHOWN.clear(), _CAPPED.clear()))
 
-_HERE = os.path.dirname(os.path.abspath(__file__))
+def _folder(name: str) -> str:
+    return os.path.normcase(os.path.realpath(os.path.dirname(os.path.abspath(name))))
+
+
+_HERE = _folder(__file__)
 _IN_SKILL: dict = {}        # file name of a frame -> whether it is a file of this folder
 _NUM = re.compile(r"[-+]?\d[\d.,]*(?:[eE][-+]?\d+)?%?")
 _KIND_SHOWN = 70            # characters of the kind quoted in the line "no longer printed"
@@ -83,8 +89,8 @@ def _internal(frame) -> bool:
         name = f.f_code.co_filename
         inside = _IN_SKILL.get(name)
         if inside is None:
-            try:
-                inside = os.path.dirname(os.path.abspath(name)) == _HERE
+            try:                                # "<stdin>", "<string>": code typed or passed with -c, not a file
+                inside = not name.startswith("<") and _folder(name) == _HERE
             except (OSError, TypeError, ValueError):
                 inside = False
             _IN_SKILL[name] = inside
