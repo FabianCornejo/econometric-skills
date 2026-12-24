@@ -32,7 +32,8 @@ its warnings by name (risk.backtest_var by model, diagnostics.stationarity_many 
 A call made by another function of the skill prints nothing here: the function the script called is the one that
 speaks, with the warnings it returns. tell() sees such a call by the files of the frames above the function: when one
 of them is a file of this folder, the call is internal (so a script kept in this folder counts as the skill, and its
-calls print nothing here). The warnings of an internal call that the calling function does not pass on in its own
+calls print nothing here; and so does a function of the user's that a function of the skill calls, such as an
+estimator handed to simulation.monte_carlo: a call it makes with show=False has a file of this folder above it). The warnings of an internal call that the calling function does not pass on in its own
 `warnings` are, as before, only in the result of the internal call.
 
 The texts are recorded per process, after they were printed (the record is the keys of a dict). A process started

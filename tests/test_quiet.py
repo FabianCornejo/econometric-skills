@@ -216,6 +216,14 @@ check("the same two functions in a file outside the scripts folder both speak (t
             "  fake.outer (show=False) returned 1 warning:\n    WARNING: from outer\n"), repr(o))
 
 fresh()
+handed = {}
+exec(compile("def run(estimator):\n    return estimator()\n", str(SCRIPTS / "fake_runner_of_the_test.py"), "exec"), handed)
+o, r = said(handed["run"], lambda: outside["inner"](False))
+check("a function of the user's that a function of the scripts folder calls (an estimator handed to the skill): the "
+      "call it makes with show=False has the skill above it, prints nothing and still returns the warning",
+      o == "" and r["warnings"] == ["from inner"], repr(o))
+
+fresh()
 typed = {}
 exec(compile(src, "<stdin>", "exec"), typed)                      # code typed at the prompt, or passed with -c
 here = os.getcwd()
