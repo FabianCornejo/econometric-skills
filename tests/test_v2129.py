@@ -83,8 +83,12 @@ check("the rule is general (names coefficients, information criteria and forecas
       all(w in SC.R4_RULE for w in ("coefficients", "information criteria", "forecasts", "lag order", "set of controls",
                                     "with or without a term", "fit the recommended model",
                                     "say which fit each number comes from", "v2.12.2 and v2.12.9")))
-check("section 4 stays under 10 kB (the rule adds 701 characters to about 8.8 kB)", 9000 < len(sec4.encode("utf-8")) < 10000,
-      len(sec4.encode("utf-8")))
+# measured on the file as v2.12.9 left it: later releases added sentences to other rules of section 4 (v2.12.17,
+# v2.12.25, v2.12.29, each a documented pair), and the bound on the section as it is now is in tests/test_v21229.py
+at9, bad9 = SC.undo_since(skill, "SKILL.md", "2.12.9")
+sec4_at9 = at9[at9.index("## 4. Non-negotiable rules"):at9.index("## 5. Output contract")]
+check("section 4 stays under 10 kB (the rule adds 701 characters to about 8.8 kB), in the file as v2.12.9 left it",
+      not bad9 and 9000 < len(sec4_at9.encode("utf-8")) < 10000, (bad9, len(sec4_at9.encode("utf-8"))))
 # review r1, S3-6: the rule's text pinned, so that a change made both in SKILL.md and in the registry is caught
 check("the rule's text is the reviewed one (SHA-256 of skillmd_changes.R4_RULE) and gives the way out when the model "
       "cannot be fitted", hashlib.sha256(SC.R4_RULE.encode("utf-8")).hexdigest()

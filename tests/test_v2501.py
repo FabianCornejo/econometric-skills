@@ -766,6 +766,8 @@ V21217_RELAY = SC.RELAY_SENTENCE
 sec4_v250 = sec4_v250.replace(V21217_RELAY, "", 1)
 # v2.12.25 (CHANGELOG v2.12.25) rewrote the last clause of "Advice must match the tools"; put the old clause back.
 sec4_v250 = sec4_v250.replace(SC.OWN_CODE_NEW, SC.OWN_CODE_OLD, 1)
+# v2.12.29 (CHANGELOG v2.12.29) added one sentence at the end of "Deliver code, not only a plan"; remove exactly that.
+sec4_v250 = sec4_v250.replace(SC.GATE_SENTENCE, "", 1)
 sec4_v250 = sec4_v250.replace(V251_ASK, "", 1).replace(V251_DID, "", 1)
 sec4_v250 = sec4_v250.replace(V270_MAN, "", 1)
 for piece in V266:
@@ -773,7 +775,7 @@ for piece in V266:
 sec4_v250 = sec4_v250.replace(V2610_NUM, "", 1)
 for now, then in V2610_SUBS:
     sec4_v250 = sec4_v250.replace(now, then, 1)
-check("SKILL.md section 4 (non-negotiable rules), minus the documented v2.5.1, v2.6.6, v2.6.10, v2.7.0, v2.12.9, v2.12.17 and v2.12.25 changes, is "
+check("SKILL.md section 4 (non-negotiable rules), minus the documented v2.5.1, v2.6.6, v2.6.10, v2.7.0, v2.12.9, v2.12.17, v2.12.25 and v2.12.29 changes, is "
       "byte-identical to v2.5.0 (SHA-256 pinned, works in a shallow CI checkout)", V251_ASK in sec4 and V251_DID in sec4
       and sec4.count(V2610_NUM) == 1 and all(sec4.count(now) == 1 for now, _ in V2610_SUBS)
       and "a cited source." + V2610_NUM + "\n" in sec4
@@ -786,6 +788,7 @@ check("SKILL.md section 4 (non-negotiable rules), minus the documented v2.5.1, v
       and sec4.count(V21217_RELAY) == 1 and "is a failed deliverable." + V21217_RELAY + "\n" in sec4
       and sec4.count(SC.OWN_CODE_NEW) == 1 and SC.OWN_CODE_OLD not in sec4
       and "show code that does something else; " + SC.OWN_CODE_NEW + "\n" in sec4
+      and sec4.count(SC.GATE_SENTENCE) == 1 and SC.GATE_ANCHOR + SC.GATE_SENTENCE + "\n" in sec4
       and hashlib.sha256(sec4_v250.encode("utf-8")).hexdigest()
       == "a820ccbfddb871b324a556bb963a15e75ed594799a292d50c82ec217c83538f1")
 agent = (SKILL / "agents" / "econometrician.md").read_text(encoding="utf-8")

@@ -67,8 +67,15 @@ check("section 4: still never a sandbox path or the versioned cache folder, not 
       in deliver and "set `ECONOMETRICS_SKILL_DIR` instead" in deliver)
 check("section 4: the locator's paths are no longer repeated in the rule (one place: the Script skeleton)",
       "plugins/marketplaces" not in deliver and "skills/synced" not in deliver and "It also turns" not in deliver)
-check("section 4: the delivery rule is shorter than in v2.6.9 (259 words)", len(deliver.split()) < 259,
-      len(deliver.split()))
+# measured without the sentence v2.12.29 added to the rule (a documented pair of tests/skillmd_changes.py, the only
+# change to this rule in the registry); the bound on the rule as it is now is in tests/test_v21229.py
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import skillmd_changes as SC  # noqa: E402
+_md_2128, _bad_2128 = SC.undo_since(skill_md, "SKILL.md", "2.12.28")
+deliver_2128 = next((ln for ln in _md_2128[_md_2128.index("## 4. Non-negotiable rules"):_md_2128.index("## 5.")].splitlines()
+                     if ln.startswith("- **Deliver code, not only a plan.**")), "")
+check("section 4: the delivery rule, as it was until v2.12.28, is shorter than in v2.6.9 (259 words)",
+      not _bad_2128 and 0 < len(deliver_2128.split()) < 259, (_bad_2128, len(deliver_2128.split())))
 
 # ----------------------------------------------------------------------------------- 2. what left section 4
 skel = rules[rules.index("Script skeleton for every deliverable"):rules.index("## Rules added in v2.3.1")]
