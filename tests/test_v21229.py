@@ -8,7 +8,8 @@ measured, that no rule of section 4 left, the bounds on the size of the section 
 older tests held until this release), that the function does what the reference says of it, the section of
 interpretation-rules.md and the measured part of the CHANGELOG entry as the texts whose numbers were checked against
 the logs of the measurement (SHA-256 of each, so that no sentence enters, leaves or changes a number unseen; the
-first review found that a list of quoted numbers let both happen), the figures the two texts share, and the package.
+first review found that a list of quoted numbers let both happen), a list of figures and statements that the two texts
+must both have (the hashes do not say that the texts agree; the list does, for what is in it), and the package.
 The measurements are in claude/medicoes-v2.12.29.md and claude/scripts/v21229 of the development repository.
 
 Run from the repository root:  python3 tests/test_v21229.py
@@ -17,6 +18,7 @@ import contextlib
 import hashlib
 import io
 import json
+import os
 import re
 import sys
 import tempfile
@@ -145,16 +147,27 @@ check("the two older size checks undo the later documented changes before they m
       and "tests/test_v21229.py" in t2129 and "tests/test_v21229.py" in t2610)
 
 # ---- the function does what the reference says of it ----
-MARK = "from pathlib import Path\nPath(__file__).with_name('ran.marker').write_text('ran')\n"   # what a run would leave
-SK = (MARK + "import os, sys\nsys.path.insert(0, os.environ.get('ECONOMETRICS_SKILL_DIR', '.'))\nimport reporting\n")
+MARK_DIR = "ECONOMETRICS_TEST_V21229_MARK_DIR"
+
+
+def mark(name):
+    """What a run of the script would leave: a file named after it in the folder of the test. The folder comes from
+    the environment and not from __file__, so that the text run by exec(), by import or in a child process leaves it
+    too (the second review: with __file__ an exec() of the text raised NameError and left nothing)."""
+    return f"import os\nopen(os.path.join(os.environ[{MARK_DIR!r}], {name + '.ran'!r}), 'w').close()\n"
+
+
+SK = "import os, sys\nsys.path.insert(0, os.environ.get('ECONOMETRICS_SKILL_DIR', '.'))\nimport reporting\n"
 with tempfile.TemporaryDirectory() as d:
     d = Path(d)
-    (d / "analysis.py").write_text(SK + "x = 1 / 0\nreporting.run_manifest(simulated=True)\n", encoding="utf-8")
-    (d / "class_example.py").write_text(MARK + "import numpy as np\nprint(np.random.default_rng(1).normal(size=3).mean())\n",
-                                        encoding="utf-8")
-    (d / "helpers.py").write_text(MARK + "def twice(x):\n    return 2 * x\n", encoding="utf-8")
-    (d / "quick.py").write_text(SK + "import helpers\nprint(helpers.twice(21))\nreporting.run_manifest(simulated=True)\n",
-                                encoding="utf-8")
+    os.environ[MARK_DIR] = str(d)
+    (d / "analysis.py").write_text(mark("analysis") + SK + "x = 1 / 0\nreporting.run_manifest(simulated=True)\n",
+                                   encoding="utf-8")
+    (d / "class_example.py").write_text(mark("class_example") + "import numpy as np\n"
+                                        "print(np.random.default_rng(1).normal(size=3).mean())\n", encoding="utf-8")
+    (d / "helpers.py").write_text(mark("helpers") + "def twice(x):\n    return 2 * x\n", encoding="utf-8")
+    (d / "quick.py").write_text(mark("quick") + SK + "import helpers\nprint(helpers.twice(21))\n"
+                                "reporting.run_manifest(simulated=True)\n", encoding="utf-8")
 
     def run(*names, **kw):
         buf = io.StringIO()
@@ -167,10 +180,11 @@ with tempfile.TemporaryDirectory() as d:
     r_two, o_two = run("quick.py", "helpers.py")
     r_alone, _ = run("helpers.py")
     left = sorted(x.name for x in d.iterdir())
+    del os.environ[MARK_DIR]
 check("the function reads and runs nothing: a script that would stop with ZeroDivisionError before its run_manifest "
       "call passes, the first printed line says that no script was run (the reference of this release says so), and "
-      "none of the four scripts ran or was imported: each would have written a marker file, and the folder holds the "
-      "four scripts only",
+      "none of the four scripts ran or was imported or had its text executed: each would have written a file named "
+      "after it, and the folder holds the four scripts only",
       r_err["passed"] is True and r_err["warnings"] == [] and "1 script(s) read, none run" in o_err
       and "PASSED on the two items read" in o_err and left == ["analysis.py", "class_example.py", "helpers.py", "quick.py"],
       (o_err[-200:], left))
@@ -194,8 +208,8 @@ check("the docstring of the function still says the two things the reference of 
 rules = read("econometrics/references/interpretation-rules.md")
 sec = rules.split("## Rules added in v2.12.29\n", 1)[1].split("\n## Rules added in ", 1)[0] \
     if "## Rules added in v2.12.29\n" in rules else ""
-SEC_SHA = "28f44345ed0c9bb45ac348bb58388f00ce5731635b54b105ce94050e54eb93d6"
-ENTRY_SHA = "5bc53d146bb9b8983f93fc437ea17953caff3b55799dd7249484534bfc8d4130"
+SEC_SHA = "a36adf17b6d1708d61675ca2bf5fa609787458f168c4e9967bef7341423d7be1"
+ENTRY_SHA = "c8a945c3120e9e7503c657626091ba01ab9ea88c105ba08c9b104b798f67a5db"
 bullets = [ln.split("**")[1] for ln in sec.splitlines() if ln.startswith("- **")]
 check("interpretation-rules.md has the section of v2.12.29 before the one of v2.12.28, with seven bullets: the sentence "
       "word for word with what the function does not do (it runs no script; it cannot tell a teaching example), what "
@@ -204,7 +218,7 @@ check("interpretation-rules.md has the section of v2.12.29 before the one of v2.
       "and is the text whose numbers were checked against the logs (SHA-256 of the whole section)",
       lambda: rules.index("## Rules added in v2.12.29\n") < rules.index("## Rules added in v2.12.28\n")
       and bullets == ["Run the delivery check after the last edit.", "What was measured.",
-                      "The quick request, measured again.", "Sessions that leave the skeleton.",
+                      "The quick request, measured again.", "Sessions that leave the skeleton",
                       "A Consultant request with no data yet", "The Teacher request", "Not measured:"]
       and sec.count('now ends with: "' + SENTENCE.strip() + '"') == 1 and "No function changed." in sec
       and "it reads the scripts and runs none, so it prints \"PASSED\" for a script that stops with an error" in sec
@@ -231,7 +245,8 @@ _both = ("0 of 12 sessions without the sentence and in 11 of 12 with it", "p = 0
          "12 sessions without the sentence, 14 with it",
          "in 9 of 12 sessions without the sentence and in 12 of 14 with it (p = 0.63)", "in 0 of 12 and in 12 of 14",
          "3143 against 3466 characters, p = 0.03", "11.39 without the sentence and 11.29 with it",
-         "11.39 either way in the 36 sessions", "2335 characters", "4.56 against 5.00 (p = 0.30)", "0.64 item",
+         "11.39 either way in the 36 sessions", "2335 against 2595 in those 36 (p = 0.005)",
+         "4.56 against 5.00 in the 36 (p = 0.30)", "0.64 item",
          "5 of the 39 answers", "Three of the 21 quick-request sessions", "against 0 of 18 without it (p = 0.23)",
          "12, 11 and 9 of the 12 items", "125 sessions on record", "5 sessions without the sentence and 4 with it",
          "a rate up to 0.53 is still compatible", "in 7 of 8 sessions without the sentence and in 4 of 8 with it",
@@ -239,11 +254,26 @@ _both = ("0 of 12 sessions without the sentence and in 11 of 12 with it", "p = 0
          "7447 and 7328 characters on average",
          "in 5 of 5 answers without the sentence and in 3 of 5 with it, 10 in the other two",
          "1 of the 5 with the sentence was read blind", "a fall from 90% to 20% in 54% of the trials",
-         "6894 against 7575 characters", "in 4 of 6 sessions without the sentence and in 1 of 6 with it (p = 0.24)")
-check("the reference and the entry agree: each figure of the measurement that the two texts give is in both, once in "
-      "each (so that one text cannot be corrected without the other)",
-      missing(flat(sec), _both) == [] and missing(flat(measured), _both) == [],
-      (missing(flat(sec), _both), missing(flat(measured), _both)))
+         "6894 against 7575 characters", "in 4 of 6 sessions without the sentence and in 1 of 6 with it (p = 0.24)",
+         # the second review: three figures the two texts gave and the list did not have
+         "76 sessions in three stages", "p = 0.82", "p = 0.005",
+         # the second review: what the texts gave in the 36 sessions only, the limit of the reading, the second reader
+         "2310 characters against 2595 in the 39 answers (p = 0.001)", "4.00 against 5.00 in the 39 (p = 0.047)",
+         "in 18 of 18 sessions without the sentence and in 15 of 21 with it",
+         "the three sessions that left the skeleton and three of the first batch",
+         "the same twelve items in fewer words, and fewer points outside them",
+         "the reading marks whether an item is there, not how far it goes",
+         "613 of the 624 marks", "11.72 items against 11.48 (p = 0.36",
+         "Claude Code 2.1.339 with the model `claude-opus-5-5`", "a simulation the user asks for (power, Monte Carlo)",
+         "a request with panel data", "differed from the plugin of v2.12.28 in `SKILL.md` only",
+         "(the two batches together, counted after the rules)",
+         "(both then loaded `econometrics`, so they had the sentence before they answered)")
+check(f"the reference and the entry agree on the {len(_both)} figures and statements listed in this file, each once in "
+      "each text (so that one of them cannot be corrected in one text without the other; what is outside the list is "
+      "held by the two hashes only)",
+      missing(flat(sec).lower(), [w.lower() for w in _both]) == []
+      and missing(flat(measured).lower(), [w.lower() for w in _both]) == [] and len(set(_both)) == len(_both),
+      (missing(flat(sec).lower(), [w.lower() for w in _both]), missing(flat(measured).lower(), [w.lower() for w in _both])))
 
 # ---- counts and package ----
 _m = re.search(r"\*\*Checks:\*\* (\d+) in (\d+) files", entry)
