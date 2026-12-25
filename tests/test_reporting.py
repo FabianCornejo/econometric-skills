@@ -2771,9 +2771,9 @@ check("v2.12.30: values= keeps each value as given, with the sha256 of its JSON 
 check("v2.12.30: values= is a source: no finding at all with values only (no no_source_file, no file asked)",
       _ok30(lambda: _v30["warnings"] == [] and _v30["simulated"] is False and _v30["data"] == {}
             and _v30["files"] == {}), _v30.get("warnings"))
-check("v2.12.30: show=True prints each typed value with its name, the word typed and the start of its hash",
-      _ok30(lambda: "  values visits (typed): 40, sha256 " + _h30("40")[:16] + "…" in _o30.splitlines()
-            and "  values by_store (typed): {\"b\": 2, \"a\": 1.5}, sha256 " + _h30('{"a":1.5,"b":2}')[:16] + "…"
+check("v2.12.30: show=True prints each value with its name and the start of its hash",
+      _ok30(lambda: "  values visits: 40, sha256 " + _h30("40")[:16] + "…" in _o30.splitlines()
+            and "  values by_store: {\"b\": 2, \"a\": 1.5}, sha256 " + _h30('{"a":1.5,"b":2}')[:16] + "…"
             in _o30.splitlines()), _o30)
 check("v2.12.30: the same numbers give the same hash with the keys in another order, and numpy scalars and arrays "
       "give the hash of the plain numbers",
@@ -2794,10 +2794,11 @@ with tempfile.TemporaryDirectory() as _d30:
                 == {"visits": {"value": 40, "sha256": _h30("40")}}))
 _df30 = pd.DataFrame({"conversions": [12], "visits": [40]})
 _n30 = rp.run_manifest(data={"counts": _df30}, show=False)
-check("v2.12.30: a DataFrame without files= still gets no_source_file, and its action now says where typed numbers go",
+check("v2.12.30: a DataFrame without files= still gets no_source_file, with the action of v2.12.29, word for word "
+      "(decision D after the review r1: the measured sentence about values= did not go in)",
       _ok30(lambda: [w["code"] for w in _n30["warnings"]] == ["no_source_file"]
-            and "numbers the user typed go in values=" in _n30["warnings"][0]["action"]
-            and "simulated=True when the data were simulated in the script" in _n30["warnings"][0]["action"]),
+            and _n30["warnings"][0]["action"] == "pass the file(s) the data were read from, files=[DATA_FILE], so the "
+            "raw input can be checked (simulated=True when the data were simulated in the script)"),
       _n30.get("warnings"))
 check("v2.12.30: values= does not silence no_source_file for a DataFrame passed next to it; simulated=True still does",
       _ok30(lambda: [w["code"] for w in rp.run_manifest(data={"c": _df30}, values={"v": 1}, show=False)["warnings"]]
@@ -2812,6 +2813,21 @@ for _lab30, _bad30 in (("a dict", {"conversions": 12, "visits": 40}), ("a list",
 _m30 = _err30(lambda: rp.run_manifest(data=[12, 40], show=False))
 check("v2.12.30: data= that is neither a DataFrame nor a dict is the skill's ValueError, pointing to values=",
       _m30 is not None and "data must be a DataFrame or a dict of DataFrames" in _m30 and "values=" in _m30, _m30)
+# review r1 S2-1: a Series or an array stopped with the error of pandas or numpy, and [], 0, "" and False passed in
+# silence (as on main); now each is the skill's error, with its type named
+for _lab30, _bad30, _ty30 in (("a Series", pd.Series([12, 40]), "Series"), ("an array", np.array([12, 40]), "ndarray"),
+                              ("an empty list", [], "list"), ("0", 0, "int"), ("an empty text", "", "str"),
+                              ("False", False, "bool")):
+    _m30 = _err30(lambda: rp.run_manifest(data=_bad30, show=False))
+    check(f"v2.12.30 (r1 S2-1): {_lab30} as data= is the skill's ValueError, naming the type `{_ty30}`",
+          _m30 is not None and "data must be a DataFrame or a dict of DataFrames" in _m30
+          and f"not of type `{_ty30}`" in _m30, _m30)
+check("v2.12.30 (r1 S2-1): data=None and data={} are still accepted, with no data recorded",
+      _ok30(lambda: rp.run_manifest(data=None, show=False)["data"] == {}
+            and rp.run_manifest(data={}, show=False)["data"] == {}))
+_m30 = _err30(lambda: rp.run_manifest(data={"n": None}, show=False))
+check("v2.12.30 (r1 S3-2): the message for a value of data= names its type in backticks",
+      _m30 is not None and "data['n'] is of type `NoneType`, not a DataFrame" in _m30, _m30)
 check("v2.12.30: a DataFrame alone and a dict of DataFrames are still accepted (no error, the hash recorded)",
       _ok30(lambda: rp.run_manifest(data=_df30, simulated=True, show=False)["data"]["data"]["rows"] == 1
             and rp.run_manifest(data={"c": _df30}, simulated=True, show=False)["data"]["c"]["cols"] == 2))
@@ -2829,6 +2845,39 @@ for _lab30, _vals30, _word30 in (("NaN", {"x": float("nan")}, "only finite numbe
 _m30 = _err30(lambda: rp.run_manifest(values=[12, 40], show=False))
 check("v2.12.30: values= that is not a dict is the skill's ValueError",
       _m30 is not None and "values must be a dict" in _m30, _m30)
+# review r1 S3-1, S3-2, S3-3: a Series with labels keeps them; a tuple, a Series with the default index and a 0-d array;
+# names that are the same as text; the type is part of what is kept (hashes of the JSON texts written here)
+check("v2.12.30 (r1 S3-1): a Series with labels is kept as a dict of them, and the order of the labels does not "
+      "change the hash",
+      _ok30(lambda: rp.run_manifest(values={"s": pd.Series({"B": 120, "A": 100})}, show=False)["values"]["s"]
+            == {"value": {"B": 120, "A": 100}, "sha256": _h30('{"A":100,"B":120}')}
+            and rp.run_manifest(values={"s": pd.Series({"A": 100, "B": 120})}, show=False)["values"]["s"]["sha256"]
+            == _h30('{"A":100,"B":120}')))
+check("v2.12.30 (r1 S3-1): a tuple and a Series with the default index are kept as lists; a 0-d array as a number",
+      _ok30(lambda: rp.run_manifest(values={"t": (12, 40)}, show=False)["values"]["t"]
+            == {"value": [12, 40], "sha256": _h30("[12,40]")}
+            and rp.run_manifest(values={"s": pd.Series([12, 40])}, show=False)["values"]["s"]
+            == {"value": [12, 40], "sha256": _h30("[12,40]")}
+            and rp.run_manifest(values={"z": np.array(12)}, show=False)["values"]["z"]
+            == {"value": 12, "sha256": _h30("12")}))
+for _lab30, _vals30, _where30b in (("at the top", {1: 5, "1": 6}, "values has two names"),
+                                   ("inside a dict", {"a": {1: 5, "1": 6}}, "values['a'] has two names")):
+    _m30 = _err30(lambda: rp.run_manifest(values=_vals30, show=False))
+    check(f"v2.12.30 (r1 S3-2): two names that are the same as text {_lab30} are the skill's ValueError",
+          _m30 is not None and _where30b in _m30 and "the same as text" in _m30, _m30)
+_m30 = _err30(lambda: rp.run_manifest(values={"x": None}, show=False))
+check("v2.12.30 (r1 S3-2): the message for a value of values= that is not a number names its type in backticks",
+      _m30 is not None and "not of type `NoneType`" in _m30, _m30)
+check("v2.12.30 (r1 S3-3): the type is kept: 12 and 12.0 are recorded as given, with the hashes of '12' and '12.0'",
+      _ok30(lambda: rp.run_manifest(values={"v": 12}, show=False)["values"]["v"]["sha256"] == _h30("12")
+            and rp.run_manifest(values={"v": 12.0}, show=False)["values"]["v"] == {"value": 12.0, "sha256": _h30("12.0")}))
+_l30, _lo30 = quiet(rp.run_manifest, values={"long": list(range(40))})
+_line30 = [l for l in _lo30.splitlines() if l.startswith("  values long: ")]
+check("v2.12.30 (r1 S3-6): a long value is shortened in the printed line (at most 60 characters, with '...'), not in the "
+      "manifest",
+      _ok30(lambda: len(_line30) == 1 and "..." in _line30[0]
+            and len(_line30[0].split("  values long: ", 1)[1].split(", sha256 ")[0]) <= 60
+            and _l30["values"]["long"]["value"] == list(range(40))), _line30)
 
 # cross_check: the case of the v2.12.28 validation (the two checks disagree with each other, each within 1 SE of the
 # headline number). Distances worked here: -1.12126 - (-1.155) = 0.03374, 0.03374 / 0.06127 = 0.551;
@@ -2860,9 +2909,33 @@ check("v2.12.30: without se (implementation check) the distances are given witho
       _ok30(lambda: "  the spread is between a and c; distance to the first route (a): b +0, c +0.2" in _cio30.splitlines()
             and "SE)" not in _cio30.split("WARNING")[0]), _cio30)
 _cn30 = rp.cross_check({"a": np.nan, "b": 1.0, "c": 2.0, "d": 4.0}, se=1.0, show=False)
-check("v2.12.30: a route with no number is dropped before the first route is taken (b is the first)",
+check("v2.12.30: a route with no number is dropped before the first route is taken (b is the first), and the line "
+      "says that the first route had no number (r1 S3-4)",
       _ok30(lambda: list(_cn30["to_first"].index) == ["b", "c", "d"] and _cn30["to_first"].tolist() == [0.0, 1.0, 3.0]
-            and "distance to the first route (b): c +1 (+1.00 SE), d +3 (+3.00 SE)" in _cn30["warnings"][0]["message"]))
+            and "the first route (a) has no number; distance to the first route with one (b): c +1 (+1.00 SE), "
+                "d +3 (+3.00 SE)" in _cn30["warnings"][0]["message"]))
+_cn2 = rp.cross_check({"a": np.nan, "b": 1.0, "c": 1.5}, se=0.2, show=False)
+_cn2r = rp.cross_check({"b": 1.0, "c": 1.5}, se=0.2, show=False)
+check("v2.12.30 (r1 S3-6): three routes with one NaN are two routes: the message is the one of the two routes, with no "
+      "pair and no distances",
+      _ok30(lambda: _cn2["warnings"][0]["message"] == _cn2r["warnings"][0]["message"]
+            and "distance" not in _cn2["warnings"][0]["message"]))
+_ct30 = rp.cross_check({"a": 1.0, "b": 1.4, "c": 1.2}, se=0.1, tol_se=2.0, show=False)
+check("v2.12.30 (r1 S3-6): the distances in SE are divided by se, not by tol_se * se (tol_se 2: +0.4 is +4.00 SE)",
+      _ok30(lambda: "distance to the first route (a): b +0.4 (+4.00 SE), c +0.2 (+2.00 SE)"
+            in _ct30["warnings"][0]["message"]))
+_cz30 = rp.cross_check({"a": 1.0, "b": 1.3, "c": 1.2}, se=0.0, show=False)
+check("v2.12.30 (r1 S3-6): with se = 0 the check is of the implementation and the distances carry no SE",
+      _ok30(lambda: _cz30["kind"] == "implementation" and "distance to the first route (a): b +0.3, c +0.2"
+            in _cz30["warnings"][0]["message"] and "SE)" not in _cz30["warnings"][0]["message"]))
+_cy30 = rp.cross_check({"a": 1.0, "b": 1.3, "c": 1.3}, se=0.1, show=False)
+check("v2.12.30 (r1 S3-6): on a tie the first route in order is named (b, not c, for the largest)",
+      _ok30(lambda: _cy30["spread_pair"] == ("a", "b") and "the spread is between a and b;"
+            in _cy30["warnings"][0]["message"]))
+_ce30, _ceo30 = quiet(rp.cross_check, {"a": 1.0, "b": 1.0, "c": 1.0}, se=0.1)
+check("v2.12.30 (r1 S3-5): with three equal routes there is no pair (None), and the line says that the routes are equal",
+      _ok30(lambda: _ce30["spread_pair"] is None and "  the routes are equal; distance to the first route (a): b +0 "
+            "(+0.00 SE), c +0 (+0.00 SE)" in _ceo30.splitlines() and "between a and a" not in _ceo30), _ceo30)
 _c2, _c2o = quiet(rp.cross_check, {"OLS": 1.0, "robust": 1.3}, se=0.2)
 check("v2.12.30: with two routes the output is as before (the line, then the finding; no line of distances) and the "
       "message has no pair", _ok30(lambda: _c2o.splitlines()[:2] == [
