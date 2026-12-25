@@ -6,7 +6,8 @@ This file holds what belongs to the release: the version in its three places, th
 (undone, the file is the one of v2.12.25 to v2.12.28), that the sentence is the measured text and sits where it was
 measured, that no rule of section 4 left, the bounds on the size of the section and of the delivery rule (which two
 older tests held until this release), that the function does what the reference says of it, the section of
-interpretation-rules.md and the measured part of the CHANGELOG entry as the texts whose numbers were checked against
+interpretation-rules.md and the CHANGELOG entry (its measured part, and its bullets on the tests, the routing round
+and the reviews) as the texts whose numbers were checked against
 the logs of the measurement (SHA-256 of each, so that no sentence enters, leaves or changes a number unseen; the
 first review found that a list of quoted numbers let both happen), a list of figures and statements that the two texts
 must both have (the hashes do not say that the texts agree; the list does, for what is in it), and the package.
@@ -274,6 +275,19 @@ check(f"the reference and the entry agree on the {len(_both)} figures and statem
       missing(flat(sec).lower(), [w.lower() for w in _both]) == []
       and missing(flat(measured).lower(), [w.lower() for w in _both]) == [] and len(set(_both)) == len(_both),
       (missing(flat(sec).lower(), [w.lower() for w in _both]), missing(flat(measured).lower(), [w.lower() for w in _both])))
+
+# the bullets after the measured part: until the second review no check held them (a number of the routing round or
+# of the reviews could change unseen), and the count of test_v21228.py was checked only through a difference
+tail = entry.split("\n- **Tests:**", 1)[1].split("\n- **Checks:**", 1)[0] if "\n- **Tests:**" in entry and "\n- **Checks:**" in entry else ""
+TAIL_SHA = "262cb8cd0f8e01c176da9336f2fbd92a15edfd797ef6f3c7783c00bd16262bd6"
+check("the three bullets of the entry after the measured part (the tests, the routing round, the reviews) are the "
+      "text whose numbers were checked against the logs of the round and the two triages (SHA-256); nothing in the "
+      "entry is left as provisional; and the bullet of the counts says in words what happened to test_v21228.py "
+      "(from 31 to 28, three checks that are SKIP lines now)",
+      sha(tail) == TAIL_SHA and tail.count("\n- **Routing round, with this `SKILL.md`**") == 1
+      and tail.count("\n- **Reviews:** two, ") == 1 and "when this entry was written" not in entry
+      and "`test_v21228.py` from 31 to 28: three of its checks hold only while 2.12.28 is the current version" in entry,
+      sha(tail))
 
 # ---- counts and package ----
 _m = re.search(r"\*\*Checks:\*\* (\d+) in (\d+) files", entry)
