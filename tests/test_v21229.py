@@ -6,8 +6,10 @@ This file holds what belongs to the release: the version in its three places, th
 (undone, the file is the one of v2.12.25 to v2.12.28), that the sentence is the measured text and sits where it was
 measured, that no rule of section 4 left, the bounds on the size of the section and of the delivery rule (which two
 older tests held until this release), that the function does what the reference says of it, the section of
-interpretation-rules.md and the CHANGELOG entry with each measured number (the measurements are in
-claude/medicoes-v2.12.29.md and claude/scripts/v21229 of the development repository), and the package.
+interpretation-rules.md and the measured part of the CHANGELOG entry as the texts whose numbers were checked against
+the logs of the measurement (SHA-256 of each, so that no sentence enters, leaves or changes a number unseen; the
+first review found that a list of quoted numbers let both happen), the figures the two texts share, and the package.
+The measurements are in claude/medicoes-v2.12.29.md and claude/scripts/v21229 of the development repository.
 
 Run from the repository root:  python3 tests/test_v21229.py
 """
@@ -136,20 +138,21 @@ check("the bounds on the file as it is now (until this release tests/test_v2129.
       n4 <= 10201 and nd <= 279 and nf < 36000 and (nf == 35175 and n4 == 10201 and nd == 279 if CURRENT else True),
       (n4, nd, nf))
 t2129, t2610 = read("tests/test_v2129.py"), read("tests/test_v2610.py")
-check("the two older size checks undo the later documented changes before they measure, and say where the bound on "
-      "the current file is",
-      'SC.undo_since(skill, "SKILL.md", "2.12.9")' in t2129 and "9000 < len(sec4_at9.encode" in t2129
-      and 'SC.undo_since(skill_md, "SKILL.md", "2.12.28")' in t2610 and "len(deliver_2128.split()) < 259" in t2610
+check("the two older size checks undo the later documented changes before they measure, keep their own bounds (10000 "
+      "bytes and 259 words) and say where the bound on the current file is",
+      'SC.undo_since(skill, "SKILL.md", "2.12.9")' in t2129 and '9000 < len(sec4_at9.encode("utf-8")) < 10000' in t2129
+      and 'SC.undo_since(skill_md, "SKILL.md", "2.12.28")' in t2610 and "0 < len(deliver_2128.split()) < 259" in t2610
       and "tests/test_v21229.py" in t2129 and "tests/test_v21229.py" in t2610)
 
 # ---- the function does what the reference says of it ----
-SK = ("import os, sys\nsys.path.insert(0, os.environ.get('ECONOMETRICS_SKILL_DIR', '.'))\nimport reporting\n")
+MARK = "from pathlib import Path\nPath(__file__).with_name('ran.marker').write_text('ran')\n"   # what a run would leave
+SK = (MARK + "import os, sys\nsys.path.insert(0, os.environ.get('ECONOMETRICS_SKILL_DIR', '.'))\nimport reporting\n")
 with tempfile.TemporaryDirectory() as d:
     d = Path(d)
     (d / "analysis.py").write_text(SK + "x = 1 / 0\nreporting.run_manifest(simulated=True)\n", encoding="utf-8")
-    (d / "class_example.py").write_text("import numpy as np\nprint(np.random.default_rng(1).normal(size=3).mean())\n",
+    (d / "class_example.py").write_text(MARK + "import numpy as np\nprint(np.random.default_rng(1).normal(size=3).mean())\n",
                                         encoding="utf-8")
-    (d / "helpers.py").write_text("def twice(x):\n    return 2 * x\n", encoding="utf-8")
+    (d / "helpers.py").write_text(MARK + "def twice(x):\n    return 2 * x\n", encoding="utf-8")
     (d / "quick.py").write_text(SK + "import helpers\nprint(helpers.twice(21))\nreporting.run_manifest(simulated=True)\n",
                                 encoding="utf-8")
 
@@ -163,14 +166,21 @@ with tempfile.TemporaryDirectory() as d:
     r_cls, o_cls = run("class_example.py")
     r_two, o_two = run("quick.py", "helpers.py")
     r_alone, _ = run("helpers.py")
+    left = sorted(x.name for x in d.iterdir())
 check("the function reads and runs nothing: a script that would stop with ZeroDivisionError before its run_manifest "
-      "call passes, and the first printed line says that no script was run (the reference of this release says so)",
+      "call passes, the first printed line says that no script was run (the reference of this release says so), and "
+      "none of the four scripts ran or was imported: each would have written a marker file, and the folder holds the "
+      "four scripts only",
       r_err["passed"] is True and r_err["warnings"] == [] and "1 script(s) read, none run" in o_err
-      and "PASSED on the two items read" in o_err, o_err[-300:])
+      and "PASSED on the two items read" in o_err and left == ["analysis.py", "class_example.py", "helpers.py", "quick.py"],
+      (o_err[-200:], left))
 check("the function cannot tell a teaching example: a simulated example with no run_manifest call gets "
-      "no_run_manifest and 'FAILED', which the sentence of section 4 puts outside the rule of the manifest",
+      "no_run_manifest and 'FAILED', which the sentence of section 4 puts outside the rule of the manifest; the "
+      "action of the finding is the text the sessions of the measurement read ('if the script produces numbers "
+      "for a report, end it with ...'), which does not speak of a teaching example (in the backlog)",
       r_cls["passed"] is False and [w["code"] for w in r_cls["warnings"]] == ["no_run_manifest"]
-      and "FAILED: 1 finding" in o_cls, o_cls[-300:])
+      and "FAILED: 1 finding" in o_cls
+      and "if the script produces numbers for a report, end it with reporting.run_manifest" in flat(o_cls), o_cls[-300:])
 check("'all the scripts of the delivery in one call': a module of functions passes when the script that imports it "
       "is in the call, and gets the finding when it is checked alone",
       r_two["passed"] is True and [w["code"] for w in r_alone["warnings"]] == ["no_run_manifest"],
@@ -184,69 +194,74 @@ check("the docstring of the function still says the two things the reference of 
 rules = read("econometrics/references/interpretation-rules.md")
 sec = rules.split("## Rules added in v2.12.29\n", 1)[1].split("\n## Rules added in ", 1)[0] \
     if "## Rules added in v2.12.29\n" in rules else ""
-_rw = ("0 of 12 sessions without the sentence and in 11 of 12 with it", "p = 0.00001", "6 of 6 and 5 of 6 by request",
-       "the twelfth called it, then edited the script to repair an error and did not call it again",
-       "the expected intervals in 6 of 6 sessions either way", "USD 0.02 higher per session",
-       "No call returned a finding", "the 24 scripts ended with `run_manifest` in both versions",
-       "run on 49 deliveries of earlier rounds, the function gave one finding", "8 valid sessions per version in two batches",
-       "the 8 with the sentence called the function, 7 of them after the last edit",
-       "4 of the 5 of the second batch got `no_run_manifest`", "added no manifest and no study card",
-       "in 7 of 8 sessions without the sentence and in 4 of 8 with it",
-       "none numbered the eleven blocks of the method card (3 of 3 without it)",
-       "2 of 5 answers number the eleven blocks in each version", "7447 and 7328 characters on average",
-       "in 5 of 5 answers without the sentence and in 3 of 5 with it, 10 in the other two",
-       "the blinding was broken for 4 of the 10 answers", "Five sessions per version cannot see a small effect",
-       "Not measured: what a session does with a finding in a Consultant delivery (none occurred); a delivery of "
-       "several scripts; the Reviewer mode; sessions of the Claude app; a request in English; and whether the words "
-       "on the manifest make a session leave the study card out of a quick calculation",
-       "in 4 of the 6 scripts with the sentence and in 6 of 6 without it; in a round of v2.12.24, in 1 of 3")
-check("interpretation-rules.md has the section of v2.12.29 before the one of v2.12.28, with two bullets: the sentence "
-      "word for word, with what the function does not do (it runs no script; it cannot tell a teaching example), and "
-      "what was measured and what was not, each number once; the section says that no function changed and ends "
-      "with the last thing not measured",
+SEC_SHA = "28f44345ed0c9bb45ac348bb58388f00ce5731635b54b105ce94050e54eb93d6"
+ENTRY_SHA = "5bc53d146bb9b8983f93fc437ea17953caff3b55799dd7249484534bfc8d4130"
+bullets = [ln.split("**")[1] for ln in sec.splitlines() if ln.startswith("- **")]
+check("interpretation-rules.md has the section of v2.12.29 before the one of v2.12.28, with seven bullets: the sentence "
+      "word for word with what the function does not do (it runs no script; it cannot tell a teaching example), what "
+      "was measured, the quick request measured again, the sessions that leave the skeleton, the Consultant request "
+      "with no data yet, the Teacher request, and what was not measured; the section says that no function changed "
+      "and is the text whose numbers were checked against the logs (SHA-256 of the whole section)",
       lambda: rules.index("## Rules added in v2.12.29\n") < rules.index("## Rules added in v2.12.28\n")
-      and len([ln for ln in sec.splitlines() if ln.startswith("- **")]) == 2
+      and bullets == ["Run the delivery check after the last edit.", "What was measured.",
+                      "The quick request, measured again.", "Sessions that leave the skeleton.",
+                      "A Consultant request with no data yet", "The Teacher request", "Not measured:"]
       and sec.count('now ends with: "' + SENTENCE.strip() + '"') == 1 and "No function changed." in sec
       and "it reads the scripts and runs none, so it prints \"PASSED\" for a script that stops with an error" in sec
       and "gives `no_run_manifest` for one without the call and prints \"FAILED\": that finding is then outside the rule" in sec
-      and missing(flat(sec), _rw) == [] and sec.rstrip().endswith("in a round of v2.12.24, in 1 of 3)."),
-      missing(flat(sec), _rw))
-_cw = ("41 sessions, 40 valid", "0 of 12 sessions without the sentence and in 11 of 12 with it", "p = 0.00001",
-       "6 of 6 and 5 of 6 by request", "6 of 6 sessions either way", "USD 0.02 higher per session",
-       "the 24 scripts ended with `run_manifest` in both versions", "on 49 deliveries", "gave one finding",
-       "8 valid sessions per version", "7 of them after the last edit", "4 of the 5 got `no_run_manifest`",
-       "in 7 of 8 sessions without the sentence and in 4 of 8 with it", "against 3 of 3 without it (p = 0.10)",
-       "2 of 5 answers number the eleven blocks in each version", "7447 and 7328 characters on average",
-       "p = 0.78", "in 5 of 5 answers without the sentence and in 3 of 5 with it, 10 in the other two",
-       "broken for 4 of the 10 answers", "6894 against 7575 characters; p = 0.09",
-       "in 4 of the 6 quick-calculation scripts with the sentence and in 6 of 6 without it",
-       "from 34875 to 35175 bytes", "section 4 has 10201 bytes and the rule 279 words",
-       "section 4 at most 10201 bytes, the delivery rule at most 279 words, the file below 36000 bytes")
-check("the CHANGELOG entry quotes the sentence and has each measured number once: the two Consultant requests, the "
-      "two batches of the Teacher request, the sizes and the bounds",
-      missing(flat(entry), _cw) == [] and entry.count('"' + SENTENCE.strip() + '"') == 1, missing(flat(entry), _cw))
-check("the entry says what the release does not show and what was left as it is: no finding in a Consultant delivery, "
-      "the check that catches no defect in these sessions, the reading that was not blind, the small effect five "
-      "sessions cannot see, the script that passes and stops, the study card, and the plan that missed two bounds",
-      missing(flat(entry), ("No call of the Consultant sessions returned a finding",
-                            "not that the check catches a defect",
-                            "What a session does with a finding in a Consultant delivery was therefore not seen",
-                            "was not blind", "Five sessions per version cannot see a small effect",
-                            "printed \"PASSED\" for a script that stopped with an error",
-                            "too few sessions to tell an effect of the words on the manifest from chance",
-                            "The plan of this release had checked only the bound on the whole file",
-                            "No function changed", "the description is unchanged")) == [], flat(entry)[:200])
+      and sha(sec) == SEC_SHA,
+      (bullets, sha(sec)))
+check("the two older statements of the reference that this section leans on are as they were: the rule "
+      "'Deliverables carry a run manifest' still asks the manifest of 'every script that produces numbers for a "
+      "report', and the section of v2.12.26 still says that the function 'reads the files, never runs them'",
+      rules.count("- **Deliverables carry a run manifest.** Every script that produces numbers for a report ends with "
+                  "`reporting.run_manifest(") == 1
+      and rules.count('`reporting.deliverable_check(["analysis.py", "helpers.py"])` reads the files, never runs them, '
+                      "and returns findings") == 1)
+measured = entry.split("\n- **Tests:**", 1)[0]
+check("the CHANGELOG entry quotes the sentence once, and its part before the bullet on the tests (the origin, the "
+      "sentence, the three stages of the measurement, the reading blind to the version, the sessions that leave the "
+      "skeleton, the request with no data yet, the Teacher mode, the owner's decision, what was seen and left, and "
+      "the two older bounds) is the text whose numbers were checked against the logs (SHA-256)",
+      entry.count('"' + SENTENCE.strip() + '"') == 1 and "\n- **Tests:**" in entry and sha(measured) == ENTRY_SHA
+      and "No function changed" in measured and "the description is unchanged" in measured, sha(measured))
+_both = ("0 of 12 sessions without the sentence and in 11 of 12 with it", "p = 0.00001", "6 of 6 and 5 of 6 by request",
+         "USD 0.02 higher per session", "the 24 scripts ended with `run_manifest` in both versions",
+         "2936 against 3384 characters", "in 3 of 6 sessions against 6 of 6", "in 4 of 6 scripts against 6 of 6",
+         "12 sessions without the sentence, 14 with it",
+         "in 9 of 12 sessions without the sentence and in 12 of 14 with it (p = 0.63)", "in 0 of 12 and in 12 of 14",
+         "3143 against 3466 characters, p = 0.03", "11.39 without the sentence and 11.29 with it",
+         "11.39 either way in the 36 sessions", "2335 characters", "4.56 against 5.00 (p = 0.30)", "0.64 item",
+         "5 of the 39 answers", "Three of the 21 quick-request sessions", "against 0 of 18 without it (p = 0.23)",
+         "12, 11 and 9 of the 12 items", "125 sessions on record", "5 sessions without the sentence and 4 with it",
+         "a rate up to 0.53 is still compatible", "in 7 of 8 sessions without the sentence and in 4 of 8 with it",
+         "in 5 of 8 and in 1 of 8 (p = 0.12)", "2 of 5 answers number the eleven blocks in each version",
+         "7447 and 7328 characters on average",
+         "in 5 of 5 answers without the sentence and in 3 of 5 with it, 10 in the other two",
+         "1 of the 5 with the sentence was read blind", "a fall from 90% to 20% in 54% of the trials",
+         "6894 against 7575 characters", "in 4 of 6 sessions without the sentence and in 1 of 6 with it (p = 0.24)")
+check("the reference and the entry agree: each figure of the measurement that the two texts give is in both, once in "
+      "each (so that one text cannot be corrected without the other)",
+      missing(flat(sec), _both) == [] and missing(flat(measured), _both) == [],
+      (missing(flat(sec), _both), missing(flat(measured), _both)))
 
 # ---- counts and package ----
 _m = re.search(r"\*\*Checks:\*\* (\d+) in (\d+) files", entry)
+_ar = re.search(r"\*\*Checks:\*\* (\d+) in (\d+) files \((\d+) in (\d+) in v2\.12\.28; `test_v21229\.py`, new, (\d+); and "
+                r"`test_v21228\.py` from (\d+) to (\d+):", entry)
+n_own = len(re.findall(r"^ *check\(", read("tests/test_v21229.py"), re.M))
 _rc = re.search(r"\*\*(\d+) checks\*\* in `tests/`", read("README.md"))
 _md = re.search(r"(\d+) tested checks", mk["description"])
 if CURRENT:
     check("the number of checks is the same in the CHANGELOG entry, the README and the marketplace description (read "
-          "from the files, not fixed here), and the number of test files is the one on disk",
+          "from the files, not fixed here), the number of test files is the one on disk, the entry gives this file "
+          "the number of checks it has, and its total is the one of v2.12.28 plus this file minus the three checks "
+          "of test_v21228.py that are SKIP lines now",
           lambda: _m.group(1) == _rc.group(1) == _md.group(1)
-          and int(_m.group(2)) == len(list((ROOT / "tests").glob("test_*.py"))),
-          (_m and _m.groups(), _rc and _rc.group(1), _md and _md.group(1)))
+          and int(_m.group(2)) == len(list((ROOT / "tests").glob("test_*.py")))
+          and int(_ar.group(5)) == n_own and int(_ar.group(2)) == int(_ar.group(4)) + 1
+          and int(_ar.group(1)) == int(_ar.group(3)) + n_own - (int(_ar.group(6)) - int(_ar.group(7))),
+          (_m and _m.groups(), _rc and _rc.group(1), _md and _md.group(1), _ar and _ar.groups(), n_own))
 else:
     print("SKIP the count of checks: it holds only while 2.12.29 is the current version")
 with zipfile.ZipFile(ROOT / "dist" / "econometrics.skill") as z:
