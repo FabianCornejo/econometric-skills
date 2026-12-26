@@ -1291,8 +1291,8 @@ def cross_check(estimates, se: float | None = None, tol_se: float = 1.0, rel_tol
     Returns a dict (v2.7.2: keys exact, the same with one route):
       "table"          DataFrame, one row per route, one column named by label (default: columns ["estimate"])
       "spread"         float, max minus min of the estimates (NaN with one route)
-      "spread_pair"    tuple (route with the smallest estimate, route with the largest, the first in order on a tie),
-                       None with one route or a spread that is zero or not finite (v2.12.30)
+      "spread_pair"    tuple of the labels as given (route with the smallest estimate, route with the largest, the
+                       first in order on a tie), None with one route or a spread that is zero or not finite (v2.12.30)
       "to_first"       Series, each route minus the first route (after routes with no number are dropped), None
                        with one route (v2.12.30)
       "agree"          bool, or None when nothing was checked
@@ -1306,7 +1306,7 @@ def cross_check(estimates, se: float | None = None, tol_se: float = 1.0, rel_tol
                        "agreement_uninformative" or "check_weak"
 
     estimates: a dict or a pandas Series of numbers, e.g. att_gt's res["cross_check"] passed as
-    it is (a Series dr/reg/ipw). At least two routes are needed: with one, nothing was checked,
+    it is (a Series dr/reg/ipw; with est_method other than "dr", put the headline route first). At least two routes are needed: with one, nothing was checked,
     and the result says so instead of reporting agreement. Pass the headline number first: with three
     or more routes the printed line and a disagreement name the two routes that make the spread and the
     distance of each route to the first (v2.12.30), so a spread made by two checks of each other is not
@@ -1361,7 +1361,7 @@ def cross_check(estimates, se: float | None = None, tol_se: float = 1.0, rel_tol
                 "agree": None, "criterion": "not checked", "kind": None, "weak": False, "null": False, "note": "",
                 "warnings": [msg]}
     spread = float(s.max() - s.min())
-    pair = (str(s.idxmin()), str(s.idxmax())) if np.isfinite(spread) and spread > 0 else None
+    pair = (s.idxmin(), s.idxmax()) if np.isfinite(spread) and spread > 0 else None
     first_missing = bool(pd.isna(s_all.iloc[0]))
     to_first = s - s.iloc[0]
     if se is not None and np.isfinite(se) and se > 0:

@@ -103,7 +103,7 @@ check("the cross_check docstring asks for the headline number first and names th
 
 # The measured part of the entry (up to "- **Tests:**"), its numbers checked against the logs, pinned by SHA-256 with LF
 # line ends, so that no sentence enters, leaves or changes a number unseen; and the figures it must carry.
-MED_SHA = "15c842b9c40ce0019a8c81dcc6a8d531372de5fdc1f2182d737b7872ccd2ce62"
+MED_SHA = "a46c29acbcc75b682b1a5c7959c274e55c29b50723c5aef5edddd614f11ba5cd"
 med = entry.split("- **Tests:**", 1)[0]
 check("the measured part of the CHANGELOG entry is the text checked against the logs (SHA-256)",
       lambda: hashlib.sha256(med.encode("utf-8")).hexdigest() == MED_SHA, hashlib.sha256(med.encode("utf-8")).hexdigest())

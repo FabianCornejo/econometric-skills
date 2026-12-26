@@ -386,8 +386,7 @@ def _note(models, **kw):
     return [i for i in tab.index if "tandard errors" in str(i)], tab
 
 
-import warnings as _w30  # noqa: E402
-with _w30.catch_warnings():
+with _w.catch_warnings():
     _w.simplefilter("ignore")
     _cases = [
         ("OLS nonrobust", _smf.ols("y ~ x", _d).fit(), "Conventional (non-robust) standard errors in parentheses"),
@@ -608,8 +607,7 @@ def _err15(f, *a, **kw):
     return "no error"
 
 
-import warnings as _w30  # noqa: E402
-with _w30.catch_warnings():
+with _w.catch_warnings():
     _w.simplefilter("ignore")
     _g15 = np.random.default_rng(21215)
     _d15 = pd.DataFrame({"x": _g15.normal(size=300), "w": _g15.normal(size=300), "g": _g15.integers(0, 15, 300)})
@@ -643,8 +641,7 @@ check("v2.12.15: one type for every column stays one row; a note written by hand
       and _hand.attrs.get("se_note", ["attrs has no se_note"]) == ["SEs clustered by firm"] and _hand.index[-2] == "SEs clustered by firm",
       (_same.attrs, _hand.attrs))
 
-import warnings as _w30  # noqa: E402
-with _w30.catch_warnings():
+with _w.catch_warnings():
     _w.simplefilter("ignore")
     _y15 = _g15.normal(1, 2, 200)
     _ml = _est15.mle(lambda t, y: _st15.norm.logpdf(y, t[0], np.exp(t[1])), [0.0, 0.0], args=(_y15,), names=["mu", "lns"])
@@ -682,8 +679,7 @@ check("v2.12.15 coef_table: a DataFrame with estimate, se, p is read as coef, se
             and rp.COEF_TABLE_ACCEPTS in _err15(rp.coef_table, pd.DataFrame({"estimate": [1.0], "p": [0.5]}))),
       _err15(rp.coef_table, pd.DataFrame({"estimate": [1.0], "p": [0.5]})))
 
-import warnings as _w30  # noqa: E402
-with _w30.catch_warnings():
+with _w.catch_warnings():
     _w.simplefilter("ignore")
     import statsmodels.api as _sm15
     from arch import arch_model as _am15
@@ -753,8 +749,7 @@ _fs = {"scalar": _err15(rp.regression_table, {"(1)": _m1}, fe_rows={"Firm FE": T
 check("v2.12.15 (r1) regression_table: fe_rows or extra_rows given as True, a generator or a number is refused with "
       "the skill's message (it was TypeError: object of type 'bool' has no len())",
       all(v.startswith("the row ") and "needs a list with one value per model (1)" in v for v in _fs.values()), _fs)
-import warnings as _w30  # noqa: E402
-with _w30.catch_warnings():
+with _w.catch_warnings():
     _w.simplefilter("ignore")
     _dn = _try15(lambda: _est15.delta_method(lambda t: [np.exp(t[0]), 3.0], _ml["params"].to_numpy(), _ml["cov"].to_numpy(),
                                               names=["exp_mu", "const"], show=False))
@@ -773,8 +768,7 @@ _nl2 = _try15(lambda: rp.regression_table({"(1)": _m1}, se_note=["SEs clustered 
 check("v2.12.15 (r1) regression_table: se_note given as a list writes one row per text (it printed the list's repr)",
       _ok15(lambda: list(_nl2.index[-3:-1]) == ["SEs clustered by firm", "40 clusters"]
             and _nl2.attrs.get("se_note") == ["SEs clustered by firm", "40 clusters"]), _nl2)
-import warnings as _w30  # noqa: E402
-with _w30.catch_warnings():
+with _w.catch_warnings():
     _w.simplefilter("ignore")
     import statsmodels.api as _sm15
     from statsmodels.tsa.api import VAR as _VAR15
@@ -832,8 +826,7 @@ check("v2.12.15 (r2) regression_table with exponentiate: '(n/a)' and its note go
       _ok15(lambda: _t3.iloc[0]["m"] == "1.000" and _t3.iloc[1]["m"] == "(n/a)" and _t3.iloc[2]["m"] == ""
             and _t3.iloc[3]["m"] == "" and _t3.to_string().count("(n/a)") == 2),
       None if _t3 is None else _t3.to_string())
-import warnings as _w30  # noqa: E402
-with _w30.catch_warnings():
+with _w.catch_warnings():
     _w.simplefilter("ignore")
     from statsmodels.tsa.exponential_smoothing.ets import ETSModel as _ETS15
     _yb2 = _g15.integers(0, 2, 300)
@@ -2793,9 +2786,16 @@ for _lab30, _bad30, _ty30 in (("a Series", pd.Series([12, 40]), "Series"), ("an 
 check("v2.12.30 (r1 S2-1): data=None and data={} are still accepted, with no data recorded",
       _ok30(lambda: rp.run_manifest(data=None, show=False)["data"] == {}
             and rp.run_manifest(data={}, show=False)["data"] == {}))
-check("v2.12.30: a DataFrame alone and a dict of DataFrames are still accepted (no error, the hash recorded)",
-      _ok30(lambda: rp.run_manifest(data=_df30, simulated=True, show=False)["data"]["data"]["rows"] == 1
-            and rp.run_manifest(data={"c": _df30}, simulated=True, show=False)["data"]["c"]["cols"] == 2))
+check("v2.12.30: a DataFrame alone and a dict of DataFrames are still accepted (no error, the same hash recorded both "
+      "ways, 64 hex digits)",
+      _ok30(lambda: (lambda a, b: a["rows"] == 1 and b["cols"] == 2 and a["sha256"] == b["sha256"]
+                     and len(a["sha256"]) == 64 and int(a["sha256"], 16) >= 0)(
+          rp.run_manifest(data=_df30, simulated=True, show=False)["data"]["data"],
+          rp.run_manifest(data={"c": _df30}, simulated=True, show=False)["data"]["c"])))
+import collections  # noqa: E402
+_m30 = _err30(lambda: rp.run_manifest(data=collections.UserDict({"c": _df30}), show=False))
+check("v2.12.30 (r3 S3-4): a mapping that is not a dict (UserDict) as data= is the skill's ValueError, as the CHANGELOG says",
+      _m30 == "data must be a DataFrame or a dict of DataFrames (name -> DataFrame), not of type `UserDict`", _m30)
 
 # cross_check: the case of the v2.12.28 validation (the two checks disagree with each other, each within 1 SE of the
 # headline number). Distances worked here: -1.12126 - (-1.155) = 0.03374, 0.03374 / 0.06127 = 0.551;
@@ -2858,6 +2858,19 @@ import warnings as _w30  # noqa: E402
 with _w30.catch_warnings():
     _w30.simplefilter("ignore", RuntimeWarning)
     _cinf = rp.cross_check({"a": np.inf, "b": np.inf, "c": np.inf}, se=0.1, show=False)
+_cnn = rp.cross_check({"a": np.nan, "b": np.nan, "c": 1.0, "d": 1.4, "e": 1.2}, se=0.1, show=False)
+check("v2.12.30 (r3 S3-4): with the first two routes missing, the line names the first route (a) and the first route with "
+      "a number (c)",
+      _ok30(lambda: "the first route (a) has no number; distance to the first route with one (c): d +0.4 (+4.00 SE), "
+            "e +0.2 (+2.00 SE)" in _cnn["warnings"][0]["message"]))
+_cn42 = rp.cross_check({"a": np.nan, "b": 1.0, "c": np.nan, "d": 1.5}, se=0.2, show=False)
+check("v2.12.30 (r3 S3-4): four routes with the first and another missing leave two: the line says that the first has no "
+      "number and names the two that are checked",
+      _ok30(lambda: _cn42["warnings"][0]["message"].endswith(
+          "(spread 0.5, required within 1 SE (0.2); the first route (a) has no number: the check is between b and d)")))
+_cl30 = rp.cross_check(pd.Series([1.0, 1.3, 1.1]), se=0.1, show=False)
+check("v2.12.30 (r3 S3-3): spread_pair keeps the labels as given, so they index to_first (integer labels 0, 1)",
+      _ok30(lambda: _cl30["spread_pair"] == (0, 1) and abs(_cl30["to_first"][_cl30["spread_pair"][1]] - 0.3) < 1e-12))
 check("v2.12.30 (r2 S3-4): routes that are all inf (spread not finite) are not called equal, and have no pair",
       _ok30(lambda: _cinf["spread_pair"] is None and "equal" not in _cinf["warnings"][0]["message"]))
 _ct30 = rp.cross_check({"a": 1.0, "b": 1.4, "c": 1.2}, se=0.1, tol_se=2.0, show=False)
@@ -2877,11 +2890,12 @@ check("v2.12.30 (r1 S3-5): with three equal routes there is no pair (None), and 
       _ok30(lambda: _ce30["spread_pair"] is None and "  the routes are equal; distance to the first route (a): b +0 "
             "(+0.00 SE), c +0 (+0.00 SE)" in _ceo30.splitlines() and "between a and a" not in _ceo30), _ceo30)
 _c2, _c2o = quiet(rp.cross_check, {"OLS": 1.0, "robust": 1.3}, se=0.2)
-check("v2.12.30: with two routes the output is as before (the line, then the finding; no line of distances) and the "
-      "message has no pair", _ok30(lambda: _c2o.splitlines()[:2] == [
-          "", "Independent check (different methods) of the estimate: OLS 1, robust 1.3 → DISAGREE (within 1 SE (0.2); "
-              "spread 0.3)"]
-          and "distance to the first route" not in _c2o and "spread is between" not in _c2o
+check("v2.12.30: with two routes the printed output is the one of v2.12.29, whole (r3 S3-1), and the message has no "
+      "pair", _ok30(lambda: _c2o == (
+          "\nIndependent check (different methods) of the estimate: OLS 1, robust 1.3 → DISAGREE (within 1 SE (0.2); "
+          "spread 0.3)\n  WARNING: Independent routes disagree on the estimate: OLS 1, robust 1.3 (spread 0.3, required "
+          "within 1 SE (0.2))\n    action: report every route and the spread, find the assumption that separates them, "
+          "and do not pick the most convenient number\n    code: routes_disagree\n")
           and _c2["warnings"][0]["message"].endswith("(spread 0.3, required within 1 SE (0.2))")
           and _c2["spread_pair"] == ("OLS", "robust") and _c2["to_first"].iloc[0] == 0.0
           and abs(_c2["to_first"].iloc[1] - 0.3) < 1e-12), _c2o)
