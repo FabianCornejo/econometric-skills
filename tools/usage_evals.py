@@ -741,9 +741,9 @@ def records(out: Path) -> list[dict]:
 
 
 def no_line(r: dict) -> bool:
-    """A session of an arm with the skill that counts and whose scripts printed no line saying which copy they ran."""
-    return bool(r.get("arm") in ("skill", "injected") and r.get("judged") and r.get("valid") is True
-                and r.get("scripts_confirmed") is False)
+    """Of a record that counts: a session of an arm with the skill whose scripts printed no line saying which copy they
+    ran."""
+    return bool(r.get("arm") in ("skill", "injected") and r.get("judged") and r.get("scripts_confirmed") is False)
 
 
 def counted(recs: list[dict]) -> tuple[list[dict], list[dict]]:
@@ -783,7 +783,7 @@ def regrade(out: Path, cases_file: Path = CASES_FILE) -> int:
             g["arm"] = "skill"                     # judged stays False: the isolation of that round is not known
         kept = {k: v for k, v in r.items() if k not in g}      # the run's facts and what a reader added by hand
         rec = {**kept, **g}
-        changed += any(r.get(k) != rec.get(k) for k in KEYS + FLAGS + ["valid", "line"])
+        changed += any(r.get(k) != rec.get(k) for k in KEYS + FLAGS + ["valid"])
         new.append(rec)
     was = sorted({str(r.get("grader", "before-2.12.24")) for r in old})
     k = 1

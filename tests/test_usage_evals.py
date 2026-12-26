@@ -555,8 +555,8 @@ check("a script written with a Windows path (backslashes, as the real transcript
 i_silent, s_silent = ran(None, arm="injected"), ran(None)
 check("no line printed by the scripts: the same transcript gets the same verdict in the arms injected and skill: it "
       "counts, not confirmed, line 'no line' (until v2.12.30 it was not valid in injected and counted in skill)",
-      [(r["valid"], r["scripts_confirmed"], r["line"], r["invalid_why"]) for r in (i_silent, s_silent)]
-      == [(True, False, "no line", "")] * 2, (i_silent["valid"], i_silent["line"], s_silent["line"]))
+      lambda: [(r["valid"], r["scripts_confirmed"], r["line"], r["invalid_why"]) for r in (i_silent, s_silent)]
+      == [(True, False, "no line", "")] * 2, (i_silent["valid"], i_silent.get("line"), s_silent.get("line")))
 check("  ... the other values of line, each in both arms: the copy's folder printed is 'confirmed'; another copy's, and "
       "a transcript with no init event, are 'not isolated'; None in the arm none when valid ('not isolated' when not) "
       "and without an arm",
@@ -1075,6 +1075,7 @@ buf = io.StringIO()
 with contextlib.redirect_stdout(buf):
     rc4 = ue.run(args(out4, cases=["E1"], runs=2, arms=["skill", "none"]), session=leaky_once)
 recs4 = [json.loads(ln) for ln in (out4 / "runs.jsonl").read_text(encoding="utf-8").splitlines()]
+last4 = buf.getvalue().splitlines()[-1]
 check("a session that is not valid (the arm none with the account's copy of the skill listed) is recorded, with "
       "the reason, and run again once as attempt 2 (transcript ...run1b.jsonl); a valid session sets the count of "
       "the arm back to zero, so two sessions that are not valid with a valid one between them do not stop the "
@@ -1112,8 +1113,8 @@ check("two sessions in a row of one arm that are not valid stop the round, sayin
       seen == ["E1__skill__run1", "E1__none__run1", "E1__none__run1b"] and "arm 'none' were not valid" in buf.getvalue(),
       (seen, buf.getvalue()[-300:]))
 check("  ... with the exit code 3 and the count in the last line (1 of 12 planned, 11 missing); a round whose sessions "
-      "were not valid once each and then repeated is complete: exit code 0",
-      rc_leak == 3 and "1 of 12 planned" in buf.getvalue().splitlines()[-1]
+      "were not valid once each and then repeated is complete: exit code 0, 4 of 4 (a repetition is not one more)",
+      rc_leak == 3 and last4 == "round complete: 4 of 4 planned sessions have a valid record" and "1 of 12 planned" in buf.getvalue().splitlines()[-1]
       and "11 missing (exit code 3)" in buf.getvalue().splitlines()[-1] and rc4 == 0,
       (rc_leak, rc4, buf.getvalue().splitlines()[-1]))
 CALLS31 = []
@@ -1241,6 +1242,16 @@ shutil.copyfile(t_old, legacy / "runs" / "P1__run1.jsonl")
                                                "G2_tried": True, "cost": 0.3}) + "\n", encoding="utf-8")
 with contextlib.redirect_stdout(io.StringIO()):
     n_leg = attempt(lambda: ue.regrade(legacy), -1)
+no_field = tmp / "nofield"                          # a record written before the field line existed (v2.12.31)
+shutil.copytree(out3, no_field)
+rows_n = [{k: v for k, v in json.loads(ln).items() if k != "line"}
+          for ln in (no_field / "runs.jsonl").read_text(encoding="utf-8").splitlines()]
+(no_field / "runs.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows_n), encoding="utf-8")
+with contextlib.redirect_stdout(io.StringIO()):
+    n_field = attempt(lambda: ue.regrade(no_field, strict), -1)
+check("regrade of records with no field line (a round before v2.12.31) writes it and does not count that as a changed "
+      "grade: 0 changed",
+      lambda: n_field == 0 and [r["line"] for r in ue.records(no_field) if r["arm"] == "injected"] == ["confirmed"] * 2, n_field)
 leg = [json.loads(ln) for ln in (legacy / "runs.jsonl").read_text(encoding="utf-8").splitlines()][0]
 table_l = attempt(lambda: (legacy / "summary.md").read_text(encoding="utf-8"), "")
 check("a round saved before v2.12.24 (no arm, the transcript named <case>__run<i>.jsonl) is graded again: its arm "
