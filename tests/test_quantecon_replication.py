@@ -12,13 +12,7 @@ paper's Table I as corrected in the 1984 Econometrica errata, quoted in the lect
 Without network, or with a file whose SHA-256 differs: SKIP with exit code 0 on a local run; FAIL on GitHub Actions
 (GITHUB_ACTIONS=true), so the test cannot die silently in CI.
 """
-import hashlib
-import io
-import os
 import sys
-import tempfile
-import time
-import urllib.request
 import warnings
 from pathlib import Path
 
@@ -29,20 +23,14 @@ from scipy import stats
 from scipy.special import gammaln
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "econometrics" / "scripts"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import _console  # noqa: E402,F401  (Windows-safe console output, see econometrics/scripts/_console.py)
 import diagnostics as dg  # noqa: E402
 import estimation as es  # noqa: E402
 
-DATA_COMMIT = "43f32e0e00c6f1a384ae3210e5836ee0c244ae99"      # QuantEcon/data-lectures, 2026-11-06
+import data_files  # noqa: E402  (tools/data_files.py: the pinned URLs, the SHA-256 and the downloads)
+
 LECTURES_COMMIT = "0dc4fe74070fb7437da2c2761740b807f76f2f18"  # QuantEcon/lecture-python.myst (ols.md, mle.md)
-URL = f"https://raw.githubusercontent.com/QuantEcon/data-lectures/{DATA_COMMIT}/lectures/{{}}"
-FILES = {  # SHA-256 equal to the data-lectures manifests (lectures/<file>.yml, integrity.sha256)
-    "maketable1.dta": "7a8687cc96c505a46dd24e98ab8b2332b31495003d68d476f9b280fcf002863b",
-    "maketable4.dta": "2b34cce21b58a3a424a804e97a134106ab7010ef936bb68b3a244d3e271af404",
-    "fp.dta": "de99b9c0de6fb08cb732e306971ba87a308c5c4ef8ca3ae23fbbb50eabdecd8d",
-    "hansen_singleton_1982_data.csv": "3e9d4f37c31dbcab26624418f3eeb630d57cc362bd162fa5501cfd992225609b",  # v2.8.0
-}
-IN_CI = os.environ.get("GITHUB_ACTIONS", "").lower() == "true"
 ok = []
 
 
@@ -51,54 +39,17 @@ def check(name, cond, info=""):
     print(("PASS " if cond else "FAIL ") + name, "" if cond else info)
 
 
-def unavailable(reason):
-    if IN_CI:
-        print("FAIL data unavailable on GitHub Actions:", reason)
-        sys.exit(1)
-    print("SKIP test_quantecon_replication:", reason)
-    sys.exit(0)
-
-
 def fetch(name):
-    """The file's path in a cache folder (ECONOMETRICS_TEST_DATA, or the temporary folder), downloaded once; with a
-    read-only cache, the verified bytes in memory."""
-    folder = Path(os.environ.get("ECONOMETRICS_TEST_DATA") or Path(tempfile.gettempdir()) / "econometrics-test-data")
+    """data_files.fetch: the file's path in the cache folder, or its checked bytes in memory. Without the data the file
+    fails on GitHub Actions and is skipped elsewhere."""
     try:
-        folder.mkdir(parents=True, exist_ok=True)
-    except OSError:
-        folder = Path(tempfile.mkdtemp(prefix="econometrics-test-data-"))  # the folder given cannot be created
-    path = folder / f"{FILES[name][:16]}-{name}"
-    in_memory = False
-    if path.exists() and hashlib.sha256(path.read_bytes()).hexdigest() != FILES[name]:
-        try:
-            path.unlink()  # a damaged or edited cached copy: download it again
-        except OSError:
-            in_memory = True  # it cannot be deleted (read-only cache): download into memory (review r2 S3-1)
-    if in_memory or not path.exists():
-        blob, err = None, None
-        for attempt in range(2):  # one retry after a short wait: a transient network error should not fail CI
-            try:
-                with urllib.request.urlopen(URL.format(name), timeout=60) as r:
-                    blob = r.read()
-                break
-            except Exception as e:  # noqa: BLE001  (no network, proxy, 404: all mean the data are not available)
-                err = e
-                if attempt == 0:
-                    time.sleep(5)
-        if blob is None:
-            unavailable(f"{name}: {type(err).__name__}: {err}")
-        digest = hashlib.sha256(blob).hexdigest()
-        if digest != FILES[name]:
-            unavailable(f"{name}: SHA-256 {digest} differs from the fixed one")
-        if in_memory:
-            return io.BytesIO(blob)
-        try:
-            tmp = path.with_suffix(".part")
-            tmp.write_bytes(blob)
-            tmp.replace(path)
-        except OSError:
-            return io.BytesIO(blob)  # a read-only cache: use the verified bytes in memory (review r2 S3-2)
-    return path
+        return data_files.fetch(name)
+    except data_files.DataUnavailable as e:
+        if data_files.in_ci():
+            print("FAIL data unavailable on GitHub Actions:", e)
+            sys.exit(1)
+        print("SKIP test_quantecon_replication:", e)
+        sys.exit(0)
 
 
 def near(a, b, tol):
