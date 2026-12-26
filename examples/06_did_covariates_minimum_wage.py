@@ -15,6 +15,7 @@
 # (urban labour markets), so parallel trends are more credible **conditional on population**.
 
 # %%
+import hashlib
 import io
 import contextlib
 from pathlib import Path
@@ -27,7 +28,7 @@ import data_files
 import reporting as rp
 
 cache = Path(".cache") / "mpdta.csv"          # examples run from the examples/ folder
-if not cache.exists():
+if not cache.exists() or hashlib.sha256(cache.read_bytes()).hexdigest() != data_files.FILES["mpdta.csv"]["sha256"]:
     cache.parent.mkdir(exist_ok=True)
     cache.write_bytes(data_files.read("mpdta.csv"))      # pinned to a commit and checked by SHA-256
 d = pd.read_csv(cache)

@@ -13,6 +13,7 @@ Any other HTTP error (404: the file is not there) is not tried again. A file wit
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import io
 import json
@@ -63,8 +64,8 @@ def download(url: str, sha256: str, waits=None, opener=None, sleep=time.sleep) -
 
 
 def fetch(name: str, **kw):
-    """The path of the file in the cache folder, downloaded once; with a cache that cannot be written, or a damaged
-    copy that cannot be deleted, the checked bytes in memory (io.BytesIO). kw: the arguments of `download`."""
+    """The path of the file in the cache folder, downloaded once; with a cache that cannot be written, or a copy
+    that cannot be read or deleted, the checked bytes in memory (io.BytesIO). kw: the arguments of `download`."""
     spec = FILES[name]
     folder = Path(os.environ.get("ECONOMETRICS_TEST_DATA") or Path(tempfile.gettempdir()) / "econometrics-test-data")
     try:
@@ -73,18 +74,20 @@ def fetch(name: str, **kw):
         folder = Path(tempfile.mkdtemp(prefix="econometrics-test-data-"))      # the folder given cannot be created
     path = folder / f"{spec['sha256'][:16]}-{name}"
     if path.exists():
-        if hashlib.sha256(path.read_bytes()).hexdigest() == spec["sha256"]:
-            return path
         try:
+            if hashlib.sha256(path.read_bytes()).hexdigest() == spec["sha256"]:
+                return path
             path.unlink()                                                      # a damaged or edited copy
-        except OSError:
+        except OSError:                                                        # it cannot be read or deleted
             return io.BytesIO(download(spec["url"], spec["sha256"], **kw))
     blob = download(spec["url"], spec["sha256"], **kw)
+    tmp = path.with_suffix(f".part{os.getpid()}")                              # two test files may run at once
     try:
-        tmp = path.with_suffix(f".part{os.getpid()}")                          # two test files may run at once
         tmp.write_bytes(blob)
         tmp.replace(path)
     except OSError:
+        with contextlib.suppress(OSError):
+            tmp.unlink()                                                       # a full disk: no partial file is left
         return io.BytesIO(blob)
     return path
 

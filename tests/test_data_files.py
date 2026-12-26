@@ -21,6 +21,7 @@ import subprocess
 import sys
 import tempfile
 import urllib.error
+from http.client import IncompleteRead
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -162,6 +163,46 @@ no_replace = refusing("replace")
 attempt(lambda: (tmp / "new" / "cache").mkdir(parents=True, exist_ok=True))
 attempt(lambda: (tmp / "new" / "cache" / f"{SHA[:16]}-f.csv").write_bytes(b"damaged"))
 no_unlink = refusing("unlink")
+left = [x.name for x in (tmp / "new" / "cache").iterdir()]
+shutil.rmtree(tmp / "new", ignore_errors=True)
+no_final = refusing("replace")
+left_final = [x.name for x in (tmp / "new" / "cache").iterdir()]
+attempt(lambda: (tmp / "new" / "cache" / f"{SHA[:16]}-f.csv").write_bytes(BLOB))
+no_read = refusing("read_bytes")
+attempt(lambda: (tmp / "new" / "cache" / f"{SHA[:16]}-f.csv").unlink())
+attempt(lambda: (tmp / "new" / "cache" / f"{SHA[:16]}-f.csv").mkdir())
+a_folder = attempt(lambda: df.fetch("f.csv", **kw))
+attempt(lambda: (tmp / "new" / "cache" / f"{SHA[:16]}-f.csv").rmdir())
+attempt(lambda: (tmp / "a file").write_bytes(b""))
+os.environ["ECONOMETRICS_TEST_DATA"] = str(tmp / "a file")
+no_folder = attempt(lambda: df.fetch("f.csv", **kw))
+os.environ["ECONOMETRICS_TEST_DATA"] = ""
+here = os.getcwd()
+os.chdir(tmp)
+by_default = attempt(lambda: df.fetch("f.csv", **kw))
+os.chdir(here)
+check("  ... a copy that cannot be read, or a folder in its place: the checked bytes in memory; a cache folder that cannot be "
+      "made: another, temporary one; the variable set to nothing: the default folder, not the current one; a final name that "
+      "is refused leaves no partial file",
+      lambda: all(isinstance(f, io.BytesIO) and f.getvalue() == BLOB for f in (no_read[0], a_folder)) and no_folder.read_bytes() == BLOB
+      and (tmp / "a file") not in no_folder.parents and by_default.parent == Path(tempfile.gettempdir()) / "econometrics-test-data"
+      and left_final == [] and isinstance(no_final[0], io.BytesIO), (no_read, a_folder, no_folder, by_default, left, left_final))
+attempt(lambda: by_default.unlink())
+attempt(lambda: shutil.rmtree(no_folder.parent))
+os.environ["ECONOMETRICS_TEST_DATA"] = str(tmp / "new" / "cache")
+names = []
+real_write = Path.write_bytes
+Path.write_bytes = lambda self, b_: (names.append(self.name), real_write(self, b_))[1]
+attempt(lambda: df.fetch("f.csv", **kw))
+Path.write_bytes = real_write
+broken_reply = Server(IncompleteRead(b"a"), BLOB)
+notes = io.StringIO()
+with contextlib.redirect_stderr(notes):
+    r_broken = df.download("http://x/f", SHA, waits=(7,), opener=broken_reply, sleep=broken_reply.slept.append)
+check("  ... the partial file has the number of the process in its name (two test files may download at once); an answer cut "
+      "in the middle is tried again, and the wait is announced on stderr with its seconds",
+      names == [f"{SHA[:16]}-f.part{os.getpid()}"] and r_broken == BLOB and broken_reply.slept == [7]
+      and "trying again in 7 s" in notes.getvalue(), (names, r_broken, notes.getvalue()))
 check("a cache folder that cannot be written (the file or its final name), or a damaged copy that cannot be deleted: the "
       "checked bytes in memory, from fetch and from read (3 of 3)",
       lambda: all(isinstance(f, io.BytesIO) and f.getvalue() == BLOB and r == BLOB for f, r in (no_write, no_replace, no_unlink)),
@@ -191,6 +232,16 @@ check("the command line: exit code 0 with every file; with one that cannot be ha
       "names it (the next file of a host that is down is not waited for)",
       rc_ok == 0 and n_ok == 3 and rc_bad == 1 and asked[3:] == ["a", "b"] and "UNAVAILABLE b: 503" in buf.getvalue(),
       (rc_ok, rc_bad, asked))
+cli_dir = tmp / "cli"
+cli_dir.mkdir()
+shutil.copy(ROOT / "tools" / "data_files.py", cli_dir)
+(cli_dir / "data_files.json").write_text(json.dumps({"files": {"f.csv": {"url": "http://127.0.0.1:9/f.csv", "sha256": "0" * 64}}}), encoding="utf-8")
+src_cli = (cli_dir / "data_files.py").read_text(encoding="utf-8").replace("WAITS_CI, WAITS = (5, 15, 45, 90, 180), (5,)", "WAITS_CI, WAITS = (), ()")
+(cli_dir / "data_files.py").write_text(src_cli, encoding="utf-8")
+pr1 = subprocess.run([sys.executable, str(cli_dir / "data_files.py")], capture_output=True, timeout=120,
+                     env={**os.environ, "ECONOMETRICS_TEST_DATA": str(tmp / "cli_cache"), "no_proxy": "*"})
+check("  ... and that code reaches the shell: the program run on a list whose file cannot be had ends with 1",
+      pr1.returncode == 1 and b"UNAVAILABLE f.csv" in pr1.stdout, (pr1.returncode, pr1.stdout[-200:], pr1.stderr[-200:]))
 yml = (ROOT / ".github" / "workflows" / "tests.yml").read_text(encoding="utf-8")
 jobs = {"test": yml[yml.index("\n  test:"):yml.index("\n  arch-8:")], "windows": yml[yml.index("\n  windows:"):]}
 key = {j: re.findall(r"key: (test-data-\S+ .*|test-data-.*)", t) for j, t in jobs.items()}
@@ -219,6 +270,29 @@ pr = subprocess.run([sys.executable, str(lone / "data_files.py")], capture_outpu
 check("the command with a cp1252 output and a folder whose name has a sign cp1252 lacks: exit 0, with ? for the sign",
       pr.returncode == 0 and b"ok f.csv: " in pr.stdout and b"dados ? teste" in pr.stdout,
       (pr.returncode, pr.stdout[-200:], pr.stderr[-200:]))
+
+folder_in = {j: set(re.findall(r"path: (\S.*test-data\S*)|ECONOMETRICS_TEST_DATA=\"?(\$RUNNER_TEMP/[\w-]+)", t)) for j, t in jobs.items()}
+check("  ... the three steps use one folder; the download's own exit code decides (no '|| true' after it); the save runs only "
+      "when the cache had nothing, by the id of the step that read it",
+      lambda: all(v == {("${{ runner.temp }}/test-data", ""), ("", "$RUNNER_TEMP/test-data")} for v in folder_in.values())
+      and all(t.count("path: ${{ runner.temp }}/test-data\n") == 2 and "python tools/data_files.py\n" in t and t.count("id: data\n") == 1
+              and "if: ${{ steps.data.outputs.cache-hit != 'true' }}\n        uses: actions/cache/save@" in t for t in jobs.values()), folder_in)
+ex06 = (ROOT / "examples" / "06_did_covariates_minimum_wage.py").read_text(encoding="utf-8")
+part = ex06[ex06.index("cache = Path("):ex06.index("d = pd.read_csv(cache)")]
+os.chdir(tmp)
+got06 = {}
+fake_df = type("D", (), {"FILES": {"mpdta.csv": {"sha256": SHA}}, "read": staticmethod(lambda n: BLOB)})
+for k, before_ in {"no copy": None, "an edited copy": b"edited", "the file": BLOB}.items():
+    shutil.rmtree(tmp / ".cache", ignore_errors=True)
+    if before_ is not None:
+        (tmp / ".cache").mkdir()
+        (tmp / ".cache" / "mpdta.csv").write_bytes(before_)
+    attempt(lambda: exec(part, {"Path": Path, "hashlib": hashlib, "data_files": fake_df}))
+    got06[k] = attempt(lambda: (tmp / ".cache" / "mpdta.csv").read_bytes(), b"none")
+os.chdir(here)
+check("example 06 checks the copy it keeps in examples/.cache: with none, or with one that was edited, it gets the file again (3 of 3)",
+      list(got06.values()) == [BLOB] * 3 and "hashlib.sha256(cache.read_bytes())" in
+      (ROOT / "examples" / "06_did_covariates_minimum_wage.ipynb").read_text(encoding="utf-8"), got06)
 
 # ----------------------------------------------------------------------------------- 5. nothing downloads by itself
 direct = re.compile(r"urlretrieve\(|urlopen\(|requests\.get\(|raw\.githubusercontent\.com|read_\w+\(\s*[\"']https?:")

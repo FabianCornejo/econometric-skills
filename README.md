@@ -41,7 +41,7 @@ The mode changes the form of the answer, never the computations: every number co
 
 ### How it is validated
 
-- **7587 checks** in `tests/`: replications of published results (Wooldridge's *Introductory Econometrics* examples, Greene's and Baltagi's panel tests, Cinelli-Hazlett's Darfur example), agreement with statsmodels, scipy and the `csdid`/DRDID port, a curriculum map whose every function and section must exist, recovery of known parameters, and Monte Carlo checks of bias, CI coverage and test size.
+- **7608 checks** in `tests/`: replications of published results (Wooldridge's *Introductory Econometrics* examples, Greene's and Baltagi's panel tests, Cinelli-Hazlett's Darfur example), agreement with statsmodels, scipy and the `csdid`/DRDID port, a curriculum map whose every function and section must exist, recovery of known parameters, and Monte Carlo checks of bias, CI coverage and test size.
 - **Validation diary** ([VALIDATION.md](VALIDATION.md), since v2.6.7): one row per public function (317), with its level (replicated against a fixed reference, known truth, execution only, no test), the reference, the tolerance its test uses, the largest difference observed against external references (`tools/validation_diffs.py`), and what is not covered; `tests/test_validation_md.py` keeps it in sync with the code and the tests.
 - **Continuous integration** runs every test suite and worked example on the minimum (core packages and optional extras pinned at their minimums) and the latest supported dependency versions, on Python 3.12, 3.13 and 3.14 and on Windows, and checks that `dist/econometrics.skill` matches the source. The latest job on Python 3.13 also reports the line coverage of each public function next to its `VALIDATION.md` level (`tools/coverage_report.py`; a report, not a threshold).
 - **Blind evals** (`evals/`): plain-language prompts with objective must / must-not criteria, run in a fresh conversation before each release.
@@ -142,5 +142,5 @@ The code is available to read and, for noncommercial purposes, to use (see [Lice
 Copyright (c) 2026 Fabian Cornejo. Since v2.12.31 the code is available, not open source, under the [PolyForm Strict License 1.0.0](LICENSE): it may be used for noncommercial purposes, and not redistributed or changed. The licence text is what counts; this paragraph is a summary. Commercial use, also inside a company, needs a written permission of the author: ask in an [issue](../../issues).
 
 - Versions up to v2.12.30 were published under the MIT licence and stay under it.
-- The code adapted from the R package HonestDiD keeps its own MIT licence: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+- The code adapted from the R packages HonestDiD and robomit keeps their own MIT licences: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 - Both files are also in the plugin and in the packaged skill (`LICENSE.txt` and `THIRD_PARTY_NOTICES.md` in `econometrics/`).

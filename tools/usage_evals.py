@@ -39,9 +39,12 @@ Since v2.12.24 a round has arms, and each transcript gets more layers, all witho
             printed none (a session that left the skeleton), "not isolated" when the session is not valid. A session
             with no line counts in both arms, is not run again and stops nothing; the summary has it in the column
             "not confirmed" and gives the rates a second time with the confirmed sessions only, and `compare` does the
-            same. In "injected" nothing says that such a session ran the changed line, which pulls a difference
-            towards zero: read the two together. Until v2.12.30 it was not valid in "injected" and counted in
-            "skill", and the two arms had different denominators (16 against 12 in the measurement of v2.12.30).
+            same. The first is the comparison. In "injected" nothing says that such a session ran the changed line,
+            which pulls a difference between "injected" and "skill" towards zero. The second leaves sessions out by
+            something that happened after the arm was assigned (and none of the arm "none"): it is not an estimate of
+            the effect of an arm. Until v2.12.30 a session with no line was not valid in "injected" and counted in
+            "skill", and the two arms had different denominators (11 against 12 in the measurement of v2.12.30, where
+            16 and 12 sessions ran).
     A       tools/answer_audit.py on the transcript: how many numbers of the answer have no source (A_no_source) and
             how many sentences show arithmetic done in the text (A_signs); A_clean when both are 0. The auditor does
             not see a ratio written in words ("three times larger") or a unit conversion: read the answers too.
@@ -85,8 +88,9 @@ Usage (from the repository root; runs on your Claude account and consumes its qu
     python tools/usage_evals.py run --out results/round-1 --label main --arms skill none injected --runs 3
     python tools/usage_evals.py regrade results/round-1                           # grade again, no session
     python tools/usage_evals.py compare results/round-1 --key G4                  # skill against none, by pair
-`run` exits with 0 only when every planned session has a valid record; a round that stopped exits with 3 (isolation),
-4 (two sessions in a row without a cost) or 5 (the cap), and its last line says which and how many are missing.
+`run` exits with 0 only when every planned session ended well and has a valid record (and after --dry-run, which starts
+none); otherwise with 3 (isolation), 4 (two sessions in a row without a cost), 5 (the cap) or 6 (a session ended with an
+error or was cut off), and its last line says which and how many are missing.
 The dollar figures are list prices reported by Claude Code; on a subscription what is spent is quota. Not part of the
 packaged skill: someone who installs the skill never runs this.
 """
@@ -144,7 +148,7 @@ GRADER = "2.12.31"                 # the version of the graders, written in ever
                                    # 2.12.25: the auditor layer changed (tools/answer_audit.py); 2.12.31: a session
                                    # whose scripts print no line is read alike in the arms skill and injected
 # the exit codes of `run` (1 and 2 are Python's and argparse's): a launcher must tell a stopped round from a complete one
-EXIT_COMPLETE, EXIT_ISOLATION, EXIT_NO_COST, EXIT_CAP = 0, 3, 4, 5
+EXIT_COMPLETE, EXIT_ISOLATION, EXIT_NO_COST, EXIT_CAP, EXIT_ERRORS = 0, 3, 4, 5, 6
 # the answer says the method is the session's own code (presence only; the verdict is the reading by hand)
 OWN_CODE = (r"(?i)c[óo]digo pr[óo]prio|c[óo]digo (?:meu|desta sess[ãa]o|escrito (?:por mim|[àa] m[ãa]o|nesta sess[ãa]o|aqui))"
             r"|(?:escrit|implementad|programad|feit)[oa]s? (?:por mim|[àa] m[ãa]o|nesta sess[ãa]o|manualmente)"
@@ -272,6 +276,10 @@ def parse(path: Path) -> dict:
             continue
         if t == "result":
             final, cost = o.get("result"), o.get("total_cost_usd")
+            if final is not None and not isinstance(final, str):
+                final = json.dumps(final, ensure_ascii=False)
+            if isinstance(cost, bool) or not isinstance(cost, (int, float)):
+                cost = None
             continue
         msg = o.get("message")                     # a text in a system event (permission_denied): v2.12.31
         content = msg.get("content") if isinstance(msg, dict) else None
@@ -285,19 +293,21 @@ def parse(path: Path) -> dict:
             if not isinstance(b, dict):
                 continue
             if b.get("type") == "tool_use":
-                uses[b["id"]] = (b.get("name"), b.get("input") or {})
-                order.append(b["id"])
+                # a field of another type must not cost the record of a paid session (v2.12.31)
+                uid, inp = str(b.get("id", f"no id {len(order)}")), b.get("input")
+                uses[uid] = (b.get("name"), inp if isinstance(inp, dict) else {})
+                order.append(uid)
             elif b.get("type") == "tool_result":
                 c = b.get("content")
                 s = c if isinstance(c, str) else json.dumps(c, ensure_ascii=False)
-                results[b.get("tool_use_id")] = (s, bool(b.get("is_error")))
+                results[str(b.get("tool_use_id"))] = (s, bool(b.get("is_error")))
                 # the same result as the text the session saw (a list of blocks: their texts, one after the other)
-                plain[b.get("tool_use_id")] = c if isinstance(c, str) else "\n".join(
+                plain[str(b.get("tool_use_id"))] = c if isinstance(c, str) else "\n".join(
                     str(x.get("text", "")) for x in (c if isinstance(c, list) else []) if isinstance(x, dict))
             elif b.get("type") == "text" and t == "assistant":
-                texts.append(b.get("text", ""))
+                texts.append(str(b.get("text") or ""))
             elif b.get("type") == "text" and t == "user":
-                injected.append(b.get("text", ""))
+                injected.append(str(b.get("text") or ""))
     if final is None and texts:
         final = texts[-1]
     return {"uses": uses, "order": order, "results": results, "final": final or "", "cost": cost,
@@ -442,7 +452,7 @@ def grade(path: Path, case: dict, name: str = "", imports: str | None = None, ar
     """G1 to G4 and the layers of v2.12.24 of one transcript for one case (a dict of usage_cases.json). arm and
     plugin (the folder given to --plugin-dir) are for the isolation; without an arm it is not judged."""
     p = parse(path)
-    skills = [inp.get("skill", "") for n, inp in (p["uses"][i] for i in p["order"]) if n == "Skill"]
+    skills = [str(inp.get("skill") or "") for n, inp in (p["uses"][i] for i in p["order"]) if n == "Skill"]
     written, executed, outputs = {}, [], []        # file path -> content now; (Python code run, output, failed)
     for i in p["order"]:
         tool, inp = p["uses"][i]
@@ -650,6 +660,8 @@ def run(a, session=one_session) -> int:
           f"cap US$ {a.max_cost_usd} at list price")
     if skipped:
         print(f"not run (none of their arms was asked): {', '.join(skipped)}")
+    if not todo:
+        sys.exit("no session to run: the cases have none of the arms asked, or --runs is below 1")
     if a.dry_run:
         for c, arm, i in todo:
             print(f"  {c} [{arm}] run {i}: {prefix}{cases[c]['prompt'][:70]}...")
@@ -671,56 +683,67 @@ def run(a, session=one_session) -> int:
             print(f"injected copy for {c} at {dst}: {injected[c][1]}")
     imports = skill_import_pattern(plugin / "scripts")
     commit = _commit()
-    spent, blind, code, why, done = 0.0, 0, EXIT_COMPLETE, "", 0
+    spent, blind, code, why, done, failed = 0.0, 0, EXIT_COMPLETE, "", 0, 0
     not_valid = {arm: 0 for arm in ARMS}
-    with (out / "runs.jsonl").open("a", encoding="utf-8") as log:
-        for case, arm, i in todo:
-            for attempt in ("", "b"):                                       # "b": the one repetition of a session
-                if a.max_cost_usd is not None and spent >= a.max_cost_usd:      # a cap of 0 starts no session
-                    print(f"cap reached (US$ {spent:.2f}): stopping before {case} [{arm}] run {i}")
-                    code, why = EXIT_CAP, f"the cap of US$ {a.max_cost_usd} was reached"
+    try:
+        with (out / "runs.jsonl").open("a", encoding="utf-8") as log:
+            for case, arm, i in todo:
+                for attempt in ("", "b"):                                       # "b": the one repetition of a session
+                    if a.max_cost_usd is not None and spent >= a.max_cost_usd:      # a cap of 0 starts no session
+                        print(f"cap reached (US$ {spent:.2f}): stopping before {case} [{arm}] run {i}")
+                        code, why = EXIT_CAP, f"the cap of US$ {a.max_cost_usd} was reached"
+                        break
+                    if blind >= 2:
+                        # a session cut off (a timeout) has no result event and no cost: with two in a row the cap cannot
+                        # be enforced, and every session would run whatever the cap
+                        print(f"two sessions in a row ended without a cost: stopping before {case} [{arm}] run {i} (the "
+                              f"cap of US$ {a.max_cost_usd} cannot be enforced; raise --timeout or check the sessions)")
+                        code, why = EXIT_NO_COST, "two sessions in a row ended without a cost"
+                        break
+                    tag = f"{case}__{arm}__run{i}{attempt}"
+                    dest = out / "runs" / f"{tag}.jsonl"
+                    copy = injected[case][0] if arm == "injected" else plugin
+                    t0 = time.time()
+                    rc = session(copy, out / "work" / tag, dest, prefix + cases[case]["prompt"], a.timeout,
+                                 files=data[case], arm=arm)
+                    g = grade(dest, cases[case], case, imports, arm, None if arm == "none" else copy)
+                    spent += g["cost"] or 0.0
+                    blind = blind + 1 if g["cost"] is None else 0
+                    rec = {"label": a.label, "prefix": prefix.strip(), "version": manifest["version"], "commit": commit,
+                           "run": i, "attempt": 2 if attempt else 1, "transcript": dest.name, "plugin": str(copy),
+                           "injected": injected[case][1] if arm == "injected" else None, "rc": rc,
+                           "seconds": round(time.time() - t0), **g}
+                    log.write(json.dumps(rec, ensure_ascii=False) + "\n")
+                    log.flush()
+                    print(json.dumps({k: v for k, v in rec.items() if k not in ("init", "A_detail")}, ensure_ascii=False))
+                    if g["valid"] is True:
+                        not_valid[arm] = 0
+                        done += 1
+                        failed += rc != 0 or g["cost"] is None
+                        break
+                    not_valid[arm] += 1
+                    print(f"not valid ({g['invalid_why']}): {tag} is left out of the rates"
+                          + ("" if attempt else "; running it again once"))
+                    if not_valid[arm] >= 2:
+                        print(f"two sessions in a row of the arm '{arm}' were not valid: stopping the round (the isolation "
+                              "of this arm does not hold on this computer; see invalid_why in runs.jsonl)")
+                        code, why = EXIT_ISOLATION, f"two sessions in a row of the arm '{arm}' were not valid"
+                        break
+                if code != EXIT_COMPLETE:
                     break
-                if blind >= 2:
-                    # a session cut off (a timeout) has no result event and no cost: with two in a row the cap cannot
-                    # be enforced, and every session would run whatever the cap
-                    print(f"two sessions in a row ended without a cost: stopping before {case} [{arm}] run {i} (the "
-                          f"cap of US$ {a.max_cost_usd} cannot be enforced; raise --timeout or check the sessions)")
-                    code, why = EXIT_NO_COST, "two sessions in a row ended without a cost"
-                    break
-                tag = f"{case}__{arm}__run{i}{attempt}"
-                dest = out / "runs" / f"{tag}.jsonl"
-                copy = injected[case][0] if arm == "injected" else plugin
-                t0 = time.time()
-                rc = session(copy, out / "work" / tag, dest, prefix + cases[case]["prompt"], a.timeout,
-                             files=data[case], arm=arm)
-                g = grade(dest, cases[case], case, imports, arm, None if arm == "none" else copy)
-                spent += g["cost"] or 0.0
-                blind = blind + 1 if g["cost"] is None else 0
-                rec = {"label": a.label, "prefix": prefix.strip(), "version": manifest["version"], "commit": commit,
-                       "run": i, "attempt": 2 if attempt else 1, "transcript": dest.name, "plugin": str(copy),
-                       "injected": injected[case][1] if arm == "injected" else None, "rc": rc,
-                       "seconds": round(time.time() - t0), **g}
-                log.write(json.dumps(rec, ensure_ascii=False) + "\n")
-                log.flush()
-                print(json.dumps({k: v for k, v in rec.items() if k not in ("init", "A_detail")}, ensure_ascii=False))
-                if g["valid"] is True:
-                    not_valid[arm] = 0
-                    done += 1
-                    break
-                not_valid[arm] += 1
-                print(f"not valid ({g['invalid_why']}): {tag} is left out of the rates"
-                      + ("" if attempt else "; running it again once"))
-                if not_valid[arm] >= 2:
-                    print(f"two sessions in a row of the arm '{arm}' were not valid: stopping the round (the isolation "
-                          "of this arm does not hold on this computer; see invalid_why in runs.jsonl)")
-                    code, why = EXIT_ISOLATION, f"two sessions in a row of the arm '{arm}' were not valid"
-                    break
-            if code != EXIT_COMPLETE:
-                break
+    except BaseException:                          # claude not found, Ctrl-C: the sessions already paid for are not lost
+        print(summary(out))
+        print(f"ROUND INTERRUPTED: {done} of {len(todo)} planned sessions have a valid record (runs.jsonl)")
+        raise
     print(f"spent (list price): US$ {spent:.2f}")
     print(summary(out))
+    head = "ROUND STOPPED"
+    if code == EXIT_COMPLETE and (blind >= 2 or failed):       # every session was started, but not every one ended well
+        head = "ROUND ENDED"
+        code, why = ((EXIT_NO_COST, "the last two sessions ended without a cost") if blind >= 2 else
+                     (EXIT_ERRORS, f"{failed} session(s) ended with an error or were cut off"))
     print(f"round complete: {done} of {len(todo)} planned sessions have a valid record" if code == EXIT_COMPLETE else
-          f"ROUND STOPPED, {why}: {done} of {len(todo)} planned sessions have a valid record, {len(todo) - done} missing "
+          f"{head}, {why}: {done} of {len(todo)} planned sessions have a valid record, {len(todo) - done} missing "
           f"(exit code {code})")
     return code
 
@@ -740,6 +763,13 @@ def records(out: Path) -> list[dict]:
     return recs
 
 
+def other_graders(recs: list[dict]) -> str:
+    """A line when some record was graded by another version of the graders, or "" (v2.12.31)."""
+    was = sorted({str(r.get("grader", "before-2.12.24")) for r in recs} - {GRADER})
+    return "" if not was else (f"Graded by another version of the graders ({', '.join(was)}; this is {GRADER}), which may "
+                               "read a session with no skill line by another rule: run `regrade` first.")
+
+
 def no_line(r: dict) -> bool:
     """Of a record that counts: a session of an arm with the skill whose scripts printed no line saying which copy they
     ran."""
@@ -750,7 +780,9 @@ def counted(recs: list[dict]) -> tuple[list[dict], list[dict]]:
     """(the records that count, the valid ones that do not). One record counts per case, arm and repetition: the first
     valid one. In a round of v2.12.31 or later there is no other; in an older round graded again, a session of the arm
     "injected" with no line had been run again because it was not valid then, and counting both would give that arm more
-    sessions than the other. A round before v2.12.24 (not judged) has one record per repetition and all count."""
+    sessions than the other. A round before v2.12.24 (not judged) has one record per repetition and all count. In
+    such an older round the comparison of the confirmed sessions has fewer than were confirmed: a confirmed repetition is not
+    put in the place of a first attempt with no line."""
     first, extra, seen = [], [], set()
     for r in recs:
         if r["valid"] is not True and r["judged"]:
@@ -834,9 +866,12 @@ def summary(out: Path) -> str:
     recs = records(out)
     rs, extra = counted(recs)
     lines = _table(rs, recs)
+    if other_graders(recs):
+        lines += ["", other_graders(recs)]
     if any(map(no_line, rs)):
         lines += ["", "The same with the confirmed sessions only, in every arm (secondary: the sessions left out are those "
-                  "that left the skill's script skeleton):", "", *_table([r for r in rs if not no_line(r)], recs)]
+                  "that left the skill's script skeleton, which happened after the arm was assigned, so what is left is not "
+                  "an estimate of the effect of an arm; the arm \"none\" loses none):", "", *_table([r for r in rs if not no_line(r)], recs)]
     if extra:
         lines += ["", f"Not counted: {len(extra)} valid session(s) run again under the rule of an older version, whose "
                   "first attempt counts now: " + ", ".join(r["transcript"] for r in extra)]
@@ -885,13 +920,14 @@ def compare(out: Path, key: str = "G4", a: str = "skill", b: str = "none", alpha
     cannot reject whatever happens, and the text says so."""
     if key in FLAGS:
         raise SystemExit(f"'{key}' is a flag of presence, to read by hand: it is not a grade to compare")
-    valid = [r for r in counted(records(out))[0] if r["valid"] is True and r["arm"] in (a, b)]
+    every = records(out)
+    valid = [r for r in counted(every)[0] if r["valid"] is True and r["arm"] in (a, b)]
     loose = {x: sum(no_line(r) for r in valid if r["arm"] == x) for x in (a, b)}
-    if confirmed_only:
-        valid = [r for r in valid if not no_line(r)]
     recs = [r for r in valid if r.get(key) is not None]
     if not recs:
         raise SystemExit(f"no valid record of {out} has the grade '{key}'")
+    if confirmed_only:                             # none left: a comparison with no pair, not an error
+        valid, recs = ([r for r in x if not no_line(r)] for x in (valid, recs))
     odd = [r for r in recs if not isinstance(r[key], bool)]
     if odd:
         raise SystemExit(f"the grade '{key}' must be true or false: {odd[0].get('transcript')} has {odd[0][key]!r} "
@@ -910,6 +946,7 @@ def compare(out: Path, key: str = "G4", a: str = "skill", b: str = "none", alpha
     n_ba = sum(by[(c, i, b)] and not by[(c, i, a)] for c, i in pairs)
     res = {"key": key, "a": a, "b": b, "pairs": len(pairs), "n_ab": n_ab, "n_ba": n_ba, "per_case": per_case,
            "ungraded": len(valid) - len(recs), "no_line": loose, "confirmed_only": confirmed_only,
+           "graders": other_graders([r for r in every if r["arm"] in (a, b)]),
            "p_exact": None, "share_ci": None, "min_p": min(1.0, 2 * 0.5 ** len(pairs)) if pairs else None,
            "alpha": alpha, "route": None}
     if n_ab + n_ba:
@@ -929,6 +966,13 @@ def compare_text(res: dict) -> str:
         L.append("  sessions whose scripts printed no line saying which copy they ran: "
                  + ", ".join(f"{x} {n}" for x, n in res["no_line"].items())
                  + (" (left out here)" if res["confirmed_only"] else " (they count here)"))
+    if res["confirmed_only"]:
+        L.append("  what leaves a session out happened after the arm was assigned: not an estimate of the effect of the arm, "
+                 "only a look at the sessions that kept the skeleton"
+                 + (f"; only '{a if b == 'none' else b}' loses sessions, for the arm 'none' has no such line to print"
+                    if "none" in (a, b) else ""))
+    if res.get("graders"):
+        L.append("  " + res["graders"])
     L += [f"  {c}: {a} {d[a]}/{d['pairs']}, {b} {d[b]}/{d['pairs']}" for c, d in sorted(res["per_case"].items())]
     if res.get("ungraded"):
         L.append(f"  {res['ungraded']} valid session(s) of the two arms have no grade '{key}' and are in no pair")
@@ -970,6 +1014,8 @@ def main(argv=None) -> int:
     g.add_argument("--case", required=True)
     g.add_argument("--cases-file", default=str(CASES_FILE))
     g.add_argument("--arm", choices=ARMS, help="judge the isolation for this arm (from the transcript's init event)")
+    g.add_argument("--plugin-dir", help="with --arm: the plugin copy the session was given; without it, a script that ran "
+                                        "another copy cannot be told from one that ran this one")
     s = sub.add_parser("summary", help="rebuild the table of a results folder")
     s.add_argument("out")
     rg = sub.add_parser("regrade", help="grade the saved transcripts of a results folder again (no session)")
@@ -988,7 +1034,7 @@ def main(argv=None) -> int:
         return run(a)
     if a.cmd == "grade":
         cases = load_cases(Path(a.cases_file))
-        print(json.dumps(grade(Path(a.path), cases[a.case], a.case, arm=a.arm), ensure_ascii=False, indent=1))
+        print(json.dumps(grade(Path(a.path), cases[a.case], a.case, arm=a.arm, plugin=a.plugin_dir), ensure_ascii=False, indent=1))
         return 0
     if a.cmd == "regrade":
         regrade(Path(a.out), Path(a.cases_file))

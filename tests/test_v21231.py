@@ -80,16 +80,22 @@ else:
     print("SKIP the three places, the files of v2.12.30, the text of the licence and its name: a later release is current")
 
 notices = read("THIRD_PARTY_NOTICES.md")
-MIT = notices.split("```\n")[1] if notices.count("```\n") == 2 else ""
-check("THIRD_PARTY_NOTICES.md names HonestDiD, its source, its version and the file that adapts it, and has the MIT licence "
-      "of the package in full, with its copyright line (SHA-256 of the text of its LICENSE.md)",
-      lambda: all(x in notices for x in ("HonestDiD", "https://github.com/asheshrambachan/HonestDiD", "0.2.8",
-                                         "scripts/did_sensitivity.py"))
-      and "Copyright (c) 2023 HonestDiD authors" in MIT
-      and sha(MIT.encode("utf-8")) == "b078399db100ae6c110a56c6a08fad7d8e4a2ddba9a766bd69e2ba7ef7dc9dd6", sha(MIT.encode("utf-8")))
-adapted = {m.lower() for f in files if f.endswith(".py") for m in re.findall(r"adapted from (\w+)", read(f))} - {"it"}
-check("every package a script says it is adapted from has its notice (today: HonestDiD)",
-      "honestdid" in adapted and all(a in notices.lower() for a in adapted), adapted)
+blocks = notices.split("```\n")
+WORKS = {"HonestDiD": ("https://github.com/asheshrambachan/HonestDiD", "0.2.8", "scripts/did_sensitivity.py",
+                       "Copyright (c) 2023 HonestDiD authors", "b078399db100ae6c110a56c6a08fad7d8e4a2ddba9a766bd69e2ba7ef7dc9dd6"),
+         "robomit": ("https://github.com/cran/robomit", "1.0.7", "scripts/specification.py", "Copyright (c) 2020 ETH Zurich",
+                     "b7a6e2237e71bbfb13ed5c2dc8ce16cf54b74f14456abcf78790c11cdabfdc61")}
+for k, (name, (url, ver, file, holder, digest)) in enumerate(WORKS.items()):
+    check(f"THIRD_PARTY_NOTICES.md: {name}, its source, its version, the file that has its code, and the MIT licence in full with "
+          "its copyright line (SHA-256 of the text)",
+          lambda: len(blocks) == 5 and all(x in blocks[2 * k] for x in (f"## {name}", url, ver, file)) and holder in blocks[2 * k + 1]
+          and "The above copyright notice and this permission notice shall be included in all" in blocks[2 * k + 1]
+          and sha(blocks[2 * k + 1].encode("utf-8")) == digest, [sha(b.encode("utf-8")) for b in blocks[1::2]])
+# what the scripts say of where their code comes from: "adapted from X", or "as/exactly as X" computes or chooses it, X a package
+source = re.compile(r"adapted from (\w+)|exactly as (robomit|\w+DiD)\b|as (robomit)\b")
+adapted = {next(x for x in m if x).lower() for f in files if f.endswith(".py") for m in source.findall(read(f))} - {"it"}
+check("the packages a script says its code was adapted from, or written as in, have their notice (HonestDiD and robomit)",
+      adapted == {"honestdid", "robomit"} and all(f"## {a}" in notices.lower() for a in adapted), adapted)
 same = {"LICENSE.txt": raw("LICENSE"), "THIRD_PARTY_NOTICES.md": raw("THIRD_PARTY_NOTICES.md")}
 check("the two files are in econometrics/ too, the same bytes as at the root",
       all(b and raw("econometrics/" + n) == b for n, b in same.items()))
@@ -101,15 +107,16 @@ with tempfile.TemporaryDirectory() as t:
     copied = {n: (Path(t) / "p" / n).read_bytes().replace(b"\r\n", b"\n") if (Path(t) / "p" / n).is_file() else b"" for n in same}
 check("  ... and in a copy of the plugin (what an installation has)", copied == same, {n: len(b) for n, b in copied.items()})
 
-says_mit = re.compile(r"MIT\s+(?:#\s*)?repository|repository is MIT|\[MIT\]\(LICENSE\)|\"license\": \"MIT\"")
+says_mit = re.compile(r"(?i)MIT\s+(?:#\s*)?repository|repository is MIT|(?:this|the) (?:project|code|skill|plugin|repository) is "
+                      r"(?:released |published |available )?under the MIT|\[MIT\]\(LICENSE\)|\"license\": \"MIT\"")
 texts = [p for p in ROOT.rglob("*") if p.is_file() and p.suffix in (".py", ".md", ".ipynb", ".R", ".yml", ".json", ".txt", ".sh")
          and not {".git", "__pycache__", ".cache", "routing-results"} & set(p.relative_to(ROOT).parts)
          and p.name not in ("CHANGELOG.md", Path(__file__).name)]
 left = [p.relative_to(ROOT).as_posix() for p in texts if says_mit.search(p.read_text(encoding="utf-8", errors="replace"))]
-check("no text outside the CHANGELOG calls this repository MIT (the pattern sees the five forms v2.12.30 had)",
+check("no text outside the CHANGELOG calls this repository MIT (the pattern sees the five forms v2.12.30 had and one more)",
       left == [] and len(texts) > 200 and all(says_mit.search(x) for x in (
           "out of this MIT repository)", "to keep this MIT\n# repository clean", "and this repository is MIT: only",
-          "[MIT](LICENSE) — free to use", '"license": "MIT"')), (left, len(texts)))
+          "[MIT](LICENSE) — free to use", '"license": "MIT"', "This project is released under the MIT licence")), (left, len(texts)))
 rd = read("README.md")
 lic = rd.split("\n## License\n", 1)[-1]
 check("the README: the licence by its name with a link, noncommercial, versions up to v2.12.30 under MIT, the notice; it no "
@@ -117,6 +124,19 @@ check("the README: the licence by its name with a link, noncommercial, versions 
       lambda: "[PolyForm Strict License 1.0.0](LICENSE)" in lic and "noncommercial" in lic and "up to v2.12.30" in lic
       and "[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)" in lic and "Fork the repository" not in rd
       and "including commercially" not in rd and "open for use" not in rd, lic[:400])
+check("  ... and its summary has the limits of the licence: not redistributed or changed, a written permission for commercial "
+      "use, no pull requests for now",
+      lambda: "for noncommercial purposes, and not redistributed or changed" in lic and "The licence text is what counts" in lic
+      and "Commercial use, also inside a company, needs a written permission of the author" in lic
+      and "Pull requests are not accepted for now: the licence does not allow changed versions." in rd
+      and all(f"{n}" in lic for n in WORKS), lic[:700])
+if CURRENT:
+    import data_files
+    import usage_evals as ue
+    check("the numbers of the CHANGELOG entry that the code fixes: the seconds of the waits and the exit codes of `run`",
+          lambda: f"over {sum(data_files.WAITS_CI)} seconds" in entry and len(data_files.WAITS_CI) == 5
+          and f"{ue.EXIT_ISOLATION}, stopped by the isolation; {ue.EXIT_NO_COST}, two sessions in a row without a cost; {ue.EXIT_CAP}, "
+              f"the cost cap; {ue.EXIT_ERRORS}, a session ended with an error or was cut off" in entry, entry[:200])
 
 print(f"\n{sum(ok)}/{len(ok)} checks passed")
 sys.exit(0 if all(ok) else 1)
