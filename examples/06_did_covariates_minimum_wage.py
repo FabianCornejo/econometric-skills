@@ -6,7 +6,7 @@
 #
 # **Data.** `mpdta`, the county panel of Callaway & Sant'Anna (2021): 500 counties, log teen
 # employment (`lemp`), log population in 2000 (`lpop`, time-invariant) and the first treated
-# year (`first.treat`, 0 = never). It ships with the R package `did` (GPL); to keep this MIT
+# year (`first.treat`, 0 = never). It ships with the R package `did` (GPL); to keep this
 # repository clean of it, the example downloads the CSV copy distributed with the MIT-licensed
 # Python port `csdid` once and caches it.
 #
@@ -17,20 +17,19 @@
 # %%
 import io
 import contextlib
-import urllib.request
 from pathlib import Path
 
 import numpy as np
 
 from _setup import *  # noqa: F401,F403
 import causal as ca
+import data_files
 import reporting as rp
 
-URL = "https://raw.githubusercontent.com/d2cml-ai/csdid/main/data/mpdta.csv"
 cache = Path(".cache") / "mpdta.csv"          # examples run from the examples/ folder
 if not cache.exists():
     cache.parent.mkdir(exist_ok=True)
-    urllib.request.urlretrieve(URL, cache)
+    cache.write_bytes(data_files.read("mpdta.csv"))      # pinned to a commit and checked by SHA-256
 d = pd.read_csv(cache)
 print(d.shape, "| counties by first treated year:", d.groupby("first.treat")["countyreal"].nunique().to_dict())
 
