@@ -813,60 +813,11 @@ def study_card(path: str = "study_card.json", amend: bool = False, reason: str |
     return out
 
 
-def _typed_number(name: str, x):
-    """A finite real number as a plain int or float; anything else is a ValueError that names the entry."""
-    if isinstance(x, np.ndarray) and x.ndim == 0:
-        x = x[()]
-    if isinstance(x, (bool, np.bool_)) or not isinstance(x, (int, float, np.integer, np.floating)):
-        raise ValueError(f"values[{name}] must be a number, a list of numbers or a dict of numbers, not of type "
-                         f"`{type(x).__name__}`")
-    x = x.item() if isinstance(x, (np.integer, np.floating)) else x
-    if isinstance(x, float) and not np.isfinite(x):
-        raise ValueError(f"values[{name}] is {x}: only finite numbers can be recorded")
-    return x
-
-
-def _typed_values(values) -> dict:
-    """v2.12.30: values= of run_manifest, checked; name -> {"value": as given, in plain types, "sha256": of its JSON}."""
-    if values is None:
-        return {}
-    if not isinstance(values, dict):
-        raise ValueError(f"values must be a dict (name -> number, list of numbers or dict of numbers), not of type "
-                         f"`{type(values).__name__}`")
-
-    def _names(pairs, where):
-        named = {}
-        for kk, vv in pairs:
-            sk = str(kk)
-            if sk in named:
-                raise ValueError(f"{where} has two names that are the same as text ({named[sk][0]!r} and {kk!r}): "
-                                 "give each value a name of its own")
-            named[sk] = (kk, vv)
-        return {sk: vv for sk, (_, vv) in named.items()}
-
-    out = {}
-    for key, v in _names(values.items(), "values").items():
-        if isinstance(v, pd.Series) and not v.index.equals(pd.RangeIndex(len(v))):
-            v = dict(v.items())                       # a Series with labels keeps them (r1 S3-1)
-        if isinstance(v, dict):
-            plain = {kk: _typed_number(f"{key!r}][{kk!r}", vv)
-                     for kk, vv in _names(v.items(), f"values[{key!r}]").items()}
-        elif isinstance(v, (list, tuple, pd.Series)) or (isinstance(v, np.ndarray) and v.ndim >= 1):
-            if isinstance(v, np.ndarray) and v.ndim != 1:
-                raise ValueError(f"values[{key!r}] must be one-dimensional, not of shape {v.shape}")
-            plain = [_typed_number(f"{key!r}][{i}", vv) for i, vv in enumerate(list(v))]
-        else:
-            plain = _typed_number(repr(key), v)
-        text = json.dumps(plain, sort_keys=True, separators=(",", ":"), allow_nan=False)
-        out[key] = {"value": plain, "sha256": hashlib.sha256(text.encode("utf-8")).hexdigest()}
-    return out
-
-
 def run_manifest(data: dict | pd.DataFrame | None = None, files: list | None = None, seed=None,
                  results: dict | None = None, notes: str = "", path: str | None = None, show: bool = True,
-                 study_card: str | None = None, simulated: bool = False, values: dict | None = None) -> dict:
+                 study_card: str | None = None, simulated: bool = False) -> dict:
     """What another person needs to reproduce a number: sha256 of every data set used (DataFrames
-    by content, files byte by byte, numbers passed in values=), the versions of Python, the numerical packages and this
+    by content, files byte by byte), the versions of Python, the numerical packages and this
     skill, the random seed, the platform and the time, plus the headline results. Two runs that
     print the same hashes and versions should give the same numbers; if a number changes,
     compare manifests first. path='manifest.json' also writes it to disk.
@@ -886,7 +837,6 @@ def run_manifest(data: dict | pd.DataFrame | None = None, files: list | None = N
                        "ci_high", "p" and "n" are kept, and what JSON cannot hold becomes text
       "notes"          str
       "simulated"      bool
-      "values"         dict, name -> keys ["value", "sha256"], values= as given and its sorted-JSON hash (v2.12.30)
       "study_card"     dict with keys ["path", "sha256", "sha256_recomputed", "intact", "created_utc", "amendments",
                        "amendment_reasons", "edited_by_hand"] ("amendments" a count here) when study_card= names a
                        card that can be read, else None (a missing or unreadable card is also a warning)
@@ -898,12 +848,8 @@ def run_manifest(data: dict | pd.DataFrame | None = None, files: list | None = N
     (reporting.study_card), and a card edited by hand is a warning; data passed without the source file
     in files= is a notice, because the DataFrame hash changes with any cleaning step and the file hash is
     what lets another person check they start from the same data; simulated=True says the data were
-    simulated in the script (no file to hash: the seed reproduces them) and silences that notice. values= (v2.12.30)
-    takes name -> a number, a list of numbers or a dict of numbers (a pandas Series with labels is kept as a dict
-    of them) and keeps each as given, its type included (12 and 12.0 have different hashes), with the sha256 of its
-    JSON with sorted keys and no spaces; a number that is not finite, a text or a bool there is an error, and so
-    are two names that are the same as text. data= takes None, a DataFrame or a dict of DataFrames, and anything
-    else there is an error. A path in
+    simulated in the script (no file to hash: the seed reproduces them) and silences that notice. data= takes None,
+    a DataFrame or a dict of DataFrames, and anything else there is an error (v2.12.30). A path in
     files= that does not exist is recorded as "missing" and is a warning. A card that cannot be read is a
     warning, not an error, so the manifest is still written. Every finding is in `warnings`, with one of the seven
     codes of the block above (v2.12.26).
@@ -928,12 +874,10 @@ def run_manifest(data: dict | pd.DataFrame | None = None, files: list | None = N
         frames = data
     else:
         raise ValueError(f"data must be a DataFrame or a dict of DataFrames (name -> DataFrame), not of type "
-                         f"`{type(data).__name__}`; numbers the user typed go in values= (name -> number)")
+                         f"`{type(data).__name__}`")
     for k, v in frames.items():
         if not isinstance(v, pd.DataFrame):
-            raise ValueError(f"data[{k!r}] is of type `{type(v).__name__}`, not a DataFrame: data= takes DataFrames; "
-                             f"numbers the user typed go in values= (values={{{k!r}: ...}}), with no DataFrame and no file")
-    typed = _typed_values(values)
+            raise ValueError(f"data[{k!r}] is of type `{type(v).__name__}`, not a DataFrame: data= takes DataFrames")
     man = {
         "created_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "skill_version": SKILL_VERSION,
@@ -947,7 +891,6 @@ def run_manifest(data: dict | pd.DataFrame | None = None, files: list | None = N
         "results": {},
         "notes": notes,
         "simulated": bool(simulated),
-        "values": typed,
     }
     for p in _PACKAGES:
         try:
@@ -1020,8 +963,6 @@ def run_manifest(data: dict | pd.DataFrame | None = None, files: list | None = N
             _out(f"  data {k}: {v['rows']}x{v['cols']}, sha256 {v['sha256'][:16]}…")
         for k, v in man["files"].items():
             _out(f"  file {k}: sha256 {v[:16]}…")
-        for k, v in man["values"].items():
-            _out(f"  values {k}: {_short(json.dumps(v['value']), 60)}, sha256 {v['sha256'][:16]}…")
         if man["study_card"]:
             sc = man["study_card"]
             _out(f"  study card {sc['path']}: sha256 {str(sc['sha256'])[:16]}…, created {sc['created_utc']}, "
@@ -1351,7 +1292,7 @@ def cross_check(estimates, se: float | None = None, tol_se: float = 1.0, rel_tol
       "table"          DataFrame, one row per route, one column named by label (default: columns ["estimate"])
       "spread"         float, max minus min of the estimates (NaN with one route)
       "spread_pair"    tuple (route with the smallest estimate, route with the largest, the first in order on a tie),
-                       None with one route or a spread of zero (v2.12.30)
+                       None with one route or a spread that is zero or not finite (v2.12.30)
       "to_first"       Series, each route minus the first route (after routes with no number are dropped), None
                        with one route (v2.12.30)
       "agree"          bool, or None when nothing was checked
@@ -1369,8 +1310,8 @@ def cross_check(estimates, se: float | None = None, tol_se: float = 1.0, rel_tol
     and the result says so instead of reporting agreement. Pass the headline number first: with three
     or more routes the printed line and a disagreement name the two routes that make the spread and the
     distance of each route to the first (v2.12.30), so a spread made by two checks of each other is not
-    read as a distance from the headline number. When the first route has no number, the line says so and
-    names the route the distances are measured from.
+    read as a distance from the headline number. When the first route has no number and two or more routes
+    have one, the line says so (and, with three or more, names the route the distances are measured from).
 
     What was checked (v2.3.7, result["kind"]): with se, routes are different methods or assumptions
     (kind "method"), an independent check of the result. Without se they must agree to rel_tol, which
@@ -1420,7 +1361,8 @@ def cross_check(estimates, se: float | None = None, tol_se: float = 1.0, rel_tol
                 "agree": None, "criterion": "not checked", "kind": None, "weak": False, "null": False, "note": "",
                 "warnings": [msg]}
     spread = float(s.max() - s.min())
-    pair = (str(s.idxmin()), str(s.idxmax())) if spread > 0 else None
+    pair = (str(s.idxmin()), str(s.idxmax())) if np.isfinite(spread) and spread > 0 else None
+    first_missing = bool(pd.isna(s_all.iloc[0]))
     to_first = s - s.iloc[0]
     if se is not None and np.isfinite(se) and se > 0:
         kind = "method"
@@ -1436,9 +1378,12 @@ def cross_check(estimates, se: float | None = None, tol_se: float = 1.0, rel_tol
         def _dist(v):
             return f"{v:+.4g}" + (f" ({v / se:+.2f} SE)" if kind == "method" else "")
         first = (f"the first route ({s_all.index[0]}) has no number; distance to the first route with one ({s.index[0]})"
-                 if len(s_all) and s_all.index[0] != s.index[0] else f"distance to the first route ({s.index[0]})")
-        where = ((f"; the spread is between {pair[0]} and {pair[1]}" if pair else "; the routes are equal")
-                 + f"; {first}: " + ", ".join(f"{k} {_dist(v)}" for k, v in to_first.iloc[1:].items()))
+                 if first_missing else f"distance to the first route ({s.index[0]})")
+        lead = (f"; the spread is between {pair[0]} and {pair[1]}" if pair else
+                "; the routes are equal" if spread == 0 else "")
+        where = lead + f"; {first}: " + ", ".join(f"{k} {_dist(v)}" for k, v in to_first.iloc[1:].items())
+    elif first_missing:
+        where = f"; the first route ({s_all.index[0]}) has no number: the check is between {s.index[0]} and {s.index[1]}"
     warns = [] if agree else [_finding(
         "warning", f"Independent routes disagree on the {label}: " + ", ".join(f"{k} {v:.6g}" for k, v in s.items())
         + f" (spread {spread:.4g}, required {crit}{where})",

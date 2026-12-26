@@ -8,6 +8,7 @@ Run from the repository root:  python3 tests/test_reporting.py
 """
 import contextlib
 import hashlib
+import inspect
 import io
 import json
 import sys
@@ -385,7 +386,8 @@ def _note(models, **kw):
     return [i for i in tab.index if "tandard errors" in str(i)], tab
 
 
-with _w.catch_warnings():
+import warnings as _w30  # noqa: E402
+with _w30.catch_warnings():
     _w.simplefilter("ignore")
     _cases = [
         ("OLS nonrobust", _smf.ols("y ~ x", _d).fit(), "Conventional (non-robust) standard errors in parentheses"),
@@ -606,7 +608,8 @@ def _err15(f, *a, **kw):
     return "no error"
 
 
-with _w.catch_warnings():
+import warnings as _w30  # noqa: E402
+with _w30.catch_warnings():
     _w.simplefilter("ignore")
     _g15 = np.random.default_rng(21215)
     _d15 = pd.DataFrame({"x": _g15.normal(size=300), "w": _g15.normal(size=300), "g": _g15.integers(0, 15, 300)})
@@ -640,7 +643,8 @@ check("v2.12.15: one type for every column stays one row; a note written by hand
       and _hand.attrs.get("se_note", ["attrs has no se_note"]) == ["SEs clustered by firm"] and _hand.index[-2] == "SEs clustered by firm",
       (_same.attrs, _hand.attrs))
 
-with _w.catch_warnings():
+import warnings as _w30  # noqa: E402
+with _w30.catch_warnings():
     _w.simplefilter("ignore")
     _y15 = _g15.normal(1, 2, 200)
     _ml = _est15.mle(lambda t, y: _st15.norm.logpdf(y, t[0], np.exp(t[1])), [0.0, 0.0], args=(_y15,), names=["mu", "lns"])
@@ -678,7 +682,8 @@ check("v2.12.15 coef_table: a DataFrame with estimate, se, p is read as coef, se
             and rp.COEF_TABLE_ACCEPTS in _err15(rp.coef_table, pd.DataFrame({"estimate": [1.0], "p": [0.5]}))),
       _err15(rp.coef_table, pd.DataFrame({"estimate": [1.0], "p": [0.5]})))
 
-with _w.catch_warnings():
+import warnings as _w30  # noqa: E402
+with _w30.catch_warnings():
     _w.simplefilter("ignore")
     import statsmodels.api as _sm15
     from arch import arch_model as _am15
@@ -748,7 +753,8 @@ _fs = {"scalar": _err15(rp.regression_table, {"(1)": _m1}, fe_rows={"Firm FE": T
 check("v2.12.15 (r1) regression_table: fe_rows or extra_rows given as True, a generator or a number is refused with "
       "the skill's message (it was TypeError: object of type 'bool' has no len())",
       all(v.startswith("the row ") and "needs a list with one value per model (1)" in v for v in _fs.values()), _fs)
-with _w.catch_warnings():
+import warnings as _w30  # noqa: E402
+with _w30.catch_warnings():
     _w.simplefilter("ignore")
     _dn = _try15(lambda: _est15.delta_method(lambda t: [np.exp(t[0]), 3.0], _ml["params"].to_numpy(), _ml["cov"].to_numpy(),
                                               names=["exp_mu", "const"], show=False))
@@ -767,7 +773,8 @@ _nl2 = _try15(lambda: rp.regression_table({"(1)": _m1}, se_note=["SEs clustered 
 check("v2.12.15 (r1) regression_table: se_note given as a list writes one row per text (it printed the list's repr)",
       _ok15(lambda: list(_nl2.index[-3:-1]) == ["SEs clustered by firm", "40 clusters"]
             and _nl2.attrs.get("se_note") == ["SEs clustered by firm", "40 clusters"]), _nl2)
-with _w.catch_warnings():
+import warnings as _w30  # noqa: E402
+with _w30.catch_warnings():
     _w.simplefilter("ignore")
     import statsmodels.api as _sm15
     from statsmodels.tsa.api import VAR as _VAR15
@@ -825,7 +832,8 @@ check("v2.12.15 (r2) regression_table with exponentiate: '(n/a)' and its note go
       _ok15(lambda: _t3.iloc[0]["m"] == "1.000" and _t3.iloc[1]["m"] == "(n/a)" and _t3.iloc[2]["m"] == ""
             and _t3.iloc[3]["m"] == "" and _t3.to_string().count("(n/a)") == 2),
       None if _t3 is None else _t3.to_string())
-with _w.catch_warnings():
+import warnings as _w30  # noqa: E402
+with _w30.catch_warnings():
     _w.simplefilter("ignore")
     from statsmodels.tsa.exponential_smoothing.ets import ETSModel as _ETS15
     _yb2 = _g15.integers(0, 2, 300)
@@ -2735,8 +2743,9 @@ rp._QUIET_SHOWN.clear()
 
 
 # ---------------------------------------------------------------------------------------------------------------
-# v2.12.30: values= in run_manifest (numbers the user typed: ENT-29, RESP-30) and the spread located in cross_check
-# (ENT-28). The hashes are checked against JSON texts written here by hand, not against the module's helper.
+# v2.12.30: data= of run_manifest takes None, a DataFrame or a dict of DataFrames (ENT-29: a dict of numbers there stopped
+# with an error of pandas), and the spread of cross_check is located (ENT-28). Decision E after the review r2: values=
+# did not go in, so the signature and the notice are those of v2.12.29.
 def _ok30(f):
     """f() run with every exception turned into False, so a mutant that raises is a FAIL line, not a crash."""
     try:
@@ -2756,128 +2765,37 @@ def _err30(f):
     return None
 
 
-def _h30(text):
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
-
-
-_v30, _o30 = quiet(rp.run_manifest, values={"visits": 40, "rates": [0.25, 0.3], "by_store": {"b": 2, "a": 1.5}},
-                   results={"k": 12})
-check("v2.12.30: values= keeps each value as given, with the sha256 of its JSON with sorted keys and no spaces "
-      "(hashes of '40', '[0.25,0.3]' and '{\"a\":1.5,\"b\":2}' computed here)",
-      _ok30(lambda: _v30["values"] == {"visits": {"value": 40, "sha256": _h30("40")},
-                                       "rates": {"value": [0.25, 0.3], "sha256": _h30("[0.25,0.3]")},
-                                       "by_store": {"value": {"b": 2, "a": 1.5}, "sha256": _h30('{"a":1.5,"b":2}')}}),
-      _v30.get("values"))
-check("v2.12.30: values= is a source: no finding at all with values only (no no_source_file, no file asked)",
-      _ok30(lambda: _v30["warnings"] == [] and _v30["simulated"] is False and _v30["data"] == {}
-            and _v30["files"] == {}), _v30.get("warnings"))
-check("v2.12.30: show=True prints each value with its name and the start of its hash",
-      _ok30(lambda: "  values visits: 40, sha256 " + _h30("40")[:16] + "…" in _o30.splitlines()
-            and "  values by_store: {\"b\": 2, \"a\": 1.5}, sha256 " + _h30('{"a":1.5,"b":2}')[:16] + "…"
-            in _o30.splitlines()), _o30)
-check("v2.12.30: the same numbers give the same hash with the keys in another order, and numpy scalars and arrays "
-      "give the hash of the plain numbers",
-      _ok30(lambda: rp.run_manifest(values={"by_store": {"a": 1.5, "b": 2}}, show=False)["values"]["by_store"]["sha256"]
-            == _h30('{"a":1.5,"b":2}')
-            and rp.run_manifest(values={"v": np.int64(40)}, show=False)["values"]["v"] == {"value": 40, "sha256": _h30("40")}
-            and rp.run_manifest(values={"r": np.array([0.25, 0.3])}, show=False)["values"]["r"]["sha256"]
-            == _h30("[0.25,0.3]")
-            and type(rp.run_manifest(values={"v": np.float64(0.5)}, show=False)["values"]["v"]["value"]) is float))
-check("v2.12.30: one number changed changes the hash",
-      _ok30(lambda: rp.run_manifest(values={"visits": 41}, show=False)["values"]["visits"]["sha256"] == _h30("41")
-            != _h30("40")))
-with tempfile.TemporaryDirectory() as _d30:
-    _p30 = Path(_d30) / "m.json"
-    quiet(rp.run_manifest, values={"visits": 40}, path=str(_p30))
-    check("v2.12.30: the values are in the file written by path=, as given",
-          _ok30(lambda: json.loads(_p30.read_text(encoding="utf-8"))["values"]
-                == {"visits": {"value": 40, "sha256": _h30("40")}}))
 _df30 = pd.DataFrame({"conversions": [12], "visits": [40]})
 _n30 = rp.run_manifest(data={"counts": _df30}, show=False)
-check("v2.12.30: a DataFrame without files= still gets no_source_file, with the action of v2.12.29, word for word "
-      "(decision D after the review r1: the measured sentence about values= did not go in)",
+check("v2.12.30: a DataFrame without files= still gets no_source_file, with the action of v2.12.29, word for word",
       _ok30(lambda: [w["code"] for w in _n30["warnings"]] == ["no_source_file"]
             and _n30["warnings"][0]["action"] == "pass the file(s) the data were read from, files=[DATA_FILE], so the "
             "raw input can be checked (simulated=True when the data were simulated in the script)"),
       _n30.get("warnings"))
-check("v2.12.30: values= does not silence no_source_file for a DataFrame passed next to it; simulated=True still does",
-      _ok30(lambda: [w["code"] for w in rp.run_manifest(data={"c": _df30}, values={"v": 1}, show=False)["warnings"]]
-            == ["no_source_file"]
-            and rp.run_manifest(data={"c": _df30}, simulated=True, show=False)["warnings"] == []
-            and rp.run_manifest(data={"c": _df30}, values={"v": 1}, simulated=True, show=False)["warnings"] == []))
-for _lab30, _bad30 in (("a dict", {"conversions": 12, "visits": 40}), ("a list", [12, 40]), ("a number", 12),
-                       ("None", None), ("a Series", pd.Series([12, 40]))):
+check("v2.12.30: run_manifest has the parameters of v2.12.29 and no values key (decision E)",
+      _ok30(lambda: list(inspect.signature(rp.run_manifest).parameters) == [
+          "data", "files", "seed", "results", "notes", "path", "show", "study_card", "simulated"]
+          and "values" not in _n30))
+for _lab30, _bad30, _ty30 in (("a dict", {"conversions": 12, "visits": 40}, "dict"), ("a list", [12, 40], "list"),
+                              ("a number", 12, "int"), ("None", None, "NoneType"),
+                              ("a Series", pd.Series([12, 40]), "Series")):
     _m30 = _err30(lambda: rp.run_manifest(data={"counts": _bad30}, show=False))
-    check(f"v2.12.30: {_lab30} as a value of data= is the skill's ValueError, which names the entry and points to values=",
-          _m30 is not None and "data['counts']" in _m30 and "not a DataFrame" in _m30 and "values=" in _m30, _m30)
-_m30 = _err30(lambda: rp.run_manifest(data=[12, 40], show=False))
-check("v2.12.30: data= that is neither a DataFrame nor a dict is the skill's ValueError, pointing to values=",
-      _m30 is not None and "data must be a DataFrame or a dict of DataFrames" in _m30 and "values=" in _m30, _m30)
+    check(f"v2.12.30: {_lab30} as a value of data= is the skill's ValueError, which names the entry and its type",
+          _m30 == f"data['counts'] is of type `{_ty30}`, not a DataFrame: data= takes DataFrames", _m30)
 # review r1 S2-1: a Series or an array stopped with the error of pandas or numpy, and [], 0, "" and False passed in
-# silence (as on main); now each is the skill's error, with its type named
+# silence (as on main); now each is the skill's error, with its type named and nothing more (review r2 S2-1)
 for _lab30, _bad30, _ty30 in (("a Series", pd.Series([12, 40]), "Series"), ("an array", np.array([12, 40]), "ndarray"),
                               ("an empty list", [], "list"), ("0", 0, "int"), ("an empty text", "", "str"),
                               ("False", False, "bool")):
     _m30 = _err30(lambda: rp.run_manifest(data=_bad30, show=False))
     check(f"v2.12.30 (r1 S2-1): {_lab30} as data= is the skill's ValueError, naming the type `{_ty30}`",
-          _m30 is not None and "data must be a DataFrame or a dict of DataFrames" in _m30
-          and f"not of type `{_ty30}`" in _m30, _m30)
+          _m30 == f"data must be a DataFrame or a dict of DataFrames (name -> DataFrame), not of type `{_ty30}`", _m30)
 check("v2.12.30 (r1 S2-1): data=None and data={} are still accepted, with no data recorded",
       _ok30(lambda: rp.run_manifest(data=None, show=False)["data"] == {}
             and rp.run_manifest(data={}, show=False)["data"] == {}))
-_m30 = _err30(lambda: rp.run_manifest(data={"n": None}, show=False))
-check("v2.12.30 (r1 S3-2): the message for a value of data= names its type in backticks",
-      _m30 is not None and "data['n'] is of type `NoneType`, not a DataFrame" in _m30, _m30)
 check("v2.12.30: a DataFrame alone and a dict of DataFrames are still accepted (no error, the hash recorded)",
       _ok30(lambda: rp.run_manifest(data=_df30, simulated=True, show=False)["data"]["data"]["rows"] == 1
             and rp.run_manifest(data={"c": _df30}, simulated=True, show=False)["data"]["c"]["cols"] == 2))
-for _lab30, _vals30, _word30 in (("NaN", {"x": float("nan")}, "only finite numbers"),
-                                 ("inf in a list", {"x": [1.0, float("inf")]}, "only finite numbers"),
-                                 ("-inf in a dict", {"x": {"a": -np.inf}}, "only finite numbers"),
-                                 ("a text", {"x": "12"}, "must be a number"),
-                                 ("a bool", {"x": True}, "must be a number"),
-                                 ("a nested list", {"x": [[1, 2]]}, "must be a number"),
-                                 ("None", {"x": None}, "must be a number"),
-                                 ("a 2-d array", {"x": np.ones((2, 2))}, "one-dimensional")):
-    _m30 = _err30(lambda: rp.run_manifest(values=_vals30, show=False))
-    check(f"v2.12.30: {_lab30} in values= is the skill's ValueError ('{_word30}', naming values[...])",
-          _m30 is not None and _word30 in _m30 and "values[" in _m30, _m30)
-_m30 = _err30(lambda: rp.run_manifest(values=[12, 40], show=False))
-check("v2.12.30: values= that is not a dict is the skill's ValueError",
-      _m30 is not None and "values must be a dict" in _m30, _m30)
-# review r1 S3-1, S3-2, S3-3: a Series with labels keeps them; a tuple, a Series with the default index and a 0-d array;
-# names that are the same as text; the type is part of what is kept (hashes of the JSON texts written here)
-check("v2.12.30 (r1 S3-1): a Series with labels is kept as a dict of them, and the order of the labels does not "
-      "change the hash",
-      _ok30(lambda: rp.run_manifest(values={"s": pd.Series({"B": 120, "A": 100})}, show=False)["values"]["s"]
-            == {"value": {"B": 120, "A": 100}, "sha256": _h30('{"A":100,"B":120}')}
-            and rp.run_manifest(values={"s": pd.Series({"A": 100, "B": 120})}, show=False)["values"]["s"]["sha256"]
-            == _h30('{"A":100,"B":120}')))
-check("v2.12.30 (r1 S3-1): a tuple and a Series with the default index are kept as lists; a 0-d array as a number",
-      _ok30(lambda: rp.run_manifest(values={"t": (12, 40)}, show=False)["values"]["t"]
-            == {"value": [12, 40], "sha256": _h30("[12,40]")}
-            and rp.run_manifest(values={"s": pd.Series([12, 40])}, show=False)["values"]["s"]
-            == {"value": [12, 40], "sha256": _h30("[12,40]")}
-            and rp.run_manifest(values={"z": np.array(12)}, show=False)["values"]["z"]
-            == {"value": 12, "sha256": _h30("12")}))
-for _lab30, _vals30, _where30b in (("at the top", {1: 5, "1": 6}, "values has two names"),
-                                   ("inside a dict", {"a": {1: 5, "1": 6}}, "values['a'] has two names")):
-    _m30 = _err30(lambda: rp.run_manifest(values=_vals30, show=False))
-    check(f"v2.12.30 (r1 S3-2): two names that are the same as text {_lab30} are the skill's ValueError",
-          _m30 is not None and _where30b in _m30 and "the same as text" in _m30, _m30)
-_m30 = _err30(lambda: rp.run_manifest(values={"x": None}, show=False))
-check("v2.12.30 (r1 S3-2): the message for a value of values= that is not a number names its type in backticks",
-      _m30 is not None and "not of type `NoneType`" in _m30, _m30)
-check("v2.12.30 (r1 S3-3): the type is kept: 12 and 12.0 are recorded as given, with the hashes of '12' and '12.0'",
-      _ok30(lambda: rp.run_manifest(values={"v": 12}, show=False)["values"]["v"]["sha256"] == _h30("12")
-            and rp.run_manifest(values={"v": 12.0}, show=False)["values"]["v"] == {"value": 12.0, "sha256": _h30("12.0")}))
-_l30, _lo30 = quiet(rp.run_manifest, values={"long": list(range(40))})
-_line30 = [l for l in _lo30.splitlines() if l.startswith("  values long: ")]
-check("v2.12.30 (r1 S3-6): a long value is shortened in the printed line (at most 60 characters, with '...'), not in the "
-      "manifest",
-      _ok30(lambda: len(_line30) == 1 and "..." in _line30[0]
-            and len(_line30[0].split("  values long: ", 1)[1].split(", sha256 ")[0]) <= 60
-            and _l30["values"]["long"]["value"] == list(range(40))), _line30)
 
 # cross_check: the case of the v2.12.28 validation (the two checks disagree with each other, each within 1 SE of the
 # headline number). Distances worked here: -1.12126 - (-1.155) = 0.03374, 0.03374 / 0.06127 = 0.551;
@@ -2914,12 +2832,34 @@ check("v2.12.30: a route with no number is dropped before the first route is tak
       _ok30(lambda: list(_cn30["to_first"].index) == ["b", "c", "d"] and _cn30["to_first"].tolist() == [0.0, 1.0, 3.0]
             and "the first route (a) has no number; distance to the first route with one (b): c +1 (+1.00 SE), "
                 "d +3 (+3.00 SE)" in _cn30["warnings"][0]["message"]))
-_cn2 = rp.cross_check({"a": np.nan, "b": 1.0, "c": 1.5}, se=0.2, show=False)
-_cn2r = rp.cross_check({"b": 1.0, "c": 1.5}, se=0.2, show=False)
-check("v2.12.30 (r1 S3-6): three routes with one NaN are two routes: the message is the one of the two routes, with no "
-      "pair and no distances",
+_cn2 = rp.cross_check({"a": 1.0, "b": np.nan, "c": 1.5}, se=0.2, show=False)
+_cn2r = rp.cross_check({"a": 1.0, "c": 1.5}, se=0.2, show=False)
+check("v2.12.30 (r1 S3-6): three routes with a NaN that is not the first are two routes: the message is the one of the "
+      "two routes, with no pair and no distances",
       _ok30(lambda: _cn2["warnings"][0]["message"] == _cn2r["warnings"][0]["message"]
-            and "distance" not in _cn2["warnings"][0]["message"]))
+            and "distance" not in _cn2["warnings"][0]["message"] and "no number" not in _cn2["warnings"][0]["message"]))
+_cm4 = rp.cross_check({"a": 1.0, "b": np.nan, "c": 1.4, "d": 1.2}, se=0.1, show=False)
+check("v2.12.30 (r2 S3-8): four routes with a NaN in the middle: distances to the first route, and no word about a first "
+      "route with no number",
+      _ok30(lambda: "the spread is between a and c; distance to the first route (a): c +0.4 (+4.00 SE), d +0.2 (+2.00 SE))"
+            in _cm4["warnings"][0]["message"] and "no number" not in _cm4["warnings"][0]["message"]))
+_cd3, _cd3o = quiet(rp.cross_check, pd.Series({"dr": np.nan, "reg": 0.3, "ipw": 0.1}), se=0.05)
+check("v2.12.30 (r2 S2-2): three routes with the first NaN (att_gt's dr/reg/ipw) say that the first route has no number, "
+      "in the line and in the message",
+      _ok30(lambda: "  the first route (dr) has no number: the check is between reg and ipw" in _cd3o.splitlines()
+            and _cd3["warnings"][0]["message"].endswith(
+                "(spread 0.2, required within 1 SE (0.05); the first route (dr) has no number: the check is between reg "
+                "and ipw)")), _cd3o)
+_cdu = rp.cross_check(pd.Series([np.nan, 1.0, 1.4, 1.2], index=["a", "a", "b", "c"]), se=0.1, show=False)
+check("v2.12.30 (r2 S3-4): a first route with no number is found by its position, also with a repeated label",
+      _ok30(lambda: "the first route (a) has no number; distance to the first route with one (a)"
+            in _cdu["warnings"][0]["message"]))
+import warnings as _w30  # noqa: E402
+with _w30.catch_warnings():
+    _w30.simplefilter("ignore", RuntimeWarning)
+    _cinf = rp.cross_check({"a": np.inf, "b": np.inf, "c": np.inf}, se=0.1, show=False)
+check("v2.12.30 (r2 S3-4): routes that are all inf (spread not finite) are not called equal, and have no pair",
+      _ok30(lambda: _cinf["spread_pair"] is None and "equal" not in _cinf["warnings"][0]["message"]))
 _ct30 = rp.cross_check({"a": 1.0, "b": 1.4, "c": 1.2}, se=0.1, tol_se=2.0, show=False)
 check("v2.12.30 (r1 S3-6): the distances in SE are divided by se, not by tol_se * se (tol_se 2: +0.4 is +4.00 SE)",
       _ok30(lambda: "distance to the first route (a): b +0.4 (+4.00 SE), c +0.2 (+2.00 SE)"
