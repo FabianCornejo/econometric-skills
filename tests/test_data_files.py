@@ -13,16 +13,20 @@ Run from the repository root:  python3 tests/test_data_files.py
 import contextlib
 import hashlib
 import io
+import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import urllib.error
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "econometrics" / "scripts"))
 sys.path.insert(0, str(ROOT / "tools"))
+import _console  # noqa: E402,F401  (strings with characters cp1252 cannot encode; test_windows_console)
 import data_files as df  # noqa: E402
 
 ok = []
@@ -200,6 +204,21 @@ check("the workflow, in the two jobs that run the suites and the examples: the c
                   and t.count("continue-on-error: true") == 2 for t in jobs.values())
       and all(len(k) == 2 and len(set(k)) == 1 and "runner.os" in k[0] and "hashFiles(" in k[0] for k in key.values())
       and "'tools/data_files.json'" in key["test"][0] and "'econometric skills/tools/data_files.json'" in key["windows"][0], key)
+
+lone = tmp / "alone"                               # the tool with a list of one file, already in a folder named with an arrow
+arrow = tmp / "dados → teste"
+lone.mkdir()
+arrow.mkdir()
+digest = hashlib.sha256(BLOB).hexdigest()
+shutil.copy(ROOT / "tools" / "data_files.py", lone)
+(lone / "data_files.json").write_text(json.dumps({"files": {"f.csv": {"url": "http://127.0.0.1:9/f.csv", "sha256": digest}}}),
+                                      encoding="utf-8")
+(arrow / f"{digest[:16]}-f.csv").write_bytes(BLOB)
+pr = subprocess.run([sys.executable, str(lone / "data_files.py")], capture_output=True, timeout=120,
+                    env={**os.environ, "ECONOMETRICS_TEST_DATA": str(arrow), "PYTHONIOENCODING": "cp1252:strict", "PYTHONUTF8": "0"})
+check("the command with a cp1252 output and a folder whose name has a sign cp1252 lacks: exit 0, with ? for the sign",
+      pr.returncode == 0 and b"ok f.csv: " in pr.stdout and b"dados ? teste" in pr.stdout,
+      (pr.returncode, pr.stdout[-200:], pr.stderr[-200:]))
 
 # ----------------------------------------------------------------------------------- 5. nothing downloads by itself
 direct = re.compile(r"urlretrieve\(|urlopen\(|requests\.get\(|raw\.githubusercontent\.com|read_\w+\(\s*[\"']https?:")

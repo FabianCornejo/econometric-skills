@@ -107,4 +107,5 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    sys.stdout.reconfigure(errors="replace")            # the folder may have a sign a cp1252 console lacks
     sys.exit(main())
