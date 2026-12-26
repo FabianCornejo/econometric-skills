@@ -1475,6 +1475,15 @@ check("the docstring and evals/README.md: the secondary comparison is not an est
       "it is not an estimate of the effect of an arm" in docs31["docstring"] and "so it is not an estimate of the effect of an arm" in docs31["evals/README.md"]
       and "11 against 12 in the measurement of v2.12.30" in docs31["docstring"] and "the arms had 11 and 12 valid sessions" in docs31["evals/README.md"])
 
+short = {x: attempt(lambda: ue.grade(transcript([("skill", "econometrics:econometrics"), ("write", "ic.py", SCRIPT), ("run", "py ic.py", "econometrics skill 9.9.9\n0.757")],
+                                                GOOD, init=init_event(x)), P1, "P1", None, x, PLUGIN_AT), {}) for x in ("skill", "injected")}
+check("a script that kept the skeleton and shortened its line to the version, with no folder (a session of the smoke test of "
+      "v2.12.31), is 'no line' and counts, in both arms; the texts say 'did not print the line', not that the session left the skeleton",
+      all(v.get("line") == "no line" and v.get("valid") is True and v.get("G2") is True for v in short.values())
+      and "whose scripts did not print the skill's line" in t7 and "the sessions that printed the line" in attempt(lambda: ue.compare_text(c7c), "")
+      and "left the skill's script skeleton" not in t7 and "or kept it and shortened its line" in docs31["docstring"]
+      and "or kept it and shortened the line" in docs31["evals/README.md"], {k: (v.get("line"), v.get("valid"), v.get("G2")) for k, v in short.items()})
+
 # ----------------------------------------------------------------------------------- 9. regrade, compare
 before = (out3 / "runs.jsonl").read_text(encoding="utf-8")
 strict = tmp / "cases_strict.json"

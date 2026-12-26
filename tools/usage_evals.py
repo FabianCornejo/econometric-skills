@@ -36,8 +36,9 @@ Since v2.12.24 a round has arms, and each transcript gets more layers, all witho
             in a row in one arm stop the round. Without an `init` event the isolation is unknown (None), not valid.
     line    whether the session's scripts printed the skeleton's line saying which copy they ran, read by the same rule
             in "skill" and "injected" (v2.12.31): "confirmed" when they did and it is the copy, "no line" when they
-            printed none (a session that left the skeleton), "not isolated" when the session is not valid. A session
-            with no line counts in both arms, is not run again and stops nothing; the summary has it in the column
+            printed none (the session left the skeleton, or kept it and shortened its line), "not isolated" when the
+            session is not valid. A session with no line counts in both arms, is not run again and stops nothing; the
+            summary has it in the column
             "not confirmed" and gives the rates a second time with the confirmed sessions only, and `compare` does the
             same. The first is the comparison. In "injected" nothing says that such a session ran the changed line,
             which pulls a difference between "injected" and "skill" towards zero. The second leaves sessions out by
@@ -897,7 +898,7 @@ def summary(out: Path) -> str:
         lines += ["", bad_ends(rs)]
     if any(map(no_line, rs)):
         lines += ["", "The same with the confirmed sessions only, in every arm (secondary: the sessions left out are those "
-                  "that left the skill's script skeleton, which happened after the arm was assigned, so what is left is not "
+                  "whose scripts did not print the skill's line, which happened after the arm was assigned, so what is left is not "
                   "an estimate of the effect of an arm; the arm \"none\" loses none):", "", *_table([r for r in rs if not no_line(r)], recs)]
     if extra:
         lines += ["", f"Not counted: {len(extra)} valid session(s) run again under the rule of an older version, whose "
@@ -995,7 +996,7 @@ def compare_text(res: dict) -> str:
                  + (" (left out here)" if res["confirmed_only"] else " (they count here)"))
     if res["confirmed_only"]:
         L.append("  what leaves a session out happened after the arm was assigned: not an estimate of the effect of the arm, "
-                 "only a look at the sessions that kept the skeleton"
+                 "only a look at the sessions that printed the line"
                  + (f"; only a session of '{a if b == 'none' else b}' can be the reason, for the arm 'none' has no such line to "
                     "print, and it leaves with its pair" if "none" in (a, b) else ""))
     if res.get("graders"):
