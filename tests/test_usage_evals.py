@@ -1159,7 +1159,7 @@ check("a round where every session of the arm injected and one of the arm skill 
       lambda: rc7 == 0 and len(CALLS31) == len(recs7) == 6 and all(r["valid"] is True and r["attempt"] == 1 for r in recs7)
       and "running it again" not in buf.getvalue()
       and sorted((r["arm"], r["line"]) for r in recs7) == [("injected", "no line")] * 3 + [("skill", "confirmed")] * 2
-      + [("skill", "no line")], (rc7, CALLS31, [(r["arm"], r["line"]) for r in recs7]))
+      + [("skill", "no line")], (rc7, CALLS31, [(r["arm"], r.get("line")) for r in recs7]))
 check("  ... the summary has two tables: the main one with every session (n 3 and 3; not confirmed 3 in injected and 1 in "
       "skill; G4 1 and 3), the second with the confirmed ones only (skill n 2, G4 2; injected n 0); a round with no "
       "such session has one table",
