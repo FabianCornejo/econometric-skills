@@ -8,7 +8,7 @@ What is checked here, each by a route other than the implementation's formulas:
   1. the published Darfur table (sensemakr README; Cinelli-Hazlett 2020, Table 1 and Figure 2), from the
      summary statistics printed in sensemakr's own example;
   2. R's sensemakr 0.1.6: tools/r_reference/ovb_bounds_v26_reference.R, run on notebook 1; Darfur through the
-     summary statistics it exports (the data are GPL-3 and stay out of this MIT repository) and
+     summary statistics it exports (the data are GPL-3 and stay out of this repository) and
      tests/data/ovb_v26.csv through the whole function, from a fitted model;
   3. known parameter: a confounder Z orthogonal to X is built in the sample with partial R² exactly r2dz_x (with D)
      and r2yz_dx (with Y given D); refitting the OLS with Z gives the adjusted estimate (Z of one sign) or the

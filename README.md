@@ -86,7 +86,8 @@ evals/        blind-test prompts and results history
 tools/        routing_evals.py: routing evals in a clean and a crowded skill listing;
               usage_evals.py: sessions graded by where the numbers came from (the skill's function or not),
                               in arms with and without the plugin;
-              answer_audit.py: the checklist of a session's answer against what its scripts printed
+              answer_audit.py: the checklist of a session's answer against what its scripts printed;
+              data_files.py: the data the tests and example 06 download (pinned, checked by SHA-256)
 dist/         econometrics.skill, the packaged skill
 ```
 
@@ -130,12 +131,16 @@ for t in tests/test_*.py; do python3 "$t"; done     # the full suite (needs requ
 
 ## Feedback and contributions
 
-The skill is open for use, testing and suggestions:
+The code is available to read and, for noncommercial purposes, to use (see [License](#license)); suggestions are welcome:
 
 - **Found a bug or a strange result?** Open an [issue](../../issues) describing the question asked, the data (or a simulated example) and the answer you got.
 - **Suggestion for a method, test or data source?** Also via an issue.
-- **Want to fix or extend something?** Fork the repository and open a pull request.
+- **Want to fix or extend something?** Describe it in an issue. Pull requests are not accepted for now: the licence does not allow changed versions.
 
 ## License
 
-[MIT](LICENSE) — free to use, including commercially, keeping the copyright notice.
+Copyright (c) 2026 Fabian Cornejo. Since v2.12.31 the code is available, not open source, under the [PolyForm Strict License 1.0.0](LICENSE): it may be used for noncommercial purposes, and not redistributed or changed. The licence text is what counts; this paragraph is a summary. Commercial use, also inside a company, needs a written permission of the author: ask in an [issue](../../issues).
+
+- Versions up to v2.12.30 were published under the MIT licence and stay under it.
+- The code adapted from the R package HonestDiD keeps its own MIT licence: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+- Both files are also in the plugin and in the packaged skill (`LICENSE.txt` and `THIRD_PARTY_NOTICES.md` in `econometrics/`).

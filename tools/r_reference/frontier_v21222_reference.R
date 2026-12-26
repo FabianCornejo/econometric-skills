@@ -2,7 +2,7 @@
 # frontier points and the tangency portfolio from R's quadprog::solve.QP (Goldfarb and Idnani 1983, dual active set).
 #
 # Runs once, on a machine with R; tests/test_finance_empirics.py reads the .json it writes (committed in output/, with
-# the .txt that records the R and quadprog versions). quadprog is GPL (>= 2) and this repository is MIT: only the
+# the .txt that records the R and quadprog versions). quadprog is GPL (>= 2) and this repository is not: only the
 # numbers it returns go to the output, no code or text of the package.
 # Data: written here, no file. Six assets, annual units; the same problem in daily units (everything divided by 252).
 #
