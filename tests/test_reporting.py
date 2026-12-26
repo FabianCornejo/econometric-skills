@@ -2924,10 +2924,10 @@ _ct30 = rp.cross_check({"a": 1.0, "b": 1.4, "c": 1.2}, se=0.1, tol_se=2.0, show=
 check("v2.12.30 (r1 S3-6): the distances in SE are divided by se, not by tol_se * se (tol_se 2: +0.4 is +4.00 SE)",
       _ok30(lambda: "distance to the first route (a): b +0.4 (+4.00 SE), c +0.2 (+2.00 SE)"
             in _ct30["warnings"][0]["message"]))
-_cz30 = rp.cross_check({"a": 1.0, "b": 1.3, "c": 1.2}, se=0.0, show=False)
 check("v2.12.30 (r1 S3-6): with se = 0 the check is of the implementation and the distances carry no SE",
-      _ok30(lambda: _cz30["kind"] == "implementation" and "distance to the first route (a): b +0.3, c +0.2"
-            in _cz30["warnings"][0]["message"] and "SE)" not in _cz30["warnings"][0]["message"]))
+      _ok30(lambda: (lambda r: r["kind"] == "implementation" and "distance to the first route (a): b +0.3, c +0.2"
+                     in r["warnings"][0]["message"] and "SE)" not in r["warnings"][0]["message"])(
+          rp.cross_check({"a": 1.0, "b": 1.3, "c": 1.2}, se=0.0, show=False))))
 _cy30 = rp.cross_check({"a": 1.0, "b": 1.3, "c": 1.3}, se=0.1, show=False)
 check("v2.12.30 (r1 S3-6): on a tie the first route in order is named (b, not c, for the largest)",
       _ok30(lambda: _cy30["spread_pair"] == ("a", "b") and "the spread is between a and b;"
