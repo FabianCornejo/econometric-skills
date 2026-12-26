@@ -48,7 +48,7 @@ import numpy as np
 import pandas as pd
 import _console  # noqa: F401  (Windows-safe console output, see _console.py)
 
-SKILL_VERSION = "2.12.29"
+SKILL_VERSION = "2.12.30"
 _PACKAGES = ("numpy", "pandas", "scipy", "statsmodels", "linearmodels", "arch", "scikit-learn")
 
 
@@ -848,7 +848,8 @@ def run_manifest(data: dict | pd.DataFrame | None = None, files: list | None = N
     (reporting.study_card), and a card edited by hand is a warning; data passed without the source file
     in files= is a notice, because the DataFrame hash changes with any cleaning step and the file hash is
     what lets another person check they start from the same data; simulated=True says the data were
-    simulated in the script (no file to hash: the seed reproduces them) and silences that notice. A path in
+    simulated in the script (no file to hash: the seed reproduces them) and silences that notice. data= takes None,
+    a DataFrame or a dict of DataFrames, and anything else there is an error (v2.12.30). A path in
     files= that does not exist is recorded as "missing" and is a warning. A card that cannot be read is a
     warning, not an error, so the manifest is still written. Every finding is in `warnings`, with one of the seven
     codes of the block above (v2.12.26).
@@ -865,7 +866,18 @@ def run_manifest(data: dict | pd.DataFrame | None = None, files: list | None = N
     The file of path= is written either way, before anything is printed."""
     if not isinstance(simulated, (bool, np.bool_)):
         raise ValueError("simulated must be True or False")
-    frames = {"data": data} if isinstance(data, pd.DataFrame) else (data or {})
+    if data is None:
+        frames = {}
+    elif isinstance(data, pd.DataFrame):
+        frames = {"data": data}
+    elif isinstance(data, dict):
+        frames = data
+    else:
+        raise ValueError(f"data must be a DataFrame or a dict of DataFrames (name -> DataFrame), not of type "
+                         f"`{type(data).__name__}`")
+    for k, v in frames.items():
+        if not isinstance(v, pd.DataFrame):
+            raise ValueError(f"data[{k!r}] is of type `{type(v).__name__}`, not a DataFrame: data= takes DataFrames")
     man = {
         "created_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "skill_version": SKILL_VERSION,
@@ -1279,6 +1291,10 @@ def cross_check(estimates, se: float | None = None, tol_se: float = 1.0, rel_tol
     Returns a dict (v2.7.2: keys exact, the same with one route):
       "table"          DataFrame, one row per route, one column named by label (default: columns ["estimate"])
       "spread"         float, max minus min of the estimates (NaN with one route)
+      "spread_pair"    tuple of the labels as given (route with the smallest estimate, route with the largest, the
+                       first in order on a tie), None with one route or a spread that is zero or not finite (v2.12.30)
+      "to_first"       Series, each route minus the first route (after routes with no number are dropped), None
+                       with one route (v2.12.30)
       "agree"          bool, or None when nothing was checked
       "criterion"      str, the rule used ("within 1 SE (0.2)", "not checked", ...)
       "null"           bool, the routes agree and every one is compatible with zero
@@ -1290,8 +1306,12 @@ def cross_check(estimates, se: float | None = None, tol_se: float = 1.0, rel_tol
                        "agreement_uninformative" or "check_weak"
 
     estimates: a dict or a pandas Series of numbers, e.g. att_gt's res["cross_check"] passed as
-    it is (a Series dr/reg/ipw). At least two routes are needed: with one, nothing was checked,
-    and the result says so instead of reporting agreement.
+    it is (a Series dr/reg/ipw; with est_method other than "dr", put the headline route first). At least two routes are needed: with one, nothing was checked,
+    and the result says so instead of reporting agreement. Pass the headline number first: with three
+    or more routes the printed line and a disagreement name the two routes that make the spread and the
+    distance of each route to the first (v2.12.30), so a spread made by two checks of each other is not
+    read as a distance from the headline number. When the first route has no number and two or more routes
+    have one, the line says so (and, with three or more, names the route the distances are measured from).
 
     What was checked (v2.3.7, result["kind"]): with se, routes are different methods or assumptions
     (kind "method"), an independent check of the result. Without se they must agree to rel_tol, which
@@ -1327,7 +1347,8 @@ def cross_check(estimates, se: float | None = None, tol_se: float = 1.0, rel_tol
         raise ValueError("alpha must be in (0, 1)")
     if isinstance(estimates, dict) and any(isinstance(v, dict) for v in estimates.values()):
         estimates = {k: (v.get("estimate") if isinstance(v, dict) else v) for k, v in estimates.items()}
-    s = pd.Series(estimates, dtype=float).dropna()
+    s_all = pd.Series(estimates, dtype=float)
+    s = s_all.dropna()
     if len(s) < 2:
         msg = _finding("warning", f"cross_check received {len(s)} route(s) for the {label}: nothing was verified",
                        "pass at least two independent computations (for att_gt: "
@@ -1336,9 +1357,13 @@ def cross_check(estimates, se: float | None = None, tol_se: float = 1.0, rel_tol
         if show:
             _out()
         _report_findings("cross_check", [msg], show)
-        return {"table": s.rename(label).to_frame(), "spread": np.nan, "agree": None, "criterion": "not checked",
-                "kind": None, "weak": False, "null": False, "note": "", "warnings": [msg]}
+        return {"table": s.rename(label).to_frame(), "spread": np.nan, "spread_pair": None, "to_first": None,
+                "agree": None, "criterion": "not checked", "kind": None, "weak": False, "null": False, "note": "",
+                "warnings": [msg]}
     spread = float(s.max() - s.min())
+    pair = (s.idxmin(), s.idxmax()) if np.isfinite(spread) and spread > 0 else None
+    first_missing = bool(pd.isna(s_all.iloc[0]))
+    to_first = s - s.iloc[0]
     if se is not None and np.isfinite(se) and se > 0:
         kind = "method"
         agree = spread <= tol_se * se
@@ -1348,9 +1373,20 @@ def cross_check(estimates, se: float | None = None, tol_se: float = 1.0, rel_tol
         scale = max(1.0, float(s.abs().max()))
         agree = spread <= rel_tol * scale
         crit = f"to a relative tolerance of {rel_tol:g}"
+    where = ""
+    if len(s) >= 3:
+        def _dist(v):
+            return f"{v:+.4g}" + (f" ({v / se:+.2f} SE)" if kind == "method" else "")
+        first = (f"the first route ({s_all.index[0]}) has no number; distance to the first route with one ({s.index[0]})"
+                 if first_missing else f"distance to the first route ({s.index[0]})")
+        lead = (f"; the spread is between {pair[0]} and {pair[1]}" if pair else
+                "; the routes are equal" if spread == 0 else "")
+        where = lead + f"; {first}: " + ", ".join(f"{k} {_dist(v)}" for k, v in to_first.iloc[1:].items())
+    elif first_missing:
+        where = f"; the first route ({s_all.index[0]}) has no number: the check is between {s.index[0]} and {s.index[1]}"
     warns = [] if agree else [_finding(
         "warning", f"Independent routes disagree on the {label}: " + ", ".join(f"{k} {v:.6g}" for k, v in s.items())
-        + f" (spread {spread:.4g}, required {crit})",
+        + f" (spread {spread:.4g}, required {crit}{where})",
         "report every route and the spread, find the assumption that separates them, and do not pick the most "
         "convenient number" if kind == "method" else
         "the same estimator computed twice should agree to numerical precision: look for a coding or data "
@@ -1380,12 +1416,15 @@ def cross_check(estimates, se: float | None = None, tol_se: float = 1.0, rel_tol
     note = ("" if kind == "method" else
             "same estimator computed twice: this verifies the arithmetic, not the method, and is not an independent "
             "confirmation; for a headline number add a route with a different method (pass se=).")
-    out = {"table": s.rename(label).to_frame(), "spread": spread, "agree": bool(agree), "criterion": crit, "null": null,
-           "kind": kind, "weak": weak, "note": note, "warnings": warns}
+    out = {"table": s.rename(label).to_frame(), "spread": spread, "spread_pair": pair, "to_first": to_first.rename(label),
+           "agree": bool(agree), "criterion": crit, "null": null, "kind": kind, "weak": weak, "note": note,
+           "warnings": warns}
     if show:
         head = "Independent check (different methods)" if kind == "method" else "Implementation check"
         _out(f"\n{head} of the {label}: " + ", ".join(f"{k} {v:.6g}" for k, v in s.items())
              + f" → {'agree' if agree else 'DISAGREE'} ({crit}; spread {spread:.4g})")
+        if where:
+            _out("  " + where[2:])
         if note:
             _out("  note: " + note)
     _report_findings("cross_check", warns, show)

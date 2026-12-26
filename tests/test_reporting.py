@@ -8,6 +8,7 @@ Run from the repository root:  python3 tests/test_reporting.py
 """
 import contextlib
 import hashlib
+import inspect
 import io
 import json
 import sys
@@ -2731,6 +2732,183 @@ if hasattr(_os, "fork"):
              and out.endswith(b"\n1\n"), (rc, out[-400:], err[-200:])))(*_sub27(_FORK27, "utf-8"))))
 else:
     say("SKIP v2.12.27 show=False in a process started by fork: this system has no fork (Windows)")
+rp._QUIET_SHOWN.clear()
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# v2.12.30: data= of run_manifest takes None, a DataFrame or a dict of DataFrames (ENT-29: a dict of numbers there stopped
+# with an error of pandas), and the spread of cross_check is located (ENT-28). Decision E after the review r2: values=
+# did not go in, so the signature and the notice are those of v2.12.29.
+def _ok30(f):
+    """f() run with every exception turned into False, so a mutant that raises is a FAIL line, not a crash."""
+    try:
+        return bool(f())
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _err30(f):
+    """The message of the ValueError raised by f(), or None (any other exception is not the skill's message)."""
+    try:
+        f()
+    except ValueError as e:
+        return str(e)
+    except Exception:  # noqa: BLE001
+        return None
+    return None
+
+
+_df30 = pd.DataFrame({"conversions": [12], "visits": [40]})
+_n30 = rp.run_manifest(data={"counts": _df30}, show=False)
+check("v2.12.30: a DataFrame without files= still gets no_source_file, with the action of v2.12.29, word for word",
+      _ok30(lambda: [w["code"] for w in _n30["warnings"]] == ["no_source_file"]
+            and _n30["warnings"][0]["action"] == "pass the file(s) the data were read from, files=[DATA_FILE], so the "
+            "raw input can be checked (simulated=True when the data were simulated in the script)"),
+      _n30.get("warnings"))
+check("v2.12.30: run_manifest has the parameters of v2.12.29 and no values key (decision E)",
+      _ok30(lambda: list(inspect.signature(rp.run_manifest).parameters) == [
+          "data", "files", "seed", "results", "notes", "path", "show", "study_card", "simulated"]
+          and "values" not in _n30))
+for _lab30, _bad30, _ty30 in (("a dict", {"conversions": 12, "visits": 40}, "dict"), ("a list", [12, 40], "list"),
+                              ("a number", 12, "int"), ("None", None, "NoneType"),
+                              ("a Series", pd.Series([12, 40]), "Series")):
+    _m30 = _err30(lambda: rp.run_manifest(data={"counts": _bad30}, show=False))
+    check(f"v2.12.30: {_lab30} as a value of data= is the skill's ValueError, which names the entry and its type",
+          _m30 == f"data['counts'] is of type `{_ty30}`, not a DataFrame: data= takes DataFrames", _m30)
+# review r1 S2-1: a Series or an array stopped with the error of pandas or numpy, and [], 0, "" and False passed in
+# silence (as on main); now each is the skill's error, with its type named and nothing more (review r2 S2-1)
+for _lab30, _bad30, _ty30 in (("a Series", pd.Series([12, 40]), "Series"), ("an array", np.array([12, 40]), "ndarray"),
+                              ("an empty list", [], "list"), ("0", 0, "int"), ("an empty text", "", "str"),
+                              ("False", False, "bool")):
+    _m30 = _err30(lambda: rp.run_manifest(data=_bad30, show=False))
+    check(f"v2.12.30 (r1 S2-1): {_lab30} as data= is the skill's ValueError, naming the type `{_ty30}`",
+          _m30 == f"data must be a DataFrame or a dict of DataFrames (name -> DataFrame), not of type `{_ty30}`", _m30)
+check("v2.12.30 (r1 S2-1): data=None and data={} are still accepted, with no data recorded",
+      _ok30(lambda: rp.run_manifest(data=None, show=False)["data"] == {}
+            and rp.run_manifest(data={}, show=False)["data"] == {}))
+check("v2.12.30: a DataFrame alone and a dict of DataFrames are still accepted (no error, the same hash recorded both "
+      "ways, 64 hex digits)",
+      _ok30(lambda: (lambda a, b: a["rows"] == 1 and b["cols"] == 2 and a["sha256"] == b["sha256"]
+                     and len(a["sha256"]) == 64 and int(a["sha256"], 16) >= 0)(
+          rp.run_manifest(data=_df30, simulated=True, show=False)["data"]["data"],
+          rp.run_manifest(data={"c": _df30}, simulated=True, show=False)["data"]["c"])))
+import collections  # noqa: E402
+_m30 = _err30(lambda: rp.run_manifest(data=collections.UserDict({"c": _df30}), show=False))
+check("v2.12.30 (r3 S3-4): a mapping that is not a dict (UserDict) as data= is the skill's ValueError, as the CHANGELOG says",
+      _m30 == "data must be a DataFrame or a dict of DataFrames (name -> DataFrame), not of type `UserDict`", _m30)
+
+# cross_check: the case of the v2.12.28 validation (the two checks disagree with each other, each within 1 SE of the
+# headline number). Distances worked here: -1.12126 - (-1.155) = 0.03374, 0.03374 / 0.06127 = 0.551;
+# -1.2135 - (-1.155) = -0.0585, -0.0585 / 0.06127 = -0.955.
+_cc30, _co30 = quiet(rp.cross_check, {"FE principal": -1.155, "FD": -1.12126, "DML": -1.2135}, se=0.06127,
+                     label="elasticity")
+_where30 = ("the spread is between DML and FD; distance to the first route (FE principal): FD +0.03374 (+0.55 SE), "
+            "DML -0.0585 (-0.95 SE)")
+check("v2.12.30: with three routes the pair that makes the spread is returned (smallest, largest), here two routes "
+      "that are not the first", _ok30(lambda: _cc30["spread_pair"] == ("DML", "FD")), _cc30.get("spread_pair"))
+check("v2.12.30: to_first is each route minus the first (0, +0.03374, -0.0585), named by label",
+      _ok30(lambda: list(_cc30["to_first"].index) == ["FE principal", "FD", "DML"]
+            and np.allclose(_cc30["to_first"].to_numpy(), [0.0, 0.03374, -0.0585], rtol=0, atol=1e-12)
+            and _cc30["to_first"].name == "elasticity"), _cc30.get("to_first"))
+check("v2.12.30: the printed line under the check names the pair and gives each distance, in SE with se",
+      _ok30(lambda: "  " + _where30 in _co30.splitlines()), _co30)
+check("v2.12.30: the routes_disagree message ends with the same pair and distances",
+      _ok30(lambda: _cc30["warnings"][0]["message"].endswith("(spread 0.09224, required within 1 SE (0.06127); "
+                                                              + _where30 + ")")), _cc30.get("warnings"))
+check("v2.12.30: what cross_check decides did not change (disagree, method, not null, not weak)",
+      _ok30(lambda: (_cc30["agree"], _cc30["kind"], _cc30["null"], _cc30["weak"]) == (False, "method", False, False)))
+_c4, _c4o = quiet(rp.cross_check, {"a": 2.0, "b": 1.0, "c": 1.5, "d": 1.9}, se=10.0)
+check("v2.12.30: with four routes that agree the line still names the pair (b, a) and the distances, first at the top",
+      _ok30(lambda: _c4["spread_pair"] == ("b", "a") and _c4["agree"] is True
+            and "  the spread is between b and a; distance to the first route (a): b -1 (-0.10 SE), c -0.5 (-0.05 SE), "
+                "d -0.1 (-0.01 SE)" in _c4o.splitlines()), _c4o)
+_ci30, _cio30 = quiet(rp.cross_check, {"a": 1.0, "b": 1.0, "c": 1.2})
+check("v2.12.30: without se (implementation check) the distances are given without SE",
+      _ok30(lambda: "  the spread is between a and c; distance to the first route (a): b +0, c +0.2" in _cio30.splitlines()
+            and "SE)" not in _cio30.split("WARNING")[0]), _cio30)
+_cn30 = rp.cross_check({"a": np.nan, "b": 1.0, "c": 2.0, "d": 4.0}, se=1.0, show=False)
+check("v2.12.30: a route with no number is dropped before the first route is taken (b is the first), and the line "
+      "says that the first route had no number (r1 S3-4)",
+      _ok30(lambda: list(_cn30["to_first"].index) == ["b", "c", "d"] and _cn30["to_first"].tolist() == [0.0, 1.0, 3.0]
+            and "the first route (a) has no number; distance to the first route with one (b): c +1 (+1.00 SE), "
+                "d +3 (+3.00 SE)" in _cn30["warnings"][0]["message"]))
+_cn2 = rp.cross_check({"a": 1.0, "b": np.nan, "c": 1.5}, se=0.2, show=False)
+_cn2r = rp.cross_check({"a": 1.0, "c": 1.5}, se=0.2, show=False)
+check("v2.12.30 (r1 S3-6): three routes with a NaN that is not the first are two routes: the message is the one of the "
+      "two routes, with no pair and no distances",
+      _ok30(lambda: _cn2["warnings"][0]["message"] == _cn2r["warnings"][0]["message"]
+            and "distance" not in _cn2["warnings"][0]["message"] and "no number" not in _cn2["warnings"][0]["message"]))
+_cm4 = rp.cross_check({"a": 1.0, "b": np.nan, "c": 1.4, "d": 1.2}, se=0.1, show=False)
+check("v2.12.30 (r2 S3-8): four routes with a NaN in the middle: distances to the first route, and no word about a first "
+      "route with no number",
+      _ok30(lambda: "the spread is between a and c; distance to the first route (a): c +0.4 (+4.00 SE), d +0.2 (+2.00 SE))"
+            in _cm4["warnings"][0]["message"] and "no number" not in _cm4["warnings"][0]["message"]))
+_cd3, _cd3o = quiet(rp.cross_check, pd.Series({"dr": np.nan, "reg": 0.3, "ipw": 0.1}), se=0.05)
+check("v2.12.30 (r2 S2-2): three routes with the first NaN (att_gt's dr/reg/ipw) say that the first route has no number, "
+      "in the line and in the message",
+      _ok30(lambda: "  the first route (dr) has no number: the check is between reg and ipw" in _cd3o.splitlines()
+            and _cd3["warnings"][0]["message"].endswith(
+                "(spread 0.2, required within 1 SE (0.05); the first route (dr) has no number: the check is between reg "
+                "and ipw)")), _cd3o)
+_cdu = rp.cross_check(pd.Series([np.nan, 1.0, 1.4, 1.2], index=["a", "a", "b", "c"]), se=0.1, show=False)
+check("v2.12.30 (r2 S3-4): a first route with no number is found by its position, also with a repeated label",
+      _ok30(lambda: "the first route (a) has no number; distance to the first route with one (a)"
+            in _cdu["warnings"][0]["message"]))
+import warnings as _w30  # noqa: E402
+with _w30.catch_warnings():
+    _w30.simplefilter("ignore", RuntimeWarning)
+    _cinf = rp.cross_check({"a": np.inf, "b": np.inf, "c": np.inf}, se=0.1, show=False)
+_cnn = rp.cross_check({"a": np.nan, "b": np.nan, "c": 1.0, "d": 1.4, "e": 1.2}, se=0.1, show=False)
+check("v2.12.30 (r3 S3-4): with the first two routes missing, the line names the first route (a) and the first route with "
+      "a number (c)",
+      _ok30(lambda: "the first route (a) has no number; distance to the first route with one (c): d +0.4 (+4.00 SE), "
+            "e +0.2 (+2.00 SE)" in _cnn["warnings"][0]["message"]))
+_cn42 = rp.cross_check({"a": np.nan, "b": 1.0, "c": np.nan, "d": 1.5}, se=0.2, show=False)
+check("v2.12.30 (r3 S3-4): four routes with the first and another missing leave two: the line says that the first has no "
+      "number and names the two that are checked",
+      _ok30(lambda: _cn42["warnings"][0]["message"].endswith(
+          "(spread 0.5, required within 1 SE (0.2); the first route (a) has no number: the check is between b and d)")))
+_cl30 = rp.cross_check(pd.Series([1.0, 1.3, 1.1]), se=0.1, show=False)
+check("v2.12.30 (r3 S3-3): spread_pair keeps the labels as given, so they index to_first (integer labels 0, 1)",
+      _ok30(lambda: _cl30["spread_pair"] == (0, 1) and abs(_cl30["to_first"][_cl30["spread_pair"][1]] - 0.3) < 1e-12))
+check("v2.12.30 (r2 S3-4): routes that are all inf (spread not finite) are not called equal, and have no pair",
+      _ok30(lambda: _cinf["spread_pair"] is None and "equal" not in _cinf["warnings"][0]["message"]))
+_ct30 = rp.cross_check({"a": 1.0, "b": 1.4, "c": 1.2}, se=0.1, tol_se=2.0, show=False)
+check("v2.12.30 (r1 S3-6): the distances in SE are divided by se, not by tol_se * se (tol_se 2: +0.4 is +4.00 SE)",
+      _ok30(lambda: "distance to the first route (a): b +0.4 (+4.00 SE), c +0.2 (+2.00 SE)"
+            in _ct30["warnings"][0]["message"]))
+check("v2.12.30 (r1 S3-6): with se = 0 the check is of the implementation and the distances carry no SE",
+      _ok30(lambda: (lambda r: r["kind"] == "implementation" and "distance to the first route (a): b +0.3, c +0.2"
+                     in r["warnings"][0]["message"] and "SE)" not in r["warnings"][0]["message"])(
+          rp.cross_check({"a": 1.0, "b": 1.3, "c": 1.2}, se=0.0, show=False))))
+_cy30 = rp.cross_check({"a": 1.0, "b": 1.3, "c": 1.3}, se=0.1, show=False)
+check("v2.12.30 (r1 S3-6): on a tie the first route in order is named (b, not c, for the largest)",
+      _ok30(lambda: _cy30["spread_pair"] == ("a", "b") and "the spread is between a and b;"
+            in _cy30["warnings"][0]["message"]))
+_ce30, _ceo30 = quiet(rp.cross_check, {"a": 1.0, "b": 1.0, "c": 1.0}, se=0.1)
+check("v2.12.30 (r1 S3-5): with three equal routes there is no pair (None), and the line says that the routes are equal",
+      _ok30(lambda: _ce30["spread_pair"] is None and "  the routes are equal; distance to the first route (a): b +0 "
+            "(+0.00 SE), c +0 (+0.00 SE)" in _ceo30.splitlines() and "between a and a" not in _ceo30), _ceo30)
+_c2, _c2o = quiet(rp.cross_check, {"OLS": 1.0, "robust": 1.3}, se=0.2)
+check("v2.12.30: with two routes the printed output is the one of v2.12.29, whole (r3 S3-1), and the message has no "
+      "pair", _ok30(lambda: _c2o == (
+          "\nIndependent check (different methods) of the estimate: OLS 1, robust 1.3 → DISAGREE (within 1 SE (0.2); "
+          "spread 0.3)\n  WARNING: Independent routes disagree on the estimate: OLS 1, robust 1.3 (spread 0.3, required "
+          "within 1 SE (0.2))\n    action: report every route and the spread, find the assumption that separates them, "
+          "and do not pick the most convenient number\n    code: routes_disagree\n")
+          and _c2["warnings"][0]["message"].endswith("(spread 0.3, required within 1 SE (0.2))")
+          and _c2["spread_pair"] == ("OLS", "robust") and _c2["to_first"].iloc[0] == 0.0
+          and abs(_c2["to_first"].iloc[1] - 0.3) < 1e-12), _c2o)
+_c1 = rp.cross_check({"only": 1.0}, se=0.1, show=False)
+check("v2.12.30: with one route spread_pair and to_first are None (the keys are there, nothing was checked)",
+      _ok30(lambda: _c1["spread_pair"] is None and _c1["to_first"] is None and _c1["agree"] is None))
+rp._QUIET_SHOWN.clear()
+_cq30, _cqo30 = quiet(rp.cross_check, {"FE principal": -1.155, "FD": -1.12126, "DML": -1.2135}, se=0.06127,
+                      label="elasticity", show=False)
+check("v2.12.30: with show=False the finding printed in full carries the pair and the distances",
+      _ok30(lambda: _cqo30.splitlines()[0] == "  cross_check (show=False): 1 finding(s): routes_disagree"
+            and any(l.endswith(_where30 + ")") for l in _cqo30.splitlines())
+            and "  " + _where30 not in _cqo30.splitlines()), _cqo30)
 rp._QUIET_SHOWN.clear()
 
 sys.stdout = _STDOUT          # at exit Python flushes the stream sys.stdout names: the real one again
