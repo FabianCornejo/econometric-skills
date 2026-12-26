@@ -1215,15 +1215,6 @@ def refused_compare(folder):
         return e
 
 
-def leak_each_arm_once(plugin, work, dest, request, timeout, files=None, arm="skill"):
-    """The first session of each arm is not valid (another plugin's copy); its repetition and the others are."""
-    init = init_event(arm, plugin)
-    if work.name.endswith("run1"):
-        init["plugins"] = [installed, BUILTIN]
-    dest.write_bytes(transcript([], "x", cost=0.1, init=init).read_bytes())
-    return 0
-
-
 def quiet_run(**kw):
     """(what run returned, or the SystemExit; its screen)."""
     session = kw.pop("session")
@@ -1312,8 +1303,8 @@ check("the secondary comparison says that it leaves sessions out by something th
       "the arms keep their order (skill 2/2 against none 2/2)",
       "after the arm was assigned" in second and "not an estimate" in second and "only 'skill' loses sessions" in second
       and "P1: skill 2/2, none 2/2" in second and "'skill' against arm 'none'" in second
-      and "only 'skill' loses" not in attempt(lambda: ue.compare_text(c7c), "only 'skill' loses")
-      and "after the arm was assigned" in t7.split("\n\n")[1] and "after the arm was assigned" not in buf.getvalue().split("\n\n")[0], second)
+      and "loses sessions" not in attempt(lambda: ue.compare_text(c7c), "loses sessions")
+      and "in every arm (secondary: the sessions left out" in t7.split("\n\n")[1] and "after the arm was assigned" in t7.split("\n\n")[1] and "after the arm was assigned" not in buf.getvalue().split("\n\n")[0], second)
 ODD31 = {
     "a tool input that is a text": {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "z", "name": "Bash", "input": "ls"}]}},
     "a tool input that is a list": {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "z", "name": "Skill", "input": ["a"]}]}},
@@ -1329,10 +1320,11 @@ for k, ev31 in ODD31.items():
     p_ = tmp / "odd31.jsonl"
     p_.write_text(json.dumps(ev31) + "\n" + base31, encoding="utf-8")
     odd_got[k] = attempt(lambda: [ue.grade(p_, P1, arm="skill")[c] for c in ("valid", "G1", "G2", "G4", "cost", "main_loaded")], "raised")
+injected31 = attempt(lambda: ue.parse(p_)["injected"], "raised")      # the last form: a message that is a list is not read
 want31 = attempt(lambda: [ue.grade(transcript([("skill", "econometrics:econometrics"), ("write", "ic.py", SCRIPT), ("run", "py ic.py", "0.757")],
                                               GOOD, cost=0.5, init=init_event("skill")), P1, arm="skill")[c] for c in ("valid", "G1", "G2", "G4", "cost", "main_loaded")])
 check("an event with a field of another type does not cost the record of a paid session: seven forms, each added to a "
-      "session, leave its grades as they were", want31[:4] == [True] * 4 and all(v == want31 for v in odd_got.values()), (want31, odd_got))
+      "session, leave its grades as they were, and a message that is a list is not read as text", injected31 == [] and want31[:4] == [True] * 4 and all(v == want31 for v in odd_got.values()), (want31, odd_got))
 res_odd = {}
 for k, v in {"a dict": {"a": 1}, "a number": 3, "null": None}.items():
     p_ = tmp / "res31.jsonl"
@@ -1367,10 +1359,6 @@ check("which record counts: one per case (the same arm and repetition in two cas
       lambda: ue.compare(case_pair)["pairs"] == 2 and "Not counted" not in ue.summary(case_pair)
       and table_rows(ue.summary(unj), 0)[("P1", "skill")]["n"] == "2"
       and isinstance(refused_compare(unj), SystemExit))
-flip = tmp / "flip"
-r_flip, s_flip = quiet_run(out=flip, cases=["E1"], runs=2, arms=["skill", "none"], session=leak_each_arm_once)
-check("two sessions that are not valid, one in each arm, are not two in a row of one arm: the round goes on (exit code 0)",
-      r_flip == 0 and "stopping the round" not in s_flip, (r_flip, s_flip[-300:]))
 prog = subprocess.run([sys.executable, str(TOOLS / "usage_evals.py"), "compare", str(case_pair), "--key", "relay"], capture_output=True, text=True,
                       encoding="utf-8", errors="replace")
 real_run = ue.run

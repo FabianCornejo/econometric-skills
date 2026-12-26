@@ -195,14 +195,17 @@ real_write = Path.write_bytes
 Path.write_bytes = lambda self, b_: (names.append(self.name), real_write(self, b_))[1]
 attempt(lambda: df.fetch("f.csv", **kw))
 Path.write_bytes = real_write
-broken_reply = Server(IncompleteRead(b"a"), BLOB)
+broken_reply = Server(IncompleteRead(b"a"), IncompleteRead(b"a"), BLOB)
 notes = io.StringIO()
 with contextlib.redirect_stderr(notes):
-    r_broken = df.download("http://x/f", SHA, waits=(7,), opener=broken_reply, sleep=broken_reply.slept.append)
+    try:
+        r_broken = df.download("http://x/f", SHA, waits=(7, 2), opener=broken_reply, sleep=broken_reply.slept.append)
+    except Exception as e:  # noqa: BLE001
+        r_broken = e
 check("  ... the partial file has the number of the process in its name (two test files may download at once); an answer cut "
-      "in the middle is tried again, and the wait is announced on stderr with its seconds",
-      names == [f"{SHA[:16]}-f.part{os.getpid()}"] and r_broken == BLOB and broken_reply.slept == [7]
-      and "trying again in 7 s" in notes.getvalue(), (names, r_broken, notes.getvalue()))
+      "in the middle is tried again, with the waits in the order given (7, 2), each announced on stderr with its seconds",
+      names == [f"{SHA[:16]}-f.part{os.getpid()}"] and r_broken == BLOB and broken_reply.slept == [7, 2]
+      and "trying again in 7 s" in notes.getvalue() and "trying again in 2 s" in notes.getvalue(), (names, r_broken, notes.getvalue()))
 check("a cache folder that cannot be written (the file or its final name), or a damaged copy that cannot be deleted: the "
       "checked bytes in memory, from fetch and from read (3 of 3)",
       lambda: all(isinstance(f, io.BytesIO) and f.getvalue() == BLOB and r == BLOB for f, r in (no_write, no_replace, no_unlink)),
