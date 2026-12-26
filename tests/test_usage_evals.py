@@ -1327,13 +1327,13 @@ want31 = attempt(lambda: [ue.grade(transcript([("skill", "econometrics:econometr
 check("an event with a field of another type does not cost the record of a paid session: seven forms, each added to a "
       "session, leave its grades as they were, and a message that is a list is not read as text", injected31 == [] and want31[:4] == [True] * 4 and all(v == want31 for v in odd_got.values()), (want31, odd_got))
 res_odd = {}
-for k, v in {"a dict": {"a": 1}, "a number": 3, "null": None}.items():
+for k, v in {"a dict": {"a": 1}, "a number": 3, "null": None, "a true cost": "x"}.items():
     p_ = tmp / "res31.jsonl"
     p_.write_text(json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": "last"}]}}) + "\n"
-                  + json.dumps({"type": "result", "result": v, "total_cost_usd": "0.1" if k == "a number" else 0.1}) + "\n", encoding="utf-8")
+                  + json.dumps({"type": "result", "result": v, "total_cost_usd": {"a number": "0.1", "a true cost": True}.get(k, 0.1)}) + "\n", encoding="utf-8")
     res_odd[k] = attempt(lambda: (lambda q: (q["final"], q["cost"], ue.grade(p_, P1)["G4"]))(ue.parse(p_)), "raised")
 check("  ... a result that is not a text is read as its JSON (null: the last text of the session), and a cost that is not a "
-      "number is no cost", res_odd == {"a dict": ('{"a": 1}', 0.1, False), "a number": ("3", None, False), "null": ("last", 0.1, False)}, res_odd)
+      "number is no cost", res_odd == {"a dict": ('{"a": 1}', 0.1, False), "a number": ("3", None, False), "null": ("last", 0.1, False), "a true cost": ("x", None, False)}, res_odd)
 p_ = tmp / "copy31.jsonl"
 p_.write_bytes(transcript([("skill", "econometrics:econometrics"), ("write", "ic.py", SCRIPT),
                            ("run", "py ic.py", f"econometrics skill 9.9.9 from {MARKET}\n0.757")], GOOD, init=init_event("skill")).read_bytes())
@@ -1464,8 +1464,12 @@ for d in (full, "results/plugin", "./results/plugin"):
 os.chdir(here31)
 with contextlib.redirect_stderr(io.StringIO()):
     alone = attempt(lambda: ue.main(["grade", str(p_), "--case", "P1", "--plugin-dir", full]), "refused")
-check("grade --plugin-dir takes a relative folder (the full path and two relative ones: confirmed, 3 of 3) and, without --arm, is an error",
-      list(lines31.values()) == ["confirmed"] * 3 and alone == "refused", (lines31, alone))
+b = io.StringIO()
+with contextlib.redirect_stdout(b):
+    attempt(lambda: ue.main(["grade", str(p_), "--case", "P1"]))
+no_arm = attempt(lambda: json.loads(b.getvalue()), {})
+check("grade --plugin-dir takes a relative folder (the full path and two relative ones: confirmed, 3 of 3) and, without --arm, is an error; with neither the isolation is not judged",
+      list(lines31.values()) == ["confirmed"] * 3 and alone == "refused" and no_arm.get("judged") is False and no_arm.get("line") is None, (lines31, alone))
 check("the docstring and evals/README.md: the secondary comparison is not an estimate of the effect of an arm, and the older rule had 11 "
       "and 12 valid sessions in the measurement of v2.12.30",
       "it is not an estimate of the effect of an arm" in docs31["docstring"] and "so it is not an estimate of the effect of an arm" in docs31["evals/README.md"]
