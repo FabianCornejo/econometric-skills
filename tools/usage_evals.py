@@ -42,9 +42,9 @@ Since v2.12.24 a round has arms, and each transcript gets more layers, all witho
             same. The first is the comparison. In "injected" nothing says that such a session ran the changed line,
             which pulls a difference between "injected" and "skill" towards zero. The second leaves sessions out by
             something that happened after the arm was assigned (never because of the arm "none", which has no such line
-            to print; in `compare` each leaves with its pair): it is not an estimate of the effect of an arm. Until v2.12.30 a session with no line was not valid in "injected" and counted in
-            "skill", and the two arms had different denominators (11 against 12 in the measurement of v2.12.30, where
-            16 and 12 sessions ran).
+            to print; in `compare` each leaves with its pair): it is not an estimate of the effect of an arm.
+            Until v2.12.30 a session with no line was not valid in "injected" and counted in "skill", and the two arms
+            had different denominators (11 against 12 in the measurement of v2.12.30, where 16 and 12 sessions ran).
     A       tools/answer_audit.py on the transcript: how many numbers of the answer have no source (A_no_source) and
             how many sentences show arithmetic done in the text (A_signs); A_clean when both are 0. The auditor does
             not see a ratio written in words ("three times larger") or a unit conversion: read the answers too.
