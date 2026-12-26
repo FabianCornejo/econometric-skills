@@ -73,13 +73,13 @@ def fetch(name: str, **kw):
     except OSError:
         folder = Path(tempfile.mkdtemp(prefix="econometrics-test-data-"))      # the folder given cannot be created
     path = folder / f"{spec['sha256'][:16]}-{name}"
-    if path.exists():
-        try:
+    try:
+        if path.exists():
             if hashlib.sha256(path.read_bytes()).hexdigest() == spec["sha256"]:
                 return path
             path.unlink()                                                      # a damaged or edited copy
-        except OSError:                                                        # it cannot be read or deleted
-            return io.BytesIO(download(spec["url"], spec["sha256"], **kw))
+    except OSError:                                                            # it cannot be looked at, read or deleted
+        return io.BytesIO(download(spec["url"], spec["sha256"], **kw))
     blob = download(spec["url"], spec["sha256"], **kw)
     tmp = path.with_suffix(f".part{os.getpid()}")                              # two test files may run at once
     try:

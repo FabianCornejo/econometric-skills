@@ -38,6 +38,7 @@ import importlib.util
 import io
 import json
 import math
+import os
 import subprocess
 import sys
 import tempfile
@@ -422,7 +423,7 @@ check("  ... and the last line of the screen says which of them it was, with the
       "ROUND STOPPED, the cap of US$ 1.2 was reached: 3 of 10 planned" in last_cap and "7 missing (exit code 5)" in last_cap
       and "0 of 3 planned" in last_zero and "3 missing" in last_zero
       and "without a cost: 2 of 10 planned" in last_blind and "8 missing (exit code 4)" in last_blind
-      and "2 session(s) ended with an error or were cut off: 6 of 6 planned" in last_mixed and "0 missing (exit code 6)" in last_mixed, (last_cap, last_zero, last_blind, last_mixed))
+      and "2 session(s) ended with an error, were cut off or have no cost: 6 of 6 planned" in last_mixed and "0 missing (exit code 6)" in last_mixed, (last_cap, last_zero, last_blind, last_mixed))
 try:
     with contextlib.redirect_stdout(io.StringIO()):
         ue.run(args(out1), session=boom)
@@ -1241,8 +1242,8 @@ r_one, s_one = quiet_run(out=tmp / "onecut", cases=["P1"], runs=2, session=lambd
 check("a round that reaches its end is not complete when its last two sessions ended without a cost (exit code 4) or when "
       "a session ended with an error or was cut off (6), and the last line counts them (3 of 3 with an error; 1 of 2 cut)",
       (r_end, r_err, r_one) == (4, 6, 6) and "the last two sessions ended without a cost: 4 of 4" in s_end.splitlines()[-1]
-      and "3 session(s) ended with an error or were cut off: 3 of 3" in s_err.splitlines()[-1]
-      and "1 session(s) ended with an error or were cut off: 2 of 2" in s_one.splitlines()[-1]
+      and "3 session(s) ended with an error, were cut off or have no cost: 3 of 3" in s_err.splitlines()[-1]
+      and "1 session(s) ended with an error, were cut off or have no cost: 2 of 2" in s_one.splitlines()[-1]
       and all("round complete" not in x for x in (s_end, s_err, s_one)),
       (r_end, r_err, r_one, s_end.splitlines()[-1], s_err.splitlines()[-1], s_one.splitlines()[-1]))
 none_planned = [quiet_run(out=tmp / f"empty{k}", session=boom, **kw) for k, kw in enumerate((
@@ -1264,7 +1265,7 @@ def breaks(kind):
 r_brk = {k: quiet_run(out=tmp / f"brk{k.__name__}", cases=["P1"], runs=3, session=breaks(k)) for k in (FileNotFoundError, KeyboardInterrupt)}
 check("an exception or Ctrl-C in the middle: the error goes on, after a line that says how many of the planned sessions have "
       "a record (1 of 3), and the summary of those is on the disk (2 of 2)",
-      lambda: all(isinstance(r_, k) and s_.splitlines()[-1].startswith("ROUND INTERRUPTED: 1 of 3 planned")
+      lambda: all(isinstance(r_, k) and "ROUND INTERRUPTED" in s_.splitlines()[-1] and "1 of 3 planned" in s_.splitlines()[-1]
                   and "| P1 | skill | 1 | 0 |" in (tmp / f"brk{k.__name__}" / "summary.md").read_text(encoding="utf-8")
                   for k, (r_, s_) in r_brk.items()), {k.__name__: (repr(r_), s_[-200:]) for k, (r_, s_) in r_brk.items()})
 old_g = tmp / "oldgrader"
@@ -1299,11 +1300,11 @@ with contextlib.redirect_stdout(buf):
     attempt(lambda: ue.main(["compare", str(loose_none), "--a", "skill", "--b", "none"]))
 second = buf.getvalue().split("\n\n")[-1]
 check("the secondary comparison says that it leaves sessions out by something that happened after the arm was assigned, so "
-      "that it is no estimate of the effect of the arm, and, against the arm none, that only the other arm loses sessions; "
+      "that it is no estimate of the effect of the arm, and, against the arm none, that only a session of the other arm can be the reason; "
       "the arms keep their order (skill 2/2 against none 2/2)",
-      "after the arm was assigned" in second and "not an estimate" in second and "only 'skill' loses sessions" in second
+      "after the arm was assigned" in second and "not an estimate" in second and "only a session of 'skill' can be the reason" in second
       and "P1: skill 2/2, none 2/2" in second and "'skill' against arm 'none'" in second
-      and "loses sessions" not in attempt(lambda: ue.compare_text(c7c), "loses sessions")
+      and "can be the reason" not in attempt(lambda: ue.compare_text(c7c), "can be the reason")
       and "in every arm (secondary: the sessions left out" in t7.split("\n\n")[1] and "after the arm was assigned" in t7.split("\n\n")[1] and "after the arm was assigned" not in buf.getvalue().split("\n\n")[0], second)
 ODD31 = {
     "a tool input that is a text": {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "z", "name": "Bash", "input": "ls"}]}},
@@ -1370,11 +1371,105 @@ check("the exit code of run reaches the shell: main returns what run returned (5
       rc_main == 5 and tail_src == ['if __name__ == "__main__":', "    sys.exit(main())"] and prog.returncode == 1, (rc_main, tail_src, prog.returncode))
 codes = {"3": ue.EXIT_ISOLATION, "4": ue.EXIT_NO_COST, "5": ue.EXIT_CAP, "6": getattr(ue, "EXIT_ERRORS", None)}
 docs31 = {"docstring": " ".join(ue.__doc__.split()), "evals/README.md": (ROOT / "evals" / "README.md").read_text(encoding="utf-8")}
-CODE_TEXT = {"docstring": ("3 (isolation)", "4 (two sessions in a row without a cost)", "5 (the cap)", "6 (a session ended with an error or was cut off)"),
+CODE_TEXT = {"docstring": ("3 (isolation)", "4 (two sessions in a row without a cost)", "5 (the cap)", "6 (a session that counts ended with an error, was cut off or has no cost)"),
              "evals/README.md": ("3 when the isolation stopped it", "4 after two sessions in a row without a cost", "5 at the cap",
-                                 "6 when a session ended with an error or was cut off")}
+                                 "6 when a session that counts ended with an error, was cut off or has no cost")}
 check("the docstring and evals/README.md give the four codes with their meaning, and the codes are those",
       list(codes.values()) == [3, 4, 5, 6] and all(x in docs31[d] for d, xs in CODE_TEXT.items() for x in xs), {d: [x for x in xs if x not in docs31[d]] for d, xs in CODE_TEXT.items()})
+
+# ----------------------------------------------------------------------------------- 8d. review r2 of v2.12.31
+def limit_in_none(plugin, work, dest, request, timeout, files=None, arm="skill"):
+    if arm == "none":
+        return error_session(plugin, work, dest, request, timeout, files, arm)
+    return fake_session(plugin, work, dest, request, timeout, files, arm)
+
+
+p1_two = tmp / "p1_two.json"
+p1_two.write_text(json.dumps({"cases": {"P1": {**{k: v for k, v in P1.items() if k != "inject"}, "arms": ["skill", "none"]}}}, ensure_ascii=False), encoding="utf-8")
+r_lim, s_lim = quiet_run(out=tmp / "limnone", cases=["P1"], runs=3, arms=["skill", "none"], cases_file=str(p1_two), session=limit_in_none)
+says_bad = [attempt(lambda: ue.summary(tmp / "limnone"), ""), attempt(lambda: ue.compare_text(ue.compare(tmp / "limnone")), "")]
+check("sessions that count and ended with an error: summary and compare say how many in each arm (skill 0, none 3) and that they "
+      "count against their arm; a round with none of them says nothing",
+      r_lim == 6 and all("ended with an error, were cut off or have no cost: none 3, skill 0" in x and "counts against their arm" in x for x in says_bad)
+      and not any("counts against their arm" in x for x in (t7, attempt(lambda: ue.compare_text(c7), "counts against their arm"))), (r_lim, says_bad))
+
+
+def soft_error(plugin, work, dest, request, timeout, files=None, arm="skill"):
+    raw_ = transcript([], "You've hit your limit", cost=0.1, init=init_event(arm, plugin)).read_text(encoding="utf-8").splitlines()
+    odd_ = [json.dumps({**json.loads(x), "is_error": True}) if x.startswith("{") and '"total_cost_usd"' in x else x for x in raw_]
+    dest.write_text("\n".join(odd_), encoding="utf-8")
+    return 0
+
+
+r_soft, s_soft = quiet_run(out=tmp / "softerror", cases=["P1"], runs=2, session=soft_error)
+r_nocost, s_nocost = quiet_run(out=tmp / "nocost31", cases=["P1"], runs=1, session=lambda *a_, **k_: (cut_session(*a_, **k_), 0)[1])
+capped = iter([error_session, fake_session, fake_session, fake_session])
+r_capped, s_capped = quiet_run(out=tmp / "capped31", cases=["P1"], runs=4, max_cost_usd=1.0, session=lambda *a_, **k_: next(capped)(*a_, **k_))
+check("a result event with is_error true, or no cost, with the exit code 0 of the program: not a complete round (6 and 6); a round "
+      "that the cap stopped after a session with an error keeps the code 5 and counts that session",
+      (r_soft, r_nocost, r_capped) == (6, 6, 5) and "2 session(s) ended with an error, were cut off or have no cost: 2 of 2" in s_soft.splitlines()[-1]
+      and s_soft.splitlines()[-1].startswith("ROUND ENDED") and s_capped.splitlines()[-1].startswith("ROUND STOPPED, the cap of US$ 1.0 was reached")
+      and "1 session(s) before it ended with an error" in s_capped.splitlines()[-1], (r_soft, r_nocost, r_capped, s_soft.splitlines()[-1], s_capped.splitlines()[-1]))
+r_dry0, _ = quiet_run(out=tmp / "dry0", cases=["P1"], runs=0, dry_run=True, session=boom)
+check("a dry run of a round with no session is an error too; the line of an interrupted round names the error and the missing",
+      isinstance(r_dry0, SystemExit) and "no session to run" in str(r_dry0)
+      and all(f"({k.__name__})" in s_.splitlines()[-1] and "2 missing" in s_.splitlines()[-1] for k, (_, s_) in r_brk.items()), (r_dry0, [s_[-200:] for _, s_ in r_brk.values()]))
+no_grader = tmp / "nograder"
+no_grader.mkdir()
+(no_grader / "runs.jsonl").write_text(json.dumps({"case": "P1", "run": 1, "G4": True, "cost": 0.1}) + "\n", encoding="utf-8")
+ung = tmp / "ungradedpair"
+ung.mkdir()
+(ung / "runs.jsonl").write_text("".join(json.dumps(
+    {"case": "P1", "arm": x, "run": i, "attempt": 1, "judged": True, "valid": True, "scripts_confirmed": i > 1, "grader": ue.GRADER, "rc": 0,
+     "G4": None if i == 1 else True, "cost": 0.1, "transcript": f"{x}{i}.jsonl"}) + "\n" for i in (1, 2, 3) for x in ("skill", "injected")), encoding="utf-8")
+rev = attempt(lambda: ue.compare_text(ue.compare(loose_none, "G4", "none", "skill", confirmed_only=True)), "")
+check("the notice of older graders also for records with no grader (before-2.12.24); the secondary comparison counts as ungraded only "
+      "sessions it kept (0 of 2 here, 2 in the main one); with the arm none first, it still names the other arm, whose session leaves "
+      "with its pair, and the summary says that the arm none loses none",
+      lambda: "before-2.12.24" in ue.summary(no_grader) and ue.compare(ung, "G4", "skill", "injected")["ungraded"] == 2
+      and ue.compare(ung, "G4", "skill", "injected", confirmed_only=True)["ungraded"] == 0
+      and "only a session of 'skill' can be the reason" in rev and "leaves with its pair" in rev and 'the arm "none" loses none' in t7, rev)
+IMPORTS31 = 'python -c "import inference; inference.proportion_ci(1, 2)"'
+
+
+def small(arm, *blocks, plugin=PLUGIN_AT):
+    p31 = tmp / "small31.jsonl"
+    p31.write_text("\n".join(json.dumps(x) for x in (init_event(arm), *blocks, {"type": "result", "result": "0,757", "total_cost_usd": 0.1})), encoding="utf-8")
+    return attempt(lambda: ue.grade(p31, P1, "P1", None, arm, None if arm == "none" else plugin), {})
+
+
+def use(**kw):
+    return {"type": "assistant", "message": {"content": [{"type": "tool_use", **kw}]}}
+
+
+named_text = small("none", use(id="z", name="Read", input="/x/econometrics/scripts/inference.py"))
+no_ids = small("skill", use(name="Bash", input={"command": IMPORTS31}), use(name="Skill", input={"skill": "econometrics:econometrics"}),
+               {"type": "user", "message": {"content": [{"type": "tool_result", "is_error": True, "content": "Traceback (most recent call last)"}]}})
+check("a tool input that is a text and names the skill's scripts makes a session of the arm none not valid; calls with no id are kept "
+      "apart (the Skill call and the command: G1), and such a command, whose result cannot be found, is not a run that worked (no G2)",
+      named_text.get("valid") is False and no_ids.get("G1") is True and no_ids.get("n_exec") == 1 and no_ids.get("G2") is False, (named_text.get("valid"), no_ids))
+rel = tmp / "relcwd"
+(rel / "results" / "plugin").mkdir(parents=True)
+p_ = tmp / "rel31.jsonl"
+full = str((rel / "results" / "plugin").resolve())
+p_.write_bytes(transcript([("skill", "econometrics:econometrics"), ("write", "ic.py", SCRIPT), ("run", "py ic.py", f"econometrics skill 9.9.9 from {full}\n0.757")],
+                          GOOD, init=init_event("skill", full)).read_bytes())
+here31, lines31 = Path.cwd(), {}
+os.chdir(rel)
+for d in (full, "results/plugin", "./results/plugin"):
+    b = io.StringIO()
+    with contextlib.redirect_stdout(b):
+        attempt(lambda: ue.main(["grade", str(p_), "--case", "P1", "--arm", "skill", "--plugin-dir", d]))
+    lines31[d] = attempt(lambda: json.loads(b.getvalue())["line"], "")
+os.chdir(here31)
+with contextlib.redirect_stderr(io.StringIO()):
+    alone = attempt(lambda: ue.main(["grade", str(p_), "--case", "P1", "--plugin-dir", full]), "refused")
+check("grade --plugin-dir takes a relative folder (the full path and two relative ones: confirmed, 3 of 3) and, without --arm, is an error",
+      list(lines31.values()) == ["confirmed"] * 3 and alone == "refused", (lines31, alone))
+check("the docstring and evals/README.md: the secondary comparison is not an estimate of the effect of an arm, and the older rule had 11 "
+      "and 12 valid sessions in the measurement of v2.12.30",
+      "it is not an estimate of the effect of an arm" in docs31["docstring"] and "so it is not an estimate of the effect of an arm" in docs31["evals/README.md"]
+      and "11 against 12 in the measurement of v2.12.30" in docs31["docstring"] and "the arms had 11 and 12 valid sessions" in docs31["evals/README.md"])
 
 # ----------------------------------------------------------------------------------- 9. regrade, compare
 before = (out3 / "runs.jsonl").read_text(encoding="utf-8")

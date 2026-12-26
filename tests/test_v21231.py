@@ -83,12 +83,12 @@ notices = read("THIRD_PARTY_NOTICES.md")
 blocks = notices.split("```\n")
 WORKS = {"HonestDiD": ("https://github.com/asheshrambachan/HonestDiD", "0.2.8", "scripts/did_sensitivity.py",
                        "Copyright (c) 2023 HonestDiD authors", "b078399db100ae6c110a56c6a08fad7d8e4a2ddba9a766bd69e2ba7ef7dc9dd6"),
-         "robomit": ("https://github.com/cran/robomit", "1.0.7", "scripts/specification.py", "Copyright (c) 2020 ETH Zurich",
+         "robomit": ("https://github.com/cran/robomit", "1.0.7", "`scripts/specification.py` (`_oster_exact_beta` and `_oster_exact_delta`", "Copyright (c) 2020 ETH Zurich",
                      "b7a6e2237e71bbfb13ed5c2dc8ce16cf54b74f14456abcf78790c11cdabfdc61")}
 for k, (name, (url, ver, file, holder, digest)) in enumerate(WORKS.items()):
     check(f"THIRD_PARTY_NOTICES.md: {name}, its source, its version, the file that has its code, and the MIT licence in full with "
           "its copyright line (SHA-256 of the text)",
-          lambda: len(blocks) == 5 and all(x in blocks[2 * k] for x in (f"## {name}", url, ver, file)) and holder in blocks[2 * k + 1]
+          lambda: len(blocks) == 5 and all(x in blocks[2 * k] for x in (f"## {name}", url, ver, file, "- Licence: MIT")) and holder in blocks[2 * k + 1]
           and "The above copyright notice and this permission notice shall be included in all" in blocks[2 * k + 1]
           and sha(blocks[2 * k + 1].encode("utf-8")) == digest, [sha(b.encode("utf-8")) for b in blocks[1::2]])
 # what the scripts say of where their code comes from: "adapted from X", or "as/exactly as X" computes or chooses it, X a package
@@ -136,7 +136,8 @@ if CURRENT:
     check("the numbers of the CHANGELOG entry that the code fixes: the seconds of the waits and the exit codes of `run`",
           lambda: f"over {sum(data_files.WAITS_CI)} seconds" in entry and len(data_files.WAITS_CI) == 5
           and f"{ue.EXIT_ISOLATION}, stopped by the isolation; {ue.EXIT_NO_COST}, two sessions in a row without a cost; {ue.EXIT_CAP}, "
-              f"the cost cap; {ue.EXIT_ERRORS}, a session ended with an error or was cut off" in entry, entry[:200])
+              f"the cost cap; {ue.EXIT_ERRORS}, a session that counts ended with an error, was cut off or has no cost" in entry
+          and "where the older rule had 11 and 12 valid (of 16 and 12 run)" in entry, entry[:200])
 
 print(f"\n{sum(ok)}/{len(ok)} checks passed")
 sys.exit(0 if all(ok) else 1)

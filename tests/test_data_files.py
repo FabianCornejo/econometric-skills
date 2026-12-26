@@ -173,6 +173,14 @@ attempt(lambda: (tmp / "new" / "cache" / f"{SHA[:16]}-f.csv").unlink())
 attempt(lambda: (tmp / "new" / "cache" / f"{SHA[:16]}-f.csv").mkdir())
 a_folder = attempt(lambda: df.fetch("f.csv", **kw))
 attempt(lambda: (tmp / "new" / "cache" / f"{SHA[:16]}-f.csv").rmdir())
+def refused_stat(self, *a, **k):
+    raise PermissionError("another user's folder")
+
+
+real_exists = Path.exists
+Path.exists = refused_stat
+no_look = attempt(lambda: df.fetch("f.csv", **kw))
+Path.exists = real_exists
 attempt(lambda: (tmp / "a file").write_bytes(b""))
 os.environ["ECONOMETRICS_TEST_DATA"] = str(tmp / "a file")
 no_folder = attempt(lambda: df.fetch("f.csv", **kw))
@@ -181,10 +189,10 @@ here = os.getcwd()
 os.chdir(tmp)
 by_default = attempt(lambda: df.fetch("f.csv", **kw))
 os.chdir(here)
-check("  ... a copy that cannot be read, or a folder in its place: the checked bytes in memory; a cache folder that cannot be "
+check("  ... a copy that cannot be read, a folder in its place, or a cache folder that cannot be looked into: the checked bytes in memory; a cache folder that cannot be "
       "made: another, temporary one; the variable set to nothing: the default folder, not the current one; a final name that "
       "is refused leaves no partial file",
-      lambda: all(isinstance(f, io.BytesIO) and f.getvalue() == BLOB for f in (no_read[0], a_folder)) and no_folder.read_bytes() == BLOB
+      lambda: all(isinstance(f, io.BytesIO) and f.getvalue() == BLOB for f in (no_read[0], a_folder, no_look)) and no_folder.read_bytes() == BLOB
       and (tmp / "a file") not in no_folder.parents and by_default.parent == Path(tempfile.gettempdir()) / "econometrics-test-data"
       and left_final == [] and isinstance(no_final[0], io.BytesIO), (no_read, a_folder, no_folder, by_default, left, left_final))
 attempt(lambda: by_default.unlink())
@@ -293,6 +301,11 @@ for k, before_ in {"no copy": None, "an edited copy": b"edited", "the file": BLO
     attempt(lambda: exec(part, {"Path": Path, "hashlib": hashlib, "data_files": fake_df}))
     got06[k] = attempt(lambda: (tmp / ".cache" / "mpdta.csv").read_bytes(), b"none")
 os.chdir(here)
+cells = [("".join(c["source"])).strip() for c in json.loads((ROOT / "examples" / "06_did_covariates_minimum_wage.ipynb").read_text(encoding="utf-8"))["cells"]
+         if c["cell_type"] == "code"]
+blocks06 = [b.split("\n", 1)[1].strip() for b in re.split(r"^# %%", ex06, flags=re.M)[1:] if not b.startswith(" [markdown]")]
+check("the notebook of example 06 has the same code cells as the script, all of them", cells == blocks06 and len(cells) > 5,
+      [(a, b) for a, b in zip(cells, blocks06) if a != b][:1])
 check("example 06 checks the copy it keeps in examples/.cache: with none, or with one that was edited, it gets the file again (3 of 3)",
       list(got06.values()) == [BLOB] * 3 and "hashlib.sha256(cache.read_bytes())" in
       (ROOT / "examples" / "06_did_covariates_minimum_wage.ipynb").read_text(encoding="utf-8"), got06)
