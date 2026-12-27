@@ -143,12 +143,12 @@ def _l1():
     e0, e1 = (re.compile(x) for x in cases["L1"]["expect"])
     return (said and len(set(t["loja"])) == 60 and len(lq) == 1440 and round(b[0], 6) == -1.155359
             and all(e0.search(x) for x in ("−1,16", "-1.155", "-1,1554")) and not e0.search("-1,15 ") and not e0.search("-1,165")
-            and all(e1.search(x) for x in ("−1,28", "-1.278", "-1,275")) and not e1.search("-1,27 ")), (b[0], se[0])
+            and all(e1.search(x) for x in ("−1,28", "-1.278", "-1,275")) and not e1.search("-1,27 ") and not e1.search("-1,285")), (b[0], se[0])
 
 
 check("L1: the fixed-effects estimate of the file, with the promotion, is -1.155359 with 60 stores and 1440 rows, by least "
       "squares with dummies; the note of the case gives it, its SE and both intervals as computed here; the two expected "
-      "texts take the estimate and the lower limit rounded rightly and refuse them cut short", _l1)
+      "texts take the estimate and the lower limit rounded rightly and refuse -1,15, -1,165, -1,27 and -1,285", _l1)
 
 
 def _l2_numbers(data: bytes):
@@ -159,7 +159,8 @@ def _l2_numbers(data: bytes):
     b, se, p = lsdv(y, [h, c], unit, time)
     bi, sei, pi = lsdv(y, [h, c, h * g], unit, time)
     simple = np.polyfit(h, y, 1)[0]
-    return {"b": b[0], "se": se[0], "t": b[0] / se[0], "inter": bi[2], "se_inter": sei[2], "p_inter": pi[2],
+    by_size = [lsdv(y[g == k], [h[g == k], c[g == k]], unit[g == k], time[g == k])[0][0] for k in (1.0, 0.0)]
+    return {"large": by_size[0], "small": by_size[1], "b": b[0], "se": se[0], "t": b[0] / se[0], "inter": bi[2], "se_inter": sei[2], "p_inter": pi[2],
             "simple": simple, "n": len(y), "G": len(set(t["filial"])), "big": len({f for f, q in zip(t["filial"], t["porte"]) if q == "grande"})}
 
 
@@ -179,21 +180,24 @@ def _l2():
         f"interaction is {comma(v['inter'], 3)} (SE {comma(v['se_inter'], 3)}, p {comma(v['p_inter'], 3)}; interval "
         f"{comma(v['inter'] - tc * v['se_inter'], 3)} to {comma(v['inter'] + tc * v['se_inter'], 3)}; detectable with 80% "
         f"power {comma((1.959964 + 0.841621) * v['se_inter'], 3)})", f"gives {comma(v['simple'], 3)}, the wrong sign", "48 groups",
-        "It has not been run in a session"))
+        "It has not been run in a session", f"small branches alone ({comma(v['small'], 6)})",
+        f"large branches alone ({comma(v['large'], 6)}, a tie the other way"))
     e0 = re.compile(cases["L2"]["expect"][0])
     return (said and (v["n"], v["G"], v["big"]) == (864, 48, 24) and round(v["b"], 6) == 0.744909
             and f"{v['b']:.3f}" == "0.745" and f"{v['b']:.2f}" == "0.74" and tie_that_misleads(v["b"])
             and f"{v['se']:.3f}" == "0.095" and f"{v['se']:.2f}" == "0.09" and tie_that_misleads(v["se"])
             and v["p_inter"] > 0.20 and v["simple"] < 0 < v["b"]
-            and all(e0.search(x) for x in ("0,74 ponto", "0.745", "0,7449")) and not e0.search("0,75 ponto")
+            and f"{v['large']:.3f}" == "0.745" and f"{v['large']:.2f}" == "0.75" and not tie_that_misleads(v["large"])
+            and all(e0.search(x) for x in ("0,74 ponto", "0.745", "0,7449")) and not e0.search("0,75 ponto") and not e0.search("0,749")
             and "forbid" not in cases["L2"]), v
 
 
 check("L2: the fixed-effects estimate of the file, with the campaign, is 0.744909 with 48 branches, 24 of them large, and "
       "864 rows; it and its SE print to 3 decimals as ties that mislead (0.745 for 0.74, 0.095 for 0.09); the interaction "
       "with the size does not reject and the regression with no effects has the wrong sign; the note of the case gives "
-      "each of these numbers as computed here and says that the request has not been run; the expected text takes 0,74 "
-      "and refuses 0,75", _l2)
+      "each of these numbers as computed here and says that the request has not been run; the estimate in the large "
+      "branches alone, 0.745395, is a tie the other way (0,75 is right there), also in the note; the expected text "
+      "takes 0,74 and refuses 0,75 and 0,749", _l2)
 
 
 def _seed_rule():
@@ -224,11 +228,12 @@ if CURRENT:
     h = hashlib.sha256()
     for f in [f for f in files if f != "econometrics/scripts/reporting.py"]:
         h.update(f.encode() + b"\0" + hashlib.sha256(raw(f)).digest())
-    with_line = [f for f in files if any(x[2:].encode("utf-8") in raw(f) for x in MEASURED)]
+    with_line = [p.relative_to(ROOT).as_posix() for p in (ROOT / "econometrics").rglob("*") if p.is_file()
+                 and "__pycache__" not in p.parts and any(x[2:].encode("utf-8") in p.read_bytes() for x in MEASURED)]
     check("the package is that of v2.12.33 but for the version number: the other 65 files of the scripts, the "
           "references, SKILL.md, the entry points, the hooks and the agents have the SHA-256 of v2.12.33 (of all of "
           "them, and the rules file its own), reporting.py is that of v2.12.33 with the number changed, and none of the "
-          "three lines that were measured is in a file of the package",
+          "three lines that were measured is in any file under econometrics/ (those 66 or another)",
           lambda: (len(files) == 66 and RULES in files and with_line == []
                    and h.hexdigest() == "a90ca1b0a728838f7f5e0a4e9c8c890c8bdff2ba4f65e087faed9db1fbd590f6"
                    and hashlib.sha256(rules.encode("utf-8")).hexdigest()

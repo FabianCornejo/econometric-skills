@@ -628,19 +628,23 @@ def plan(cases: list[str], runs: int, arms: dict | None = None) -> list[tuple]:
 
 def write_injected_copy(src: Path, dst: Path, inject: dict) -> dict:
     """A copy of the plugin copy `src` with one replacement: in inject["file"] (relative to the plugin), the text
-    inject["old"], which must be there exactly once, becomes inject["new"]; in a file with CRLF line ends the line ends
-    of both texts are read as CRLF (v2.12.34). Returns the file and the SHA-256 of it before and after. Nothing else
+    inject["old"], which must be there exactly once, becomes inject["new"]; a text not found in a file that has CRLF
+    line ends is looked for again with CRLF, and the new text takes the line ends of the text it replaces (v2.12.34;
+    a text of one line has none, and the new text goes in as written). Returns the file and the SHA-256 of it before and after. Nothing else
     differs from `src`."""
     shutil.copytree(src, dst, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
     target = dst / inject["file"]
     raw = target.read_bytes()
     text = raw.decode("utf-8")
     old, new = inject["old"], inject["new"]
-    if "\r\n" in text and "\r\n" not in old:
-        # v2.12.34: a checkout with CRLF line ends (Windows, core.autocrlf). The case's text has LF, and one of more
-        # than one line was not found in such a file; the copy keeps the line ends of its file
-        old, new = old.replace("\n", "\r\n"), new.replace("\n", "\r\n")
     n = text.count(old)
+    if n == 0 and "\r\n" in text:
+        # v2.12.34: a checkout with CRLF line ends (Windows, core.autocrlf). The case's text has LF, and one of more
+        # than one line was not found in such a file: it is looked for again with CRLF
+        old = old.replace("\r\n", "\n").replace("\n", "\r\n")
+        n = text.count(old)
+    if "\r\n" in old:   # the new text takes the line ends of the text it replaces, whichever way it was written
+        new = new.replace("\r\n", "\n").replace("\n", "\r\n")
     if n != 1:
         raise ValueError(f"inject: the text to replace is {n} times in {inject['file']} (it must be there once): "
                          "the plugin changed, rewrite the case")
