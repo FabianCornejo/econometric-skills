@@ -98,9 +98,6 @@ print(f"econometrics skill {reporting.SKILL_VERSION} from {SKILL_DIR}")   # whic
 #                        study_card="study_card.json", path="manifest.json")
 # (write the card with reporting.study_card before the first estimate; DATA_FILE is the file the data came from;
 #  with data simulated in the script, simulated=True instead of files=)
-# Print one line for each result the answer will quote: the value with two more digits than the answer will show,
-# its interval, n, the cluster level and the number of groups, and "own code" when no skill function computed it.
-# A test that does not reject prints its interval and the effect it could have detected.
 
 To run it in your own environment, set `ECONOMETRICS_SKILL_DIR` to the skill folder there; never write that path, a sandbox path or the versioned plugin cache path (`plugins/cache/econometric-skills/econometrics/<version>/`, which changes at every release) into the file. List the modules the script really uses in the second `import` line of the block; `reporting` has a line of its own and stays (the version line and the run manifest). Since v2.12.17 the block prints the skill version and the folder it found: an old copy synced from the Claude app, found before the plugin, no longer runs in silence. Relay that line when the version is not the one the doctor reported.
 
