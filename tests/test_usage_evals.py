@@ -899,6 +899,18 @@ for k, (old, text) in enumerate((("fit(9)", "x = fit(1)\n"), ("fit(1)", "x = fit
         n_inj += "must be there once" in str(e)
 check("a text to replace that is not in the file, or is there twice, is refused (2 of 2): a case written for an "
       "older plugin does not run with an injection that did nothing", n_inj == 2, n_inj)
+LINES = {"file": "scripts/a.py", "old": "x = 1\n# one\n# two\n", "new": "x = 1\n"}
+got_ends = []
+for k, (text, inj) in enumerate(((b"x = 1\r\n# one\r\n# two\r\ny = 2\r\n", LINES), (b"x = 1\n# one\n# two\ny = 2\n", LINES),
+                                 (b"x = 1\r\n# one\r\n# two\r\ny = 2\r\n",
+                                  {**LINES, "old": "x = 1\r\n# one\r\n# two\r\n", "new": "x = 1\r\n"}))):
+    (src / "scripts" / "a.py").write_bytes(text)
+    got_ends.append(attempt(lambda: ue.write_injected_copy(src, tmp / f"injends{k}", inj) and (
+        tmp / f"injends{k}" / "scripts" / "a.py").read_bytes(), None))
+check("a text of more than one line is replaced in a file with CRLF line ends too (a checkout on Windows with "
+      "core.autocrlf), and the copy keeps the line ends of its file: CRLF with the case's text in LF, LF with LF, CRLF "
+      "with the text already in CRLF (until v2.12.33 the first was refused: the text was not found in the file)",
+      got_ends == [b"x = 1\r\ny = 2\r\n", b"x = 1\ny = 2\n", b"x = 1\r\ny = 2\r\n"], got_ends)
 vol = (ROOT / "econometrics" / "scripts" / "volatility.py").read_text(encoding="utf-8")
 check("the injection of E4 applies to this repository's volatility.py: the text to replace is there exactly once, "
       "in a file of the plugin copy (scripts/volatility.py), and the new text is not there yet",
