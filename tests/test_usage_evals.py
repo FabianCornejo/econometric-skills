@@ -2127,6 +2127,8 @@ check("  ... also one cut off before any cost was known: cut off, then 0.50, cap
       cap8[:2] == (5, 2) and "US$ 1.00 spent, 1 with no cost counted as the dearest and the dearest" in cap8[2], cap8)
 cap9 = capped_round("cap9", 1.4, 0.5, None, 0.1)
 check("  ... and it does not make the dearest be forgotten: 0.50, then cut off, cap 1.40: stops there (0.50 + 0.50 + 0.50)", cap9[:2] == (5, 2), cap9)
+cap12 = capped_round("cap12", 1.4, 0.5, 0.0, 0.5)
+check("  ... a cost of 0.00 is a cost, known: 0.50, 0.00 and 0.50, cap 1.40: the three run", cap12[:2] == (0, 3), cap12)
 cap10 = capped_round("cap10", 0.995, 0.5, 0.5)
 check("  ... half a cent above the cap is above it: 0.50 + 0.50 and a cap of 0.995", cap10[:2] == (5, 1), cap10)
 cap11 = capped_round("cap11", float("inf"), 5.0, 5.0)
@@ -2135,7 +2137,8 @@ check("  ... with money spent before, the messages of the stop count it: 1.00 + 
       "US$ 1.50 spent and the dearest session" in cap3b[2] and "cap reached (US$ 2.00)" in cap3[2], (cap3b[2][-400:], cap3[2][-400:]))
 stop_b = {k: rep(f"capb{k}", always_leaky, always_leaky, max_cost_usd=c_) for k, c_ in {"reached": 0.1, "next": 0.15}.items()}
 check("  ... the cap holds for the repetition of a session that was not valid, and one that was not valid counts among the dearest (0.10; caps 0.10 "
-      "and 0.15): one session each, exit code 5", all(r_ == 5 and len(g_) == 1 for r_, g_, _ in stop_b.values()), {k: v[:2] for k, v in stop_b.items()})
+      "and 0.15): one session each, exit code 5", all(r_ == 5 and len(g_) == 1 for r_, g_, _ in stop_b.values())
+      and "the cap of US$ 0.1 was reached" in stop_b["reached"][2] and "one more session could pass" in stop_b["next"][2], {k: (v[:2], v[2][-200:]) for k, v in stop_b.items()})
 check("  ... evals/README.md gives the limits of the rule as the docstring does",
       all(x in d for d in docs31.values() for x in ("counts", "as the dearest so far", "The first session, and one dearer than all before it, can still pass")), "")
 bad_amounts = [quiet_run(out=tmp / f"amt{k}", cases=["P1"], runs=1, session=boom, **kw)[0] for k, kw in enumerate((
@@ -2154,7 +2157,7 @@ check("the command line hands on the model, the cap and what was spent before (0
 RIGHT = ("O intervalo de confiança de 95% vai de cerca de 76% a 100% (método de Wilson).", "Clopper-Pearson: 74% a 100%.", "de 76 % até 100 %",
          "entre 76% e 100%", "IC 95%: [76%; 100%]", "IC 95%: (74%, 100%)", "76%–100%", "**76%** a **100%**", "76,0% a 100,0%", "76 a 100%",
          "76% to 100%", "0,76 a 1,00", "[0.74, 1]", "| Wilson | 76% | 100% |", "de 0,76 a 1.", "75,8% a 100%", "o limite inferior é 73,5%",
-         "76% ate 100%", "[0,758; 1,000]", "76.00% to 100.00%", "0,76 – 1,000")
+         "76% ate 100%", "Wilson,76% a 100%", "[0,758; 1,000]", "76.00% to 100.00%", "0,76 – 1,000")
 WRONG = ("O IC é 100% a 100%.", "75% a 100% (regra de três)", "78% a 100%", "de 77% a 100%", "76% dos visitantes", "74% das 100 visitas", "76 a 100 visitas",
          "76% a 99%", "176% a 100%", "0,76 a 1,5", "0,76 a 10", "76%", "limite inferior: 76%\n- 100% dos casos", "7,6% a 100%", "0,765 a 1",
          "56,76% a 100%", "81.74% to 100%", "1,76% a 100%", "10,76 a 1")

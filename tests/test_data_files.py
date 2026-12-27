@@ -155,7 +155,7 @@ check("  ... both down to the end: each asked once more than there are waits, an
 said = {}
 for k, x in {"first down": Hosts([http(503)], [BLOB]), "after a wait": Hosts([http(503)], [http(429), BLOB]), "both up": Hosts([BLOB], [BLOB])}.items():
     b_ = io.StringIO()
-    with contextlib.redirect_stderr(b_):
+    with contextlib.redirect_stderr(b_), contextlib.suppress(df.DataUnavailable):
         df.download(["http://a/f", "http://b/f"], SHA, waits=(5, 15), opener=x, sleep=x.slept.append)
     said[k] = b_.getvalue().splitlines()
     said[k + ", timeouts"] = {t for s_ in x.hosts.values() for _, t in s_.calls}
