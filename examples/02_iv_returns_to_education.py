@@ -63,7 +63,7 @@ rp.regression_table({"OLS": ols, "2SLS both": iv, "2SLS mother": iv_m, "2SLS fat
 
 # %% [markdown]
 # ## Step 7 — Report
-# OLS gives 0.108 log points per year of education (about 11%); 2SLS gives 0.061 (about 6%), with a
+# OLS gives 0.107 log points per year of education (about 11%); 2SLS gives 0.061 (about 6%), with a
 # confidence interval about 2.5 times wider that runs from slightly below zero to 0.127 — so the 2SLS
 # return is **not significant at 5%**. The direction matches the ability-bias story (OLS too high),
 # but the 2SLS interval contains the OLS estimate and the endogeneity test does not reject, so these
