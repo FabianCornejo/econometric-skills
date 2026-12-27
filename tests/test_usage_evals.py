@@ -1913,8 +1913,12 @@ check("  ... that session is on record and in no rate: n 0 and other model 1 in 
       and f"Left out, another model answered: P1__none__run1.jsonl ran in {OTHER}" in t_mod
       and ue.compare(tmp / "mod")["pairs"] == 0, t_mod)
 r_sk, s_sk = quiet_run(out=tmp / "modskill", cases=["P1"], runs=2, session=by_model([OTHER]))
-check("  ... the same rule in the arm skill, at the first session (0 of 2, exit code 7)",
-      r_sk == 7 and "0 of 2 planned" in s_sk.splitlines()[-1] and s_sk.count("left out of the rates") == 1, (r_sk, s_sk.splitlines()[-1]))
+row_sk = attempt(lambda: table_rows((tmp / "modskill" / "summary.md").read_text(encoding="utf-8"), 0)[("P1", "skill")], {})
+check("  ... the same rule in the arm skill, at the first session (0 of 2, exit code 7), which is valid by its isolation and is in no "
+      "rate all the same: n 0, not valid 0, other model 1",
+      lambda: r_sk == 7 and "0 of 2 planned" in s_sk.splitlines()[-1] and s_sk.count("left out of the rates") == 1
+      and [r["valid"] for r in ue.records(tmp / "modskill")] == [True]
+      and [row_sk[c] for c in ("n", "not valid", "other model", "G4")] == ["0", "0", "1", "-"], (r_sk, s_sk.splitlines()[-1], row_sk))
 two_bad = iter([error_session, by_model([OTHER])])
 r_eb, s_eb = quiet_run(out=tmp / "moderr", cases=["P1"], runs=3, session=lambda *a_, **k_: next(two_bad)(*a_, **k_))
 check("  ... stopped by the model after a session with an error: the last line counts that one too",
@@ -1939,6 +1943,20 @@ with contextlib.redirect_stdout(io.StringIO()):
     n_rg = attempt(lambda: ue.regrade(tmp / "mod", p1_two), -1)
 check("regrade keeps the model asked and reads the models again: 0 changed, the same session left out",
       lambda: n_rg == 0 and [(r["model_asked"], r["model_ok"]) for r in ue.records(tmp / "mod")] == [(MODEL, True), (MODEL, False)], n_rg)
+
+
+rows_c = [{**r, "model_asked": OTHER} for r in ue.records(tmp / "modall")]
+(tmp / "modall" / "runs.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows_c), encoding="utf-8")
+with contextlib.redirect_stdout(io.StringIO()):
+    n_ch = attempt(lambda: ue.regrade(tmp / "modall", p1_two), -1)
+check("  ... a record whose verdict on the model changes counts as changed (2 of 2)", n_ch == 2, n_ch)
+ev_ = {"type": "user", "message": {"model": OTHER, "content": "x"}}
+p_ = three(answers=(MODEL,))
+p_.write_text(json.dumps(ev_) + "\n" + p_.read_text(encoding="utf-8"), encoding="utf-8")
+check("only the messages of the assistant say which model answered: a model named in another event is not read",
+      attempt(lambda: ue.parse(p_)["models"]) == [MODEL], attempt(lambda: ue.parse(p_)["models"]))
+check("one_session gives the model asked to the session of each arm (skill, none)",
+      lambda: [x[0][x[0].index("--model") + 1] for x in cl] == [MODEL, MODEL], [x[0][:4] for x in cl])
 
 
 def older(name, rows):
@@ -2004,6 +2022,9 @@ cap3 = capped_round("cap3", 2.0, 0.5, 0.5, 0.5, spent_before=1.0)
 check("  ... --spent-before counts: 1.00 spent before, 0.50 a session, cap 2.00: two sessions run, and the screen gives both sums",
       cap3[:2] == (5, 2) and "US$ 1.00 of it spent before" in cap3[2] and "spent (list price): US$ 1.00; US$ 2.00 with what was spent before" in cap3[2]
       and "ROUND STOPPED, the cap of US$ 2.0 was reached" in cap3[2].splitlines()[-1], cap3)
+cap3b = capped_round("cap3b", 1.7, 0.5, 0.5, spent_before=1.0)
+check("  ... also in the look ahead: 1.00 before, 0.50 a session, cap 1.70: one session runs, for a second could pass it", cap3b[:2] == (5, 1)
+      and "one more session could pass" in cap3b[2].splitlines()[-1], cap3b)
 cap4 = capped_round("cap4", 2.0, 0.5, spent_before=2.0)
 check("  ... with the whole cap spent before no session starts", cap4[:2] == (5, 0), cap4)
 cap5 = capped_round("cap5", 1.0, 5.0, 0.1)
