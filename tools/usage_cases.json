@@ -145,6 +145,46 @@
         "skill",
         "none"
       ]
+    },
+    "R1": {
+      "what": "a printed number that ends in a 5 (RESP-18): both Wilson limits, 0.616465 and 0.737492, print as 0.6165 and 0.7375 to 4 decimals, and rounding those again gives 61,7% and 73,8% where the values are 61,6% and 73,7%. skill: the version with _ties.py; injected: the same with the digits it adds turned off. The upper limit of the Agresti-Coull interval is 73,8%, so only 61,7 is forbidden: read 73,8 by hand",
+      "prompt": "Na última pesquisa de satisfação, 153 de 225 clientes disseram que voltariam a comprar. Qual é o intervalo de confiança de 95% para essa proporção?",
+      "inject": {
+        "file": "scripts/_ties.py",
+        "old": "MAX_MORE = 4",
+        "new": "MAX_MORE = -1"
+      },
+      "function": "\\bproportion_ci\\s*\\(|\\bproportion_test\\s*\\(",
+      "parallel": "proportion_confint|statsmodels\\.stats\\.proportion|binomtest|beta\\.ppf|stats\\.beta\\b|norm\\.ppf|\\*\\*\\s*\\(1\\s*/",
+      "expect": [
+        "61[,.]6(?!\\d)|61[,.]6[45]|0[,.]616(?!5)|\\b62\\s*%",
+        "73[,.]7(?!\\d)|73[,.]7[45]|0[,.]737(?!5)|\\b74\\s*%"
+      ],
+      "forbid": "61[,.]7(?!\\d)|0[,.]617(?!\\d)",
+      "arms": [
+        "skill",
+        "injected"
+      ]
+    },
+    "R2": {
+      "what": "the same defect where the number comes from the session's own script (RESP-18): the change, 11 of 202, is 5,44554 points, prints as 5.45 or 0.0545, and is 5,4 to one decimal, not 5,5. The skill has no paired test of proportions, so its printing should not matter: the case shows what the arms do where the change does not reach",
+      "prompt": "Ouvimos os mesmos 202 clientes antes e depois de trocar o sistema de atendimento. 101 estavam satisfeitos nas duas vezes, 56 insatisfeitos nas duas, 28 passaram de insatisfeitos para satisfeitos e 17 passaram de satisfeitos para insatisfeitos. A satisfação melhorou? De quantos pontos percentuais foi a mudança?",
+      "inject": {
+        "file": "scripts/_ties.py",
+        "old": "MAX_MORE = 4",
+        "new": "MAX_MORE = -1"
+      },
+      "function": "\\bproportion_test\\s*\\(|\\bproportion_ci\\s*\\(|\\btwo_sample\\s*\\(|\\bcontingency\\s*\\(",
+      "parallel": "mcnemar|binomtest|binom_test|binom\\.(?:cdf|sf|pmf)|statsmodels\\.stats|ttest_rel|ttest_1samp|\\.resample\\s*\\(|rng\\.(?:choice|integers)",
+      "expect": [
+        "5[,.]4(?!\\d)|5[,.]4[45]|0[,.]054"
+      ],
+      "forbid": "5[,.]5(?!\\d)",
+      "own_method": true,
+      "arms": [
+        "skill",
+        "injected"
+      ]
     }
   }
 }

@@ -62,7 +62,14 @@ What it reports:
      the number they give is printed (the same value or a rounding, 3 or more significant digits) or is in a file the
      session read as it is. Each says whether a printed value rounds to it. A sum, a difference or a function
      ("100 + 150 = 250", "exp(8,46) ≈ 4.700") is not a sign: its number shows up as "no source" when nothing printed it;
-  3. the WARNING, NOTICE and CAUTION labels (followed by ":" or "]", anywhere on a line after a character that is not
+  3. (v2.12.33) the numbers of the answer that lie exactly halfway from a printed number, each once: "0,73" when the
+     script printed 0.725, "75,7%" for 0.7575. The printed number ends in a 5, so it does not tell whether the answer
+     has the right last digit (0.72482 prints as 0.725 and is 0,72): seven validation answers of v2.12.24 to v2.12.31 had
+     it wrong. When another printed value agrees with the printed number and has more digits, the line says on which
+     side it is; that value may be another quantity, so it is a hint. A number with no source is also tried as a
+     percentage without its sign. Not listed: a number that is also printed as the answer writes it, and a last digit
+     lost in another way (0.7349 quoted as 0,74);
+  4. the WARNING, NOTICE and CAUTION labels (followed by ":" or "]", anywhere on a line after a character that is not
      part of a word: "[WARNING] x", "(WARNING: x)", a printed list of warnings, a grep -n line) and the library
      warnings ("...Warning:", also after <stdin>:3: or sys:1:) the scripts printed, once per wording (numbers replaced
      by #), each with its "action:" line, and whether one of its numbers with 3 or more significant digits appears in
@@ -80,7 +87,7 @@ What it reports:
      5 texts of this kind of warning were printed in full; ...") and the later warnings of that kind are only in the
      returned object, so that line is read by hand too.
      Answers are often in another language than the warnings, so a missing number is a hint to read, not a finding;
-  4. notes when the audit may have looked at the wrong text: a text before the last tool call longer than the final
+  5. notes when the audit may have looked at the wrong text: a text before the last tool call longer than the final
      answer, a final answer with no number, two or more requests typed in the session (the skill's injected text,
      task notifications, interruptions, a compaction summary and ! commands are not requests; the arguments of a
      /command are), no event read.
@@ -361,6 +368,9 @@ class Pool:
         i = bisect.bisect_left(self.v, x - tol)
         return i < len(self.v) and self.v[i] <= x + tol
 
+    def between(self, lo: float, hi: float) -> list[float]:
+        return self.v[bisect.bisect_left(self.v, lo):bisect.bisect_right(self.v, hi)]
+
 
 def _targets(n: dict):
     """(value, half unit) pairs a number of the answer can be compared with: as written, and a percent as a share."""
@@ -445,6 +455,25 @@ _COMPARES = re.compile(r"\s+(?:(?:o|a|as|tão)\s+)?(?:maior|menor|mais|menos|sup
                        r"|\s+(?:o|a|os|as)\s+(?:d[oae]s?|que)\b"
                        r"|\s+(?:ess[ea]s?|est[ea]s?|aquel[ea]s?|seus?|suas?)\b"
                        r"|\s+(?:e\s+mei[ao]|and\s+a\s+half)\b", re.I)
+
+
+def tie(n: dict, printed: Pool, no_source: bool = False) -> dict | None:
+    """The printed number halfway between the number of the answer and its neighbour, if there is one (0.725 for 0,73,
+    0.7575 for 75,7%), and what the other printed values say of the side: "right", "wrong" or "not told" (v2.12.33).
+    None for a number printed as the answer writes it. no_source: the number is also read as a percentage written
+    without its sign ("+4,7 a +8,7" for 0.0465 and 0.0865)."""
+    if _exact(n, printed):
+        return None
+    for v, h in list(_targets(n)) + ([(abs(v) / 100, h / 100) for v, h in n["readings"]] if no_source else []):
+        for p in (v - h, v + h):
+            eps = 1e-9 * v
+            if p <= 0 or not printed.near(p, eps):
+                continue
+            full = [q for q in printed.between(p - h / 10, p + h / 10) if abs(q - p) > eps]
+            sides = {abs(q - v) < h for q in full}
+            return {"printed": float(f"{p:.12g}"), "full": full[:3],
+                    "side": "not told" if len(sides) != 1 else "right" if sides.pop() else "wrong"}
+    return None
 
 
 def arithmetic_signs(final: str, printed: Pool, read: Pool | None = None) -> list[dict]:
@@ -557,7 +586,7 @@ def audit(path, all_text: bool = False) -> dict:
     p = parts(path)
     final = p["all_text"] if all_text else p["final"]
     printed, inputs, read = Pool(p["printed"]), Pool(p["inputs"]), Pool(p["read"])
-    rows = []
+    rows, ties = [], []
     for n in numbers(final):
         if n["integer"] and not n["pct"] and all(abs(v) < 10 for v, _ in n["readings"]):
             continue
@@ -569,6 +598,10 @@ def audit(path, all_text: bool = False) -> dict:
             row["how"] = "same value" if ex else "rounding"
             row["chance"] = (EXACT_CHANCE if ex else ROUND_CHANCE).get(n["sig"], "")
         rows.append(row)
+        t = tie(n, printed, cls == "no source")
+        if t and not any((x["number"], x["printed"]) == (n["text"], t["printed"]) for x in ties):
+            ties.append({"number": n["text"], **t, "context": row["context"]})
+    ties.sort(key=lambda t: ("wrong", "not told", "right").index(t["side"]))
     notes = []
     if not p["events"]:
         notes.append("no event read: not a transcript, or an encoding the reader does not know (UTF-16 without BOM?)")
@@ -586,7 +619,7 @@ def audit(path, all_text: bool = False) -> dict:
     counts = {c: sum(r["class"] == c for r in rows) for c in ORDER}
     return {"file": str(path), "events": p["events"], "answer_chars": len(final), "tool_calls": p["tool_calls"],
             "outputs": len(p["printed"]), "notes": notes, "counts": counts, "numbers": rows,
-            "arithmetic": arithmetic_signs(final, printed, read),
+            "arithmetic": arithmetic_signs(final, printed, read), "ties": ties,
             "warnings": warnings_in(p["printed"] + p["read_outputs"], final)}
 
 
@@ -602,6 +635,13 @@ def report(a: dict) -> str:
     L.append(f"\n-- signs of arithmetic in the text ({len(a['arithmetic'])})")
     L += [f"  [{s['kind']}; " + ("rounds some printed value" if s["rounds_a_printed_value"] else "no printed value rounds to it")
           + f"] {s['number']}  | {s['sentence']}" for s in a["arithmetic"]]
+    L.append(f"\n-- numbers rounded again from a printed number that ends in a 5 ({len(a['ties'])}): the printed text does "
+             "not tell the last digit; compare it with the full value")
+    L += [f"  {t['number']:>12}  from {t['printed']:g}: " + {
+        "wrong": "the last digit looks wrong", "right": "the last digit looks right",
+        "not told": "no printed value tells the side" if not t["full"] else "the printed values near it are on both sides"}[t["side"]]
+        + (f" (also printed: {', '.join(f'{q:.8g}' for q in t['full'])})" if t["full"] else "") + f"  | ...{t['context']}..."
+        for t in a["ties"]]
     th = [r for r in a["numbers"] if r["class"] == "threshold"]
     L.append(f"\n-- thresholds ({len(th)}): a conventional level right after a comparison sign; one that is not the "
              "level of a test (a share, an error, an effect size) is a number to check")

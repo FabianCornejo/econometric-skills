@@ -24,6 +24,8 @@ helpers. Real transcripts are not in this repository (they carry the user's path
   7. v2.12.25, each with a case on each side: two printed numbers a space apart, a currency sign or bold marks
      between an operator and its number, whole numbers that end in zeros, "mil" and "milhão" after a number, a
      conventional level after a comparison sign, a count of repetitions ("2.000 vezes"), a unit after a slash.
+  8. v2.12.33: the numbers of the answer rounded again from a printed number that ends in a 5, with the seven answers
+     of the validation sessions that had the last digit wrong, and a case on each side of each rule.
 
 Run from the repository root:  python3 tests/test_answer_audit.py
 Needs: the standard library only.
@@ -840,6 +842,42 @@ check("v2.12.25 (r2) a percentage of any size is compared as written (1.200% nex
       cls("Alta de 1.200%.", "11.7") == {"1.200%": "no source"} and cls("Alta de 1.200%.", "1170") == {"1.200%": "no source"}
       and cls("Alta de 120 por cento.", "117") == {"120": "weak match"},
       (cls("Alta de 1.200%.", "11.7"), cls("Alta de 1.200%.", "1170"), cls("Alta de 120 por cento.", "117")))
+
+# ------------------------------------------------------------------ 8. v2.12.33: rounded again from a number that ends in a 5
+def ties(answer, printed):
+    return [(t["number"], t["printed"], t["side"]) for t in aa.audit(one(answer, printed))["ties"]]
+
+
+for release, answer, printed, want in (
+        ("v2.12.24", "Intervalo de +0,9 a +10,3 p.p.", "Newcombe 5.62 0.95 10.28", ("+0,9", 0.95, "not told")),
+        ("v2.12.25", "Subiu 6,8 p.p. (IC 95%: +4,71 a +8,7).", "top10pct 0.0683 0.0103 0.0471 0.0865", ("+8,7", 0.0865, "not told")),
+        ("v2.12.26 to v2.12.29", "A conta simples dá +0,73.", "lp 0.725 0.130", ("+0,73", 0.725, "not told")),
+        ("v2.12.31", "Wilson: 75,7% a 100%.", "95% CI [0.7575, 1]", ("75,7%", 0.7575, "not told"))):
+    _g = ties(answer, printed)
+    check(f"v2.12.33 the answer of {release} is listed with the printed number it was rounded from", _g == [want], _g)
+for what, answer, printed, want in (
+        ("a longer printed value on the other side: the last digit looks wrong", "Dá 0,73.", "0.725\n0.72482", [("0,73", 0.725, "wrong")]),
+        ("... on the same side: it looks right", "Dá 0,72.", "0.725\n0.72482", [("0,72", 0.725, "right")]),
+        ("... on both sides: not told", "Dá 0,73.", "0.725\n0.72482\n0.72513", [("0,73", 0.725, "not told")]),
+        ("a value that does not round to the printed one says nothing (0.7244)", "Dá 0,73.", "0.725\n0.7244", [("0,73", 0.725, "not told")]),
+        ("the side below is seen too, and a negative number", "Dá −0,72.", "-0.725", [("−0,72", 0.725, "not told")]),
+        ("printed as the answer writes it: not listed", "Dá 0,73.", "0.725\n0.73", []),
+        ("a printed number that is not halfway: not listed", "Dá 0,73.", "0.7251", []),
+        ("listed once when the answer repeats it", "Dá 0,73. Repito: 0,73.", "0.725", [("0,73", 0.725, "not told")]),
+        ("a percentage with its sign against the share (60,5% for 0.6045)", "Vai de 60,5%.", "0.6045", [("60,5%", 0.6045, "not told")]),
+        ("a number with a source is not tried as a percentage without its sign (12,3 rounds 12.31; 0.1235 is another number)", "Dá 12,3.",
+         "12.31\n0.1235", []),
+        ("the wrong ones come first", "Dá 0,42 e 0,73.", "0.425\n0.42481\n0.725\n0.72482", [("0,73", 0.725, "wrong"), ("0,42", 0.425, "right")])):
+    _g = ties(answer, printed)
+    check("v2.12.33 " + what, _g == want, _g)
+_r = aa.report(aa.audit(one("Dá 0,73 e 0,42.", "0.725\n0.72482\n0.425")))
+_s = _r.split("-- numbers rounded again from a printed number that ends in a 5 (", 1)[-1].split("\n\n", 1)[0]
+check("v2.12.33 the report has the section, with the count, the printed number, the side and the longer value",
+      _s.startswith("2): ") and "0,73  from 0.725: the last digit looks wrong (also printed: 0.72482)  | ..." in _s
+      and "0,42  from 0.425: no printed value tells the side  | ..." in _s, _s)
+_r = aa.report(aa.audit(one("Dá 0,73.", "0.725\n0.72482\n0.72513")))
+check("v2.12.33 ... and says when the longer values are on both sides",
+      "from 0.725: the printed values near it are on both sides (also printed: 0.72482, 0.72513)" in _r, _r[-900:])
 
 print(f"\n{sum(ok)}/{len(ok)} checks passed")
 sys.exit(0 if sum(ok) == len(ok) else 1)

@@ -53,6 +53,7 @@ from scipy import stats
 
 import _console  # noqa: F401  (Windows-safe console output, see _console.py)
 import _quiet
+import _ties
 
 ALPHA = 0.05
 _ALTS = ("two-sided", "less", "greater")
@@ -153,7 +154,7 @@ def _fmt(v, d=4):
     if v is None or (isinstance(v, float) and not np.isfinite(v)):
         return "inf" if (isinstance(v, float) and np.isinf(v) and v > 0) else (
             "-inf" if (isinstance(v, float) and np.isinf(v)) else "nan")
-    return f"{v:.{d}g}"
+    return _ties.general(v, d)      # v2.12.33: a number that would end in a rounded 5 gets the digits that show its side
 
 
 def _print(res, extra=()):
@@ -565,7 +566,7 @@ def proportion_ci(count: int, nobs: int, method: str = "wilson", alpha: float = 
         res["warnings"].append(f"n p or n (1 - p) is below 10 ({min(count, nobs - count)}): the Wald interval is "
                                "unreliable here; use Wilson or Clopper-Pearson.")
     if show:
-        _print(res, ["all methods:\n" + tab.to_string(float_format=lambda v: f"{v:.4f}")])
+        _print(res, ["all methods:\n" + tab.to_string(float_format=lambda v: _ties.fixed(v, 4))])
     return _quiet.tell(res, show, "inference.proportion_ci")
 
 

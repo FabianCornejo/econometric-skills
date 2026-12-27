@@ -47,8 +47,9 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import _console  # noqa: F401  (Windows-safe console output, see _console.py)
+import _ties
 
-SKILL_VERSION = "2.12.32"
+SKILL_VERSION = "2.12.33"
 _PACKAGES = ("numpy", "pandas", "scipy", "statsmodels", "linearmodels", "arch", "scikit-learn")
 
 
@@ -255,16 +256,18 @@ def _stars(p, levels=(0.01, 0.05, 0.1)):
     return "***" if p < levels[0] else "**" if p < levels[1] else "*" if p < levels[2] else ""
 
 
-def _fmt(v, digits):
+def _fmt(v, digits, ties=False):
+    """v to `digits` decimals. ties=True (v2.12.33): a number that would end in a rounded 5 gets the digits that show on
+    which side of the half it is (_ties.py)."""
     if not np.isfinite(v):
         return "inf" if v == np.inf else "-inf" if v == -np.inf else ""
     a = abs(v)
     if a != 0 and (a < 10 ** (-digits) or a >= 1e6):
-        return f"{v:.{digits - 1}e}"
-    return f"{v:.{digits}f}"
+        return _ties.shown(float(v), lambda x, k: f"{x:.{k}e}", digits - 1) if ties else f"{v:.{digits - 1}e}"
+    return _ties.fixed(v, digits) if ties else f"{v:.{digits}f}"
 
 
-def _fit_stats(res):
+def _fit_stats(res, ties=False):
     out = {}
     n = res.get("n") if isinstance(res, dict) else getattr(res, "nobs", None)
     if isinstance(res, (dict, pd.DataFrame)):
@@ -276,7 +279,7 @@ def _fit_stats(res):
         v = getattr(res, attr, None)
         if v is not None and not callable(v):
             try:
-                out[lab] = f"{float(v):.3f}"
+                out[lab] = _ties.fixed(v, 3) if ties else f"{float(v):.3f}"
             except (TypeError, ValueError):
                 pass
     return out
@@ -369,13 +372,16 @@ def _se_note(types: dict) -> list:
 
 def regression_table(models: dict, keep: list[str] | None = None, labels: dict | None = None,
                      fe_rows: dict[str, list[str]] | None = None, exponentiate: bool = False,
-                     digits: int = 3, se_note: str | None = None,
+                     digits: int | None = None, se_note: str | None = None,
                      extra_rows: dict[str, list[str]] | None = None) -> pd.DataFrame:
     """models: {"(1) Base": res1, "(2) + controls": res2, ...}
     keep: coefficient names to show, in order (others, e.g. FE dummies, are hidden).
     labels: {"np.log(price)": "Log price"}.
     fe_rows: {"Year FE": ["YES", "YES", "NO"], ...} — say YES only where the FE is in the model.
     exponentiate: report exp(coef) (odds/hazard ratios) with delta-method SE = exp(b)*se.
+    digits: decimals of the coefficients and standard errors. None (default, v2.12.33): 3, and the digits that show the
+    side of the half for a number (R-squared too) that would end in a 5 put there by rounding: 0.72482 prints as 0.7248,
+    not 0.725, which reads as 0.73. A number given here (digits=3) keeps that many in every cell.
     se_note: the note on the standard errors. None (default, v2.12.12) writes it from what each result records: one
     type for all columns ("Heteroskedasticity-robust (HC3) standard errors in parentheses"), one per column when they
     differ (v2.12.15: "Standard errors in parentheses:" and then one row per column, "(1): …"; before, all in one
@@ -395,6 +401,8 @@ def regression_table(models: dict, keep: list[str] | None = None, labels: dict |
     cell)."""
     if not isinstance(models, dict) or not models:
         raise ValueError('models must be a dict {"(1) column title": result, ...} with at least one entry')
+    ties = digits is None
+    digits = 3 if ties else digits
     tabs = {}
     for k, v in models.items():
         try:
@@ -420,13 +428,13 @@ def regression_table(models: dict, keep: list[str] | None = None, labels: dict |
                 no_se = no_se or missing
                 if exponentiate:
                     b, s = np.exp(b), np.exp(b) * s
-                r1[k] = _fmt(b, digits) + _stars(p)
-                r2[k] = "(n/a)" if missing else f"({_fmt(s, digits)})" if pd.notna(s) else ""
+                r1[k] = _fmt(b, digits, ties) + _stars(p)
+                r2[k] = "(n/a)" if missing else f"({_fmt(s, digits, ties)})" if pd.notna(s) else ""
             else:
                 r1[k] = r2[k] = ""
         rows += [r1, r2]
     rows.append({"": "", **{k: "" for k in models}})
-    stats_ = {k: _fit_stats(v) for k, v in models.items()}
+    stats_ = {k: _fit_stats(v, ties) for k, v in models.items()}
     for lab in ("Observations", "R-squared", "Adj. R-squared", "Pseudo R-squared"):
         if any(lab in s for s in stats_.values()):
             rows.append({"": lab, **{k: stats_[k].get(lab, "") for k in models}})
