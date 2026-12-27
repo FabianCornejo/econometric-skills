@@ -381,7 +381,8 @@ def regression_table(models: dict, keep: list[str] | None = None, labels: dict |
     exponentiate: report exp(coef) (odds/hazard ratios) with delta-method SE = exp(b)*se.
     digits: decimals of the coefficients and standard errors. None (default, v2.12.33): 3, and the digits that show the
     side of the half for a number (R-squared too) that would end in a 5 put there by rounding: 0.72482 prints as 0.7248,
-    not 0.725, which reads as 0.73. A number given here (digits=3) keeps that many in every cell.
+    not 0.725, which reads as 0.73. A number given here (digits=3) keeps that many in every coefficient and standard
+    error, and R-squared then has 3.
     se_note: the note on the standard errors. None (default, v2.12.12) writes it from what each result records: one
     type for all columns ("Heteroskedasticity-robust (HC3) standard errors in parentheses"), one per column when they
     differ (v2.12.15: "Standard errors in parentheses:" and then one row per column, "(1): …"; before, all in one

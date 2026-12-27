@@ -49,7 +49,8 @@ check("version 2.12.33 or later in reporting.py and the marketplace; the v2.12.3
 check("the default of digits in regression_table is None, and the docstring says what None and digits=3 print",
       lambda: inspect.signature(reporting.regression_table).parameters["digits"].default is None
       and "None (default, v2.12.33): 3, and the digits that show the" in reporting.regression_table.__doc__
-      and "A number given here (digits=3) keeps that many in every cell." in reporting.regression_table.__doc__)
+      and " ".join(("A number given here (digits=3) keeps that many in every coefficient and standard error, and R-squared then "
+                "has 3.").split()) in " ".join(reporting.regression_table.__doc__.split()))
 if CURRENT:
     check("this release: reporting.py, the marketplace and the top of the CHANGELOG say 2.12.33",
           lambda: mk["version"] == "2.12.33" and cl.split("\n## ", 2)[1].startswith("v2.12.33 — "))

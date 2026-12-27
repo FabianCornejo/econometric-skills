@@ -9,6 +9,7 @@ import io
 import json
 import re
 import sys
+import types
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
@@ -72,6 +73,12 @@ for what, got, want in (
         ("a 5 before the point after another digit (14.9996)", lambda: _ties.fixed(14.9996, 3), "14.9996"),
         ("at most four digits more: a value that needs them (0.7250003)", lambda: _ties.fixed(0.7250003, 3), "0.7250003"),
         ("a value nearer the half than four digits show (0.72500000001): as before", lambda: _ties.fixed(0.72500000001, 3), "0.725"),
+        ("every longer text ends in a 5 too: the shortest that says it all, and not 0.725 (0.7245)", lambda: _ties.fixed(0.7245, 3), "0.7245"),
+        ("... with two digits more (0.72545)", lambda: _ties.fixed(0.72545, 3), "0.72545"),
+        ("... and four, the last of them (0.7254545454)", lambda: _ties.fixed(0.7254545454, 3), "0.7254545"),
+        ("... negative", lambda: _ties.fixed(-0.7245, 3), "-0.7245"),
+        ("... in significant digits: the mean 123.45 is not 123.5", lambda: _ties.general(123.45, 4), "123.45"),
+        ("significant digits: a negative tie (-0.86647 to 4 is -0.8665)", lambda: _ties.general(-0.86647, 4), "-0.86647"),
         ("significant digits: the limit of v2.12.31", lambda: _ties.general(0.7575059933447592, 4), "0.75751"),
         ("significant digits: a whole number (1234.6)", lambda: _ties.general(1234.6, 4), "1234.6"),
         ("significant digits: a whole number that ends in a 5 and a zero (1249.6)", lambda: _ties.general(1249.6, 4), "1249.6"),
@@ -79,16 +86,29 @@ for what, got, want in (
         ("significant digits: a small number with an exponent (1.23464e-07)", lambda: _ties.general(1.23464e-07, 4), "1.2346e-07"),
         ("significant digits: a lone 5 (4.9999 to 4 is 5)", lambda: _ties.general(4.99996, 4), "5"),
         ("a whole value is itself (1235)", lambda: _ties.general(1235, 4), "1235"),
+        ("a 0-d array is read as its number, to decimals", lambda: _ties.fixed(np.array(0.72482), 3), "0.7248"),
+        ("... and to significant digits", lambda: _ties.general(np.array(0.7575059933447592), 4), "0.75751"),
         ("a numpy float32 is read as the number it holds", lambda: _ties.fixed(np.float32(0.5), 3), "0.500")):
     check(what, lambda: got() == want, got)
 
 # ------------------------------------------------------------------ rounding the text = rounding the value
+def near_half(x, d):
+    """The value is a half of some number of decimals below d, or nearer one than d + 4 decimals show (read on the value)."""
+    v = abs(Decimal(repr(x)))
+    return any(abs(v.scaleb(c) % 1 - Decimal("0.5")).scaleb(-c) < Decimal(5).scaleb(-d - 5) for c in range(d))
+
+
+def misread(x, text, d):
+    """The numbers of decimals below d at which rounding the text does not give the rounding of the value."""
+    return [c for c in range(d) if half_up(text, c) != half_up(repr(x), c)]
+
+
 rng = np.random.default_rng(21233)
 for d in (3, 4):
     X = [int(i) / 10 ** 9 for i in rng.integers(0, 10 ** 9, 20000)]
     T = [_ties.fixed(x, d) for x in X]
-    near = [x for x, t in zip(X, T) if len(t) - 2 == d and t.rstrip("0").endswith("5") and Decimal(t) != Decimal(repr(x))]
-    bad = [(x, t, c) for x, t in zip(X, T) if x not in near for c in range(0, d) if half_up(t, c) != half_up(repr(x), c)]
+    near = [x for x in X if near_half(x, d)]
+    bad = [(x, t) for x, t in zip(X, T) if misread(x, t, d) and not near_half(x, d)]
     old = sum(half_up(f"{x:.{d}f}", d - 1) != half_up(repr(x), d - 1) for x in X)
     longer = sum(len(t) - 2 > d for t in T)
     check(f"{d} decimals, 20000 values: rounding the text again to any fewer decimals gives the rounding of the value (the "
@@ -97,6 +117,17 @@ for d in (3, 4):
     check(f"{d} decimals: between 8% and 14% of the numbers get more digits, and every other text is the plain one",
           0.08 * 20000 < longer < 0.14 * 20000
           and all(t == f"{x:.{d}f}" for x, t in zip(X, T) if len(t) - 2 == d), longer)
+grid = [(i / 10 ** k, k) for k in (4, 5) for i in range(10 ** k)]          # every value of 4 and of 5 decimals
+bad = [(x, _ties.fixed(x, 3)) for x, k in grid if misread(x, _ties.fixed(x, 3), 3)]
+old = sum(bool(misread(x, f"{x:.3f}", 3)) for x, _ in grid)
+check("3 decimals, every value of 4 and of 5 decimals between 0 and 1, none left out: the text rounded again to 0, 1 or 2 "
+      "decimals gives the rounding of the value (the plain format fails in more than 4%)",
+      not bad and old > 0.04 * len(grid), (bad[:3], len(bad), old, len(grid)))
+means = [int(s) / 200 for s in rng.integers(2000, 20000, 18000)]           # means of 200 whole numbers from 10 to 100
+bad = [(x, _ties.general(x, 4)) for x in means if half_up(_ties.general(x, 4), 1) != half_up(repr(x), 1)]
+old = sum(half_up(f"{x:.4g}", 1) != half_up(repr(x), 1) for x in means)
+check("4 significant digits, 18000 means of 200 whole numbers from 10 to 100: rounded again to one decimal, no text misleads "
+      "(the plain format does in more than 300)", not bad and old > 300, (bad[:3], len(bad), old))
 XG = [float(m) * 10.0 ** int(k) for m, k in zip(rng.uniform(1, 10, 20000), rng.integers(-8, 9, 20000))]
 
 
@@ -105,25 +136,14 @@ def sig(x, k):
     return x.quantize(Decimal(1).scaleb(x.adjusted() - k + 1), ROUND_HALF_UP)
 
 
-beyond = set()
-
-
 def bad_general():
-    out = []
-    for x in XG:
-        t = _ties.general(x, 4)
-        if t == f"{x:.4g}" and _ties._ends_in_a_tie(t):
-            beyond.add(x)          # nearer the half than four digits more can show
-            continue
-        for k in (2, 3):
-            if Decimal(sig(t, k)) != Decimal(sig(repr(x), k)):
-                out.append((x, t, k))
-    return out
+    return [(x, _ties.general(x, 4), k) for x in XG for k in (2, 3)
+            if Decimal(sig(_ties.general(x, 4), k)) != Decimal(sig(repr(x), k))
+            and not near_half(float(Decimal(repr(x)).scaleb(-Decimal(repr(x)).adjusted())), 3)]
 
 
 check("4 significant digits, 20000 values from 1e-8 to 1e9: rounding the text to 2 or 3 significant digits gives the "
-      "rounding of the value (but for the values nearer the half than four digits more show, at most 5)",
-      lambda: not bad_general() and len(beyond) <= 5, lambda: (bad_general()[:3], len(beyond)))
+      "rounding of the value", lambda: not bad_general(), lambda: bad_general()[:3])
 
 # ------------------------------------------------------------------ inference
 r, out = printed(inference.proportion_ci, 12, 12)
@@ -142,6 +162,17 @@ check("proportion_test prints the same limit in its result line", lambda: "95% C
 r, out = printed(inference.proportion_ci, 47, 120)
 check("proportion_ci(47, 120), where no limit of the result line is a tie, prints that line as v2.12.32 did",
       lambda: f"proportion: {47 / 120:.4g}, 95% CI [{r['ci_low']:.4g}, {r['ci_high']:.4g}]  (n = 120)" in out, out)
+line = {"method": "m", "estimand": "e", "n": 9, "estimate": -0.86647, "ci_low": -1234.6, "ci_high": 2249.6}
+_, out = printed(inference._print, line)
+check("the result line shows the side in the estimate and in both limits, negative and above 1000 too",
+      lambda: "e: -0.86647, 95% CI [-1234.6, 2249.6]  (n = 9)" in out, out)
+r, out = printed(inference.one_sample, [123] * 11 + [124] * 9, mu0=120)
+check("one_sample: the mean 123.45 of 20 whole numbers prints as 123.45 (it was 123.5)",
+      lambda: abs(r["estimate"] - 123.45) < 1e-12 and "mean: 123.45, " in out, out)
+r, out = printed(inference.proportion_ci, 7, 40)
+check("proportion_ci(7, 40): the table shows the side of both Wilson limits, 0.0874541 and 0.31949990, which are below 0.5",
+      lambda: abs(r["ci_low"] - 0.0874541) < 5e-8 and abs(r["ci_high"] - 0.3194999) < 5e-8
+      and re.search(r"(?m)^wilson\s+0\.087454\s+0\.3194999\s", out), out)
 check("a limit that is not finite prints as before", lambda: [inference._fmt(v) for v in (None, np.nan, np.inf, -np.inf)]
       == ["nan", "nan", "inf", "-inf"], lambda: [inference._fmt(v) for v in (None, np.nan, np.inf, -np.inf)])
 
@@ -192,6 +223,20 @@ check("R-squared: 0.4496 prints as 0.4496 without digits and as 0.450 with digit
       and reporting.regression_table({"(1)": m}).loc["R-squared", "(1)"] == "0.4496"
       and reporting.regression_table({"(1)": m}, digits=3).loc["R-squared", "(1)"] == "0.450",
       lambda: (m.rsquared, list(reporting.regression_table({"(1)": m})["(1)"])))
+both = types.SimpleNamespace(nobs=50, rsquared=0.4496, rsquared_adj=0.4396, prsquared=0.12346)
+check("adjusted and pseudo R-squared have the side of a tie shown too, and with digits given they have 3 decimals",
+      lambda: reporting._fit_stats(types.SimpleNamespace(nobs=50, rsquared=0.31246, rsquared_adj=0.30454, prsquared=0.12548), True)
+      == {"Observations": "50", "R-squared": "0.312", "Adj. R-squared": "0.30454", "Pseudo R-squared": "0.12548"}
+      and reporting._fit_stats(types.SimpleNamespace(nobs=50, rsquared=0.4496, rsquared_adj=0.4496, prsquared=0.4496), True)
+      == {"Observations": "50", **{k: "0.4496" for k in ("R-squared", "Adj. R-squared", "Pseudo R-squared")}}
+      and reporting._fit_stats(both, False)
+      == {"Observations": "50", "R-squared": "0.450", "Adj. R-squared": "0.440", "Pseudo R-squared": "0.123"})
+big = pd.DataFrame({"coef": [1.2346e7, 1.2546e7, 210.7246], "se": [1.4546e6, 1.4546e6, 321.12482], "p": [0.5] * 3}, index=list("abc"))
+check("a large number with an exponent and a standard error above 100 have the side shown",
+      lambda: list(table({"(1)": big})["(1)"])[:6] == ["1.23e+07", "(1.4546e+06)", "1.2546e+07", "(1.4546e+06)", "210.7246", "(321.1248)"],
+      lambda: list(table({"(1)": big})["(1)"])[:6])
+check("digits=0 is not read as the default: it stops, as in v2.12.32",
+      lambda: "ValueError" in table({"(1)": raw}, digits=0)["(1)"][0], lambda: table({"(1)": raw}, digits=0)["(1)"][0])
 check("exponentiate=True: the tie is judged on the number printed (exp(b) = 0.72482)",
       lambda: reporting.regression_table({"(1)": pd.DataFrame({"coef": [np.log(0.72482)], "se": [0.1], "p": [0.5]}, index=["b"])},
                                          exponentiate=True).loc["b", "(1)"] == "0.7248")

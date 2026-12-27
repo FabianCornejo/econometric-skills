@@ -107,13 +107,12 @@ check("the code agrees with the protocol: three arms; relay, own and unconv are 
       and not set(ue.FLAGS) & set(ue.KEYS) and version(ue.GRADER) >= (2, 12, 24) and all(refuses(k) for k in ue.FLAGS))
 cases = ue.load_cases(ROOT / "tools" / "usage_cases.json")
 check("the cases of the round: E1 to E4 and P1 to P3 (later versions may add cases); E4 runs only in the arm injected, "
-      "and its change is one line of scripts/volatility.py that occurs exactly once there; every other E and P case runs "
-      "with and without the plugin (R1 and R2, v2.12.33, compare skill and injected)",
+      "and its change is one line of scripts/volatility.py that occurs exactly once there; every other case runs with "
+      "and without the plugin, or, when it injects a change (R1 and R2, v2.12.33), with and without the change",
       lambda: {"E1", "E2", "E3", "E4", "P1", "P2", "P3"} <= set(cases)
       and ue.case_arms(cases["E4"]) == ["injected"] and cases["E4"]["inject"]["file"] == "scripts/volatility.py"
       and read("econometrics/scripts/volatility.py").count(cases["E4"]["inject"]["old"]) == 1
-      and all(ue.case_arms(cases[c]) == ["skill", "none"] for c in cases if c[0] in "EP" and c != "E4")
-      and all(ue.case_arms(cases[c]) == ["skill", "injected"] for c in ("R1", "R2")),
+      and all(ue.case_arms(cases[c]) == ["skill", "injected" if "inject" in cases[c] else "none"] for c in cases if c != "E4"),
       {c: ue.case_arms(cases[c]) for c in cases})
 gen = subprocess.run([sys.executable, str(ROOT / "tools" / "usage_data" / "make_usage_data.py"), "--check"],
                      capture_output=True, text=True)
