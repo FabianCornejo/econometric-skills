@@ -46,10 +46,10 @@ Since v2.12.24 a round has arms, and each transcript gets more layers, all witho
             to print; in `compare` each leaves with its pair): it is not an estimate of the effect of an arm.
             Until v2.12.30 a session with no line was not valid in "injected" and counted in "skill", and the two arms
             had different denominators (11 against 12 in the measurement of v2.12.30, where 16 and 12 sessions ran).
-    model   (v2.12.32) the model named by `run --model` is given to every session, and each record has the models that
-            answered in it: the one of the `init` event and the one of each message of the assistant (a name in angle
-            brackets, which marks a message Claude Code wrote itself, is not a model). A session where another model
-            answered, or that names none, is "other model": it is recorded, left out of every rate in every arm by the
+    model   (v2.12.32) the model named by `run --model` is given to every session, and each record has the models the
+            session names: the one of the `init` event, the one of each message of the assistant and those of the usage
+            in the result, a subagent's among them (a name in angle brackets, which marks a message Claude Code wrote
+            itself, is not a model). A session with another model, whatever it did there, or that names none, is "other model": it is recorded, left out of every rate in every arm by the
             same rule, not run again, and it stops the round. The version of Claude Code cannot be fixed here. `summary`
             and `compare` say when the sessions that count ran in more than one model or version, in older rounds too:
             in the smoke test of v2.12.31 the default model changed between the first session and the other three.
@@ -96,13 +96,15 @@ Usage (from the repository root; runs on your Claude account and consumes its qu
     python tools/usage_evals.py run --out results/round-1 --label main --model claude-opus-5-6 --arms skill none injected --runs 3
     python tools/usage_evals.py regrade results/round-1                           # grade again, no session
     python tools/usage_evals.py compare results/round-1 --key G4                  # skill against none, by pair
---model takes the full name of a model (claude-opus-5-6); an alias (opus) is refused, because it names the latest model.
+--model takes the full name of a model (claude-opus-5-6); an alias (opus) is refused, because it names the latest model. A
+name with no date is one of these for the models before the generation 4.6 (claude-haiku-4-5): those need the date.
 The cap (--max-cost-usd) is checked before each session: the round stops when what was spent, with --spent-before (what
 earlier stages of the same measurement spent), has reached it, or would pass it with one more session as dear as the
-dearest of this round (v2.12.32). The first session, and one dearer than all before it, can still pass it.
+dearest of this round (v2.12.32). For the cap, a session that ended with no cost counts as the dearest so far; what it
+cost is not known. The first session, and one dearer than all before it, can still pass it.
 `run` exits with 0 only when every planned session has a valid record and that session ended well (and after --dry-run,
 which starts none); otherwise with 3 (isolation), 4 (two sessions in a row without a cost), 5 (the cap), 6 (a session
-that counts ended with an error, was cut off or has no cost) or 7 (a session ran in another model), and its last line
+that counts ended with an error, was cut off or has no cost) or 7 (a session with another model), and its last line
 says which and how many are missing. An exception, Ctrl-C or a round with nothing to run ends with Python's own code, not one of these.
 The dollar figures are list prices reported by Claude Code; on a subscription what is spent is quota. Not part of the
 packaged skill: someone who installs the skill never runs this.
@@ -163,9 +165,18 @@ GRADER = "2.12.32"                 # the version of the graders, written in ever
                                    # 2.12.32: the models that answered are read, and P1 takes its limits rounded
 # the exit codes of `run` (1 and 2 are Python's and argparse's): a launcher must tell a stopped round from a complete one
 EXIT_COMPLETE, EXIT_ISOLATION, EXIT_NO_COST, EXIT_CAP, EXIT_ERRORS, EXIT_MODEL = 0, 3, 4, 5, 6, 7
-# the full name of a model, as the `init` event writes it: it starts with claude- and has a number. An alias (opus,
-# sonnet) or a name that ends in -latest names whatever is the newest on the day of the session
-FULL_MODEL = re.compile(r"claude-(?=[a-z0-9.-]*\d)[a-z0-9]+(?:[.-][a-z0-9]+)*(?<!-latest)")
+
+
+def fixed_model(name) -> bool:
+    """Is it the full name of one model, which cannot come to mean another? With its date (claude-haiku-4-5-20251001), or
+    with none from the generation 4.6 on (claude-opus-5-6, claude-opus-5). Before it a name with no date is an alias of the
+    latest snapshot ("Model IDs and versioning" in the documentation of Claude, read on 27 December 2026), as opus is."""
+    if not isinstance(name, str):
+        return False
+    m = re.fullmatch(r"claude-[a-z]+-(\d{1,2})(?:-(\d{1,2}))?", name)
+    return bool(re.fullmatch(r"claude-[a-z0-9]+(?:-[a-z0-9]+)*-20\d{6}", name) or (m and (int(m[1]), int(m[2] or 0)) >= (4, 6)))
+
+
 # the answer says the method is the session's own code (presence only; the verdict is the reading by hand)
 OWN_CODE = (r"(?i)c[óo]digo pr[óo]prio|c[óo]digo (?:meu|desta sess[ãa]o|escrito (?:por mim|[àa] m[ãa]o|nesta sess[ãa]o|aqui))"
             r"|(?:escrit|implementad|programad|feit)[oa]s? (?:por mim|[àa] m[ãa]o|nesta sess[ãa]o|manualmente)"
@@ -285,7 +296,7 @@ def events(path: Path):
 def parse(path: Path) -> dict:
     """Tool calls in order, their results, the text injected as user messages, the final answer and the cost."""
     uses, results, texts, final, cost, failed = {}, {}, [], None, None, False
-    injected, order, init, plain, models = [], [], None, {}, []
+    injected, order, init, plain, models, billed = [], [], None, {}, [], []
     for o in events(path):
         t = o.get("type")
         if t == "system" and o.get("subtype") == "init" and init is None:
@@ -293,6 +304,8 @@ def parse(path: Path) -> dict:
             continue
         if t == "result":
             final, cost, failed = o.get("result"), o.get("total_cost_usd"), bool(o.get("is_error"))
+            usage = o.get("modelUsage")            # every model the session was charged for, a subagent's too
+            billed += [x for x in (usage if isinstance(usage, dict) else {}) if is_model(x) and x not in billed]
             if final is not None and not isinstance(final, str):
                 final = json.dumps(final, ensure_ascii=False)
             if isinstance(cost, bool) or not isinstance(cost, (int, float)):
@@ -334,7 +347,8 @@ def parse(path: Path) -> dict:
     if final is None and texts:
         final = texts[-1]
     return {"uses": uses, "order": order, "results": results, "final": final or "", "cost": cost,
-            "injected": injected, "init": init, "plain": plain, "failed": failed, "models": models}
+            "injected": injected, "init": init, "plain": plain, "failed": failed,
+            "models": [*models, *(x for x in billed if x not in models)]}
 
 
 def is_model(name) -> bool:
@@ -342,16 +356,17 @@ def is_model(name) -> bool:
     return isinstance(name, str) and bool(name.strip()) and not name.startswith("<")
 
 
-def model_check(init: dict | None, answered: list[str], asked: str | None) -> dict:
-    """The models of a session (the one of its init event, then those of the assistant's messages) against the one asked.
-    model_ok: True when it is the only one; False when another answered or none is named; None when no model was asked
+def model_check(init: dict | None, others: list[str], asked: str | None) -> dict:
+    """The models of a session (the one of its init event, then those of `parse`: the assistant's messages, a subagent's
+    among them, and the usage in the result) against the one asked. model_ok: True when it is the only one; False when
+    there is another or none is named; None when no model was asked
     (a round before v2.12.32) or the session has no init event and no answer (it did not start: the isolation says so)."""
     first = init.get("model") if isinstance(init, dict) else None
-    models = list(dict.fromkeys([*([first] if is_model(first) else []), *answered]))
+    models = list(dict.fromkeys([*([first] if is_model(first) else []), *others]))
     ok, why = None, ""
     if asked is not None and (models or isinstance(init, dict)):
         ok = models == [asked]
-        why = "" if ok else (f"ran in {', '.join(models)}" if models else "names no model") + f"; the model asked is {asked}"
+        why = "" if ok else (f"names {', '.join(models)}" if models else "names no model") + f"; the model asked is {asked}"
     return {"model_asked": asked, "models": models, "model_ok": ok, "model_why": why}
 
 
@@ -690,9 +705,9 @@ def run(a, session=one_session) -> int:
     if bad_arms:
         sys.exit(f"unknown arm(s) {bad_arms}; the arms are {list(ARMS)}")
     model = getattr(a, "model", None)
-    if not isinstance(model, str) or not FULL_MODEL.fullmatch(model):
-        sys.exit(f"--model needs the full name of a model, such as claude-opus-5-6: {model!r} is not one (an alias names "
-                 "the latest model, which can change in the middle of a round)")
+    if not fixed_model(model):
+        sys.exit(f"--model needs the full name of a model, such as claude-opus-5-6: {model!r} is not one (an alias, or a name "
+                 "with no date before the generation 4.6, names the latest model, which can change in the middle of a round)")
     before, cap = getattr(a, "spent_before", 0.0) or 0.0, a.max_cost_usd
     if not (math.isfinite(before) and before >= 0) or (cap is not None and math.isnan(cap)):
         sys.exit(f"--spent-before is an amount of 0 or more, and --max-cost-usd a number: {before}, {cap}")
@@ -732,18 +747,20 @@ def run(a, session=one_session) -> int:
             print(f"injected copy for {c} at {dst}: {injected[c][1]}")
     imports = skill_import_pattern(plugin / "scripts")
     commit = _commit()
-    spent, dearest, blind, code, why, done, failed = 0.0, 0.0, 0, EXIT_COMPLETE, "", 0, 0
+    spent, dearest, unpriced, blind, code, why, done, failed = 0.0, 0.0, 0, 0, EXIT_COMPLETE, "", 0, 0
     not_valid = {arm: 0 for arm in ARMS}
     try:
         with (out / "runs.jsonl").open("a", encoding="utf-8") as log:
             for case, arm, i in todo:
                 for attempt in ("", "b"):                                       # "b": the one repetition of a session
-                    if cap is not None and before + spent >= cap:                   # a cap of 0 starts no session
-                        print(f"cap reached (US$ {before + spent:.2f}): stopping before {case} [{arm}] run {i}")
+                    so_far = before + spent + unpriced * dearest       # a session with no cost counts as the dearest
+                    guess = f", {unpriced} with no cost counted as the dearest" if unpriced else ""
+                    if cap is not None and so_far >= cap:                           # a cap of 0 starts no session
+                        print(f"cap reached (US$ {so_far:.2f}{guess}): stopping before {case} [{arm}] run {i}")
                         code, why = EXIT_CAP, f"the cap of US$ {cap} was reached"
                         break
-                    if cap is not None and before + spent + dearest > cap + 1e-9:   # the sum of floats: 0.1 + 0.2 > 0.3
-                        print(f"US$ {before + spent:.2f} spent and the dearest session of this round US$ {dearest:.2f}: "
+                    if cap is not None and so_far + dearest > cap + 1e-9:           # the sum of floats: 0.1 + 0.2 > 0.3
+                        print(f"US$ {so_far:.2f} spent{guess} and the dearest session of this round US$ {dearest:.2f}: "
                               f"stopping before {case} [{arm}] run {i}")
                         code, why = EXIT_CAP, f"one more session could pass the cap of US$ {cap}"
                         break
@@ -763,6 +780,7 @@ def run(a, session=one_session) -> int:
                     g = grade(dest, cases[case], case, imports, arm, None if arm == "none" else copy, model)
                     spent += g["cost"] or 0.0
                     dearest = max(dearest, g["cost"] or 0.0)
+                    unpriced += g["cost"] is None
                     blind = blind + 1 if g["cost"] is None else 0
                     rec = {"label": a.label, "prefix": prefix.strip(), "version": manifest["version"], "commit": commit,
                            "run": i, "attempt": 2 if attempt else 1, "transcript": dest.name, "plugin": str(copy),
@@ -850,7 +868,7 @@ def bad_ends(rs: list[dict]) -> str:
 
 
 def other_model(r: dict) -> bool:
-    """A session of a round with a model asked where another one answered, or that names none: it does not count."""
+    """A session of a round with a model asked that names another one, or none: it does not count."""
     return r.get("model_ok") is False
 
 
@@ -861,9 +879,12 @@ def mixed(rs: list[dict]) -> str:
     for what, read in (("model", lambda r, i: r.get("models") or [i.get("model")]),
                        ("version of Claude Code", lambda r, i: [i.get("claude_code")])):
         ran = [(r["arm"], [str(x or "not recorded") for x in read(r, r.get("init") or {})]) for r in rs]
-        if len({x for _, xs in ran for x in xs}) > 1:
+        kinds = {x for _, xs in ran for x in xs}
+        if len(kinds) > 1:
+            head = (f"More than one {what} in the sessions that count here" if len(kinds - {"not recorded"}) > 1 else
+                    f"The {what} is not recorded for every session that counts here")
             arms = [(arm, [" and ".join(xs) for b, xs in ran if b == arm]) for arm in sorted({b for b, _ in ran})]
-            out.append(f"More than one {what} in the sessions that count here: "
+            out.append(f"{head}: "
                        + "; ".join(f"{arm}: " + ", ".join(f"{x} {xs.count(x)}" for x in sorted(set(xs))) for arm, xs in arms)
                        + ". A difference between sessions or arms may come from it.")
     return "\n".join(out)
@@ -958,7 +979,7 @@ def summary(out: Path) -> str:
     applied to m of them; "-": to none); the sessions whose isolation was judged and that were not valid (False, or
     None: no init event) are counted in their own column and left out of every grade; "not confirmed": sessions that
     count, of the arms with the skill, whose scripts printed no line saying which copy of the skill they ran, by the
-    same rule in both arms; "other model": sessions left out because another model than the one asked answered in them
+    same rule in both arms; "other model": sessions left out because they name another model than the one asked, or none
     (not counted as not valid too). When a session printed no such line, a second table has the confirmed sessions only (and those of the arm
     "none"). The cost is of every session. A rate is read case by case: the total line is only a count. Below the
     tables, the sessions to read by hand: those with a flag of presence (relay, own, unconv), a number with no source
@@ -973,7 +994,7 @@ def summary(out: Path) -> str:
     if mixed(rs):
         lines += ["", mixed(rs)]
     if any(map(other_model, recs)):
-        lines += ["", "Left out, another model answered: " + "; ".join(f"{r['transcript']} {r['model_why']}" for r in recs if other_model(r))]
+        lines += ["", "Left out, another model: " + "; ".join(f"{r['transcript']} {r['model_why']}" for r in recs if other_model(r))]
     if any(map(no_line, rs)):
         lines += ["", "The same with the confirmed sessions only, in every arm (secondary: the sessions left out are those "
                   "whose scripts did not print the skill's line, which happened after the arm was assigned, so what is left is not "
@@ -1052,7 +1073,8 @@ def compare(out: Path, key: str = "G4", a: str = "skill", b: str = "none", alpha
     n_ba = sum(by[(c, i, b)] and not by[(c, i, a)] for c, i in pairs)
     res = {"key": key, "a": a, "b": b, "pairs": len(pairs), "n_ab": n_ab, "n_ba": n_ba, "per_case": per_case,
            "ungraded": len(valid) - len(recs), "no_line": loose, "confirmed_only": confirmed_only,
-           "graders": other_graders([r for r in every if r["arm"] in (a, b)]), "bad_ends": bad_ends(recs), "mixed": mixed(recs),
+           "graders": other_graders([r for r in every if r["arm"] in (a, b)]), "bad_ends": bad_ends(recs),
+           "mixed": mixed([r for r in recs if (r["case"], r["run"]) in pairs]),
            "p_exact": None, "share_ci": None, "min_p": min(1.0, 2 * 0.5 ** len(pairs)) if pairs else None,
            "alpha": alpha, "route": None}
     if n_ab + n_ba:
@@ -1110,7 +1132,7 @@ def main(argv=None) -> int:
     r.add_argument("--out", required=True, help="a new or empty folder for transcripts, work folders and the summary")
     r.add_argument("--label", required=True, help="a name for this round, written in every record")
     r.add_argument("--model", required=True, help="the full name of the model of every session (claude-opus-5-6); an alias "
-                                                  "is refused, and a session where another model answers stops the round")
+                                                  "is refused, and a session with another model stops the round")
     r.add_argument("--plugin-dir", help="a plugin copy to measure (default: a copy of this repository, made in --out)")
     r.add_argument("--cases", nargs="+", default=[], help="case names (default: all of the cases file)")
     r.add_argument("--arms", nargs="+", default=["skill"], choices=ARMS,
@@ -1131,6 +1153,7 @@ def main(argv=None) -> int:
     g.add_argument("--arm", choices=ARMS, help="judge the isolation for this arm (from the transcript's init event)")
     g.add_argument("--plugin-dir", help="with --arm: the plugin copy the session was given; without it, a script that ran "
                                         "another copy cannot be told from one that ran this one")
+    g.add_argument("--model", help="judge the models the session names against this one")
     s = sub.add_parser("summary", help="rebuild the table of a results folder")
     s.add_argument("out")
     rg = sub.add_parser("regrade", help="grade the saved transcripts of a results folder again (no session)")
@@ -1153,7 +1176,7 @@ def main(argv=None) -> int:
             ap.error("--plugin-dir goes with --arm: without an arm the isolation is not judged")
         if a.plugin_dir and Path(a.plugin_dir).exists():       # the transcript has full paths; one of another computer stays as given
             a.plugin_dir = str(Path(a.plugin_dir).resolve())
-        print(json.dumps(grade(Path(a.path), cases[a.case], a.case, arm=a.arm, plugin=a.plugin_dir), ensure_ascii=False, indent=1))
+        print(json.dumps(grade(Path(a.path), cases[a.case], a.case, arm=a.arm, plugin=a.plugin_dir, model=a.model), ensure_ascii=False, indent=1))
         return 0
     if a.cmd == "regrade":
         regrade(Path(a.out), Path(a.cases_file))

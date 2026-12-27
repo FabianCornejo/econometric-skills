@@ -152,6 +152,18 @@ check("  ... no source left that may give it (both gone, both wrong, one of each
 check("  ... both down to the end: each asked once more than there are waits, and the error has the two URLs, each with its own reason",
       isinstance(got["both down"], df.DataUnavailable) and seen_["both down"] == ("ababab", [5, 15])
       and str(got["both down"]) == "http://a/f: HTTPError: HTTP Error 503: Backend.max_conn reached; http://b/f: HTTPError: HTTP Error 502: no", got["both down"])
+said = {}
+for k, x in {"first down": Hosts([http(503)], [BLOB]), "after a wait": Hosts([http(503)], [http(429), BLOB]), "both up": Hosts([BLOB], [BLOB])}.items():
+    b_ = io.StringIO()
+    with contextlib.redirect_stderr(b_):
+        df.download(["http://a/f", "http://b/f"], SHA, waits=(5, 15), opener=x, sleep=x.slept.append)
+    said[k] = b_.getvalue().splitlines()
+    said[k + ", timeouts"] = {t for s_ in x.hosts.values() for _, t in s_.calls}
+A503, B429 = "http://a/f: HTTPError: HTTP Error 503: Backend.max_conn reached", "http://b/f: HTTPError: HTTP Error 429: no"
+check("  ... the log says which source failed, why, and which gave the file; with no failure it says nothing",
+      said["first down"] == [f"{A503}; the file came from http://b/f"] and said["both up"] == [], said)
+check("  ... a wait is announced with the error of each source", said["after a wait"] == [f"{A503}; {B429}; trying again in 5 s", f"{A503}; {B429}; the file came from http://b/f"], said)
+check("  ... each source is given the same 60 s to answer", said["first down, timeouts"] == said["after a wait, timeouts"] == {60}, said)
 check("  ... one gone and one wrong: the error keeps the reason of each", "404" in str(got["gone and wrong"]) and hashlib.sha256(BAD).hexdigest() in str(got["gone and wrong"]), got["gone and wrong"])
 saved = {k: os.environ.get(k) for k in ("GITHUB_ACTIONS", "ECONOMETRICS_TEST_DATA")}
 slept = {}

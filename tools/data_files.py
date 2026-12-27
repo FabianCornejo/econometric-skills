@@ -49,7 +49,8 @@ def _may_pass(e: Exception) -> bool:
 
 def download(urls, sha256: str, waits=None, opener=None, sleep=time.sleep) -> bytes:
     """The checked bytes of a file from the first of `urls` (a list, or one URL) that gives it. While the error of some
-    source may pass, those sources are asked again after each of `waits` seconds; the others are not."""
+    source may pass, those sources are asked again after each of `waits` seconds; the others are not. A failure is said on
+    stderr, with the source that gave the file in the end. Two sources that never answer take 60 s each per try."""
     waits = (WAITS_CI if in_ci() else WAITS) if waits is None else waits
     opener = opener or urllib.request.urlopen
     left = [urls] if isinstance(urls, str) else list(urls)
@@ -66,6 +67,9 @@ def download(urls, sha256: str, waits=None, opener=None, sleep=time.sleep) -> by
                 continue
             digest = hashlib.sha256(blob).hexdigest()
             if digest == sha256:
+                failed = [f"{u}: {w}" for u, w in why.items() if w != "not asked"]
+                if failed:
+                    print("; ".join(failed) + f"; the file came from {url}", file=sys.stderr)
                 return blob
             why[url] = f"SHA-256 {digest} differs from the fixed one"
             left.remove(url)
