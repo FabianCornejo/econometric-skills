@@ -162,7 +162,7 @@ check("a copy of tools/ without _console.py: text report to a pipe, exit 0", rc 
 
 # usage_evals.py prints the prefix and the label it is given and skill names read from a transcript (review r1 S2-1)
 UE = ROOT / "tools" / "usage_evals.py"
-ue_args = ["run", "--out", str(TMP / "ue"), "--label", f"rótulo {MINUS}", "--dry-run", "--runs", "1",
+ue_args = ["run", "--out", str(TMP / "ue"), "--label", f"rótulo {MINUS}", "--dry-run", "--runs", "1", "--model", "claude-opus-5-6",
            "--prefix", f"Responda com o sinal {MINUS} e setas →"]
 for ch in ("file", "pipe"):
     rc, data, err = run(ue_args, ch, tool=UE)

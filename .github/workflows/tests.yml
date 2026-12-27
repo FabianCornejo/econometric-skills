@@ -36,7 +36,7 @@ jobs:
           cache: pip
       # v2.12.31: the data files the tests and example 06 download come first and from a cache keyed by their list
       # (raw.githubusercontent.com answered 503 to five jobs of the pull request of v2.12.30). Without them the job stops
-      # here, in minutes, and not after the suites. Saved right after the download, so that a test that fails later does
+      # here, and not after the suites (v2.12.32: each file has a second source). Saved right after the download, so that a test that fails later does
       # not leave the cache empty; a cache that cannot be read or written stops nothing.
       - name: Test data, from the cache
         id: data
@@ -248,7 +248,7 @@ jobs:
           cache-dependency-path: "econometric skills/requirements*.txt"
       # v2.12.31: the data files the tests and example 06 download come first and from a cache keyed by their list
       # (raw.githubusercontent.com answered 503 to five jobs of the pull request of v2.12.30). Without them the job stops
-      # here, in minutes, and not after the suites. Saved right after the download, so that a test that fails later does
+      # here, and not after the suites (v2.12.32: each file has a second source). Saved right after the download, so that a test that fails later does
       # not leave the cache empty; a cache that cannot be read or written stops nothing.
       - name: Test data, from the cache
         id: data
