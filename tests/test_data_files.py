@@ -1,9 +1,10 @@
 """tools/data_files.py (v2.12.31): the files the tests and worked example 06 download, with no network here: `download`
 gets an opener and a clock written in this file.
 
-  1. the list: each file pinned to a commit of 40 hex digits, with a SHA-256;
+  1. the list: each file with two sources pinned to the same commit of 40 hex digits, and a SHA-256;
   2. download: an error that may pass is tried again, with the waits in order; another one is not; a file with another
      SHA-256 is refused; the waits are long on GitHub Actions and one, short, elsewhere;
+     v2.12.32: the second source is asked when the first fails, before any wait; one that will not do is not asked again;
   3. fetch and read: downloaded once, a damaged copy replaced, a cache that cannot be written, no partial file left;
   4. the command line and the workflow: the CI jobs that need the data get it before the suites, from the cache;
   5. nothing else in tests/ and examples/ downloads by itself.
@@ -71,16 +72,25 @@ class Server:
             raise a
         return contextlib.closing(io.BytesIO(a))
 
-    def get(self, waits, sha):
-        return attempt(lambda: df.download("http://x/f", sha, waits=waits, opener=self, sleep=self.slept.append))
+    def get(self, waits, sha, urls="http://x/f"):
+        return attempt(lambda: df.download(urls, sha, waits=waits, opener=self, sleep=self.slept.append))
 
 
 SHA = hashlib.sha256(BLOB).hexdigest()
 
 # ----------------------------------------------------------------------------------- 1. the list
-check("five files, each from a URL pinned to a commit (40 hex digits, no branch name) and with a SHA-256",
-      len(df.FILES) == 5 and all(re.fullmatch(r"https://raw\.githubusercontent\.com/[\w-]+/[\w-]+/[0-9a-f]{40}/\S+", f["url"])
-                                 and re.fullmatch(r"[0-9a-f]{64}", f["sha256"]) for f in df.FILES.values()), df.FILES)
+SOURCES = (r"https://raw\.githubusercontent\.com/([\w-]+/[\w-]+)/([0-9a-f]{40})/(\S+)", r"https://cdn\.jsdelivr\.net/gh/([\w-]+/[\w-]+)@([0-9a-f]{40})/(\S+)")
+
+
+def pinned(f, name):
+    """Two sources of one file: the same repository, commit (40 hex digits, no branch name) and path, on two hosts."""
+    m = [re.fullmatch(rx, u) for rx, u in zip(SOURCES, f["urls"])]
+    return len(f["urls"]) == 2 and all(m) and m[0].groups() == m[1].groups() and m[0].group(3).split("/")[-1] == name \
+        and re.fullmatch(r"[0-9a-f]{64}", f["sha256"]) is not None
+
+
+check("five files, each from two sources (GitHub, jsDelivr) of the same repository, commit (40 hex digits, no branch name) and "
+      "path, and with a SHA-256", lambda: len(df.FILES) == 5 and all(pinned(f, n) for n, f in df.FILES.items()), df.FILES)
 
 # ----------------------------------------------------------------------------------- 2. download
 s1 = Server(http(503), http(503), http(503), BLOB)
@@ -106,6 +116,43 @@ s3 = Server(b"another file")
 r3 = s3.get((1, 1), SHA)
 check("a file with another SHA-256 is refused, with its hash in the message, and is not asked for again",
       isinstance(r3, df.DataUnavailable) and hashlib.sha256(b"another file").hexdigest() in str(r3) and len(s3.calls) == 1, r3)
+
+
+class Hosts(Server):
+    """Two sources, each with its own answers in order; asked: which one, in turn."""
+
+    def __init__(self, a, b):
+        self.hosts, self.asked, self.slept = {"http://a/f": Server(*a), "http://b/f": Server(*b)}, [], []
+
+    def __call__(self, url, timeout=None):
+        self.asked.append(url[7])
+        return self.hosts[url](url, timeout)
+
+    def two(self, waits=(5, 15)):
+        return self.get(waits, SHA, ["http://a/f", "http://b/f"])
+
+
+BAD = b"another file"
+h = {"first down": Hosts([http(503)], [BLOB]), "both up": Hosts([BLOB], [BLOB]), "first gone": Hosts([http(404)], [http(503), http(503), BLOB]),
+     "first wrong": Hosts([BAD], [http(429), BLOB]), "second gone": Hosts([http(503), BLOB], [http(404)]),
+     "both gone": Hosts([http(404)], [http(410)]), "both wrong": Hosts([BAD], [BAD]), "both down": Hosts([http(503)], [http(502)]),
+     "gone and wrong": Hosts([http(404)], [BAD]), "second wrong": Hosts([http(503), http(503), BLOB], [BAD])}
+got = {k: x.two() for k, x in h.items()}
+seen_ = {k: ("".join(x.asked), x.slept) for k, x in h.items()}
+check("the first source answers 503: the second is asked at once, with no wait, and gives the file", got["first down"] == BLOB and seen_["first down"] == ("ab", []), seen_)
+check("  ... both up: only the first is asked", got["both up"] == BLOB and seen_["both up"] == ("a", []), seen_)
+check("  ... the first gives 404 and the second 503 twice: the first is asked once, the second again after each wait",
+      got["first gone"] == BLOB and seen_["first gone"] == ("abbb", [5, 15]), seen_)
+check("  ... the first gives a file with another SHA-256: it is not used and not asked again; the second, 429 and then the file",
+      got["first wrong"] == BLOB and seen_["first wrong"] == ("abb", [5]), seen_)
+check("  ... the second gives 404 or another file, and the first comes back: the file from the first (2 of 2)",
+      got["second gone"] == got["second wrong"] == BLOB and seen_["second gone"] == ("aba", [5]) and seen_["second wrong"] == ("abaa", [5, 15]), seen_)
+check("  ... no source left that may give it (both gone, both wrong, one of each): DataUnavailable after one request to each, with no "
+      "wait (3 of 3)", all(isinstance(got[k], df.DataUnavailable) and seen_[k] == ("ab", []) for k in ("both gone", "both wrong", "gone and wrong")), (got, seen_))
+check("  ... both down to the end: each asked once more than there are waits, and the error has the two URLs, each with its own reason",
+      isinstance(got["both down"], df.DataUnavailable) and seen_["both down"] == ("ababab", [5, 15])
+      and str(got["both down"]) == "http://a/f: HTTPError: HTTP Error 503: Backend.max_conn reached; http://b/f: HTTPError: HTTP Error 502: no", got["both down"])
+check("  ... one gone and one wrong: the error keeps the reason of each", "404" in str(got["gone and wrong"]) and hashlib.sha256(BAD).hexdigest() in str(got["gone and wrong"]), got["gone and wrong"])
 saved = {k: os.environ.get(k) for k in ("GITHUB_ACTIONS", "ECONOMETRICS_TEST_DATA")}
 slept = {}
 for label, value in (("ci", "true"), ("ci, capital", "True"), ("elsewhere", None), ("false", "false")):
@@ -124,7 +171,7 @@ os.environ.pop("GITHUB_ACTIONS", None)
 # ----------------------------------------------------------------------------------- 3. fetch and read
 tmp = Path(tempfile.mkdtemp())
 real_files = df.FILES
-df.FILES = {"f.csv": {"url": "http://x/f", "sha256": SHA}}
+df.FILES = {"f.csv": {"urls": ["http://x/f"], "sha256": SHA}}
 os.environ["ECONOMETRICS_TEST_DATA"] = str(tmp / "new" / "cache")
 s5 = Server(BLOB)
 kw = {"opener": s5, "sleep": s5.slept.append}
@@ -157,6 +204,18 @@ def refusing(method):
         setattr(Path, method, real)
 
 
+attempt(lambda: p1.unlink())
+df.FILES = {"f.csv": {"urls": ["http://a/f", "http://b/f"], "sha256": SHA}}
+h2 = Hosts([http(503)], [BLOB])
+p4 = attempt(lambda: df.fetch("f.csv", opener=h2, sleep=h2.slept.append))
+attempt(lambda: p1.write_bytes(b"damaged"))
+df.Path.unlink, real_unlink = (lambda self, *a, **k: (_ for _ in ()).throw(PermissionError("x"))), df.Path.unlink
+h3 = Hosts([http(503)], [BLOB])
+p5 = attempt(lambda: df.fetch("f.csv", opener=h3, sleep=h3.slept.append))
+df.Path.unlink = real_unlink
+df.FILES = {"f.csv": {"urls": ["http://x/f"], "sha256": SHA}}
+check("fetch gives download the two sources of the list, also when a damaged copy cannot be deleted (2 of 2 from the second)",
+      lambda: p4 == p1 and "".join(h2.asked) == "ab" and isinstance(p5, io.BytesIO) and p5.getvalue() == BLOB and "".join(h3.asked) == "ab", (p4, h2.asked, p5, h3.asked))
 shutil.rmtree(tmp / "new", ignore_errors=True)
 no_write = refusing("write_bytes")
 no_replace = refusing("replace")
@@ -246,7 +305,7 @@ check("the command line: exit code 0 with every file; with one that cannot be ha
 cli_dir = tmp / "cli"
 cli_dir.mkdir()
 shutil.copy(ROOT / "tools" / "data_files.py", cli_dir)
-(cli_dir / "data_files.json").write_text(json.dumps({"files": {"f.csv": {"url": "http://127.0.0.1:9/f.csv", "sha256": "0" * 64}}}), encoding="utf-8")
+(cli_dir / "data_files.json").write_text(json.dumps({"files": {"f.csv": {"urls": ["http://127.0.0.1:9/f.csv"], "sha256": "0" * 64}}}), encoding="utf-8")
 src_cli = (cli_dir / "data_files.py").read_text(encoding="utf-8").replace("WAITS_CI, WAITS = (5, 15, 45, 90, 180), (5,)", "WAITS_CI, WAITS = (), ()")
 (cli_dir / "data_files.py").write_text(src_cli, encoding="utf-8")
 pr1 = subprocess.run([sys.executable, str(cli_dir / "data_files.py")], capture_output=True, timeout=120,
@@ -273,7 +332,7 @@ lone.mkdir()
 arrow.mkdir()
 digest = hashlib.sha256(BLOB).hexdigest()
 shutil.copy(ROOT / "tools" / "data_files.py", lone)
-(lone / "data_files.json").write_text(json.dumps({"files": {"f.csv": {"url": "http://127.0.0.1:9/f.csv", "sha256": digest}}}),
+(lone / "data_files.json").write_text(json.dumps({"files": {"f.csv": {"urls": ["http://127.0.0.1:9/f.csv"], "sha256": digest}}}),
                                       encoding="utf-8")
 (arrow / f"{digest[:16]}-f.csv").write_bytes(BLOB)
 pr = subprocess.run([sys.executable, str(lone / "data_files.py")], capture_output=True, timeout=120,
@@ -311,12 +370,12 @@ check("example 06 checks the copy it keeps in examples/.cache: with none, or wit
       (ROOT / "examples" / "06_did_covariates_minimum_wage.ipynb").read_text(encoding="utf-8"), got06)
 
 # ----------------------------------------------------------------------------------- 5. nothing downloads by itself
-direct = re.compile(r"urlretrieve\(|urlopen\(|requests\.get\(|raw\.githubusercontent\.com|read_\w+\(\s*[\"']https?:")
-probe = ["urllib.request.urlretrieve(URL, p)", "urllib.request.urlopen(u)", "requests.get(u)", 'pd.read_csv("https://x/y.csv")']
+direct = re.compile(r"urlretrieve\(|urlopen\(|requests\.get\(|raw\.githubusercontent\.com|cdn\.jsdelivr\.net|read_\w+\(\s*[\"']https?:")
+probe = ["https://cdn.jsdelivr.net/gh/x", "urllib.request.urlretrieve(URL, p)", "urllib.request.urlopen(u)", "requests.get(u)", 'pd.read_csv("https://x/y.csv")']
 mine = [p.relative_to(ROOT).as_posix() for d in ("tests", "examples") for p in sorted((ROOT / d).glob("*"))
         if p.suffix in (".py", ".ipynb") and p.name != Path(__file__).name and direct.search(p.read_text(encoding="utf-8"))]
 check("no test and no example (.py or .ipynb) downloads by itself: they go through tools/data_files.py (the pattern sees "
-      "the four forms written here)", mine == [] and all(direct.search(x) for x in probe), mine)
+      "the five forms written here)", mine == [] and all(direct.search(x) for x in probe), mine)
 used = {p.name for d in ("tests", "examples") for p in (ROOT / d).glob("*.py") if "data_files" in p.read_text(encoding="utf-8")}
 check("  ... the replications on the QuantEcon data and example 06 use it, and example 06 is the same code in its notebook",
       {"test_quantecon_replication.py", "06_did_covariates_minimum_wage.py"} <= used

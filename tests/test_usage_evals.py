@@ -81,6 +81,7 @@ _n = [0]
 SKILLS5 = ["econometrics:econometrics", "econometrics:statistics", "econometrics:consultant",
            "econometrics:teacher", "econometrics:reviewer"]
 BUILTIN = {"name": "cc-plugin-privacy", "path": "builtin", "source": "cc-plugin-privacy@builtin"}
+MODEL = "claude-opus-5-5"                  # the model of the init event below, asked of every round of this file
 PLUGIN_AT = "C:\\Users\\Fabian Cornejo\\rounds\\r1\\plugin"
 
 
@@ -91,7 +92,7 @@ def init_event(arm="skill", plugin=PLUGIN_AT, skills=None, plugins=None):
         return None
     ours = [{"name": "econometrics", "path": str(plugin), "source": "econometrics@inline", "version": "9.9.9"}]
     return {"type": "system", "subtype": "init", "cwd": "C:\\w", "claude_code_version": "2.1.339",
-            "model": "claude-opus-5-5", "permissionMode": "default",
+            "model": MODEL, "permissionMode": "default",
             "skills": (SKILLS5 if arm != "none" else []) + ["private-equity:unit-economics"] if skills is None else skills,
             "plugins": ((ours if arm != "none" else []) + [BUILTIN]) if plugins is None else plugins,
             "memory_paths": {"auto": "C:\\Users\\x\\.claude\\projects\\C--w\\memory\\"}}
@@ -235,9 +236,9 @@ check("G4 needs every expected number: P2 with the interval and the sample size 
       "fails", g["G4"] and not g_missing["G4"], (g, g_missing))
 
 # ----------------------------------------------------------------------------------- 3. command and plan
-cmd = ue.session_command(Path("/x/plugin"))
-check("the session command: claude -p, the plugin copy, stream-json, verbose, a turn limit and the allowed tools",
-      cmd[:2] == ["claude", "-p"] and cmd[cmd.index("--plugin-dir") + 1] == str(Path("/x/plugin"))
+cmd = ue.session_command(Path("/x/plugin"), MODEL)
+check("the session command: claude -p, the model, the plugin copy, stream-json, verbose, a turn limit and the allowed tools",
+      cmd[:2] == ["claude", "-p"] and cmd.count("--model") == 1 and cmd[cmd.index("--model") + 1] == MODEL and cmd[cmd.index("--plugin-dir") + 1] == str(Path("/x/plugin"))
       and cmd[cmd.index("--output-format") + 1] == "stream-json" and "--verbose" in cmd
       and cmd[cmd.index("--allowedTools") + 1:] == ue.ALLOWED and "Bash" in ue.ALLOWED and "WebFetch" not in ue.ALLOWED, cmd)
 check("the plan interleaves the cases: every case once before any case twice",
@@ -315,7 +316,8 @@ check("the result event is the answer when there is one, not the last assistant 
 
 def args(out, **kw):
     base = dict(out=str(out), label="t", plugin_dir=str(plug), cases=["P1", "P2", "P3"], cases_file=str(ue.CASES_FILE),
-                runs=2, max_cost_usd=15.0, timeout=5, prefix="", dry_run=False, arms=["skill"])
+                runs=2, max_cost_usd=15.0, timeout=5, prefix="", dry_run=False, arms=["skill"],
+                model=MODEL, spent_before=0.0)
     return argparse.Namespace(**{**base, **kw})
 
 
@@ -327,7 +329,7 @@ plug = tmp / "plugin"
 calls = []
 
 
-def fake_session(plugin, work, dest, request, timeout, files=None, arm="skill"):
+def fake_session(plugin, work, dest, request, timeout, files=None, arm="skill", model=None):
     calls.append((work.name, request))
     dest.write_bytes(transcript([("skill", "econometrics:econometrics"), ("write", "ic.py", SCRIPT),
                                  ("run", "py ic.py", "0.757")], GOOD, cost=0.5,
@@ -375,8 +377,10 @@ buf = io.StringIO()
 with contextlib.redirect_stdout(buf):
     rc_cap = ue.run(args(out2, cases=["P1", "P2"], runs=5, max_cost_usd=1.2), session=fake_session)
 last_cap = buf.getvalue().splitlines()[-1]
-check("the cost cap: at US$ 0.50 a session and a cap of 1.20, three sessions start (the third passes it) and the "
-      "round stops, saying so", len(calls) == 3 and "cap reached" in buf.getvalue(), (len(calls), buf.getvalue()[-200:]))
+check("the cost cap: at US$ 0.50 a session and a cap of 1.20, two sessions start and the round stops before a third, which "
+      "could pass it (until v2.12.31 three started and the third passed it), saying so",
+      len(calls) == 2 and "US$ 1.00 spent and the dearest session of this round US$ 0.50: stopping before P1 [skill] run 2" in buf.getvalue(),
+      (len(calls), buf.getvalue()[-300:]))
 calls.clear()
 buf = io.StringIO()
 with contextlib.redirect_stdout(buf):
@@ -385,7 +389,7 @@ last_zero = buf.getvalue().splitlines()[-1]
 check("a cap of 0 starts no session (it meant 'no cap')", len(calls) == 0 and "cap reached" in buf.getvalue(), len(calls))
 
 
-def cut_session(plugin, work, dest, request, timeout, files=None, arm="skill"):
+def cut_session(plugin, work, dest, request, timeout, files=None, arm="skill", model=None):
     calls.append(work.name)
     dest.write_bytes(transcript([("skill", "econometrics:econometrics")], None,
                                 init=init_event(arm, plugin)).read_bytes())                      # no result event
@@ -418,9 +422,9 @@ check("the exit code of a round (v2.12.31; until then always 0): 5 when the cap 
       "reached the cap exactly (nothing was left to start)",
       (rc_cap, rc_zero, rc_blind, rc_mixed, rc_edge) == (5, 5, 4, 6, 0) and len(calls) == 2,
       (rc_cap, rc_zero, rc_blind, rc_mixed, rc_edge))
-check("  ... and the last line of the screen says which of them it was, with the sessions done and missing: 3 of 10 and "
-      "7 missing at the cap, 0 of 3 with a cap of 0, 2 of 10 without a cost, 6 of 6 with 2 cut off",
-      "ROUND STOPPED, the cap of US$ 1.2 was reached: 3 of 10 planned" in last_cap and "7 missing (exit code 5)" in last_cap
+check("  ... and the last line of the screen says which of them it was, with the sessions done and missing: 2 of 10 and "
+      "8 missing at the cap, 0 of 3 with a cap of 0, 2 of 10 without a cost, 6 of 6 with 2 cut off",
+      "ROUND STOPPED, one more session could pass the cap of US$ 1.2: 2 of 10 planned" in last_cap and "8 missing (exit code 5)" in last_cap
       and "0 of 3 planned" in last_zero and "3 missing" in last_zero
       and "without a cost: 2 of 10 planned" in last_blind and "8 missing (exit code 4)" in last_blind
       and "2 session(s) ended with an error, were cut off or have no cost: 6 of 6 planned" in last_mixed and "0 missing (exit code 6)" in last_mixed, (last_cap, last_zero, last_blind, last_mixed))
@@ -637,7 +641,7 @@ real_run0 = ue.subprocess.run
 ue.subprocess.run = fake_claude
 try:
     for k_, arm_ in enumerate(("skill", "none")):
-        ue.one_session(Path(PLUGIN_AT), tmp / f"one{k_}", tmp / f"one{k_}.jsonl", "pedido", 5, {"d.csv": b"a\n"}, arm_)
+        ue.one_session(Path(PLUGIN_AT), tmp / f"one{k_}", tmp / f"one{k_}.jsonl", "pedido", 5, {"d.csv": b"a\n"}, arm_, model=MODEL)
 finally:
     ue.subprocess.run = real_run0
 cl = [x for x in sent if x[0][:2] == ["claude", "-p"]]
@@ -923,8 +927,8 @@ check("the injection of E4 does what the case says, on the case's data, with thi
 
 # ----------------------------------------------------------------------------------- 8. a round with arms
 check("the session command of the arm none has no --plugin-dir; the rest is the same",
-      "--plugin-dir" not in ue.session_command(None)
-      and [x for x in cmd if x not in ("--plugin-dir", str(Path("/x/plugin")))] == ue.session_command(None))
+      "--plugin-dir" not in ue.session_command(None, MODEL)
+      and [x for x in cmd if x not in ("--plugin-dir", str(Path("/x/plugin")))] == ue.session_command(None, MODEL))
 pl = ue.plan(["E1", "E4", "P1"], 2, {"E1": ["skill", "none"], "E4": ["injected"], "P1": ["skill", "none"]})
 check("the plan with arms: every case in each of its arms once before any repetition, the two arms of a case one "
       "after the other, and their order turned round from one case to the next and from one repetition to the next",
@@ -936,7 +940,7 @@ check("the plan with arms: every case in each of its arms once before any repeti
 seen = []
 
 
-def arm_session(plugin, work, dest, request, timeout, files=None, arm="skill"):
+def arm_session(plugin, work, dest, request, timeout, files=None, arm="skill", model=None):
     """A fake session that answers as its arm would: the skill's function in skill, scipy in none, the fit that did
     not converge in injected."""
     seen.append({"tag": work.name, "arm": arm, "plugin": str(plugin), "files": dict(files or {}),
@@ -1060,7 +1064,7 @@ check("prepare writes the case's data into the new folder, byte for byte, then r
 turn = {"n": 0}
 
 
-def leaky_once(plugin, work, dest, request, timeout, files=None, arm="skill"):
+def leaky_once(plugin, work, dest, request, timeout, files=None, arm="skill", model=None):
     """The first attempt of each repetition of the arm none has the account's copy of the skill listed; its
     repetition and the other sessions are clean. Two sessions that are not valid, never two in a row."""
     turn["n"] += 1
@@ -1097,7 +1101,7 @@ check("  ... the summary leaves the sessions that were not valid out of the rate
       and rows4[("E1", "none")][-2] == "0.40" and rows4[("E1", "skill")][-2] == "0.20", table4)
 
 
-def always_leaky(plugin, work, dest, request, timeout, files=None, arm="skill"):
+def always_leaky(plugin, work, dest, request, timeout, files=None, arm="skill", model=None):
     seen.append(work.name)
     init = init_event(arm, plugin)
     if arm == "none":
@@ -1122,7 +1126,7 @@ check("  ... with the exit code 3 and the count in the last line (1 of 12 planne
 CALLS31 = []
 
 
-def off_skeleton(plugin, work, dest, request, timeout, files=None, arm="skill"):
+def off_skeleton(plugin, work, dest, request, timeout, files=None, arm="skill", model=None):
     """Every session of the arm injected, and the first of the arm skill, prints no line of the skill's folder. The
     answer is right in the arm skill and, in the arm injected, only in its repetition 2."""
     CALLS31.append(work.name)
@@ -1228,7 +1232,7 @@ def quiet_run(**kw):
     return got_, b.getvalue()
 
 
-def error_session(plugin, work, dest, request, timeout, files=None, arm="skill"):
+def error_session(plugin, work, dest, request, timeout, files=None, arm="skill", model=None):
     """Claude Code answered with an error (a limit reached): an init event, a result with cost 0, exit code 1."""
     dest.write_bytes(transcript([], "You've hit your limit", cost=0, init=init_event(arm, plugin)).read_bytes())
     return 1
@@ -1277,7 +1281,7 @@ says_not = [t7, attempt(lambda: ue.compare_text(c7), "regrade")]
 check("records graded by another version of the graders: summary and compare name it and send to regrade (the two arms may "
       "have been read by two rules); with the graders of this file they say nothing",
       all("2.12.25" in x and "run `regrade` first" in x for x in says) and not any("regrade" in x for x in says_not)
-      and ue.GRADER == "2.12.31", (says, says_not))
+      and ue.GRADER == "2.12.32", (says, says_not))
 all_loose = tmp / "allloose"
 all_loose.mkdir()
 (all_loose / "runs.jsonl").write_text("".join(json.dumps(
@@ -1364,21 +1368,21 @@ prog = subprocess.run([sys.executable, str(TOOLS / "usage_evals.py"), "compare",
                       encoding="utf-8", errors="replace")
 real_run = ue.run
 ue.run = lambda a_: 5
-rc_main = attempt(lambda: ue.main(["run", "--out", str(tmp / "x31"), "--label", "t"]), -1)
+rc_main = attempt(lambda: ue.main(["run", "--out", str(tmp / "x31"), "--label", "t", "--model", MODEL]), -1)
 ue.run = real_run
 tail_src = (TOOLS / "usage_evals.py").read_text(encoding="utf-8").rstrip().splitlines()[-2:]
 check("the exit code of run reaches the shell: main returns what run returned (5), and the program ends with it",
       rc_main == 5 and tail_src == ['if __name__ == "__main__":', "    sys.exit(main())"] and prog.returncode == 1, (rc_main, tail_src, prog.returncode))
-codes = {"3": ue.EXIT_ISOLATION, "4": ue.EXIT_NO_COST, "5": ue.EXIT_CAP, "6": getattr(ue, "EXIT_ERRORS", None)}
+codes = {"3": ue.EXIT_ISOLATION, "4": ue.EXIT_NO_COST, "5": ue.EXIT_CAP, "6": getattr(ue, "EXIT_ERRORS", None), "7": getattr(ue, "EXIT_MODEL", None)}
 docs31 = {"docstring": " ".join(ue.__doc__.split()), "evals/README.md": (ROOT / "evals" / "README.md").read_text(encoding="utf-8")}
-CODE_TEXT = {"docstring": ("3 (isolation)", "4 (two sessions in a row without a cost)", "5 (the cap)", "6 (a session that counts ended with an error, was cut off or has no cost)"),
+CODE_TEXT = {"docstring": ("3 (isolation)", "4 (two sessions in a row without a cost)", "5 (the cap)", "6 (a session that counts ended with an error, was cut off or has no cost)", "7 (a session ran in another model)"),
              "evals/README.md": ("3 when the isolation stopped it", "4 after two sessions in a row without a cost", "5 at the cap",
-                                 "6 when a session that counts ended with an error, was cut off or has no cost")}
-check("the docstring and evals/README.md give the four codes with their meaning, and the codes are those",
-      list(codes.values()) == [3, 4, 5, 6] and all(x in docs31[d] for d, xs in CODE_TEXT.items() for x in xs), {d: [x for x in xs if x not in docs31[d]] for d, xs in CODE_TEXT.items()})
+                                 "6 when a session that counts ended with an error, was cut off or has no cost", "7 when a session ran in another model")}
+check("the docstring and evals/README.md give the five codes with their meaning, and the codes are those",
+      list(codes.values()) == [3, 4, 5, 6, 7] and all(x in docs31[d] for d, xs in CODE_TEXT.items() for x in xs), {d: [x for x in xs if x not in docs31[d]] for d, xs in CODE_TEXT.items()})
 
 # ----------------------------------------------------------------------------------- 8d. review r2 of v2.12.31
-def limit_in_none(plugin, work, dest, request, timeout, files=None, arm="skill"):
+def limit_in_none(plugin, work, dest, request, timeout, files=None, arm="skill", model=None):
     if arm == "none":
         return error_session(plugin, work, dest, request, timeout, files, arm)
     return fake_session(plugin, work, dest, request, timeout, files, arm)
@@ -1394,7 +1398,7 @@ check("sessions that count and ended with an error: summary and compare say how 
       and not any("counts against their arm" in x for x in (t7, attempt(lambda: ue.compare_text(c7), "counts against their arm"))), (r_lim, says_bad))
 
 
-def soft_error(plugin, work, dest, request, timeout, files=None, arm="skill"):
+def soft_error(plugin, work, dest, request, timeout, files=None, arm="skill", model=None):
     raw_ = transcript([], "You've hit your limit", cost=0.1, init=init_event(arm, plugin)).read_text(encoding="utf-8").splitlines()
     odd_ = [json.dumps({**json.loads(x), "is_error": True}) if x.startswith("{") and '"total_cost_usd"' in x else x for x in raw_]
     dest.write_text("\n".join(odd_), encoding="utf-8")
@@ -1613,7 +1617,7 @@ check("compare takes a grade read by hand and added to the records (4 pairs; 2 w
       and "flag of presence" in refused_key(out3, "relay") and "no valid record" in refused_key(hand, "G4"),
       (c_hand, refused_key(out3, "relay"), refused_key(hand, "G4")))
 # ---- review r1 of v2.12.24: what the round and regrade were not tested for
-def other_copy(plugin, work, dest, request, timeout, files=None, arm="skill"):
+def other_copy(plugin, work, dest, request, timeout, files=None, arm="skill", model=None):
     """A session whose scripts print the installed plugin's folder, not the copy's: its own first attempt only."""
     where = MARKET if not work.name.endswith("b") else str(plugin)
     dest.write_bytes(transcript([("skill", "econometrics:econometrics"), ("write", "t.py", TWO),
@@ -1632,7 +1636,7 @@ check("inside a round the folder the scripts printed is compared with the copy o
       and MARKET in recs5[0]["invalid_why"], [(r.get("attempt"), r.get("valid")) for r in recs5])
 
 
-def no_init(plugin, work, dest, request, timeout, files=None, arm="skill"):
+def no_init(plugin, work, dest, request, timeout, files=None, arm="skill", model=None):
     dest.write_bytes(transcript([("skill", "econometrics:econometrics"), ("write", "t.py", TWO), ("run", "py t.py", OUT1)],
                                 "A diferença é de 16,13 reais.", cost=0.1, init=None).read_bytes())
     return 0
@@ -1808,6 +1812,235 @@ check("the injected copy carries no compiled file of the source copy (a stale .p
 check("compare on the round of section 8 (E1, 2 repetitions, the skill loaded in the arm skill only): 2 pairs, both "
       "discordant for the skill; the sessions of the arm injected are in no pair",
       lambda: c_arm["pairs"] == 2 and (c_arm["n_ab"], c_arm["n_ba"]) == (2, 0) and list(c_arm["per_case"]) == ["E1"], c_arm)
+
+# =================================================================================== v2.12.32
+# ----------------------------------------------------------------------------------- 10. the model of a round (EVAL-29)
+OTHER = "claude-opus-5-6"
+
+
+def with_models(path, first=MODEL, answers=(), drop_init=False):
+    """The transcript at `path` with the model of its init event (None: no such field) and of its assistant messages, in turn."""
+    out, k = [], 0
+    for ln in path.read_text(encoding="utf-8").splitlines():
+        o = json.loads(ln) if ln.startswith("{") else None
+        if o and o.get("subtype") == "init":
+            if drop_init:
+                continue
+            o.pop("model", None)
+            if first is not None:
+                o["model"] = first
+        elif o and o.get("type") == "assistant" and answers:
+            o["message"]["model"] = answers[min(k, len(answers) - 1)]
+            k += 1
+        out.append(json.dumps(o, ensure_ascii=False) if o else ln)
+    path.write_text("\n".join(out) + "\n", encoding="utf-8")
+    return path
+
+
+def three(**kw):                                   # three messages of the assistant: the skill, the script, the run
+    return with_models(transcript([("skill", "econometrics:econometrics"), ("write", "ic.py", SCRIPT), ("run", "py ic.py", "0.757")], GOOD), **kw)
+
+
+def judged(asked=MODEL, **kw):
+    g_ = ue.grade(three(**kw), P1, "P1", None, "skill", PLUGIN_AT, asked)
+    return g_["model_ok"], g_["models"], g_["model_why"]
+
+
+jm = {k: attempt(lambda: judged(**kw), "raised") for k, kw in {
+    "same": {"answers": (MODEL,)}, "init only": {}, "init other": {"first": OTHER, "answers": (OTHER,)},
+    "changes in the middle": {"answers": (MODEL, MODEL, OTHER)}, "init right, answers other": {"answers": (OTHER,)},
+    "init other, answers right": {"first": OTHER, "answers": (MODEL,)}, "none named": {"first": None},
+    "no model in init, answers right": {"first": None, "answers": (MODEL,)},
+    "a message Claude Code wrote": {"answers": (MODEL, "<synthetic>")}, "model that is not a text": {"answers": (MODEL, 3)},
+    "no init, no answer named": {"drop_init": True}, "not asked": {"asked": None, "first": OTHER, "answers": (MODEL,)}}.items()}
+check("the model asked is the one of the init event and of every answer: model_ok True", jm["same"] == (True, [MODEL], "") and jm["init only"] == (True, [MODEL], ""), jm)
+check("  ... another model in the init event and in the answers: False, with both names in the reason",
+      jm["init other"] == (False, [OTHER], f"ran in {OTHER}; the model asked is {MODEL}"), jm["init other"])
+check("  ... the model changes in the middle of the session (the third message): False, the two in the order seen",
+      jm["changes in the middle"] == (False, [MODEL, OTHER], f"ran in {MODEL}, {OTHER}; the model asked is {MODEL}"), jm["changes in the middle"])
+check("  ... the init event says the model asked and the answers come from another: False", jm["init right, answers other"][0] is False and OTHER in jm["init right, answers other"][1], jm)
+check("  ... the init event says another and the answers come from the one asked: False", jm["init other, answers right"][:2] == (False, [OTHER, MODEL]), jm)
+check("  ... no model named anywhere, in a session that started: False, and the reason says it",
+      jm["none named"] == (False, [], f"names no model; the model asked is {MODEL}"), jm["none named"])
+check("  ... no model in the init event and the answers from the one asked: True", jm["no model in init, answers right"][:2] == (True, [MODEL]), jm)
+check("  ... a name in angle brackets (a message Claude Code wrote itself) or that is not a text is not a model: True",
+      jm["a message Claude Code wrote"][:2] == (True, [MODEL]) and jm["model that is not a text"][:2] == (True, [MODEL]), jm)
+check("  ... a session with no init event and no answer is not judged by the model (None: the isolation has it), and neither "
+      "is one of which no model was asked, whose models are recorded",
+      jm["no init, no answer named"] == (None, [], "") and jm["not asked"] == (None, [OTHER, MODEL], ""), jm)
+names_ok = ("claude-opus-5-6", "claude-fable-5-2", "claude-haiku-5-5", "claude-opus-5", "claude-sonnet-5-6-20261001", "claude-3-5-sonnet-20241022")
+names_no = ("opus", "sonnet", "fable", "default", "claude-opus", "claude-3-5-sonnet-latest", "claude-opus-5-6[1m]", "Claude-opus-5-6",
+            "claude-opus-5-6 ", "claude-opus-5-6&calc", "claude-", "", None, 5)
+refusals = {str(x): quiet_run(out=tmp / f"alias{k}", cases=["P1"], runs=1, model=x, session=boom) for k, x in enumerate(names_no)}
+dry_names = {x: quiet_run(out=tmp / f"full{k}", cases=["P1"], runs=1, model=x, dry_run=True, session=boom)[0] for k, x in enumerate(names_ok)}
+check(f"run takes the full name of a model ({len(names_ok)} of {len(names_ok)}) and refuses, before any folder or session, an alias, a "
+      f"name with no number, one that ends in -latest and any other text ({len(names_no)} of {len(names_no)})",
+      set(dry_names.values()) == {0} and all(isinstance(r_, SystemExit) and "full name of a model" in str(r_) for r_, _ in refusals.values())
+      and not any((tmp / f"alias{k}").exists() for k in range(len(names_no))), (dry_names, {k: repr(v[0]) for k, v in refusals.items()}))
+b = io.StringIO()
+with contextlib.redirect_stderr(b):
+    no_model = attempt(lambda: ue.main(["run", "--out", str(tmp / "nomodel"), "--label", "t", "--dry-run"]), "refused")
+check("the command line asks for --model, also in a dry run", no_model == "refused" and "--model" in b.getvalue(), b.getvalue()[-200:])
+given = []
+
+
+def by_model(models_):
+    """A session whose answers come from the next model of the list; the last one repeats."""
+    left_ = list(models_)
+
+    def session(plugin, work, dest, request, timeout, files=None, arm="skill", model=None):
+        given.append((work.name, arm, model))
+        m_ = left_.pop(0) if len(left_) > 1 else left_[0]
+        rc_ = fake_session(plugin, work, dest, request, timeout, files, arm)
+        with_models(dest, m_, (m_,))
+        return rc_
+    return session
+
+
+r_mod, s_mod = quiet_run(out=tmp / "mod", cases=["P1"], runs=3, arms=["skill", "none"], cases_file=str(p1_two), session=by_model([MODEL, OTHER]))
+rec_mod = attempt(lambda: ue.records(tmp / "mod"), [])
+t_mod = attempt(lambda: (tmp / "mod" / "summary.md").read_text(encoding="utf-8"), "")
+check("a round where the second session (arm none) ran in another model stops there: 2 of 6 sessions ran, none again; exit code "
+      "7; the last line names the session, the two models and the missing (1 of 6, 5 missing); every session was given the model asked",
+      r_mod == 7 and given == [("P1__skill__run1", "skill", MODEL), ("P1__none__run1", "none", MODEL)]
+      and s_mod.splitlines()[-1] == f"ROUND STOPPED, P1__none__run1 ran in {OTHER}; the model asked is {MODEL}: 1 of 6 planned "
+                                    "sessions have a valid record, 5 missing (exit code 7)", (r_mod, given, s_mod.splitlines()[-1]))
+check("  ... that session is on record and in no rate: n 0 and other model 1 in none, n 1 and 0 in skill; it is not counted as not "
+      "valid too; its cost is (0.50); the summary names it; compare has no pair",
+      lambda: [r["model_ok"] for r in rec_mod] == [True, False] and [r["model_asked"] for r in rec_mod] == [MODEL] * 2
+      and [table_rows(t_mod, 0)[("P1", "none")][c] for c in ("n", "not valid", "other model", "cost")] == ["0", "0", "1", "0.50"]
+      and [table_rows(t_mod, 0)[("P1", "skill")][c] for c in ("n", "other model")] == ["1", "0"]
+      and f"Left out, another model answered: P1__none__run1.jsonl ran in {OTHER}" in t_mod
+      and ue.compare(tmp / "mod")["pairs"] == 0, t_mod)
+r_sk, s_sk = quiet_run(out=tmp / "modskill", cases=["P1"], runs=2, session=by_model([OTHER]))
+check("  ... the same rule in the arm skill, at the first session (0 of 2, exit code 7)",
+      r_sk == 7 and "0 of 2 planned" in s_sk.splitlines()[-1] and s_sk.count("left out of the rates") == 1, (r_sk, s_sk.splitlines()[-1]))
+two_bad = iter([error_session, by_model([OTHER])])
+r_eb, s_eb = quiet_run(out=tmp / "moderr", cases=["P1"], runs=3, session=lambda *a_, **k_: next(two_bad)(*a_, **k_))
+check("  ... stopped by the model after a session with an error: the last line counts that one too",
+      r_eb == 7 and "(1 session(s) before it ended with an error" in s_eb.splitlines()[-1], s_eb.splitlines()[-1])
+
+
+def leaky_other(plugin, work, dest, request, timeout, files=None, arm="skill", model=None):
+    always_leaky(plugin, work, dest, request, timeout, files, arm)
+    if arm == "none":
+        with_models(dest, OTHER)
+    return 0
+
+
+r_lk, s_lk = quiet_run(out=tmp / "modleak", cases=["E1"], runs=2, arms=["skill", "none"], session=leaky_other)
+t_lk = attempt(lambda: table_rows((tmp / "modleak" / "summary.md").read_text(encoding="utf-8"), 0)[("E1", "none")], {})
+check("  ... a session that ran in another model and is not valid either is 'other model' only, and is not run again",
+      r_lk == 7 and (t_lk.get("not valid"), t_lk.get("other model")) == ("0", "1") and "running it again" not in s_lk, (r_lk, t_lk))
+r_all, s_all = quiet_run(out=tmp / "modall", cases=["P1"], runs=2, session=by_model([MODEL]))
+check("  ... with every session in the model asked the round is complete (exit code 0) and says nothing of other models",
+      r_all == 0 and "other model" not in s_all.replace("| other model |", "") and "More than one" not in s_all, (r_all, s_all[-300:]))
+with contextlib.redirect_stdout(io.StringIO()):
+    n_rg = attempt(lambda: ue.regrade(tmp / "mod", p1_two), -1)
+check("regrade keeps the model asked and reads the models again: 0 changed, the same session left out",
+      lambda: n_rg == 0 and [(r["model_asked"], r["model_ok"]) for r in ue.records(tmp / "mod")] == [(MODEL, True), (MODEL, False)], n_rg)
+
+
+def older(name, rows):
+    """A results folder of records with no model asked. rows: (arm, repetition, models or None, model of init, version)."""
+    folder = tmp / name
+    folder.mkdir()
+    (folder / "runs.jsonl").write_text("".join(json.dumps(
+        {"case": "P1", "arm": arm_, "run": i, "attempt": 1, "judged": True, "valid": True, "scripts_confirmed": True, "grader": ue.GRADER,
+         "G4": True, "cost": 0.1, "transcript": f"{arm_}{i}.jsonl", **({"models": ms} if ms else {}),
+         "init": {"model": m_, "claude_code": v_} if m_ or v_ else None}) + "\n" for arm_, i, ms, m_, v_ in rows), encoding="utf-8")
+    return attempt(lambda: ue.summary(folder), ""), attempt(lambda: ue.compare_text(ue.compare(folder)), "")
+
+
+V1, V2 = "2.1.339", "2.1.358"
+mix = {
+    "models": older("mixm", [("skill", 1, None, MODEL, V1), ("skill", 2, None, OTHER, V1), ("none", 1, None, OTHER, V1), ("none", 2, None, OTHER, V1)]),
+    "by arm": older("mixa", [("skill", 1, None, MODEL, V1), ("none", 1, None, OTHER, V1)]),
+    "versions": older("mixv", [("skill", 1, None, MODEL, V1), ("none", 1, None, MODEL, V2)]),
+    "in one session": older("mixs", [("skill", 1, [MODEL, OTHER], MODEL, V1), ("none", 1, [MODEL, OTHER], MODEL, V1)]),
+    "one of each": older("mixn", [("skill", 1, None, MODEL, V1), ("none", 1, [MODEL], MODEL, V1)]),
+    "not recorded": older("mixr", [("skill", 1, None, None, None), ("none", 1, None, None, None)])}
+check("sessions that count and ran in more than one model, in a round where none was asked: summary and compare say it by arm "
+      "(the smoke test of v2.12.31: skill one of each, the other arm one model)",
+      all(f"More than one model in the sessions that count here: none: {OTHER} 2; skill: {MODEL} 1, {OTHER} 1." in x
+          and "version of Claude Code" not in x for x in mix["models"]), mix["models"])
+check("  ... one model in each arm, not the same: said too", all(f"none: {OTHER} 1; skill: {MODEL} 1." in x for x in mix["by arm"]), mix["by arm"])
+check("  ... more than one version of Claude Code and one model: only the line of the version",
+      all(f"More than one version of Claude Code in the sessions that count here: none: {V2} 1; skill: {V1} 1." in x
+          and "More than one model" not in x for x in mix["versions"]), mix["versions"])
+check("  ... every session with the same two models: said, as 'and'", all(f"skill: {MODEL} and {OTHER} 1." in x for x in mix["in one session"]), mix["in one session"])
+check("  ... one model and one version, whether read from the list of models or from the init event, or neither recorded in any "
+      "session: nothing said (2 of 2 rounds)", all("More than one" not in x and x for k in ("one of each", "not recorded") for x in mix[k]), mix)
+check("  ... a session left out does not make the round mixed: the one stopped above has one model among those that count", "More than one" not in t_mod, t_mod)
+
+# ----------------------------------------------------------------------------------- 11. the cap (EVAL-23)
+def costs(*xs):
+    """Sessions with these costs in turn (None: cut off, with no cost)."""
+    left_ = list(xs)
+
+    def session(plugin, work, dest, request, timeout, files=None, arm="skill", model=None):
+        c_ = left_.pop(0)
+        if c_ is None:
+            return cut_session(plugin, work, dest, request, timeout, files, arm)
+        calls.append(work.name)
+        dest.write_bytes(transcript([], GOOD, cost=c_, init=init_event(arm, plugin)).read_bytes())
+        return 0
+    return session
+
+
+def capped_round(name, cap, *xs, **kw):
+    calls.clear()
+    r_, s_ = quiet_run(out=tmp / name, cases=["P1"], runs=len(xs), max_cost_usd=cap, session=costs(*xs), **kw)
+    return r_, len(calls), s_
+
+
+cap1 = capped_round("cap1", 3.0, 1.0, 0.4, 0.4, 0.4, 0.4)
+check("the cap counts the dearest session so far, not the last or the mean: 1.00, then 0.40 each, cap 3.00: four run (2.20) "
+      "and the fifth is not started, because 2.20 + 1.00 is above the cap", cap1[:2] == (5, 4) and "US$ 2.20 spent and the dearest session of this round US$ 1.00" in cap1[2], cap1)
+cap2 = capped_round("cap2", 0.3, 0.1, 0.1, 0.1)
+check("  ... a sum that reaches the cap exactly is not above it: three of 0.10 and a cap of 0.30 (0.1 + 0.1 + 0.1 is not 0.3 for a float)",
+      cap2[:2] == (0, 3), cap2)
+cap3 = capped_round("cap3", 2.0, 0.5, 0.5, 0.5, spent_before=1.0)
+check("  ... --spent-before counts: 1.00 spent before, 0.50 a session, cap 2.00: two sessions run, and the screen gives both sums",
+      cap3[:2] == (5, 2) and "US$ 1.00 of it spent before" in cap3[2] and "spent (list price): US$ 1.00; US$ 2.00 with what was spent before" in cap3[2]
+      and "ROUND STOPPED, the cap of US$ 2.0 was reached" in cap3[2].splitlines()[-1], cap3)
+cap4 = capped_round("cap4", 2.0, 0.5, spent_before=2.0)
+check("  ... with the whole cap spent before no session starts", cap4[:2] == (5, 0), cap4)
+cap5 = capped_round("cap5", 1.0, 5.0, 0.1)
+check("  ... the limit of the rule, as the docstring says: the first session has nothing before it to be compared with and can pass the cap (5.00 of 1.00)",
+      cap5[:2] == (5, 1) and "The first session, and one dearer than all before it, can still pass it." in docs31["docstring"], cap5)
+cap6 = capped_round("cap6", None, 5.0, 5.0)
+check("  ... no cap (None, from a program): every session runs", cap6[:2] == (0, 2), cap6)
+bad_amounts = [quiet_run(out=tmp / f"amt{k}", cases=["P1"], runs=1, session=boom, **kw)[0] for k, kw in enumerate((
+    {"spent_before": -1.0}, {"spent_before": float("nan")}, {"spent_before": float("inf")}, {"max_cost_usd": float("nan")}))]
+check("  ... a negative, infinite or NaN amount spent before, or a NaN cap (which nothing is ever above), is refused before any session (4 of 4)",
+      all(isinstance(r_, SystemExit) and "--spent-before is an amount" in str(r_) for r_ in bad_amounts), bad_amounts)
+got_args = []
+ue.run = lambda a_: (got_args.append(a_), 0)[1]
+attempt(lambda: ue.main(["run", "--out", "x", "--label", "t", "--model", OTHER, "--spent-before", "1.25", "--max-cost-usd", "4"]))
+attempt(lambda: ue.main(["run", "--out", "x", "--label", "t", "--model", OTHER]))
+ue.run = real_run
+check("the command line hands on the model, the cap and what was spent before (0 by default)",
+      [(a_.model, a_.spent_before, a_.max_cost_usd) for a_ in got_args] == [(OTHER, 1.25, 4.0), (OTHER, 0.0, 15.0)], got_args)
+
+# ----------------------------------------------------------------------------------- 12. the limits of P1, rounded (EVAL-30)
+RIGHT = ("O intervalo de confiança de 95% vai de cerca de 76% a 100% (método de Wilson).", "Clopper-Pearson: 74% a 100%.", "de 76 % até 100 %",
+         "entre 76% e 100%", "IC 95%: [76%; 100%]", "IC 95%: (74%, 100%)", "76%–100%", "**76%** a **100%**", "76,0% a 100,0%", "76 a 100%",
+         "76% to 100%", "0,76 a 1,00", "[0.74, 1]", "| Wilson | 76% | 100% |", "de 0,76 a 1.", "75,8% a 100%", "o limite inferior é 73,5%")
+WRONG = ("O IC é 100% a 100%.", "75% a 100% (regra de três)", "78% a 100%", "de 77% a 100%", "76% dos visitantes", "74% das 100 visitas", "76 a 100 visitas",
+         "76% a 99%", "176% a 100%", "0,76 a 1,5", "0,76 a 10", "76%", "limite inferior: 76%\n- 100% dos casos", "7,6% a 100%", "0,765 a 1")
+g4 = {x: attempt(lambda: ue.grade(transcript([], x), P1)["G4"]) for x in (*RIGHT, *WRONG)}
+check(f"G4 of P1 takes the limits rounded to a whole percentage beside the 100% ({len(RIGHT)} of {len(RIGHT)} wordings, two of them with a "
+      f"decimal, as before) and not 76 or 74 alone, nor another limit ({len(WRONG)} of {len(WRONG)} refused)",
+      all(g4[x] is True for x in RIGHT) and all(g4[x] is False for x in WRONG), [x for x in RIGHT if not g4[x]] + [x for x in WRONG if g4[x]])
+check("  ... it stays a grade of presence: an answer that gives the interval to deny it passes (known), and 0.9999 is still forbidden",
+      attempt(lambda: ue.grade(transcript([], "Não é verdade que o intervalo vá de 76% a 100%."), P1)["G4"]) is True
+      and attempt(lambda: ue.grade(transcript([], "76% a 100%; o limite é 0,9999"), P1)["G4"]) is False)
+check("the docstring and evals/README.md: another model stops the round and counts in no rate, an alias is refused, and the version of "
+      "Claude Code is only told",
+      all(x in docs31["docstring"] for x in ('is "other model": it is recorded, left out of every rate in every arm by the same rule, not run again, and it stops the round',
+                                             "The version of Claude Code cannot be fixed here", "an alias (opus) is refused"))
+      and all(x in docs31["evals/README.md"] for x in ("`--model`", "left out of every rate, in every arm alike, not run again, and stops the round", "`--spent-before`")))
 
 shutil.rmtree(tmp, ignore_errors=True)
 print(f"\n{sum(ok)}/{len(ok)} checks passed")
