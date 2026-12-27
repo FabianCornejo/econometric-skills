@@ -22,6 +22,6 @@ pip install -r requirements-dev.txt jupytext nbconvert ipykernel
 examples/build_notebooks.sh
 ```
 
-Every number quoted in the text of an example comes from the output printed right above it. The outputs stored in the notebooks
-are those of v2.3.1: later versions give some of them differently (the tables, the VIF, White's test, Oster's bound), so run the `.py`
-file for the current ones.
+The numbers quoted in the text of an example come from its output, or follow from it. The outputs stored in the notebooks are those
+of an old version (v2.3.1 in example 06, the one that prints it), and some differ from what the current version prints: run the
+`.py` file for the current ones.

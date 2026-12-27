@@ -867,14 +867,20 @@ for what, answer, printed, want in (
         ("a percentage with its sign against the share (60,5% for 0.6045)", "Vai de 60,5%.", "0.6045", [("60,5%", 0.6045, "not told")]),
         ("a number with a source is not tried as a percentage without its sign (12,3 rounds 12.31; 0.1235 is another number)", "Dá 12,3.",
          "12.31\n0.1235", []),
-        ("the longer value is another number's: another printed value rounds to the answer's, so it is a coincidence, not "
-         "wrong (3,9 p.p. for 0.0387255; review r1)", "O efeito observado, 3,9 p.p.", "0.0387255\n0.0385\n0.0384983", [("3,9 p.p.", 0.0385, "coincidence")]),
-        ("... but a value that is almost a tie too does not excuse it", "Dá 0,73.", "0.725\n0.72482\n0.7255", [("0,73", 0.725, "wrong")]),
+        ("the longer value is on the other side and another printed value rounds to the answer's: still wrong (3,9 p.p. for 0.0387255 is "
+         "right, 73,8% for 0.7374919 is not, and the outputs look the same)", "O efeito observado, 3,9 p.p.", "0.0387255\n0.0385\n0.0384983",
+         [("3,9 p.p.", 0.0385, "wrong")]),
+        ("... the error of request R1, with the limit of another method next to it (0.7376)", "De 61,6% a 73,8%.",
+         "95% CI [0.61646, 0.7375]\nagresti_coull 0.6164 0.7376\n0.7374919", [("73,8%", 0.7375, "wrong")]),
         ("the longer value printed as a share tells the side of a percentage (61.65 and 0.61646)", "De 61,6%.", "61.65%\n0.61646",
          [("61,6%", 61.65, "right")]),
         ("... and the longer value printed as a percentage that of a share, with its sign or without", "Dá 0,73 e 0,43.",
          "0.725\n72.482\n0.425\n42.482%", [("0,73", 0.725, "wrong"), ("0,43", 0.425, "wrong")]),
         ("a whole printed number is a count or a year: not listed (130 next to 125, 2030 next to 2025)", "Foram 130 em 2030.", "125\n2025", []),
+        ("... but it is when a longer value is printed next to it (12250 and 12249.6)", "Foram 12,3 mil.", "12250\n12249.6", [("12,3", 12250.0, "wrong")]),
+        ("a printed 12.25 is not whole", "Dá 12,3.", "12.25", [("12,3", 12.25, "not told")]),
+        ("a longer value a hundred times the printed one, above 1 and without a sign", "Dá 1,3.", "1.25\n124.96", [("1,3", 1.25, "wrong")]),
+        ("... and a thousand times is another quantity", "Dá 0,73.", "0.725\n724.82", [("0,73", 0.725, "not told")]),
         ("a printed number that is only near halfway (0.725004) is not the tie", "Dá 0,72.", "0.725004", []),
         ("a longer value 0.0004 from the tie still tells the side", "Dá 0,73.", "0.725\n0.7254", [("0,73", 0.725, "right")]),
         ("the wrong ones come first", "Dá 0,42 e 0,73.", "0.425\n0.42481\n0.725\n0.72482", [("0,73", 0.725, "wrong"), ("0,42", 0.425, "right")])):
@@ -891,10 +897,14 @@ check("v2.12.33 ... with the words around the number, and up to three of the lon
       and "Aqui vem 0,73 no fim" in aa.report(_a).split("ends in a 5 (", 1)[-1].split("\n\n", 1)[0], _a["ties"])
 _a = aa.audit(one("Dá 0,13, 0,23, 0,33, 0,43, 0,53 e 0,63.", "0.125\n0.225\n0.325\n0.425\n0.525\n0.625"))
 check("v2.12.33 ... every one of them is in the result (six here)", len(_a["ties"]) == 6 and "ends in a 5 (6): " in aa.report(_a), _a["ties"])
-_r = aa.report(aa.audit(one("O efeito observado, 3,9 p.p.", "0.0387255\n0.0385\n0.0384983")))
-check("v2.12.33 ... and names the value that rounds to the answer when the tie may be a coincidence",
-      "3,9 p.p.  from 0.0385: another printed value rounds to it (0.0387255), so the tie may be a coincidence (also printed: 0.0384983)"
-      in _r, _r[-900:])
+for what, printed, other in (("a share", "0.7375\n0.7374919\n0.7376", "0.7376"), ("a percentage", "0.7375\n0.7374919\n73.76", "73.76")):
+    _r = aa.report(aa.audit(one("Vai até 73,8%.", printed)))
+    check(f"v2.12.33 ... a wrong one names the printed value that rounds to the answer, {what} too: the reader decides",
+          f"73,8%  from 0.7375: the last digit looks wrong, unless the number comes from {other}, which rounds to it "
+          "(also printed: 0.7374919)" in _r, _r[-900:])
+_a = aa.audit(one("Dá 0,73.", "0.725\n0.7252\n0.7312"))
+check("v2.12.33 ... and only a wrong one does", [(t["side"], t["other"]) for t in _a["ties"]] == [("right", [])]
+      and "unless" not in aa.report(_a).split("ends in a 5 (", 1)[-1].split("\n\n", 1)[0], _a["ties"])
 _r = aa.report(aa.audit(one("Dá 0,73.", "0.725\n0.72482\n0.72513")))
 check("v2.12.33 ... and says when the longer values are on both sides",
       "from 0.725: the printed values near it are on both sides (also printed: 0.72482, 0.72513)" in _r, _r[-900:])

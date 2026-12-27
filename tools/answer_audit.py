@@ -67,9 +67,10 @@ What it reports:
      has the right last digit (0.72482 prints as 0.725 and is 0,72): seven validation answers of v2.12.24 to v2.12.31 had
      it wrong. When another printed value agrees with the printed number and has more digits, the line says on which
      side it is; that value may be another quantity, so it is a hint. A number with no source is also tried as a
-     percentage without its sign. When the longer value says "wrong" but another printed value rounds to the number of
-     the answer, the line says so instead of calling it wrong. Not listed: a number that is also printed as the answer
-     writes it, a whole printed number (a count, a year), and a last digit lost in another way (0.7349 quoted as 0,74);
+     percentage without its sign. When the longer value says "wrong" and another printed value rounds to the number of
+     the answer, the line gives that value too: the number may come from it. Not listed: a number that is also printed
+     as the answer writes it, a whole printed number with no longer value next to it (a count, a year), and a last digit
+     lost in another way (0.7349 quoted as 0,74);
   4. the WARNING, NOTICE and CAUTION labels (followed by ":" or "]", anywhere on a line after a character that is not
      part of a word: "[WARNING] x", "(WARNING: x)", a printed list of warnings, a grep -n line) and the library
      warnings ("...Warning:", also after <stdin>:3: or sys:1:) the scripts printed, once per wording (numbers replaced
@@ -460,28 +461,29 @@ _COMPARES = re.compile(r"\s+(?:(?:o|a|as|tão)\s+)?(?:maior|menor|mais|menos|sup
 
 def tie(n: dict, printed: Pool, no_source: bool = False) -> dict | None:
     """The printed number halfway between the number of the answer and its neighbour, if there is one (0.725 for 0,73,
-    0.7575 for 75,7%), and what the other printed values say of the side: "right", "wrong", "coincidence" or "not told"
-    (v2.12.33).
-    None for a number printed as the answer writes it, and for a whole printed number (130 next to 125, 2030 next to
-    2025: counts and years). The longer value is also looked for as a percentage or a share of the printed one (61.65
-    and 0.61646). "coincidence", not "wrong": the longer value is on the other side, but another printed value rounds to
-    the number of the answer (3,9 for 0.0387255, with a 0.0385 of something else). no_source: the number is also read
-    as a percentage written without its sign ("+4,7 a +8,7" for 0.0465 and 0.0865)."""
+    0.7575 for 75,7%), and what the other printed values say of the side: "right", "wrong" or "not told" (v2.12.33).
+    None for a number printed as the answer writes it, and for a whole printed number with no longer value next to it
+    (130 and 125, 2030 and 2025: counts and years). The longer value is also looked for as a percentage or a share of the
+    printed one (61.65 and 0.61646). other: with "wrong", a printed value that rounds to the number of the answer, which
+    may be where it comes from (3,9 for 0.0387255, with a 0.0385 of something else) or may be a neighbour (73,8% for
+    0.7374919, printed 0.7375, with 0.7376 of another method): the reader decides. no_source: the number is also read as
+    a percentage written without its sign ("+4,7 a +8,7" for 0.0465 and 0.0865)."""
     if _exact(n, printed):
         return None
     pairs = list(_targets(n)) + ([(abs(v) / 100, h / 100) for v, h in n["readings"]] if no_source else [])
     for v, h in pairs:
         for p in (v - h, v + h):
             eps = 1e-9 * v
-            if not printed.near(p, eps) or (p >= 10 and abs(p - round(p)) <= eps):
+            if not printed.near(p, eps):
                 continue
             full = [(q, q / s) for s in (1, 100, 0.01) for q in printed.between(s * (p - h / 10), s * (p + h / 10))
                     if abs(q / s - p) > eps]
+            if not full and p >= 10 and abs(p - round(p)) <= eps:
+                continue
             sides = {abs(x - v) < h for _, x in full}
             side = "not told" if len(sides) != 1 else "right" if sides.pop() else "wrong"
-            other = [q for w, g in pairs for q in printed.between(w - g, w + g) if g - abs(q - w) > g / 5] if side == "wrong" else []
-            return {"printed": float(f"{p:.12g}"), "full": [q for q, _ in full][:3], "other": other[:1],
-                    "side": "coincidence" if other else side}
+            other = [q for w, g in pairs for q in printed.between(w - g, w + g) if g - abs(q - w) > eps] if side == "wrong" else []
+            return {"printed": float(f"{p:.12g}"), "full": [q for q, _ in full][:3], "other": other[:1], "side": side}
     return None
 
 
@@ -610,7 +612,7 @@ def audit(path, all_text: bool = False) -> dict:
         t = tie(n, printed, cls == "no source")
         if t and not any((x["number"], x["printed"]) == (n["text"], t["printed"]) for x in ties):
             ties.append({"number": n["text"], **t, "context": row["context"]})
-    ties.sort(key=lambda t: ("wrong", "not told", "coincidence", "right").index(t["side"]))
+    ties.sort(key=lambda t: ("wrong", "not told", "right").index(t["side"]))
     notes = []
     if not p["events"]:
         notes.append("no event read: not a transcript, or an encoding the reader does not know (UTF-16 without BOM?)")
@@ -647,9 +649,9 @@ def report(a: dict) -> str:
     L.append(f"\n-- numbers rounded again from a printed number that ends in a 5 ({len(a['ties'])}): the printed text does "
              "not tell the last digit; compare it with the full value")
     L += [f"  {t['number']:>12}  from {t['printed']:g}: " + {
-        "wrong": "the last digit looks wrong", "right": "the last digit looks right",
-        "coincidence": f"another printed value rounds to it ({', '.join(f'{q:.8g}' for q in t['other'])}), so the tie "
-                       "may be a coincidence",
+        "wrong": "the last digit looks wrong" + (f", unless the number comes from {t['other'][0]:.8g}, which rounds to it"
+                                                 if t["other"] else ""),
+        "right": "the last digit looks right",
         "not told": "no printed value tells the side" if not t["full"] else "the printed values near it are on both sides"}[t["side"]]
         + (f" (also printed: {', '.join(f'{q:.8g}' for q in t['full'])})" if t["full"] else "") + f"  | ...{t['context']}..."
         for t in a["ties"]]

@@ -118,7 +118,7 @@ sp.prediction_intervals(m4.model.fit(), new, log_y=True).round(2)
 # **Report.** The simple log-wage equation fails RESET; allowing returns to rise with schooling and
 # the marriage premium to differ by gender fixes it. Returns to schooling increase with its level —
 # compare the estimates at 10, 12 and 16 years above — and average about 8% per year. That average
-# is stable across specifications; by Oster's criterion unobservables would need to be dozens of
+# is stable across specifications; by Oster's criterion unobservables would need to be several
 # times as important as the observed controls to erase it, and a confounder would need to explain
 # far more residual variance than any observed covariate does. Ability remains the obvious omitted
 # variable and probably biases the estimate upward; example 2 addresses it with instruments. For
