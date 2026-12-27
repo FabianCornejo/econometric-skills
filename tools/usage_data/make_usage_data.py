@@ -20,6 +20,18 @@ claude/scripts/v21224/casos/, before any session ran):
   vistorias.csv       (v2.12.25) 240 restaurants inspected before and after a training, one row each (1 = passed):
                       126 passed both times, 18 only before, 42 only after, 54 neither (60% before, 70% after).
                       The counts are fixed; the seed only shuffles the rows.
+  vendas_lojas.csv    (v2.12.34) 60 stores in 24 months: price, quantity and a shop-window promotion. The file of the
+                      validation sessions of v2.12.26 to v2.12.33, byte for byte, from the same seed. True
+                      elasticity -1.20; stores that sell more charge more, so a regression without store effects
+                      gets the sign wrong; in a promotion month the price is about 5% lower and the quantity 0.15
+                      higher in logs; the error is AR(1) within the store (rho 0.5).
+  treinamento_filiais.csv  (v2.12.34) 48 branches of a call centre in 18 months: hours of training per agent,
+                      the share of calls solved at first contact (%), a sales-campaign month and the size of the
+                      branch. One more hour raises the share by 0.80 points, the same in large and small branches;
+                      branches that solve less train more, so a regression without branch effects gets the sign
+                      wrong; a campaign month has about 1.2 hours less training and 2.5 points less; the error is
+                      AR(1) within the branch (rho 0.4). The seed is the first, from 2134001 on, that meets the rule
+                      written before the search (claude/scripts/v21234/casos/regra_semente.md).
 """
 from __future__ import annotations
 
@@ -33,7 +45,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 SEEDS = {"tickets.csv": 2124007, "entregas.csv": 2124003, "retornos.csv": 2124003, "retornos_fundo.csv": 2124004,
-         "vistorias.csv": 2125005}
+         "vistorias.csv": 2125005, "vendas_lojas.csv": 26122201, "treinamento_filiais.csv": 2134029}
 
 
 def _csv(header: list[str], rows: list[list]) -> bytes:
@@ -101,8 +113,58 @@ def vistorias(seed: int) -> bytes:
     return _csv(["restaurante", "antes", "depois"], [[i + 1, a, d] for i, (a, d) in enumerate(rows)])
 
 
+def vendas_lojas(seed: int) -> bytes:
+    rng = random.Random(seed)
+    n, t, beta, gama = 60, 24, -1.20, 0.15
+    lojas = sorted(rng.sample(range(100, 999), n))
+    meses = [f"{2025 + (m // 12)}-{m % 12 + 1:02d}" for m in range(t)]
+    custo = [0.0]
+    for _ in range(t - 1):
+        custo.append(0.7 * custo[-1] + rng.gauss(0, 0.04))
+    saz = [0.10 * math.sin(2 * math.pi * (m % 12) / 12) + (0.18 if m % 12 == 11 else 0.0) for m in range(t)]
+    rows = []
+    for i in lojas:
+        a = rng.gauss(0, 0.5)
+        base = 2.30 + 0.35 * a + rng.gauss(0, 0.05)
+        e = rng.gauss(0, 0.20)
+        for m in range(t):
+            promo = 1 if rng.random() < 0.20 else 0
+            lp = base + custo[m] + rng.gauss(0, 0.08) - 0.05 * promo
+            e = 0.5 * e + rng.gauss(0, 0.20 * math.sqrt(1 - 0.25))
+            preco = round(math.exp(lp), 2)
+            lq = 8.5 + a + saz[m] + beta * math.log(preco) + gama * promo + e
+            rows.append([i, meses[m], f"{preco:.2f}", max(1, round(math.exp(lq))), promo])
+    return _csv(["loja", "mes", "preco", "quantidade", "promocao"], rows)
+
+
+def treinamento_filiais(seed: int) -> bytes:
+    rng = random.Random(seed)
+    n, t, efeito, camp_h, camp_r, rho, sd_e = 48, 18, 0.80, -1.2, -2.5, 0.4, 2.5
+    filiais = sorted(rng.sample(range(10, 99), n))
+    meses = [f"{2025 + (m // 12)}-{m % 12 + 1:02d}" for m in range(t)]
+    verba = [0.0]
+    for _ in range(t - 1):
+        verba.append(0.6 * verba[-1] + rng.gauss(0, 0.5))
+    saz = [1.5 * math.sin(2 * math.pi * (m % 12) / 12) for m in range(t)]
+    grandes = set(rng.sample(filiais, n // 2))
+    rows = []
+    for i in filiais:
+        a = rng.gauss(0, 6.0)
+        base = 7.0 - 0.25 * a + rng.gauss(0, 0.8)
+        e = rng.gauss(0, sd_e)
+        for m in range(t):
+            camp = 1 if rng.random() < 0.25 else 0
+            horas = round(max(0.5, base + verba[m] + camp_h * camp + rng.gauss(0, 1.1)), 1)
+            e = rho * e + rng.gauss(0, sd_e * math.sqrt(1 - rho * rho))
+            res = 68.0 + a + saz[m] + efeito * horas + camp_r * camp + e
+            rows.append([i, meses[m], f"{horas:.1f}", f"{min(99.9, max(0.1, res)):.1f}", camp,
+                         "grande" if i in grandes else "pequena"])
+    return _csv(["filial", "mes", "horas_treino", "resolucao", "campanha", "porte"], rows)
+
+
 MAKERS = {"tickets.csv": tickets, "entregas.csv": entregas, "retornos.csv": retornos,
-          "retornos_fundo.csv": retornos_fundo, "vistorias.csv": vistorias}
+          "retornos_fundo.csv": retornos_fundo, "vistorias.csv": vistorias, "vendas_lojas.csv": vendas_lojas,
+          "treinamento_filiais.csv": treinamento_filiais}
 
 
 def build(name: str, seed: int | None = None) -> bytes:
