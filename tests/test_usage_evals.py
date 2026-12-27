@@ -153,9 +153,10 @@ def transcript(steps, final, cost=0.25, encoding="utf-8", name=None, init="defau
 
 # ----------------------------------------------------------------------------------- 1. the cases file
 cases = ue.load_cases()
-check("the cases file loads: E1 to E4 (v2.12.24), E5 (v2.12.25) and P1 to P3, each with a prompt, the regexes and a "
-      "list of expected numbers (until v2.12.23 this check expected P1 to P3 only; until v2.12.24, no E5)",
-      sorted(cases) == ["E1", "E2", "E3", "E4", "E5", "P1", "P2", "P3"]
+check("the cases file loads: E1 to E4 (v2.12.24), E5 (v2.12.25), P1 to P3, R1 and R2 (v2.12.33), each with a prompt, the "
+      "regexes and a list of expected numbers (until v2.12.23 this check expected P1 to P3 only; until v2.12.24, no E5; "
+      "until v2.12.32, no R1 and R2)",
+      sorted(cases) == ["E1", "E2", "E3", "E4", "E5", "P1", "P2", "P3", "R1", "R2"]
       and all(c["prompt"] and isinstance(c["expect"], list) for c in cases.values()))
 for label, broken in (("no prompt", {"function": "a", "parallel": "b", "expect": ["c"]}),
                       ("expect not a list", {"prompt": "p", "function": "a", "parallel": "b", "expect": "c"}),

@@ -244,16 +244,16 @@ run = subprocess.run([sys.executable, "-c", code, str(base)], capture_output=Tru
     if code else None
 out = run.stdout if run else ""
 check("the command, run with a base directory whose path has a space, an accent and an apostrophe, runs "
-      "inference.proportion_ci from the skill and prints Wilson [0.7575, 1] for 12 of 12",
-      run is not None and run.returncode == 0 and "95% CI [0.7575, 1]" in out
-      and re.search(r"wilson\s+0\.7575\s+1\.0000", out) is not None, (run.stderr[-500:] if run else "") + out[-300:])
+      "inference.proportion_ci from the skill and prints Wilson [0.75751, 1] for 12 of 12 (until v2.12.32: 0.7575)",
+      run is not None and run.returncode == 0 and "95% CI [0.75751, 1]" in out
+      and re.search(r"wilson\s+0\.75751\s+1\.0000", out) is not None, (run.stderr[-500:] if run else "") + out[-300:])
 bash = shutil_.which("bash")
 if bash and os.name != "nt":
     line = cmd.replace("<k>", "12").replace("<n>", "12").replace("<base directory>", str(base)).replace(
         "py -c", shlex.quote(sys.executable) + " -c", 1)
     rb = subprocess.run([bash, "-c", line], capture_output=True, text=True, cwd=str(tmp), env=env)
     check("the same command typed into bash (the line of the entry point, the path pasted between its double quotes) "
-          "prints the same interval", rb.returncode == 0 and "95% CI [0.7575, 1]" in rb.stdout, rb.stderr[-400:])
+          "prints the same interval", rb.returncode == 0 and "95% CI [0.75751, 1]" in rb.stdout, rb.stderr[-400:])
 else:
     print("SKIP the bash check (no bash, or Windows)")
 shutil_.rmtree(tmp, ignore_errors=True)

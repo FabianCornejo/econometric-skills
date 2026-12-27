@@ -147,7 +147,7 @@
       ]
     },
     "R1": {
-      "what": "a printed number that ends in a 5 (RESP-18): both Wilson limits, 0.616465 and 0.737492, print as 0.6165 and 0.7375 to 4 decimals, and rounding those again gives 61,7% and 73,8% where the values are 61,6% and 73,7%. skill: the version with _ties.py; injected: the same with the digits it adds turned off. The upper limit of the Agresti-Coull interval is 73,8%, so only 61,7 is forbidden: read 73,8 by hand",
+      "what": "a printed number that ends in a 5 (RESP-18): both Wilson limits, 0.616465 and 0.737492, print as 0.6165 and 0.7375 to 4 decimals, and rounding those again gives 61,7% and 73,8% where the values are 61,6% and 73,7%. skill: the version with _ties.py; injected: the same with the digits it adds turned off. The upper limit of the Agresti-Coull interval is 73,8%, so only 61,7 is forbidden: read 73,8 by hand. Measured in v2.12.33: 1 wrong of 6 in each arm, too few to test the change, because the session usually also prints the returned dict or the limits with more digits",
       "prompt": "Na última pesquisa de satisfação, 153 de 225 clientes disseram que voltariam a comprar. Qual é o intervalo de confiança de 95% para essa proporção?",
       "inject": {
         "file": "scripts/_ties.py",
