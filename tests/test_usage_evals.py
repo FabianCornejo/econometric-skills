@@ -1871,12 +1871,13 @@ check("  ... a session with no init event and no answer is not judged by the mod
 names_ok = ("claude-opus-5-6", "claude-fable-5-2", "claude-haiku-5-5", "claude-opus-5", "claude-sonnet-5-6-20261001", "claude-3-5-sonnet-20241022",
             "claude-haiku-4-5-20251001", "claude-opus-4-20250514", "claude-sonnet-4-6")
 names_no = ("opus", "sonnet", "fable", "default", "claude-opus", "claude-3-5-sonnet-latest", "claude-opus-5-6[1m]", "Claude-opus-5-6",
-            "claude-opus-5-6 ", "claude-opus-5-6&calc", "claude-", "", None, 5, "claude-haiku-4-5", "claude-sonnet-4-5", "claude-opus-4-1", "claude-opus-4")
+            "claude-opus-5-6 ", "claude-opus-5-6&calc", "claude-", "", None, 5, "claude-haiku-4-5", "claude-sonnet-4-5", "claude-opus-4-1", "claude-opus-4",
+            "claude-haiku-4-5-20251001&calc", "claude-haiku-4-5-202510", "claude-3-7", "claude-opus-5-123")
 refusals = {str(x): quiet_run(out=tmp / f"alias{k}", cases=["P1"], runs=1, model=x, session=boom) for k, x in enumerate(names_no)}
 dry_names = {x: quiet_run(out=tmp / f"full{k}", cases=["P1"], runs=1, model=x, dry_run=True, session=boom)[0] for k, x in enumerate(names_ok)}
 check(f"run takes the full name of a model ({len(names_ok)} of {len(names_ok)}) and refuses, before any folder or session, an alias, a "
       f"name with no number, one that ends in -latest, one with no date before the generation 4.6 and any other text ({len(names_no)} of {len(names_no)})",
-      set(dry_names.values()) == {0} and all(isinstance(r_, SystemExit) and "full name of a model" in str(r_) for r_, _ in refusals.values())
+      set(dry_names.values()) == {0} and all(isinstance(r_, SystemExit) and "full name of a model" in str(r_) and "no date before the generation 4.6" in str(r_) for r_, _ in refusals.values())
       and not any((tmp / f"alias{k}").exists() for k in range(len(names_no))), (dry_names, {k: repr(v[0]) for k, v in refusals.items()}))
 b = io.StringIO()
 with contextlib.redirect_stderr(b):
@@ -1987,6 +1988,41 @@ b = io.StringIO()
 with contextlib.redirect_stdout(b):
     attempt(lambda: ue.main(["grade", str(three(answers=(OTHER,))), "--case", "P1", "--model", MODEL]))
 check("the command line of grade takes the model asked and gives the verdict", '"model_ok": false' in b.getvalue(), b.getvalue()[-300:])
+bad_names = []
+for x in ("opus", "claude-haiku-4-5", ""):
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            ue.main(["grade", str(p_), "--case", "P1", "--model", x])
+    except SystemExit as e:
+        bad_names.append("full name of a model" in str(e))
+check("  ... and refuses an alias or an empty name, as run does (3 of 3)", bad_names == [True] * 3, bad_names)
+
+
+def ends_with(*results, answers=(MODEL,)):
+    """A session of three answers and these result events: what parse reads of it, and the verdict on MODEL."""
+    q_ = three(answers=answers)
+    q_.write_text("".join(x + "\n" for x in q_.read_text(encoding="utf-8").splitlines() if x.startswith("{") and '"type": "result"' not in x)
+                  + "".join(json.dumps({"type": "result", "result": GOOD, **r_}) + "\n" for r_ in results), encoding="utf-8")
+    return ue.parse(q_)["cost"], ue.grade(q_, P1, "P1", None, "skill", PLUGIN_AT, MODEL)["model_ok"]
+
+
+USE = {MODEL: {}}
+ew = {k: attempt(lambda: ends_with(*rs, **kw), "raised") for k, (rs, kw) in {
+    "second model in the first of two results": (({"total_cost_usd": 0.4, "modelUsage": {MODEL: {}, HAIKU: {}}}, {"total_cost_usd": 0.5, "modelUsage": USE}), {}),
+    "second model in a result with an error": (({"total_cost_usd": 0.5, "is_error": True, "modelUsage": {HAIKU: {}}},), {}),
+    "second model in a result with no cost": (({"modelUsage": {HAIKU: {}}},), {}),
+    "running total": (({"total_cost_usd": 0.4}, {"total_cost_usd": 0.5}), {}),
+    "a crash after a result": (({"total_cost_usd": 0.5}, {"total_cost_usd": 0, "is_error": True}), {}),
+    "a result with no cost after one with": (({"total_cost_usd": 0.5}, {"total_cost_usd": None}), {}),
+    "a crash, no other result": (({"total_cost_usd": 0, "is_error": True},), {}),
+    "0, and only the usage names a model": (({"total_cost_usd": 0, "modelUsage": USE},), {"answers": ("<synthetic>",)}),
+    "a limit of the account": (({"total_cost_usd": 0, "is_error": True},), {"answers": ("<synthetic>",)})}.items()}
+check("a second model in the usage of any result of the session, of one with an error or of one with no cost: False (3 of 3)",
+      [ew[k][1] for k in list(ew)[:3]] == [False] * 3, ew)
+check("the cost of a session is the last running total that is not 0: two results, a crash that ends in 0, a last one with no cost (0.50, 3 of 3)",
+      [ew[k][0] for k in ("running total", "a crash after a result", "a result with no cost after one with")] == [0.5] * 3, ew)
+check("  ... 0 and no other total, in a session where a model answered or was charged for: not known (None, 2 of 2); where none did (a limit of the "
+      "account): 0", ew["a crash, no other result"][0] is ew["0, and only the usage names a model"][0] is None and ew["a limit of the account"][0] == 0, ew)
 
 
 def in_turn(*steps):
@@ -1997,6 +2033,13 @@ def in_turn(*steps):
         given.append((work.name, arm, model))
         return left_.pop(0)(plugin, work, dest, request, timeout, files, arm)
     return session
+
+
+def as_crash(plugin, work, dest, request, timeout, files=None, arm="skill", model=None):
+    """The model answered and Claude Code fell: a result with an error whose cost is 0."""
+    p_ = with_models(transcript([("text", "x")], "x", cost=0, init=init_event(arm, plugin)), answers=(MODEL,))
+    dest.write_text(p_.read_text(encoding="utf-8").replace('"subtype": "success"', '"subtype": "error_during_execution", "is_error": true'), encoding="utf-8")
+    return 1
 
 
 def rep(name, *steps, **kw):
@@ -2069,6 +2112,12 @@ check("  ... one model known, and not recorded in every session: said as that, n
       all(f"The model is not recorded for every session that counts here: none: not recorded 1; skill: {MODEL} 1." in x
           and "The version of Claude Code is not recorded for every" in x and "More than one" not in x for x in some), some)
 odd = older("mixo", [("skill", 1, None, MODEL, V1), ("none", 1, None, MODEL, V1), ("skill", 2, None, OTHER, V1), ("injected", 1, None, OTHER, V1)])
+sick = tmp / "mixo" / "runs.jsonl"
+sick.write_text("".join(json.dumps({**json.loads(x), **({"rc": 1, "result_error": True} if json.loads(x)["transcript"] == "skill2.jsonl" else {})}) + "\n"
+                        for x in sick.read_text(encoding="utf-8").splitlines()), encoding="utf-8")
+odd = attempt(lambda: ue.summary(tmp / "mixo"), ""), attempt(lambda: ue.compare_text(ue.compare(tmp / "mixo")), "")
+check("  ... nor does it count one with no pair among those that ended with an error, and the summary does", "cut off or have no cost: injected 0, none 0, skill 1." in odd[0]
+      and "ended with an error" not in odd[1], odd)
 check("  ... compare reads only the sessions that are in a pair: one with no pair, or of an arm not compared, in another model gives no "
       "warning there, and the summary has it", "More than one model" in odd[0] and "More than one" not in odd[1] and "1 pairs" in odd[1], odd)
 conf = attempt(lambda: ue.compare_text(ue.compare(tmp / "mixa", confirmed_only=True)), "")
@@ -2121,26 +2170,73 @@ check("  ... no cap (None, from a program): every session runs", cap6[:2] == (0,
 cap7 = capped_round("cap7", 1.0, 0.1, None, 0.1, None, 0.1, None, 0.1, None, 0.1, None, 0.1, None)
 check("  ... a session with no cost counts as the dearest so far: 0.10 and cut off in turn, cap 1.00: ten run (five of each), not all twelve; "
       "the amount spent on the screen is the one known (0.50), and the message says how many had no cost",
-      cap7[:2] == (5, 10) and "spent (list price): US$ 0.50" in cap7[2] and "cap reached (US$ 1.00, 5 with no cost counted as the dearest)" in cap7[2], cap7)
+      cap7[:2] == (5, 10) and "spent (list price): US$ 0.50\nUS$ 1.00 with 5 session(s) of no known cost counted as the dearest: the amount for --spent-before" in cap7[2]
+      and "cap reached, US$ 0.50 spent (US$ 1.00 with 5 session(s) of no known cost counted as the dearest): stopping" in cap7[2]
+      and "ROUND STOPPED, the cap of US$ 1.0 was reached with 5 session(s) of no known cost counted as the dearest" in cap7[2].splitlines()[-1], cap7)
 cap8 = capped_round("cap8", 1.1, None, 0.5, 0.1)
 check("  ... also one cut off before any cost was known: cut off, then 0.50, cap 1.10: the third could pass it (0.50 + 0.50 + 0.50)",
-      cap8[:2] == (5, 2) and "US$ 1.00 spent, 1 with no cost counted as the dearest and the dearest" in cap8[2], cap8)
+      cap8[:2] == (5, 2) and "US$ 0.50 spent (US$ 1.00 with 1 session(s) of no known cost counted as the dearest) and the dearest" in cap8[2]
+      and "could pass the cap of US$ 1.1, with 1 session(s) of no known cost" in cap8[2].splitlines()[-1], cap8)
 cap9 = capped_round("cap9", 1.4, 0.5, None, 0.1)
 check("  ... and it does not make the dearest be forgotten: 0.50, then cut off, cap 1.40: stops there (0.50 + 0.50 + 0.50)", cap9[:2] == (5, 2), cap9)
+cap13 = capped_round("cap13", 3.5, 1.0, None, None, 0.1)
+check("  ... two in a row of no known cost stop the round by that (exit code 4, with the advice on --timeout) before the cap does: 1.00 and two cut off, cap 3.50",
+      cap13[:2] == (4, 3) and "raise --timeout" in cap13[2], cap13)
+
+
+def cut_leaky(plugin, work, dest, request, timeout, files=None, arm="skill", model=None):
+    """Not valid (another plugin in the arm none) and cut off, with no cost."""
+    init_ = init_event(arm, plugin)
+    init_["plugins"] = [installed, BUILTIN]
+    dest.write_bytes(transcript([("skill", "econometrics:econometrics")], None, init=init_).read_bytes())
+    return 1
+
+
+def priced(plugin, work, dest, request, timeout, files=None, arm="skill", model=None):
+    dest.write_bytes(transcript([], GOOD, cost=0.5, init=init_event(arm, plugin)).read_bytes())
+    return 0
+
+
+unk = {k: rep(f"unk{k}", *steps, runs=3, max_cost_usd=1.4)[:2] for k, steps in {
+    "cut off in none": (priced, cut_session, priced), "not valid too": (priced, cut_leaky, priced)}.items()}
+check("  ... the arm none and a session that is not valid count alike: 0.50, then one of no known cost, cap 1.40: the third is not started (2 of 2)",
+      all(r_ == 5 and len(g_) == 2 for r_, g_ in unk.values()), unk)
+unk_b = rep("unkb", always_leaky, cut_session, priced, priced, runs=3, max_cost_usd=0.45)
+check("  ... and a repetition cut off: 0.10 not valid, its repetition cut off (0.10), 0.50 a session, cap 0.45: the third starts (0.30), and none after it",
+      unk_b[0] == 5 and len(unk_b[1]) == 3 and "US$ 0.60 spent (US$ 1.10 with 1 session(s)" in unk_b[2], (unk_b[0], unk_b[1], unk_b[2][-500:]))
+crash_r = rep("crash", priced, lambda *a_, **k_: as_crash(*a_, **k_), priced, runs=3, max_cost_usd=1.4)
+check("  ... a crash whose result says 0 after the model answered counts so too: 0.50, crash, cap 1.40: the third is not started",
+      crash_r[0] == 5 and len(crash_r[1]) == 2 and "(1 session(s) before it ended with an error" in crash_r[2].splitlines()[-1], (crash_r[0], crash_r[1], crash_r[2][-400:]))
 cap12 = capped_round("cap12", 1.4, 0.5, 0.0, 0.5)
-check("  ... a cost of 0.00 is a cost, known: 0.50, 0.00 and 0.50, cap 1.40: the three run", cap12[:2] == (0, 3), cap12)
+check("  ... a cost of 0.00 with no model named in any answer is a cost, known: 0.50, 0.00 and 0.50, cap 1.40: the three run", cap12[:2] == (0, 3), cap12)
 cap10 = capped_round("cap10", 0.995, 0.5, 0.5)
 check("  ... half a cent above the cap is above it: 0.50 + 0.50 and a cap of 0.995", cap10[:2] == (5, 1), cap10)
 cap11 = capped_round("cap11", float("inf"), 5.0, 5.0)
 check("  ... an infinite cap is a number like another: every session runs", cap11[:2] == (0, 2), cap11)
 check("  ... with money spent before, the messages of the stop count it: 1.00 + 0.50 before one that could pass, 1.00 + 1.00 at the cap",
-      "US$ 1.50 spent and the dearest session" in cap3b[2] and "cap reached (US$ 2.00)" in cap3[2], (cap3b[2][-400:], cap3[2][-400:]))
+      "US$ 1.50 spent and the dearest session" in cap3b[2] and "cap reached, US$ 2.00 spent: stopping" in cap3[2]
+      and "no known cost" not in cap3b[2] + cap3[2], (cap3b[2][-400:], cap3[2][-400:]))
 stop_b = {k: rep(f"capb{k}", always_leaky, always_leaky, max_cost_usd=c_) for k, c_ in {"reached": 0.1, "next": 0.15}.items()}
 check("  ... the cap holds for the repetition of a session that was not valid, and one that was not valid counts among the dearest (0.10; caps 0.10 "
       "and 0.15): one session each, exit code 5", all(r_ == 5 and len(g_) == 1 for r_, g_, _ in stop_b.values())
       and "the cap of US$ 0.1 was reached" in stop_b["reached"][2] and "one more session could pass" in stop_b["next"][2], {k: (v[:2], v[2][-200:]) for k, v in stop_b.items()})
-check("  ... evals/README.md gives the limits of the rule as the docstring does",
-      all(x in d for d in docs31.values() for x in ("counts", "as the dearest so far", "The first session, and one dearer than all before it, can still pass")), "")
+RULES = ("one that ended with no cost, or with a cost of 0 after a model had answered in it (the result of a crash can say 0). The",
+         "The first session, and one dearer than all before it, can still pass", "a subagent that runs in another model is enough",
+         "A session cut off has no usage: a subagent of it that the messages do not show is not seen.", "generation 4.6 (")
+RULE_R = RULES[0].replace("(the result of a crash can say 0). The", "(the result of a crash can say 0). The last lines of the screen give the amount spent and, when there is such "
+                          "a session, the total to hand to `--spent-before` of a next stage.")
+check("  ... evals/README.md and the docstring state the rule, its limits and those of the model, in the same words",
+      all(x in docs31["docstring"] for x in (*RULES, "For the cap, a session of no known cost counts as the dearest so far: " + RULES[0]))
+      and all(x in docs31["evals/README.md"] for x in (*RULES[1:], "A session of no known cost counts, for the cap, as the dearest so far: " + RULE_R)),
+      {d: [x for x in RULES if x not in t_] for d, t_ in docs31.items()})
+helps = {}
+for c_ in ("run", "grade"):
+    b_ = io.StringIO()
+    with contextlib.redirect_stdout(b_), contextlib.suppress(SystemExit):
+        ue.main([c_, "--help"])
+    helps[c_] = " ".join(b_.getvalue().split())
+check("  ... --help: run says that an alias is refused and that another model stops the round, grade that the model is judged",
+      "is refused, and a session with another model stops the round" in helps["run"] and "judge the models the session names against this one" in helps["grade"], helps)
 bad_amounts = [quiet_run(out=tmp / f"amt{k}", cases=["P1"], runs=1, session=boom, **kw)[0] for k, kw in enumerate((
     {"spent_before": -1.0}, {"spent_before": float("nan")}, {"spent_before": float("inf")}, {"max_cost_usd": float("nan")}))]
 check("  ... a negative, infinite or NaN amount spent before, or a NaN cap (which nothing is ever above), is refused before any session (4 of 4)",
@@ -2157,13 +2253,15 @@ check("the command line hands on the model, the cap and what was spent before (0
 RIGHT = ("O intervalo de confiança de 95% vai de cerca de 76% a 100% (método de Wilson).", "Clopper-Pearson: 74% a 100%.", "de 76 % até 100 %",
          "entre 76% e 100%", "IC 95%: [76%; 100%]", "IC 95%: (74%, 100%)", "76%–100%", "**76%** a **100%**", "76,0% a 100,0%", "76 a 100%",
          "76% to 100%", "0,76 a 1,00", "[0.74, 1]", "| Wilson | 76% | 100% |", "de 0,76 a 1.", "75,8% a 100%", "o limite inferior é 73,5%",
-         "76% ate 100%", "Wilson,76% a 100%", "[0,758; 1,000]", "76.00% to 100.00%", "0,76 – 1,000")
+         "76% ate 100%", "Wilson,76% a 100%", "[0,758; 1,000]", "76.00% to 100.00%", "0,76 – 1,000",
+         "76%\u2011100%", "76%\u2212100%", "0,76\u20101")
 WRONG = ("O IC é 100% a 100%.", "75% a 100% (regra de três)", "78% a 100%", "de 77% a 100%", "76% dos visitantes", "74% das 100 visitas", "76 a 100 visitas",
          "76% a 99%", "176% a 100%", "0,76 a 1,5", "0,76 a 10", "76%", "limite inferior: 76%\n- 100% dos casos", "7,6% a 100%", "0,765 a 1",
-         "56,76% a 100%", "81.74% to 100%", "1,76% a 100%", "10,76 a 1")
+         "56,76% a 100%", "81.74% to 100%", "1,76% a 100%", "10,76 a 1",
+         "76,9% a 100%", "76% a 100,5%", "[0,755; 1]", "[0,756; 1]", "0,76 a 100%")
 g4 = {x: attempt(lambda: ue.grade(transcript([], x), P1)["G4"]) for x in (*RIGHT, *WRONG)}
-check(f"G4 of P1 takes the limits rounded to a whole percentage beside the 100% ({len(RIGHT)} of {len(RIGHT)} wordings, three of them with a "
-      f"decimal) and not 76 or 74 alone, nor another limit ({len(WRONG)} of {len(WRONG)} refused)",
+check(f"G4 of P1 takes the limits rounded to a whole percentage beside the 100% ({len(RIGHT)} of {len(RIGHT)} wordings, with and without "
+      f"decimals) and not 76 or 74 alone, nor another limit ({len(WRONG)} of {len(WRONG)} refused)",
       all(g4[x] is True for x in RIGHT) and all(g4[x] is False for x in WRONG), [x for x in RIGHT if not g4[x]] + [x for x in WRONG if g4[x]])
 check("  ... it stays a grade of presence: an answer that gives the interval to deny it, or a list with 74% and 100% side by side, passes (known), and 0.9999 is still forbidden",
       attempt(lambda: ue.grade(transcript([], "Não é verdade que o intervalo vá de 76% a 100%."), P1)["G4"]) is True

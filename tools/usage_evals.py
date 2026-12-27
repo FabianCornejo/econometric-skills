@@ -49,8 +49,10 @@ Since v2.12.24 a round has arms, and each transcript gets more layers, all witho
     model   (v2.12.32) the model named by `run --model` is given to every session, and each record has the models the
             session names: the one of the `init` event, the one of each message of the assistant and those of the usage
             in the result, a subagent's among them (a name in angle brackets, which marks a message Claude Code wrote
-            itself, is not a model). A session with another model, whatever it did there, or that names none, is "other model": it is recorded, left out of every rate in every arm by the
-            same rule, not run again, and it stops the round. The version of Claude Code cannot be fixed here. `summary`
+            itself, is not a model). A session with another model, whatever it did there (a subagent that runs in
+            another model is enough), or that names none, is "other model": it is recorded, left out of every rate in every arm by the
+            same rule, not run again, and it stops the round. A session cut off has no usage: a subagent of it that the
+            messages do not show is not seen. The version of Claude Code cannot be fixed here. `summary`
             and `compare` say when the sessions that count ran in more than one model or version, in older rounds too:
             in the smoke test of v2.12.31 the default model changed between the first session and the other three.
     A       tools/answer_audit.py on the transcript: how many numbers of the answer have no source (A_no_source) and
@@ -100,8 +102,8 @@ Usage (from the repository root; runs on your Claude account and consumes its qu
 name with no date is one of these for the models before the generation 4.6 (claude-haiku-4-5): those need the date.
 The cap (--max-cost-usd) is checked before each session: the round stops when what was spent, with --spent-before (what
 earlier stages of the same measurement spent), has reached it, or would pass it with one more session as dear as the
-dearest of this round (v2.12.32). For the cap, a session that ended with no cost counts as the dearest so far; what it
-cost is not known. The first session, and one dearer than all before it, can still pass it.
+dearest of this round (v2.12.32). For the cap, a session of no known cost counts as the dearest so far: one that ended
+with no cost, or with a cost of 0 after a model had answered in it (the result of a crash can say 0). The first session, and one dearer than all before it, can still pass it.
 `run` exits with 0 only when every planned session has a valid record and that session ended well (and after --dry-run,
 which starts none); otherwise with 3 (isolation), 4 (two sessions in a row without a cost), 5 (the cap), 6 (a session
 that counts ended with an error, was cut off or has no cost) or 7 (a session with another model), and its last line
@@ -162,7 +164,7 @@ ARMS = ("skill", "none", "injected")
 GRADER = "2.12.32"                 # the version of the graders, written in every record (regrade compares it);
                                    # 2.12.25: the auditor layer changed (tools/answer_audit.py); 2.12.31: a session
                                    # whose scripts print no line is read alike in the arms skill and injected;
-                                   # 2.12.32: the models that answered are read, and P1 takes its limits rounded
+                                   # 2.12.32: the models a session names are read, and P1 takes its limits rounded
 # the exit codes of `run` (1 and 2 are Python's and argparse's): a launcher must tell a stopped round from a complete one
 EXIT_COMPLETE, EXIT_ISOLATION, EXIT_NO_COST, EXIT_CAP, EXIT_ERRORS, EXIT_MODEL = 0, 3, 4, 5, 6, 7
 
@@ -303,13 +305,13 @@ def parse(path: Path) -> dict:
             init = o                               # the session's own account of what was loaded
             continue
         if t == "result":
-            final, cost, failed = o.get("result"), o.get("total_cost_usd"), bool(o.get("is_error"))
+            final, paid, failed = o.get("result"), o.get("total_cost_usd"), bool(o.get("is_error"))
             usage = o.get("modelUsage")            # every model the session was charged for, a subagent's too
             billed += [x for x in (usage if isinstance(usage, dict) else {}) if is_model(x) and x not in billed]
             if final is not None and not isinstance(final, str):
                 final = json.dumps(final, ensure_ascii=False)
-            if isinstance(cost, bool) or not isinstance(cost, (int, float)):
-                cost = None
+            if isinstance(paid, (int, float)) and not isinstance(paid, bool) and (paid or cost is None):
+                cost = paid                        # a running total: the last one that is not 0 (a crash can end in 0)
             continue
         msg = o.get("message")                     # a text in a system event (permission_denied): v2.12.31
         content = msg.get("content") if isinstance(msg, dict) else None
@@ -346,9 +348,19 @@ def parse(path: Path) -> dict:
                 injected.append(str(b.get("text") or ""))
     if final is None and texts:
         final = texts[-1]
+    if cost == 0 and (models or billed):                       # a model answered, so it was not free: what it cost is not known
+        cost = None
     return {"uses": uses, "order": order, "results": results, "final": final or "", "cost": cost,
             "injected": injected, "init": init, "plain": plain, "failed": failed,
             "models": [*models, *(x for x in billed if x not in models)]}
+
+
+def asked_model(name) -> str:
+    """`name` when it is the full name of a model; otherwise the command stops here."""
+    if not fixed_model(name):
+        sys.exit(f"--model needs the full name of a model, such as claude-opus-5-6: {name!r} is not one (an alias, or a name "
+                 "with no date before the generation 4.6, names the latest model, which can change in the middle of a round)")
+    return name
 
 
 def is_model(name) -> bool:
@@ -691,6 +703,10 @@ def _commit() -> str | None:
         return None
 
 
+def no_cost(n: int) -> str:
+    return f"{n} session(s) of no known cost counted as the dearest"
+
+
 def run(a, session=one_session) -> int:
     cases = load_cases(Path(a.cases_file))
     unknown = [c for c in a.cases if c not in cases]
@@ -704,10 +720,7 @@ def run(a, session=one_session) -> int:
     bad_arms = [x for x in asked if x not in ARMS]
     if bad_arms:
         sys.exit(f"unknown arm(s) {bad_arms}; the arms are {list(ARMS)}")
-    model = getattr(a, "model", None)
-    if not fixed_model(model):
-        sys.exit(f"--model needs the full name of a model, such as claude-opus-5-6: {model!r} is not one (an alias, or a name "
-                 "with no date before the generation 4.6, names the latest model, which can change in the middle of a round)")
+    model = asked_model(getattr(a, "model", None))
     before, cap = getattr(a, "spent_before", 0.0) or 0.0, a.max_cost_usd
     if not (math.isfinite(before) and before >= 0) or (cap is not None and math.isnan(cap)):
         sys.exit(f"--spent-before is an amount of 0 or more, and --max-cost-usd a number: {before}, {cap}")
@@ -753,23 +766,23 @@ def run(a, session=one_session) -> int:
         with (out / "runs.jsonl").open("a", encoding="utf-8") as log:
             for case, arm, i in todo:
                 for attempt in ("", "b"):                                       # "b": the one repetition of a session
-                    so_far = before + spent + unpriced * dearest       # a session with no cost counts as the dearest
-                    guess = f", {unpriced} with no cost counted as the dearest" if unpriced else ""
-                    if cap is not None and so_far >= cap:                           # a cap of 0 starts no session
-                        print(f"cap reached (US$ {so_far:.2f}{guess}): stopping before {case} [{arm}] run {i}")
-                        code, why = EXIT_CAP, f"the cap of US$ {cap} was reached"
-                        break
-                    if cap is not None and so_far + dearest > cap + 1e-9:           # the sum of floats: 0.1 + 0.2 > 0.3
-                        print(f"US$ {so_far:.2f} spent{guess} and the dearest session of this round US$ {dearest:.2f}: "
-                              f"stopping before {case} [{arm}] run {i}")
-                        code, why = EXIT_CAP, f"one more session could pass the cap of US$ {cap}"
-                        break
                     if blind >= 2:
                         # a session cut off (a timeout) has no result event and no cost: with two in a row the cap cannot
                         # be enforced, and every session would run whatever the cap
                         print(f"two sessions in a row ended without a cost: stopping before {case} [{arm}] run {i} (the "
                               f"cap of US$ {cap} cannot be enforced; raise --timeout or check the sessions)")
                         code, why = EXIT_NO_COST, "two sessions in a row ended without a cost"
+                        break
+                    so_far = before + spent + unpriced * dearest       # a session of no known cost counts as the dearest
+                    known = f"US$ {before + spent:.2f} spent" + (f" (US$ {so_far:.2f} with {no_cost(unpriced)})" if unpriced else "")
+                    if cap is not None and so_far >= cap:                           # a cap of 0 starts no session
+                        print(f"cap reached, {known}: stopping before {case} [{arm}] run {i}")
+                        code, why = EXIT_CAP, f"the cap of US$ {cap} was reached" + (f" with {no_cost(unpriced)}" if unpriced else "")
+                        break
+                    if cap is not None and so_far + dearest > cap + 1e-9:           # the sum of floats: 0.1 + 0.2 > 0.3
+                        print(f"{known} and the dearest session of this round US$ {dearest:.2f}: "
+                              f"stopping before {case} [{arm}] run {i}")
+                        code, why = EXIT_CAP, f"one more session could pass the cap of US$ {cap}" + (f", with {no_cost(unpriced)}" if unpriced else "")
                         break
                     tag = f"{case}__{arm}__run{i}{attempt}"
                     dest = out / "runs" / f"{tag}.jsonl"
@@ -814,6 +827,8 @@ def run(a, session=one_session) -> int:
               f"{len(todo) - done} missing (the records are in runs.jsonl)")
         raise
     print(f"spent (list price): US$ {spent:.2f}" + (f"; US$ {before + spent:.2f} with what was spent before" if before else ""))
+    if unpriced:
+        print(f"US$ {before + spent + unpriced * dearest:.2f} with {no_cost(unpriced)}: the amount for --spent-before of a next stage")
     print(summary(out))
     head = "ROUND STOPPED"
     if code in (EXIT_ISOLATION, EXIT_CAP, EXIT_MODEL) and failed:
@@ -1071,10 +1086,11 @@ def compare(out: Path, key: str = "G4", a: str = "skill", b: str = "none", alpha
         d[b] += by[(c, i, b)]
     n_ab = sum(by[(c, i, a)] and not by[(c, i, b)] for c, i in pairs)
     n_ba = sum(by[(c, i, b)] and not by[(c, i, a)] for c, i in pairs)
+    paired = [r for r in recs if (r["case"], r["run"]) in pairs]
     res = {"key": key, "a": a, "b": b, "pairs": len(pairs), "n_ab": n_ab, "n_ba": n_ba, "per_case": per_case,
            "ungraded": len(valid) - len(recs), "no_line": loose, "confirmed_only": confirmed_only,
-           "graders": other_graders([r for r in every if r["arm"] in (a, b)]), "bad_ends": bad_ends(recs),
-           "mixed": mixed([r for r in recs if (r["case"], r["run"]) in pairs]),
+           "graders": other_graders([r for r in every if r["arm"] in (a, b)]), "bad_ends": bad_ends(paired),
+           "mixed": mixed(paired),
            "p_exact": None, "share_ci": None, "min_p": min(1.0, 2 * 0.5 ** len(pairs)) if pairs else None,
            "alpha": alpha, "route": None}
     if n_ab + n_ba:
@@ -1176,7 +1192,7 @@ def main(argv=None) -> int:
             ap.error("--plugin-dir goes with --arm: without an arm the isolation is not judged")
         if a.plugin_dir and Path(a.plugin_dir).exists():       # the transcript has full paths; one of another computer stays as given
             a.plugin_dir = str(Path(a.plugin_dir).resolve())
-        print(json.dumps(grade(Path(a.path), cases[a.case], a.case, arm=a.arm, plugin=a.plugin_dir, model=a.model), ensure_ascii=False, indent=1))
+        print(json.dumps(grade(Path(a.path), cases[a.case], a.case, arm=a.arm, plugin=a.plugin_dir, model=None if a.model is None else asked_model(a.model)), ensure_ascii=False, indent=1))
         return 0
     if a.cmd == "regrade":
         regrade(Path(a.out), Path(a.cases_file))

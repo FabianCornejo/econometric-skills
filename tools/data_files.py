@@ -50,7 +50,8 @@ def _may_pass(e: Exception) -> bool:
 def download(urls, sha256: str, waits=None, opener=None, sleep=time.sleep) -> bytes:
     """The checked bytes of a file from the first of `urls` (a list, or one URL) that gives it. While the error of some
     source may pass, those sources are asked again after each of `waits` seconds; the others are not. A failure is said on
-    stderr, with the source that gave the file in the end. Two sources that never answer take 60 s each per try."""
+    stderr, with the source that gave the file in the end. A source that takes the connection and never answers costs 60 s
+    per try; one that never takes it, 60 s for each address of its host."""
     waits = (WAITS_CI if in_ci() else WAITS) if waits is None else waits
     opener = opener or urllib.request.urlopen
     left = [urls] if isinstance(urls, str) else list(urls)
