@@ -4,7 +4,7 @@
 # each one only with an estimated relative error of 5e-08 or less; this is an independent route to the same numbers.
 #
 # Runs once, on a machine with R; tests/test_finance_empirics.py reads the .json it writes (committed in output/, with
-# the .txt that records the R and quadprog versions). quadprog is GPL (>= 2) and this repository is MIT: only the
+# the .txt that records the R and quadprog versions). quadprog is GPL (>= 2) and this repository is not: only the
 # numbers it returns go to the output, no code or text of the package.
 # Data: written here, no file. The six assets of frontier_v21222_reference.R, in annual units and in daily units
 # (everything divided by 252). Frontier targets: five, equally spaced from min(smallest mean, GMV return) to 1.5 times

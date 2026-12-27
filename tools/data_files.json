@@ -1,0 +1,25 @@
+{
+ "note": "Data files the tests and worked example 06 download: none is redistributed here (their sources state no licence, or a licence of their own). Each URL is pinned to a commit and each file is checked against its SHA-256. The CI caches them under the hash of this file.",
+ "files": {
+  "maketable1.dta": {
+   "url": "https://raw.githubusercontent.com/QuantEcon/data-lectures/43f32e0e00c6f1a384ae3210e5836ee0c244ae99/lectures/maketable1.dta",
+   "sha256": "7a8687cc96c505a46dd24e98ab8b2332b31495003d68d476f9b280fcf002863b"
+  },
+  "maketable4.dta": {
+   "url": "https://raw.githubusercontent.com/QuantEcon/data-lectures/43f32e0e00c6f1a384ae3210e5836ee0c244ae99/lectures/maketable4.dta",
+   "sha256": "2b34cce21b58a3a424a804e97a134106ab7010ef936bb68b3a244d3e271af404"
+  },
+  "fp.dta": {
+   "url": "https://raw.githubusercontent.com/QuantEcon/data-lectures/43f32e0e00c6f1a384ae3210e5836ee0c244ae99/lectures/fp.dta",
+   "sha256": "de99b9c0de6fb08cb732e306971ba87a308c5c4ef8ca3ae23fbbb50eabdecd8d"
+  },
+  "hansen_singleton_1982_data.csv": {
+   "url": "https://raw.githubusercontent.com/QuantEcon/data-lectures/43f32e0e00c6f1a384ae3210e5836ee0c244ae99/lectures/hansen_singleton_1982_data.csv",
+   "sha256": "3e9d4f37c31dbcab26624418f3eeb630d57cc362bd162fa5501cfd992225609b"
+  },
+  "mpdta.csv": {
+   "url": "https://raw.githubusercontent.com/d2cml-ai/csdid/3e4e274ffd7ba3103a36dbedc7840ccd0dde9311/data/mpdta.csv",
+   "sha256": "2283bea1221a152420f98dfa20f633c5d054ea51d881115c8cd702a97bcd3167"
+  }
+ }
+}

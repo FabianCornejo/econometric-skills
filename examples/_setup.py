@@ -5,6 +5,7 @@ import warnings
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent if "__file__" in globals() else Path.cwd()
+sys.path.insert(0, str(ROOT.parent / "tools"))                    # data_files: the download of example 06
 sys.path.insert(0, str(ROOT.parent / "econometrics" / "scripts"))
 import _console  # noqa: E402,F401  (Windows-safe console output, see econometrics/scripts/_console.py)
 warnings.filterwarnings("ignore")

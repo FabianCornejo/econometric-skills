@@ -2,7 +2,7 @@
 # Schumacher and Schwendinger; the linear program of Konis 2007) and logit fits from glm(family = binomial).
 #
 # Runs once, on a machine with R; tests/test_v2125.py reads the .json it writes (committed in output/, with the
-# .txt that records the R and detectseparation versions). detectseparation is GPL-3 and this repository is MIT:
+# .txt that records the R and detectseparation versions). detectseparation is GPL-3 and this repository is not:
 # only its verdicts (separated or not) go to the output, no code or text of the package.
 # Data: tests/data/separation_v2125.csv, built by tools/r_reference/make_separation_v2125_data.py (sets A to H).
 #

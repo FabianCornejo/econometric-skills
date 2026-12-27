@@ -177,7 +177,8 @@ check("the docstring tells Windows users to use --out", "--out FILE writes the r
 # A tool that prints text read from a transcript or an answer belongs in the first group, with a test like this one.
 # markers on the call, not on a def or a comment (review r2 S3-4); the behaviour is tested above
 TOLERANT = {"answer_audit.py": 'spec_from_file_location("usage_evals"', "usage_evals.py": "\ntolerant_output()\n",
-            "routing_evals.py": "stream.reconfigure(errors=\"replace\")"}
+            "routing_evals.py": "stream.reconfigure(errors=\"replace\")",
+            "data_files.py": "\n    sys.stdout.reconfigure(errors=\"replace\")"}
 NO_NEED = {"coverage_report.py": "prints function names and an em dash, which cp1252 has",
            "mc_emm.py": "prints ASCII only",
            "validation_diffs.py": "prints function names; imports the skill's modules, which import _console"}

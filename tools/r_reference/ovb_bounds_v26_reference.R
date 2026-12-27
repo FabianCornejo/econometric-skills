@@ -3,7 +3,7 @@
 # Runs once, on a machine with R; tests/test_v26.py reads the .json it writes (committed in output/, with the .txt
 # that records the R and sensemakr versions; the test checks that the version is 0.1.6). Two parts:
 #   1. Darfur, the package's own example (data shipped with sensemakr). The data are NOT written out: sensemakr is
-#      GPL-3 and this repository is MIT, so only summary statistics and the bounds go to the output (the Python
+#      GPL-3 and this repository is not, so only summary statistics and the bounds go to the output (the Python
 #      test feeds those statistics through the numeric core of ovb_bounds).
 #   2. tests/data/ovb_v26.csv (built by make_ovb_v26_data.py): the whole function, from a fitted model.
 #

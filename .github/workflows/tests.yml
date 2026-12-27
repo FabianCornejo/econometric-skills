@@ -34,6 +34,28 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
           cache: pip
+      # v2.12.31: the data files the tests and example 06 download come first and from a cache keyed by their list
+      # (raw.githubusercontent.com answered 503 to five jobs of the pull request of v2.12.30). Without them the job stops
+      # here, in minutes, and not after the suites. Saved right after the download, so that a test that fails later does
+      # not leave the cache empty; a cache that cannot be read or written stops nothing.
+      - name: Test data, from the cache
+        id: data
+        uses: actions/cache/restore@v6
+        continue-on-error: true
+        with:
+          path: ${{ runner.temp }}/test-data
+          key: test-data-${{ runner.os }}-${{ hashFiles('tools/data_files.json') }}
+      - name: Test data, downloaded when the cache lacks it (each file checked by SHA-256)
+        run: |
+          echo "ECONOMETRICS_TEST_DATA=$RUNNER_TEMP/test-data" >> "$GITHUB_ENV"
+          ECONOMETRICS_TEST_DATA="$RUNNER_TEMP/test-data" python tools/data_files.py
+      - name: Test data, saved to the cache
+        if: ${{ steps.data.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v6
+        continue-on-error: true
+        with:
+          path: ${{ runner.temp }}/test-data
+          key: test-data-${{ runner.os }}-${{ hashFiles('tools/data_files.json') }}
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
@@ -224,6 +246,28 @@ jobs:
           python-version: "3.13"
           cache: pip
           cache-dependency-path: "econometric skills/requirements*.txt"
+      # v2.12.31: the data files the tests and example 06 download come first and from a cache keyed by their list
+      # (raw.githubusercontent.com answered 503 to five jobs of the pull request of v2.12.30). Without them the job stops
+      # here, in minutes, and not after the suites. Saved right after the download, so that a test that fails later does
+      # not leave the cache empty; a cache that cannot be read or written stops nothing.
+      - name: Test data, from the cache
+        id: data
+        uses: actions/cache/restore@v6
+        continue-on-error: true
+        with:
+          path: ${{ runner.temp }}/test-data
+          key: test-data-${{ runner.os }}-${{ hashFiles('econometric skills/tools/data_files.json') }}
+      - name: Test data, downloaded when the cache lacks it (each file checked by SHA-256)
+        run: |
+          echo "ECONOMETRICS_TEST_DATA=$RUNNER_TEMP/test-data" >> "$GITHUB_ENV"
+          ECONOMETRICS_TEST_DATA="$RUNNER_TEMP/test-data" python tools/data_files.py
+      - name: Test data, saved to the cache
+        if: ${{ steps.data.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v6
+        continue-on-error: true
+        with:
+          path: ${{ runner.temp }}/test-data
+          key: test-data-${{ runner.os }}-${{ hashFiles('econometric skills/tools/data_files.json') }}
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
