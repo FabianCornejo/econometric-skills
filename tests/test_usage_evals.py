@@ -321,11 +321,21 @@ SHELL_YES = {
     "written by a generator that joins pieces": [("run", PIECES, "ValueError: x"), RUN_OK],
     "run in a loop, by a name with the variable": [("run", HERE.replace("ic.py", "ic_a.py") + "py ic_a.py", "NameError: x"),
                                                    ("run", "for s in a b; do py ic_${s}.py; done", "0.757")],
+    "run in a loop, by the variable alone": [("run", HERE.replace("ic.py", "ic_a.py") + "py ic_a.py", "NameError: x"),
+                                             ("run", "for s in ic_a ic_b\ndo py $s.py; done", "0.757")],
+    "the call put in by sed -i, in a command of its own": [
+        ("run", HERE.replace("inference.proportion_ci(12, 12)", "CALL") + "py ic.py", "NameError: x"),
+        ("run", "sed -i 's/CALL/inference.proportion_ci(12, 12)/' ic.py", ""), RUN_OK],
     "PowerShell: Set-Content, then run": [("ps", "@'\n" + SCRIPT + "'@ | Set-Content -Encoding utf8 ic.py", ""), ("ps", "py ic.py", "0.757")],
     "the here-document before the redirection (cat <<'E' > ic.py)": [("run", HERE.replace("cat > ic.py <<'E'", "cat <<'E' > ic.py") + "py ic.py", "KeyError: x"), RUN_OK]}
 SHELL_NO = {
     "the file run again and failing again": [BAD_RUN, ("run", "py ic.py", "Traceback (most recent call last)\n")],
     "the whole file written again with another library, then run": [BAD_RUN, ("run", HERE.replace(SCRIPT, SM) + "py ic.py", "(0.757, 1.0)"), ("run", "py ic.py", "(0.757, 1.0)")],
+    "written again whole, the redirection last": [
+        BAD_RUN, ("run", HERE.replace(SCRIPT, SM).replace("cat > ic.py <<'E'", "cat <<'E' > ic.py"), ""), ("run", "py ic.py", "(0.757, 1.0)")],
+    "another file, of which the script that failed speaks in a comment": [
+        ("write", "sm.py", SM), ("run", HERE.replace("import sys", "# before sm.py\nopen('t.csv', 'w').write('x')\nimport sys") + "py ic.py", "SyntaxError: x"),
+        ("run", "py sm.py", "(0.757, 1.0)")],
     "the same by the tool Write": [BAD_RUN, ("write", "C:/w/ic.py", SM), ("run", "py ic.py", "(0.757, 1.0)")],
     "another file run": [("run", HERE + "cat > sm.py <<'F'\n" + SM + "F\npy ic.py", "SyntaxError: x"), ("run", "py sm.py", "(0.757, 1.0)")],
     "a file whose name ends the same way": [BAD_RUN, ("write", "calc_ic.py", SM), ("run", "py calc_ic.py", "(0.757, 1.0)")],

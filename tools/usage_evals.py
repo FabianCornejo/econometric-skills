@@ -252,7 +252,7 @@ def runs_file(cmd: str, name: str) -> bool:
 _SHELL_WRITES = re.compile(r"(?<![<>=\-&\d])>>?(?![>=&|])\s*(?!/dev/null|\$null|\d)[\"']?[\w./\\~$:{}-]|\bopen\([^)\n]*[\"'][wax]b?\+?[\"']|"
                            r"\.write_(?:text|bytes)\(|\bsed\s+(?:-\w+\s+)*-i|\btee\b|\b(?:Set-Content|Add-Content|Out-File|WriteAllText)\b|"
                            r"\b(?:cp|mv|Copy-Item|Move-Item)\s|\.(?:copy|copyfile|replace|rename)\(", re.I)
-_PY_NAME = re.compile(r"(?<![\w.])[\w-]+(?:\.[\w-]+)*\.py(?![\w.])")
+_PY_NAME = re.compile(r"[\w-]+(?:\.[\w-]+)*\.py(?![\w.])")
 # cat > name <<'END' ... END, in either order: the whole file is in the command
 _HEREDOC = re.compile(r"^[^\n#]*?\bcat\s*(?:>\s*[\"']?(?P<a>[^\s\"'<>|;&]+)[\"']?\s*<<-?\s*[\"']?(?P<e>\w+)[\"']?|"
                       r"<<-?\s*[\"']?(?P<f>\w+)[\"']?\s*>\s*[\"']?(?P<b>[^\s\"'<>|;&]+)[\"']?)[^\n]*\n"
