@@ -910,7 +910,14 @@ for k, (text, inj) in enumerate((
         (CRLF_FILE, {**LINES, "old": CRLF_OLD}),                             # old in CRLF, new in LF
         (CRLF_FILE, {**LINES, "new": "x = 1\r\nz = 3\r\n"}),                 # old in LF, new already in CRLF
         (b"x = 1\n# one\n# two\ny = 2\r\nw = 4\r\n", LINES),                # mixed: the text is in the LF part
-        (CRLF_FILE + CRLF_FILE, LINES))):                                    # the text twice in a CRLF file: refused
+        (CRLF_FILE + CRLF_FILE, LINES),                                      # the text twice in a CRLF file: refused
+        (b"x = 1\r\ny = 2\r\n", {**LINES, "old": "x = 1", "new": "x = 1\nz = 3"}),      # old with no line end: as written
+        (b"w = 4\nx = 1\r\n# one\r\n# two\r\ny = 2\n", LINES),                # mixed: the text is in the CRLF part
+        (CRLF_FILE, {**LINES, "old": "x = 1\r\n# one\n# two\n"}),            # old written with mixed line ends
+        (b"x = 1\n# one\n# two\n" * 2 + CRLF_FILE, LINES),                   # twice in LF and once in CRLF: refused
+        (b"a\r\nb\r\nc\r\n", {**LINES, "old": "\nb", "new": "\nx\ny"}),          # old begins at the LF of a CRLF
+        (b"a\nb\nc\n", {**LINES, "old": "a\nb", "new": "x\r\ny"}),               # a file in LF, new written in CRLF
+        (b"x = 1\ny = 2\n", {**LINES, "old": "x = 1", "new": "x = 1\r\nz = 3"}))):   # old with no line end, new in CRLF
     (src / "scripts" / "a.py").write_bytes(text)
     got_ends.append(attempt(lambda: ue.write_injected_copy(src, tmp / f"injends{k}", inj) and (
         tmp / f"injends{k}" / "scripts" / "a.py").read_bytes(), None))
@@ -918,9 +925,15 @@ check("a text of more than one line is replaced in a file with CRLF line ends to
       "core.autocrlf), and the new text takes the line ends of the text it replaces: CRLF with the case's text in LF "
       "(until v2.12.33 it was refused: the text was not found), LF in a file in LF, CRLF with both texts in CRLF, with "
       "only the old one in CRLF and with only the new one in CRLF (no line end doubled); in a file of mixed line ends "
-      "the text is found where it is; twice in a CRLF file it is refused",
+      "the text is found where it is, in the LF part or in the CRLF part; twice in a CRLF file, or twice in LF and "
+      "once in CRLF, it is refused; an old text with no line end takes the new one as written, in LF or in CRLF; one written with mixed "
+      "line ends is found; one that begins at the LF of a CRLF gives CRLF; in a file in LF a new text written in CRLF "
+      "goes in with LF",
       got_ends == [b"x = 1\r\ny = 2\r\n", b"x = 1\ny = 2\n", b"x = 1\r\ny = 2\r\n", b"x = 1\r\ny = 2\r\n",
-                   b"x = 1\r\nz = 3\r\ny = 2\r\n", b"x = 1\ny = 2\r\nw = 4\r\n", None], got_ends)
+                   b"x = 1\r\nz = 3\r\ny = 2\r\n", b"x = 1\ny = 2\r\nw = 4\r\n", None,
+                   b"x = 1\nz = 3\r\ny = 2\r\n", b"w = 4\nx = 1\r\ny = 2\n", b"x = 1\r\ny = 2\r\n", None,
+                   b"a\r\nx\r\ny\r\nc\r\n", b"x\ny\nc\n",
+                   b"x = 1\r\nz = 3\ny = 2\n"], got_ends)
 vol = (ROOT / "econometrics" / "scripts" / "volatility.py").read_text(encoding="utf-8")
 check("the injection of E4 applies to this repository's volatility.py: the text to replace is there exactly once, "
       "in a file of the plugin copy (scripts/volatility.py), and the new text is not there yet",
