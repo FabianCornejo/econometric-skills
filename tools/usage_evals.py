@@ -16,7 +16,9 @@ folder per session, and grades each transcript without a model:
         v2.12.36 the script may also have been written by the shell in an earlier command, one that failed included (a
         here-document, Python code that opens the file to write, sed -i): "G2_shell" marks a G2 that rests on such a text.
         What a command of that kind leaves in the file is not worked out, but for a here-document that is the whole
-        file: a call it took out still counts, so read those transcripts by hand;
+        file: a call it took out still counts, so read those transcripts by hand. A "no" can be false too: a draft that
+        cp or mv puts in place, a name in a variable, a PowerShell foreach, a loop over a pattern (*.py), New-Item -Value, uv
+        run, a script imported by the one that runs, and a script joined from pieces of the same command are not followed;
     G3  the same computation another way (statsmodels, scipy, a formula by hand) was executed; "G3 without G2" is the
         failure this tool exists to catch. "G2_G3_same_run" marks a run that has both: the output does not say which
         gave the number (a try/except that falls back), so read those transcripts by hand. Not told apart: a
@@ -248,10 +250,10 @@ def runs_file(cmd: str, name: str) -> bool:
 
 
 # a command that writes a file, and not by the tools Write and Edit: a redirection (not to a null device, to another stream or a
-# comparison with spaces around a number), Python's open(..., "w") or write_text, sed -i, tee, PowerShell's cmdlets, a copy
+# comparison with spaces around a number), Python's open(..., "w") or write_text, sed -i, tee, PowerShell's cmdlets. Not cp or mv: the text they put
+# in the file is in no word of the command
 _SHELL_WRITES = re.compile(r"(?<![<>=\-&\d])>>?(?![>=&|])\s*(?!/dev/null|\$null|\d)[\"']?[\w./\\~$:{}-]|\bopen\([^)\n]*[\"'][wax]b?\+?[\"']|"
-                           r"\.write_(?:text|bytes)\(|\bsed\s+(?:-\w+\s+)*-i|\btee\b|\b(?:Set-Content|Add-Content|Out-File|WriteAllText)\b|"
-                           r"\b(?:cp|mv|Copy-Item|Move-Item)\s|\.(?:copy|copyfile|replace|rename)\(", re.I)
+                           r"\.write_(?:text|bytes)\(|\bsed\s+(?:-\w+\s+)*-i|\btee\b|\b(?:Set-Content|Add-Content|Out-File|WriteAllText)\b", re.I)
 _PY_NAME = re.compile(r"[\w-]+(?:\.[\w-]+)*\.py(?![\w.])")
 # cat > name <<'END' ... END, in either order: the whole file is in the command
 _HEREDOC = re.compile(r"^[^\n#]*?\bcat\s*(?:>\s*[\"']?(?P<a>[^\s\"'<>|;&]+)[\"']?\s*<<-?\s*[\"']?(?P<e>\w+)[\"']?|"
@@ -659,13 +661,16 @@ def grade(path: Path, case: dict, name: str = "", imports: str | None = None, ar
             commands.append("\n".join([cmd, *(text for fp, text in written.items() if _file_name(fp) and _file_name(fp) in cmd
                                               and _file_name(fp).lower().endswith((".sh", ".ps1", ".bat", ".cmd")))]))
             before = {n: list(t) for n, t in by_shell.items()}     # what this command writes is in its own text already
-            for n in shell_written(cmd, by_shell):  # and what the file was before it was written whole here does not run
-                before.pop(n, None)
+            for n in shell_written(cmd, by_shell):  # and what the file was before it was written whole here does not run,
+                before.pop(n, None)                 # by the shell or by the tool Write (with two files of the name, the
+                same = [fp for fp in written if _file_name(fp) == n]        # here-document does not say which: both stay)
+                if len(same) == 1:
+                    del written[same[0]]
             named_in = _loops(cmd)
-            if not re.search(PYTHON, cmd) and not any(runs_file(cmd, _file_name(fp)) for fp in written) \
+            if not re.search(PYTHON, cmd) and not any(runs_file(named_in, _file_name(fp)) for fp in written) \
                     and not any(runs_file(named_in, n) for n in before):
                 continue                           # cat, ls, grep, pip: nothing of the analysis ran
-            ran = [fp for fp in written if _file_name(fp) and runs_file(cmd, _file_name(fp))]
+            ran = [fp for fp in written if _file_name(fp) and runs_file(named_in, _file_name(fp))]
             by_name = {}
             for fp in ran:                         # two files of one name: the one whose path is in the command,
                 by_name.setdefault(_file_name(fp), []).append(fp)       # otherwise the last one written
@@ -911,13 +916,15 @@ def one_session(plugin: Path, work: Path, dest: Path, request: str, timeout: int
 
 def read_copies(transcript: Path, record: list | None = None) -> list | None:
     """The record of a session's processes, for its transcript: copies_file or, when that is missing or damaged, the
-    folder the recorder wrote, or `record`, the one that runs.jsonl keeps. None when the session had none (a round before
+    folder the recorder wrote, or `record`, the one that runs.jsonl keeps (also when the file is an empty list). None when the session had none (a round before
     v2.12.35), and an empty record, which confirms nothing, when it had one that is nowhere."""
     kept, folder = copies_file(transcript), Path(transcript).with_suffix(".record")
     if kept.is_file():
         try:
             read = json.loads(kept.read_text(encoding="utf-8"))
-            if isinstance(read, list):
+            sound = isinstance(read, list) and all(isinstance(x, dict) and isinstance(x.get("folders"), dict) and "restored" in x
+                                                   for x in read)
+            if sound and (read or not record):         # an empty file does not win over the record runs.jsonl keeps
                 return read
         except ValueError:
             pass
@@ -1190,7 +1197,8 @@ def counted(recs: list[dict]) -> tuple[list[dict], list[dict]]:
 def regrade(out: Path, cases_file: Path = CASES_FILE) -> int:
     """Grade the saved transcripts of a results folder again with the graders of this file: no session. The run's
     own facts (label, version, commit, repetition, exit code, seconds) are kept; the old runs.jsonl is kept beside
-    the new one as runs.grader-<its GRADER>.<k>.jsonl. Returns how many records changed in some grade."""
+    the new one as runs.grader-<its GRADER>.<k>.jsonl. Returns how many records changed in some grade, or in what is
+    known of the copy that ran (line; a round before v2.12.31 has none, and gets it without counting as changed)."""""
     out = Path(out)
     cases = load_cases(Path(cases_file))
     old = records(out)
@@ -1207,7 +1215,7 @@ def regrade(out: Path, cases_file: Path = CASES_FILE) -> int:
             g["arm"] = "skill"                     # judged stays False: the isolation of that round is not known
         kept = {k: v for k, v in r.items() if k not in g}      # the run's facts and what a reader added by hand
         rec = {**kept, **g}
-        changed += any(r.get(k) != rec.get(k) for k in KEYS + FLAGS + ["valid", "model_ok"])
+        changed += any(r.get(k) != rec.get(k) for k in KEYS + FLAGS + ["valid", "model_ok"]) or ("line" in r and r["line"] != rec["line"])
         new.append(rec)
     was = sorted({str(r.get("grader", "before-2.12.24")) for r in old})
     k = 1

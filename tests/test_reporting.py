@@ -1777,6 +1777,19 @@ check("v2.12.26 deliverable_check show: the exact lines of a delivery that passe
      "last line of a call with show=True, findings or not, is the one about the answer, word for word, and show=False never prints it", *_r26(_show26))
 
 
+def _same36():
+    three = [_w26("import pecas\n" + _TAIL, "chama.py"), _mod26("pecas.py"), _good26]
+    out = {}
+    for name, files in (("three scripts that pass", three), ("three with findings", three[:2] + [_w26("x = 1\n# /home/claude/x\n", "ruim.py")]), ("one", [_good26])):
+        (a, shown), (b, silent) = quiet(rp.deliverable_check, files), quiet(rp.deliverable_check, files, show=False)
+        out[name] = (a == b and shown.endswith(_ANSWER36) and shown.count(_ANSWER36) == 1 and _ANSWER36 not in silent, sorted(a), sorted(b))
+    return all(v[0] for v in out.values()) and len(out) == 3, out
+
+
+check("v2.12.36 deliverable_check: the line about the answer is last with one script and with three, with findings or not, and what is returned "
+     "with show=True is what is returned with show=False, keys and values", *_r26(_same36))
+
+
 def _notasked26():
     main, mod = _w26("import pecas\n" + _TAIL, "chama.py"), _mod26("pecas.py")
     side, bad = _w26("print(1.5)\n", "semchamada.py"), _w26("def f(:\n", "quebrado2.py")

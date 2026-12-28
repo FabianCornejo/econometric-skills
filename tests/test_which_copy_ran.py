@@ -450,6 +450,15 @@ check("a record whose file is lost or damaged is read from the recorder's folder
       lost == {"no file, the folder there": CONFIRMED, "null, the folder there": CONFIRMED, "null, no folder": NO_LINE, "bytes, the folder there": CONFIRMED, "no file, the folder empty": NO_LINE,
                "damaged, no folder, known": CONFIRMED, "damaged, the folder there": CONFIRMED, "damaged, no folder": NO_LINE, "no file, no folder": CONFIRMED,
                "no file, no folder, known": CONFIRMED}, lost)
+odd = {}
+for how, text in (("an empty list", "[]"), ("a list of something else", "[1]"), ("a process without its folders", '[{"argv": []}]')):
+    for known in (True, False):
+        f = tmp / "one" / f"odd {len(odd)}.jsonl"
+        transcript(f, "skill", COPY, printed=f"econometrics skill 9.9.9 from {COPY}\n16.13")
+        ue.copies_file(f).write_text(text, encoding="utf-8")
+        odd[how, known] = attempt(lambda: verdict(ue.grade(f, CASE, "X", arm="skill", plugin=COPY, model=MODEL, record=[proc(str(COPY), "inference")] if known else None)))
+check("a file that is an empty list, or a list that is no record of processes, does not win over the record runs.jsonl keeps, and does not stop the "
+      "grading; with no other record the session is 'no line' (v2.12.36)", odd == {(h, k): CONFIRMED if k else NO_LINE for h, k in odd} and len(odd) == 6, odd)
 hang[0] = True
 cut = attempt(lambda: session("cut", "skill"), (None, None, [], {}))
 hang[0] = False
@@ -506,6 +515,13 @@ check("regrade reads the record again: the same verdicts, 0 changed; with the fi
       lambda: (n_changed == 0 and [r["line"] for r in ue.records(moved)] == [r["line"] for r in recs]
                and [f.unlink() for f in (moved / "runs").glob("*.copies.json")] and quiet(lambda: ue.regrade(moved, cases_file))[0] == 0
                and [(r["valid"], r["line"], r["copies"]) for r in ue.records(moved)] == [(r["valid"], r["line"], r["copies"]) for r in recs], (n_changed, [r["line"] for r in ue.records(moved)])))
+kept = attempt(lambda: ue.records(tmp / "round"), [])
+for r in kept:
+    if r["arm"] == "skill":
+        (tmp / "round" / "runs" / r["transcript"]).with_suffix(".copies.json").write_text(json.dumps([proc(str(COPY), "_console")]), encoding="utf-8")
+n_line, _ = quiet(lambda: ue.regrade(tmp / "round", cases_file))
+check("  ... a session that goes from 'confirmed' to 'no line' counts as changed, with every grade as it was (v2.12.36)",
+      lambda: (n_line == 1 and [r["line"] for r in ue.records(tmp / "round") if r["arm"] == "skill"] == ["no line"], (n_line, [r["line"] for r in ue.records(tmp / "round")])))
 check("the recorder works with this Python (the test a round makes before its first session)", ue.recorder_works() == "", ue.recorder_works())
 real_root = ue.ROOT
 fake_root = tmp / "root"

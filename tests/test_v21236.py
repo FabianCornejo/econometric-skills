@@ -119,16 +119,20 @@ if CURRENT:
     parts = ("scripts", "references", "statistics", "modes", "hooks", "agents")
     files = sorted({p.relative_to(ROOT).as_posix() for d in parts for p in (ROOT / "econometrics" / d).rglob("*")
                     if p.is_file() and "__pycache__" not in p.parts} | {"econometrics/SKILL.md"})
-    h = hashlib.sha256()
-    for f in files:
-        data = _copy("L1").replace(b'SKILL_VERSION = "2.12.36"', b'SKILL_VERSION = "2.12.35"').replace(DOC_LINE, b"") if f == REP else raw(f)
-        h.update(f.encode() + b"\0" + hashlib.sha256(data).digest())
-    with zipfile.ZipFile(ROOT / "dist" / "econometrics.skill") as z:
-        packed = z.read("econometrics/scripts/reporting.py").replace(b"\r\n", b"\n")
+
+    def _package():
+        h = hashlib.sha256()
+        for f in files:
+            data = _copy("L1").replace(b'SKILL_VERSION = "2.12.36"', b'SKILL_VERSION = "2.12.35"').replace(DOC_LINE, b"") if f == REP else raw(f)
+            h.update(f.encode() + b"\0" + hashlib.sha256(data).digest())
+        with zipfile.ZipFile(ROOT / "dist" / "econometrics.skill") as z:
+            packed = z.read("econometrics/scripts/reporting.py").replace(b"\r\n", b"\n")
+        return (len(files) == 66 and h.hexdigest() == "6bca0775a5259b06659c4ec9a636da3fcfd9e2c3a5926682ffc1d43c6388d0b4" and packed == raw(REP),
+                (len(files), h.hexdigest(), packed == raw(REP)))
+
     check("the package is that of v2.12.35 but for the version number, the line and the sentence of the docstring that speaks of it: the "
           "66 files of the scripts, the references, SKILL.md, the entry points, the hooks and the agents, with those three undone, have "
-          "the SHA-256 of that release (of all of them); the line is in the packed file",
-          (len(files) == 66 and h.hexdigest() == "6bca0775a5259b06659c4ec9a636da3fcfd9e2c3a5926682ffc1d43c6388d0b4" and packed == raw(REP), (len(files), h.hexdigest(), packed == raw(REP))))
+          "the SHA-256 of that release (of all of them); the line is in the packed file", _package)
 else:
     print("SKIP the three places and the files of v2.12.35: a later release is current")
 

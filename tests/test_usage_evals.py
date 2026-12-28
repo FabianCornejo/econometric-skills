@@ -310,22 +310,29 @@ check("the skill's function in one run and statsmodels in another: G2 and G3, an
 HERE = "cat > ic.py <<'E'\n" + SCRIPT + "E\n"
 BAD_RUN = ("run", HERE + "py ic.py", "SyntaxError: invalid syntax")
 RUN_OK = ("run", "sed -n 1,3p ic.py; py ic.py", "ci_low 0.757")
-PY_WRITE = "py - <<'P'\ns = open('ic.py').read().replace('12)', '12, )')\nopen('ic.py', 'w', encoding='utf-8').write(s)\nP\n"
+CALLED = "inference.proportion_ci(12, 12)"
+NO_CALL = ("run", HERE.replace(CALLED, "CALL") + "py ic.py", "NameError: x")
+PY_WRITE = "py - <<'P'\ns = open('ic.py').read().replace('CALL', '" + CALLED + "')\nopen('ic.py', 'w', encoding='utf-8').write(s)\nP\n"
 GEN = "cat > gen.py <<'G'\nA = '''" + SCRIPT + "'''\nopen('ic.py', 'w').write(A)\nG\npy gen.py\npy ic.py"
 PIECES = "cat > a.txt <<'A'\n" + SCRIPT + "A\ncat > b.py <<'B'\nfrom pathlib import Path\nPath('ic.py').write_text(open('a.txt').read())\nB\npy b.py; py ic.py"
 SHELL_YES = {
     "a here-document in a command that failed, the file run again": [BAD_RUN, RUN_OK],
-    "the file corrected by Python code that opens it to write": [BAD_RUN, ("run", PY_WRITE, ""), RUN_OK],
-    "corrected by sed -i in the command that runs it": [BAD_RUN, ("run", "sed -i 's/12)/12, )/' ic.py && py ic.py", "0.757")],
+    "the file corrected by Python code that opens it to write": [NO_CALL, ("run", PY_WRITE, ""), RUN_OK],
+    "corrected by sed -i in the command that runs it": [NO_CALL, ("run", f"sed -i 's/CALL/{CALLED}/' ic.py && py ic.py", "0.757")],
     "written by a generator that has the text": [("run", GEN, "Traceback (most recent call last)"), RUN_OK],
     "written by a generator that joins pieces": [("run", PIECES, "ValueError: x"), RUN_OK],
-    "run in a loop, by a name with the variable": [("run", HERE.replace("ic.py", "ic_a.py") + "py ic_a.py", "NameError: x"),
+    "run in a loop, by a name with the variable": [("run", HERE.replace("ic.py", "ic_b.py") + "py ic_b.py", "NameError: x"),
                                                    ("run", "for s in a b; do py ic_${s}.py; done", "0.757")],
     "run in a loop, by the variable alone": [("run", HERE.replace("ic.py", "ic_a.py") + "py ic_a.py", "NameError: x"),
                                              ("run", "for s in ic_a ic_b\ndo py $s.py; done", "0.757")],
     "the call put in by sed -i, in a command of its own": [
-        ("run", HERE.replace("inference.proportion_ci(12, 12)", "CALL") + "py ic.py", "NameError: x"),
-        ("run", "sed -i 's/CALL/inference.proportion_ci(12, 12)/' ic.py", ""), RUN_OK],
+        NO_CALL, ("run", f"sed -i 's/CALL/{CALLED}/' ic.py", ""), RUN_OK],
+    "by tee": [("run", "cat <<'E' | tee ic.py\n" + SCRIPT + "E\npy ic.py", "KeyError: x"), RUN_OK],
+    "added to the end of the file (cat >> ic.py)": [("run", "cat >> ic.py <<'E'\n" + SCRIPT + "E\npy ic.py", "KeyError: x"), RUN_OK],
+    "run as ./ic.py, with no python in the command": [BAD_RUN, ("run", "chmod +x ic.py; ./ic.py", "0.757")],
+    "PowerShell: Out-File, then run": [("ps", "@'\n" + SCRIPT + "'@ | Out-File ic.py", ""), ("ps", "py ic.py", "0.757")],
+    "PowerShell: Add-Content, then run": [("ps", "@'\n" + SCRIPT + "'@ | Add-Content ic.py", ""), ("ps", "py ic.py", "0.757")],
+    "PowerShell: WriteAllText, then run": [("ps", "$t = @'\n" + SCRIPT + "'@\n[IO.File]::WriteAllText(\"$PWD\\ic.py\", $t)", ""), ("ps", "py ic.py", "0.757")],
     "PowerShell: Set-Content, then run": [("ps", "@'\n" + SCRIPT + "'@ | Set-Content -Encoding utf8 ic.py", ""), ("ps", "py ic.py", "0.757")],
     "the here-document before the redirection (cat <<'E' > ic.py)": [("run", HERE.replace("cat > ic.py <<'E'", "cat <<'E' > ic.py") + "py ic.py", "KeyError: x"), RUN_OK]}
 SHELL_NO = {
@@ -333,6 +340,17 @@ SHELL_NO = {
     "the whole file written again with another library, then run": [BAD_RUN, ("run", HERE.replace(SCRIPT, SM) + "py ic.py", "(0.757, 1.0)"), ("run", "py ic.py", "(0.757, 1.0)")],
     "written again whole, the redirection last": [
         BAD_RUN, ("run", HERE.replace(SCRIPT, SM).replace("cat > ic.py <<'E'", "cat <<'E' > ic.py"), ""), ("run", "py ic.py", "(0.757, 1.0)")],
+    "written again whole by a here-document with a dash (<<-)": [
+        BAD_RUN, ("run", HERE.replace(SCRIPT, SM).replace("<<'E'", "<<-'E'"), ""), ("run", "py ic.py", "(0.757, 1.0)")],
+    "written by the tool Write, then whole by a here-document": [
+        ("write", "C:/w/ic.py", SCRIPT), ("run", "py ic.py", "KeyError: x"), ("run", HERE.replace(SCRIPT, SM), ""), ("run", "py ic.py", "(0.757, 1.0)")],
+    "another file, that sed changes in the command that writes this one": [
+        ("write", "sm.py", SM), ("run", HERE + "sed -i 's/a/a/' sm.py\npy ic.py", "KeyError: x"), ("run", "py sm.py", "(0.757, 1.0)")],
+    "another file, of which code that failed speaks, its output sent to /dev/null": [
+        ("write", "sm.py", SM), ("run", "py - <<'P' > /dev/null\n" + SCRIPT + "# as sm.py does\nP", "KeyError: x"), ("run", "py sm.py", "(0.757, 1.0)")],
+    "another file, whole in the command, whose name the script that failed has between quotes": [
+        ("run", HERE.replace("import sys", "open('t.csv', 'w').write('sm.py')\nimport sys") + "cat > sm.py <<'F'\n" + SM + "F\npy ic.py", "KeyError: x"),
+        ("run", "py sm.py", "(0.757, 1.0)")],
     "another file, of which the script that failed speaks in a comment": [
         ("write", "sm.py", SM), ("run", HERE.replace("import sys", "# before sm.py\nopen('t.csv', 'w').write('x')\nimport sys") + "py ic.py", "SyntaxError: x"),
         ("run", "py sm.py", "(0.757, 1.0)")],
@@ -348,6 +366,12 @@ for k, r_ in got_yes.items():
     check(f"v2.12.36, the script written by the shell: {k}: G2, marked G2_shell", r_["G2"] and r_["G2_shell"] and not r_["G3_without_G2"], r_)
 for k, r_ in got_no.items():
     check(f"v2.12.36, the script written by the shell: {k}: not G2", not r_["G2"] and not r_["G2_shell"] and r_["G2_tried"], r_)
+check("  ... and the other library in the text the shell wrote is seen when the file runs in a later command: G3",
+      got_no["written again whole, the redirection last"]["G3"], got_no["written again whole, the redirection last"])
+g = ue.grade(transcript([("write", "ic_a.py", "x = 1\n"), ("write", "ic_b.py", SCRIPT), ("run", "for s in a b; do py ic_$s.py; done", "0.757")], GOOD), P1)
+check("  ... two files of the tool Write run in a loop over their names: G2, and not G2_shell", g["G2"] and not g["G2_shell"], g)
+g = ue.grade(transcript([("write", "C:/a/ic.py", SCRIPT), ("write", "C:/b/ic.py", SM), ("run", HERE.replace(SCRIPT, SM), ""), ("run", "py C:/a/ic.py", "0.757")], GOOD), P1)
+check("  ... with two files of the name by the tool Write, a here-document takes out neither", g["G2"], g)
 g = ue.grade(transcript([("run", HERE + "py ic.py", "0.757")], GOOD), P1)
 g_w = ue.grade(transcript([("write", "ic.py", SCRIPT), ("run", "py ic.py", "0.757")], GOOD), P1)
 check("  ... written and run in one command that worked, or by the tool Write: G2 as before, and not G2_shell",
