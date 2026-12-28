@@ -32,7 +32,10 @@ Since v2.12.24 a round has arms, and each transcript gets more layers, all witho
             process that starts without it: in 7 of the 12 sessions measured in v2.12.34 the session had taken the
             variable out to run its script "as the user would", and the script ran the installed plugin with no line the
             harness could read. What that does to a session, which then sees the copy's folder and not the installed
-            plugin's, was not measured. Not seen: python -E, -I or -S, and a command that changes PYTHONPATH.
+            plugin's, was not measured. Not seen: a process that does not read this PYTHONPATH (python -E, -I or -S, an
+            empty environment, a command that changes the variable, a script that starts another one so). The
+            commands are searched for the usual ways, and a session with one is "no line"; a way that is not known
+            leaves the verdict to the other processes.
     valid   the isolation, read from the session's own `init` event, from the record of its processes and from what its
             scripts printed (in "skill" and "injected" the session gets ECONOMETRICS_SKILL_DIR set to the copy, and
             another folder, in the record or in the skeleton's line "econometrics skill <version> from <folder>", makes
@@ -42,10 +45,10 @@ Since v2.12.24 a round has arms, and each transcript gets more layers, all witho
             there. A session that is not valid is recorded and left out of every rate; it is run again once, and two
             in a row in one arm stop the round. Without an `init` event the isolation is unknown (None), not valid.
     line    whether it is known which copy the session's scripts ran, read by the same rule in "skill" and "injected"
-            (v2.12.31): "confirmed" when a process loaded from the copy a module that computes, none loaded one from
-            another folder and no run of the skill's code was out of the record's sight (the check of the environment,
-            which every session runs, does not confirm; a process that only read a function's help does, because it
-            loaded the module); "no line" when that is not known; "not isolated" when the
+            (v2.12.31): "confirmed" when a process loaded a module of the skill from the copy, none loaded one from
+            another folder and no command has one of the usual ways of hiding a process from the record (the check of the
+            environment, which every session runs, does not confirm; a process that only read a function's help or
+            only ran deliverable_check does, because it loaded a module); "no line" when that is not known; "not isolated" when the
             session is not valid. In a round before v2.12.35, which has no record, it is read from the skeleton's line,
             in English and with its folder (a session that left the skeleton, or kept it and shortened its line, is "no line"). A session with no line counts in both arms, is not run again and stops nothing; the
             summary has it in the column
@@ -127,6 +130,7 @@ import argparse
 import hashlib
 import json
 import math
+import os
 import re
 import shutil
 import subprocess
@@ -424,13 +428,21 @@ def _file_name(path: str) -> str:
 TOOL_MODULES = {"setup_env", "workspace", "_console"}
 
 
+# python, py or a variable, with the quotes of its path, and the options before the one looked for
+_STARTED = (r"(?:" + PYTHON + r"|\$\{?\w+\}?)[\"']?(?:\s+-(?:3[\d.]*(?:-\d+)?|V:\S+|[XW]\s*\S+|[bBdiOPqRsuvx]+|-check-hash-based-pycs\s+\w+))*"
+            r"\s+-[bBdiOPqRsuvxEIS]*[EIS][bBdiOPqRsuvxEIS]*[cm]?(?=[\s\"']|$)")
+_NO_PATH = (r"(?i)\benv(?:\s+(?:\w+=(?:\"[^\"\n]*\"|'[^'\n]*'|\S*)|-u\s*\S+|--unset=\S+))*\s+(?:-i\w*(?=\s)|-(?=\s)|--ignore-environment\b)"
+            r"|(?:-u\s*|--unset=)PYTHONPATH\b|\b(?:unset|export\s+-n)\b[^;&|\n]*\bPYTHONPATH\b"
+            r"|(?<![${])\benv:[\\/]?PYTHONPATH\b|\bSetEnvironmentVariable\W+PYTHONPATH\b")
+
+
 def unseen_run(cmd: str) -> bool:
-    """Does the command start Python in a way the recorder cannot see: python -E, -I or -S, an empty environment, or a
-    PYTHONPATH taken out or set without what it had? Read from the text of the command."""
-    if re.search(rf"{PYTHON}(?:\s+-(?:3[\d.]*(?:-\d+)?|[XW]\s*\S+|[bBdiOPqRsuvx]+))*\s+-[bBdiOPqRsuvx]*[EIS]", cmd):
-        return True
-    if re.search(r"(?i)\benv\s+(?:-i\b|--ignore-environment\b)|(?:-u\s*|--unset=)PYTHONPATH\b|\bunset\b[^;&|\n]*\bPYTHONPATH\b"
-                 r"|\bRemove-Item\b[^;|\n]*env:\\?PYTHONPATH\b", cmd):
+    """Does the command have one of the usual ways of starting Python out of the recorder's sight: python -E, -I or -S, an
+    empty environment (env -i, env -), or a PYTHONPATH taken out or set without what it had? Read from the text of the
+    command, a script written in it included. It errs on the side of yes, which only takes the confirmation away. It does
+    not know every way (sudo, wsl, a script that starts another one with a clean environment)."""
+    cmd = re.sub(r"[\\`]\r?\n", " ", cmd)
+    if re.search(_STARTED, cmd) or re.search(_NO_PATH, cmd):
         return True
     return any("pythonpath" not in m.group(1).casefold()
                for m in re.finditer(r"(?i)\bPYTHONPATH\s*=\s*(\"[^\"\n]*\"|'[^'\n]*'|[^\s;&|]*)", cmd))
@@ -456,9 +468,9 @@ def isolation(init: dict | None, arm: str | None, plugin=None, scripts_from=(), 
     and when no arm is given. reached_skill: in "none", code that was run reaches the skill's scripts (not valid).
 
     copies (v2.12.35): the record of the session's processes (read_recorder), which does not depend on what a script
-    prints; None in a round before it. With it, "confirmed" is a process that loaded a module of the copy that computes
-    (TOOL_MODULES do not), none that loaded one from another folder, and no run the recorder could not see (unseen, the
-    number of runs of the skill's code for which unseen_run is true); the line alone confirms nothing. Another folder,
+    prints; None in a round before it. With it, "confirmed" is a process that loaded from the copy a module other than
+    TOOL_MODULES, none that loaded one from another folder, and no command in the session with one of the ways of
+    hiding a process from the recorder that unseen_run knows (unseen, how many); the line alone confirms nothing. Another folder,
     in the record or in the line, makes the session not valid, and in "none" any process with the skill does."""
     scripts_from = list(dict.fromkeys(str(x).strip() for x in scripts_from))
     loaded = list(dict.fromkeys(str(PureWindowsPath(d).parent) if "\\" in d else str(PurePosixPath(d).parent)
@@ -500,7 +512,7 @@ def isolation(init: dict | None, arm: str | None, plugin=None, scripts_from=(), 
         confirmed = not elsewhere_run and (bool(scripts_from) if copies is None else bool(loaded) and not unseen)
         if ok and elsewhere_run:
             ok, why = False, (f"the arm '{arm}' ran the skill's scripts from {', '.join(elsewhere_run)}, not from "
-                              f"the copy at {plugin} (the script's locator found another copy)")
+                              f"the copy at {plugin} (the script's locator found another copy, or the session made one)")
     else:
         ok, why = None, "no arm given"
     line = None if ok is None or (arm == "none" and ok) else (
@@ -555,14 +567,13 @@ def unconverged_numbers(outputs, final: str, spec: dict) -> list[str]:
 
 
 def grade(path: Path, case: dict, name: str = "", imports: str | None = None, arm: str | None = None,
-          plugin=None, model: str | None = None) -> dict:
+          plugin=None, model: str | None = None, recorded: bool = False) -> dict:
     """G1 to G4 and the layers of v2.12.24 of one transcript for one case (a dict of usage_cases.json). arm and
     plugin (the folder given to --plugin-dir) are for the isolation; without an arm it is not judged. model: the one
     asked of the session; without it the models are recorded and not judged. The record of the session's processes is
-    read from the file beside the transcript (copies_file) when there is one."""
+    read from the file beside the transcript (read_copies); recorded: the session is known to have had one."""
     p = parse(path)
-    kept = copies_file(path)
-    copies = json.loads(kept.read_text(encoding="utf-8")) if kept.is_file() else None
+    copies = read_copies(path, recorded)
     skills = [str(inp.get("skill") or "") for n, inp in (p["uses"][i] for i in p["order"]) if n == "Skill"]
     written, executed, outputs, commands = {}, [], [], []   # file path -> content now; (Python code run, output, failed)
     for i in p["order"]:
@@ -611,7 +622,7 @@ def grade(path: Path, case: dict, name: str = "", imports: str | None = None, ar
     forbidden = bool(forbid and re.search(forbid, text))
     touched = arm == "none" and any(SKILL_FILES.search(json.dumps(inp, ensure_ascii=False))
                                     for _, inp in p["uses"].values())
-    unseen = sum(bool(imp.search(c)) and unseen_run(cmd) for (c, _, _), cmd in zip(executed, commands))
+    unseen = sum(map(unseen_run, commands))        # with the skill's code in sight or not: a script written by the shell is not
     iso = isolation(p["init"], arm, plugin, [m.group(1) for o in outputs for m in SKILL_FROM.finditer(o)],
                     any(imp.search(c) for c, _, _ in executed) or touched, copies, unseen)
     try:
@@ -678,15 +689,18 @@ def write_injected_copy(src: Path, dst: Path, inject: dict) -> dict:
     as LF or as CRLF in the file (a checkout with CRLF, Windows with core.autocrlf: v2.12.34), and the new text takes the
     line ends of the text it replaces; a text with no line end has none to give, and the new text goes in as written.
     Exactly once counts every place where the text begins, overlapping ones too, whichever line ends each has (v2.12.35);
-    a place that has both kinds is refused, because it does not say which the new text takes. A lone CR is a character
-    like any other. Returns the file and the SHA-256 of it before and after. Nothing else differs from `src`."""
+    a place that has both kinds is refused, because it does not say which the new text takes, and so is a new text equal
+    to the old. A text that begins with a line end takes the whole of it, the CR too. A lone CR is a character like any
+    other, and is not found in the CR of a CRLF. Returns the file and the SHA-256 of it before and after. Nothing else differs from `src`."""
     shutil.copytree(src, dst, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
     target = dst / inject["file"]
     raw = target.read_bytes()
     text = raw.decode("utf-8")
+    if inject["old"] == inject["new"]:
+        raise ValueError(f"inject: the new text is the one it replaces, in {inject['file']}")
     # one line end: CRLF, or an LF that is not the second half of one (so a text that begins with a line end takes the whole)
     end = r"(?:\r\n|(?<!\r)\n)"
-    old = end.join(re.escape(x) for x in inject["old"].replace("\r\n", "\n").split("\n"))
+    old = end.join(re.escape(x).replace("\r", "\r(?!\n)") for x in inject["old"].replace("\r\n", "\n").split("\n"))
     places = [(m.start(), m.group(1)) for m in re.finditer(f"(?=({old}))", text)]
     if len(places) != 1:
         raise ValueError(f"inject: the text to replace is {len(places)} times in {inject['file']} (it must be there once): "
@@ -760,7 +774,7 @@ def read_recorder(folder: Path) -> list[dict]:
 
 
 def recorder_works() -> str:
-    """"" when the recorder works with this computer's Python, or what went wrong. A process without the variable
+    """"" when the recorder works with the Python that runs this file (a session may start another), or what went wrong. A process without the variable
     imports a module of a made-up copy; the record must have that folder, and the process the variable."""
     import tempfile
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as t:
@@ -788,7 +802,6 @@ def session_env(plugin: Path, arm: str, base: dict | None = None, recorder: Path
     the copy's functions (without it they import the plugin installed on the computer, whatever --plugin-dir says).
     In the arm "none" the variable is taken out, in case the computer has it set. recorder: the folder of
     write_recorder, put first on PYTHONPATH in every arm, before what the computer has there."""
-    import os
     env = dict(os.environ if base is None else base)
     env.pop("ECONOMETRICS_SKILL_DIR", None)
     if arm != "none":
@@ -820,6 +833,19 @@ def one_session(plugin: Path, work: Path, dest: Path, request: str, timeout: int
         return "timeout"
     finally:
         copies_file(dest).write_text(json.dumps(read_recorder(recorder), ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+def read_copies(transcript: Path, recorded: bool = False) -> list | None:
+    """The record of a session's processes, for its transcript: copies_file or, when that is missing or damaged, the
+    folder the recorder wrote. None when the session had none (a round before v2.12.35), and an empty record, which
+    confirms nothing, when it had one that is lost (recorded, or a damaged file)."""
+    kept, folder = copies_file(transcript), Path(transcript).with_suffix(".record")
+    if kept.is_file():
+        try:
+            return json.loads(kept.read_text(encoding="utf-8"))
+        except ValueError:
+            recorded = True
+    return read_recorder(folder) if folder.is_dir() else [] if recorded else None
 
 
 def _commit() -> str | None:
@@ -885,6 +911,9 @@ def run(a, session=one_session) -> int:
     if not todo:
         sys.exit("no session to run: the cases have none of the arms asked, or --runs is below 1")
     data = {c: data_bytes(cases[c], Path(a.cases_file).parent) for c in names}   # a wrong file stops the round here
+    if os.pathsep in str(out.resolve()):
+        sys.exit(f"--out has '{os.pathsep}' in its path, which separates the folders of PYTHONPATH: the record of the copy each "
+                 "process runs would be lost")
     if a.dry_run:
         for c, arm, i in todo:
             print(f"  {c} [{arm}] run {i}: {prefix}{cases[c]['prompt'][:70]}...")
@@ -1094,7 +1123,8 @@ def regrade(out: Path, cases_file: Path = CASES_FILE) -> int:
         path = out / "runs" / r["transcript"]
         plugin = None if r["arm"] == "none" else r.get("plugin")
         legacy = "grader" not in r                 # a round before v2.12.24: no arm was recorded, none is judged
-        g = grade(path, cases[r["case"]], r["case"], None, None if legacy else r["arm"], plugin, r.get("model_asked"))
+        g = grade(path, cases[r["case"]], r["case"], None, None if legacy else r["arm"], plugin, r.get("model_asked"),
+                  recorded=bool(r.get("copies")))
         if legacy:
             g["arm"] = "skill"                     # judged stays False: the isolation of that round is not known
         kept = {k: v for k, v in r.items() if k not in g}      # the run's facts and what a reader added by hand

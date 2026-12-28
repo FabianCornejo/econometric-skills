@@ -103,13 +103,18 @@ def folders(seen):
     return sorted({d for x in seen for d in x["folders"]})
 
 
+def one(seen):
+    """The first record, or one that says nothing: a check that finds none fails, and does not stop the file."""
+    return seen[0] if seen else {"argv": [""], "restored": None, "folders": {}}
+
+
 IN_COPY, IN_MARKET = [str(COPY / "scripts")], [str(MARKET / "scripts")]
 r, seen = run(["analise.py"], recorder())
 check("a script with the skill's skeleton and no line on the screen: the record has the copy's folder, the modules the script "
       "imports (reporting and causal) and its command; the variable was there, so nothing was given back",
       r.returncode == 0 and r.stdout.strip() == "versao 9.9.9" and r.stderr == "" and folders(seen) == IN_COPY and len(seen) == 1
-      and sorted(seen[0]["folders"][IN_COPY[0]]) == ["causal", "reporting"] and seen[0]["restored"] is False
-      and seen[0]["argv"][-1] == "analise.py", (r, seen))
+      and sorted(one(seen)["folders"].get(IN_COPY[0], [])) == ["causal", "reporting"] and one(seen)["restored"] is False
+      and one(seen)["argv"][-1] == "analise.py", (r, seen))
 r, seen = run(["analise.py"], recorder(), drop=True)
 check("the same script without ECONOMETRICS_SKILL_DIR (a session that runs it as the user would): the process gets the "
       "variable back and runs the copy, not the installed plugin, and the record says that it was given back",
@@ -120,10 +125,10 @@ check("  ... and with nothing to give back (the setting of the arm none) it runs
       r.stdout.strip() == "versao 1.1.1" and folders(seen) == IN_MARKET and [x["restored"] for x in seen] == [False], (r, seen))
 r, seen = run(["analise.py"], recorder(), set_to=MARKET)
 check("a variable set to another copy is left as it is, and the record has that copy's folder",
-      r.stdout.strip() == "versao 1.1.1" and folders(seen) == IN_MARKET and seen[0]["restored"] is False, (r, seen))
+      r.stdout.strip() == "versao 1.1.1" and folders(seen) == IN_MARKET and one(seen)["restored"] is False, (r, seen))
 r, seen = run(["analise.py"], recorder(), set_to="")
 check("  ... and one set to nothing is given back, as one that is not there", r.stdout.strip() == "versao 9.9.9" and folders(seen) == IN_COPY
-      and seen[0]["restored"] is True, (r, seen))
+      and one(seen)["restored"] is True, (r, seen))
 r0, seen0 = run(["-c", "import os; print(repr(os.environ.get('ECONOMETRICS_SKILL_DIR')))"], recorder(), drop=True)
 check("a process that does not load the skill leaves no record, and it gets the variable all the same",
       r0.stdout.strip() == repr(str(COPY)) and seen0 == [], (r0, seen0))
@@ -166,7 +171,7 @@ r2, seen2 = run(["-c", f"import importlib.util as u; s = u.spec_from_file_locati
                  "s.loader.exec_module(m); import sys; sys.modules['m'] = m"], recorder())
 check("a file of the skill run directly (the check of the environment) and one loaded by its path are recorded when the process "
       "ends, with the module's name", r.stdout.strip() == "doctor" and folders(seen) == IN_COPY
-      and sorted(seen[0]["folders"][IN_COPY[0]]) == ["_console", "setup_env"] and folders(seen2) == IN_MARKET, (r, seen, r2, seen2))
+      and sorted(one(seen)["folders"].get(IN_COPY[0], [])) == ["_console", "setup_env"] and folders(seen2) == IN_MARKET, (r, seen, r2, seen2))
 broken = {}
 for k in ("no settings", "settings cut", "no folder to write"):
     rec = recorder()
@@ -180,7 +185,47 @@ for k in ("no settings", "settings cut", "no folder to write"):
 check("a recorder that fails says nothing and stops nothing (3 ways of failing): the script's output is its own, with no "
       "error; there is no record", all(x.returncode == 0 and x.stdout.strip() == "versao 9.9.9" and x.stderr == "" and s == []
                                        for x, s in broken.values()), broken)
+r, seen = run(["-c", "import os; os.chdir('..'); exec(open(os.path.join('work', 'analise.py'), encoding='utf-8').read())"], recorder())
+moved_run = run([os.path.relpath(COPY / "scripts" / "setup_env.py", WORK)], recorder())
+(COPY / "scripts" / "sai.py").write_text("import os\nos.chdir(os.sep)\n", encoding="utf-8")
+moved_2 = run([os.path.relpath(COPY / "scripts" / "sai.py", WORK)], recorder())
+(COPY / "scripts" / "sai.py").unlink()
+check("a script that changes its folder is recorded, and so is a file of the skill started by a relative path, also when the folder is "
+      "another at the end", folders(seen) == IN_COPY and all(
+          x.returncode == 0 and m in one(y)["folders"].get(IN_COPY[0], []) for m, (x, y) in {"setup_env": moved_run, "sai": moved_2}.items()), (r, seen, moved_run, moved_2))
+for name, only in (("so_causal", "causal.py"), ("so_reporting", "reporting.py")):
+    (tmp / name).mkdir()
+    (tmp / name / only).write_text("", encoding="utf-8")
+half = [run(["-c", f"import sys; sys.path.insert(0, r'{tmp / n}'); import {m}"], recorder()) for n, m in (("so_causal", "causal"), ("so_reporting", "reporting"))]
+check("a folder with a causal.py and no reporting.py, or the reverse, is not the skill", all(x.returncode == 0 and s == [] for x, s in half), half)
+gone = tmp / "gone"
+gone.mkdir()
+r, seen = run(["-c", f"import os, shutil, subprocess, sys; os.chdir(r'{tmp}'); os.chdir('gone'); os.rmdir(r'{gone}'); "
+               f"sys.exit(subprocess.run([sys.executable, r'{WORK / 'analise.py'}']).returncode)"], recorder()) if os.name != "nt" else (None, None)
+if r is not None:                                 # Windows does not remove the current folder of a process
+    check("a process that starts in a folder that was removed is recorded all the same", r.returncode == 0 and folders(seen) == IN_COPY, (r, seen))
+two = recorder(), recorder()
+r, seen = run(["analise.py"], two[0], PYTHONPATH=str(two[1]), drop=True)
+check("two recorders on the PYTHONPATH (a session inside another): one record in each, and they do not start each other without end",
+      r.returncode == 0 and r.stderr == "" and [len(list((x / "seen").glob("*"))) for x in two] == [1, 1], (r, [len(list((x / "seen").glob("*"))) for x in two]))
+(other / "sitecustomize.py").write_text("raise RuntimeError('do usuario')\n", encoding="utf-8")
+env = base_env(PYTHONPATH=str(other))
+plain = subprocess.run([sys.executable, "-c", "print(1)"], env=env, cwd=WORK, capture_output=True, text=True, encoding="utf-8")
+r, _ = run(["-c", "print(1)"], recorder(), PYTHONPATH=str(other))
+check("an error in the computer's own sitecustomize shows on the screen as it does without the recorder",
+      "do usuario" in plain.stderr and (r.returncode, r.stdout, r.stderr) == (plain.returncode, plain.stdout, plain.stderr), (r, plain))
+link = tmp / "atalho"
+try:
+    link.symlink_to(COPY, target_is_directory=True)
+except OSError:
+    link = None
+if link:                                          # Windows makes links only with a permission the CI may not have
+    r, seen = run(["analise.py"], recorder(), set_to=link)
+    check("a copy reached by a link is recorded by its real folder", folders(seen) == IN_COPY, (r, seen))
+else:
+    print("SKIP a copy reached by a link: this computer does not let a link be made")
 rec = recorder()
+(rec / "seen" / "2-2.jsonl").write_text('{"argv": ["y"], "restored": true}\n', encoding="utf-8")
 (rec / "seen" / "1-1.jsonl").write_text('{"argv": ["x"], "restored": true}\n{"folder": "/a/scripts", "module": "causal"}\n{"folder": "/a/scr', encoding="utf-8")
 check("a record cut in the middle of a line keeps the lines before it",
       lambda: (ue.read_recorder(rec) == [{"argv": ["x"], "restored": True, "folders": {"/a/scripts": ["causal"]}}], ue.read_recorder(rec)))
@@ -190,13 +235,20 @@ S = "$S/econometrics/scripts"
 HIDDEN = ["python -E a.py", "py -3.13 -I a.py", "python3 -X utf8 -S a.py", "python -W ignore -bE a.py", "cd x && py -uE a.py",
           "env -i python a.py", "env -u PYTHONPATH python a.py", "unset ECONOMETRICS_SKILL_DIR PYTHONPATH; python a.py",
           f'PYTHONPATH="{S}" python a.py', f"export PYTHONPATH={S}; python a.py", "$env:PYTHONPATH = 'C:\\s'; py a.py",
-          "Remove-Item Env:\\PYTHONPATH; py a.py", "PYTHONPATH= python a.py", "env --ignore-environment python a.py"]
+          "Remove-Item Env:\\PYTHONPATH; py a.py", "PYTHONPATH= python a.py", "env --ignore-environment python a.py",
+          '& "C:\\Program Files\\Python313\\python.exe" -I a.py', '"$PY" -E a.py', "$PY -I a.py", "py -V:3.13 -E a.py", "python -Im pytest",
+          'python -Ec "import x"', "python \\\n  -E a.py", "py `\r\n -E a.py", "python --check-hash-based-pycs never -E a.py", "env - python a.py",
+          "env HOME=/x -i python a.py", 'env HOME="/a b" PATH=$PATH -i python a.py', "env -u ECONOMETRICS_SKILL_DIR -u PYTHONPATH py a.py",
+          "export -n PYTHONPATH; python a.py", "$env:PYTHONPATH=$null; py a.py", "ri env:PYTHONPATH; py a.py", "rm Env:PYTHONPATH; py a.py",
+          "Clear-Item Env:PYTHONPATH; py a.py", "[Environment]::SetEnvironmentVariable('PYTHONPATH',$null); py a.py", "set PYTHONPATH=&& python a.py"]
 PLAIN = ["python a.py", "py -3.13 a.py", "py -3.13 -X utf8 a.py", "python -u a.py", "unset ECONOMETRICS_SKILL_DIR; py -3.14 a.py",
          "env -u ECONOMETRICS_SKILL_DIR py -3.14 a.py", "PYTHONIOENCODING=utf-8 python a.py", f'PYTHONPATH="{S}:$PYTHONPATH" python a.py',
          '$env:PYTHONPATH = "C:\\s;$env:PYTHONPATH"; py a.py', "python a.py -E", "python a.py | grep -E 'x|y'",
-         "python -c \"print(1)\" -I", "py a.py | sed -E 's/a/b/'", "python -m pip list -I"]
+         "python -c \"print(1)\" -I", "py a.py | sed -E 's/a/b/'", "python -m pip list -I", "Get-ChildItem $d -Include *.py; py a.py", "echo $env:PYTHONPATH; py a.py", 'PYTHONPATH+=":/x" python a.py',
+         "env HOME=/x python a.py", "python -W ignore a.py", "python -X importtime a.py", "git log --author=python -S foo; python a.py",
+         "for f in $x; do python $f -v; done", "test $n -eq 1 && python a.py"]
 check(f"a command that hides its Python from the recorder is known by its text ({len(HIDDEN)} of {len(HIDDEN)}): the flags E, I and S, alone or "
-      "with others, an empty environment, PYTHONPATH taken out or set without what it had",
+      "with others, with Python by its path, in quotes or in a variable; an empty environment; PYTHONPATH taken out or set without what it had",
       [x for x in HIDDEN if not ue.unseen_run(x)] == [], [x for x in HIDDEN if not ue.unseen_run(x)])
 check(f"  ... and {len(PLAIN)} that do not are not taken for one: ECONOMETRICS_SKILL_DIR taken out, PYTHONPATH with what it had, the same "
       "letters after the script, in -c, in grep or in sed", [x for x in PLAIN if ue.unseen_run(x)] == [], [x for x in PLAIN if ue.unseen_run(x)])
@@ -261,7 +313,8 @@ table = {
     "no process with the skill, and the copy's line on the screen": ([], {"printed": said}, NO_LINE),
     "a process of the copy, and the installed plugin's line on the screen": ([mine], {"printed": said_other}, NOT_VALID),
     "a process of the copy, and a run the recorder could not see": ([mine], {"cmd": "py t.py; python -E t.py"}, NO_LINE),
-    "the same flag in a command that does not reach the skill": ([mine], {"cmd": "python -E -c 'print(1)'"}, CONFIRMED),
+    "a process of the copy, and such a run with the skill out of sight in the command": ([mine], {"cmd": "env -i HOME=$HOME python3 analise.py"}, NO_LINE),
+    "a process of the copy that only prepared the folder": ([proc(WIN, "workspace", "_console")], {}, NO_LINE),
 }
 got = {k: [verdict(judged(c, arm=x, **kw)) for x in ("skill", "injected")] for k, (c, kw, _) in table.items()}
 check(f"the verdict with a record, the same in the arms skill and injected: {len(table)} sessions, "
@@ -275,6 +328,9 @@ check("the reason of a session that is not valid names the folder of the other c
 check("a folder of Linux or macOS is compared the same way",
       verdict(judged([proc("/home/a b/plugin", "causal")], plugin="/home/a b/plugin")) == CONFIRMED
       and verdict(judged([proc("/home/a b/other", "causal")], plugin="/home/a b/plugin")) == NOT_VALID)
+g = judged([mine], cmd="py t.py; python -E t.py")
+check("the grade counts the commands that hide a process", 
+      lambda: (g["copies"]["unseen_runs"] == 1 and judged([mine])["copies"]["unseen_runs"] == 0, g["copies"]))
 none = {k: judged(c, arm="none") for k, c in {"empty": [], "no record": None, "installed": [theirs], "installed, tools": [proc(WIN_MARKET, "setup_env")]}.items()}
 check("the arm none: valid with an empty record, and with none (an older round); not valid with any process that loaded "
       "the skill, the check of the environment too, and the folder is in the reason",
@@ -330,6 +386,32 @@ no = attempt(lambda: session("none", "none"), (None, None, [], {}))
 check("  ... in the arm none nothing is given back, the script reaches the installed plugin and the session is not valid, "
       "although no command names the skill", lambda: (folders(no[2]) == IN_MARKET and not any(x["restored"] for x in no[2])
                                                       and no[3]["valid"] is False and str(MARKET) in no[3]["invalid_why"], no))
+inj = attempt(lambda: session("injected", "injected"), (None, None, [], {}))
+check("  ... in the arm injected the variable is given back as in the arm skill",
+      lambda: (folders(inj[2]) == IN_COPY and sorted(x["restored"] for x in inj[2]) == [False, True] and verdict(inj[3]) == CONFIRMED, inj))
+here = os.getcwd()
+os.chdir(tmp / "one")
+ue.subprocess.run = fake_claude
+try:
+    rel = attempt(lambda: (ue.one_session(COPY, Path("rel work"), Path("rel.jsonl"), "pedido", 30, None, "skill", model=MODEL),
+                           ue.read_copies(Path("rel.jsonl"))), (None, []))
+finally:
+    ue.subprocess.run = real_run
+    os.chdir(here)
+check("  ... with --out relative, as in the examples, the recorder's folder is given by its full path and there is a record",
+      lambda: (rel[0] == 0 and folders(rel[1]) == IN_COPY and Path(started[-1]["PYTHONPATH"].split(os.pathsep)[0]).is_absolute(), rel))
+lost = {}
+for how in ("no file, the folder there", "damaged, the folder there", "damaged, no folder", "no file, no folder", "no file, no folder, known"):
+    f = tmp / "one" / f"lost {len(lost)}.jsonl"
+    transcript(f, "skill", COPY, printed=f"econometrics skill 9.9.9 from {COPY}\n16.13")
+    if "damaged" in how:
+        ue.copies_file(f).write_text('[{"argv"', encoding="utf-8")
+    if "folder there" in how and sk[1]:
+        shutil.copytree(sk[1].with_suffix(".record"), f.with_suffix(".record"))
+    lost[how] = attempt(lambda: verdict(ue.grade(f, CASE, "X", arm="skill", plugin=COPY, model=MODEL, recorded="known" in how)))
+check("a record whose file is lost or damaged is read from the recorder's folder; with neither, a session that had one is 'no line', even with "
+      "the copy's line on the screen, and one of an older round is read from the line",
+      list(lost.values()) == [CONFIRMED, CONFIRMED, NO_LINE, CONFIRMED, NO_LINE], lost)
 hang[0] = True
 cut = attempt(lambda: session("cut", "skill"), (None, None, [], {}))
 hang[0] = False
@@ -337,7 +419,7 @@ check("  ... a session cut off for its time keeps the record of what it ran", la
 check("the session's environment has the recorder's folder on PYTHONPATH, and no name in it says that this is a measurement: "
       "the variables added are PYTHONPATH and, with the skill, ECONOMETRICS_SKILL_DIR",
       lambda: (set(ue.session_env(COPY, "skill", {"A": "1"}, tmp)) == {"A", "PYTHONPATH", "ECONOMETRICS_SKILL_DIR"}
-               and set(ue.session_env(COPY, "none", {"A": "1"}, tmp)) == {"A", "PYTHONPATH"} and len(started) == 3
+               and set(ue.session_env(COPY, "none", {"A": "1"}, tmp)) == {"A", "PYTHONPATH"} and len(started) == 5
                and all(e["PYTHONPATH"].split(os.pathsep)[0].endswith(".record") for e in started), [e.get("PYTHONPATH") for e in started]))
 
 cases_file = tmp / "cases.json"
@@ -364,7 +446,7 @@ def quiet(fn):
 
 
 def recorded_session(plugin, work, dest, request, timeout, files=None, arm="skill", model=None):
-    transcript(dest, arm, plugin)
+    transcript(dest, arm, plugin, printed=f"econometrics skill 9.9.9 from {plugin}\n16.13")
     who = [proc(str(plugin), "inference", restored=arm == "skill")]
     if arm == "injected" and not work.name.endswith("b"):
         who.append(proc(str(MARKET), "inference"))
@@ -381,7 +463,7 @@ check("a round: the session whose record has the installed plugin is not valid a
 moved = tmp / "moved"
 attempt(lambda: shutil.copytree(tmp / "round", moved))
 n_changed, _ = quiet(lambda: ue.regrade(moved, cases_file))
-check("regrade reads the record again: the same verdicts, 0 changed; with the records taken away the sessions are 'no line', never confirmed",
+check("regrade reads the record again: the same verdicts, 0 changed; with the records taken away the sessions are 'no line', although the line of the copy is on the screen",
       lambda: (n_changed == 0 and [r["line"] for r in ue.records(moved)] == [r["line"] for r in recs]
                and [f.unlink() for f in (moved / "runs").glob("*.copies.json")] and quiet(lambda: ue.regrade(moved, cases_file)) is not None
                and {r["line"] for r in ue.records(moved)} == {"no line"}, (n_changed, [r["line"] for r in ue.records(moved)])))
@@ -400,17 +482,25 @@ for what, text in (("does nothing", ""), ("writes on the screen", "import sys\np
                    ("gives nothing back", (ROOT / "tools" / "copy_record" / "sitecustomize.py").read_text(encoding="utf-8").replace(
                        'os.environ["ECONOMETRICS_SKILL_DIR"] = copy', "pass")),
                    ("does not say that it gave it back", (ROOT / "tools" / "copy_record" / "sitecustomize.py").read_text(encoding="utf-8").replace(
-                       '"restored": restored', '"restored": False'))):
+                       '"restored": restored', '"restored": False')),
+                   ("records another folder", (ROOT / "tools" / "copy_record" / "sitecustomize.py").read_text(encoding="utf-8").replace(
+                       '{"folder": folder,', '{"folder": folder + "x/y",')),
+                   ("ends the process in an error", (ROOT / "tools" / "copy_record" / "sitecustomize.py").read_text(encoding="utf-8").replace(
+                       "    atexit.register(at_end)\n", "    atexit.register(lambda: (sys.stdout.flush(), os._exit(5)))\n    atexit.register(at_end)\n"))):
     (fake_root / "tools" / "copy_record" / "sitecustomize.py").write_text(text, encoding="utf-8")
     ue.ROOT, real_one, ue.one_session = fake_root, ue.one_session, never
     try:
         stops[what] = (quiet(lambda: ue.run(args(tmp / "not started"), session=ue.one_session))[0], quiet(lambda: ue.run(args(tmp / "not started", dry_run=True), session=never))[0])
     finally:
         ue.ROOT, ue.one_session = real_root, real_one
-check("a recorder that does nothing, that writes on the screen, that gives nothing back or that does not say so stops the round before its first session, and "
+check("a recorder that does nothing, that writes on the screen, that gives nothing back or does not say so, that records another folder or ends the process in an error stops the round before its first session, and "
       "the dry run too; no folder is made",
-      all(isinstance(e, SystemExit) and "does not work on this computer" in str(e) for v in stops.values() for e in v) and len(stops) == 4
+      all(isinstance(e, SystemExit) and "does not work on this computer" in str(e) for v in stops.values() for e in v) and len(stops) == 6
       and not (tmp / "not started").exists(), stops)
+
+sep = [quiet(lambda: ue.run(args(tmp / f"a{os.pathsep}b", dry_run=d), session=never))[0] for d in (True, False)]
+check("--out with the separator of PYTHONPATH in its path is refused, in the dry run too: no session would have a record",
+      all(isinstance(e, SystemExit) and "separates the folders of PYTHONPATH" in str(e) for e in sep), sep)
 
 # ----------------------------------------------------------------------- 5. the injected copy, in the dry run and by itself
 before = sorted(p.relative_to(tmp).as_posix() for p in (tmp / "round 1").rglob("*"))
@@ -437,7 +527,10 @@ for k, (text, old_, new_) in {
         "a lone CR in the text and in the file": (b"a\rb\n", "a\rb", "n"),
         "a lone CR in the file where the text has a line end": (b"a\rb\n", "a\nb", "n"),
         "begins with a line end, the new text does not": (b"a\r\nb\r\n", "\nb", "n"),
-        "a pattern's characters are only text": (b"f(x).y+1\n", "f(x).y+1", "\\1 g")}.items():
+        "a pattern's characters are only text": (b"f(x).y+1\n", "f(x).y+1", "\\1 g"),
+        "a text in CRLF, a file in LF": (b"a\nb\n", "a\r\nb\r\n", "n\r\n"),
+        "a lone CR at the end of the text, a CRLF in the file": (b"a\r\nb\r\n", "a\r", "n"),
+        "a new text equal to the old": (b"a\n", "a", "a")}.items():
     (src / "scripts" / "a.py").write_bytes(text)
     dst = tmp / "inj" / k.replace(" ", "_").replace(",", "")
     try:
@@ -448,7 +541,9 @@ for k, (text, old_, new_) in {
 WANT = {"once in LF and once in CRLF": "is 2 times", "twice, one over the other": "is 2 times", "twice, over a line end": "is 2 times",
         "one place with both line ends": "has both kinds of line end", "not there": "is 0 times", "a lone CR in the new text": b"n\rm\r\no\r\n",
         "a lone CR in the text and in the file": b"n\n", "a lone CR in the file where the text has a line end": "is 0 times",
-        "begins with a line end, the new text does not": b"an\r\n", "a pattern's characters are only text": b"\\1 g\n"}
+        "begins with a line end, the new text does not": b"an\r\n", "a pattern's characters are only text": b"\\1 g\n",
+        "a text in CRLF, a file in LF": b"n\n", "a lone CR at the end of the text, a CRLF in the file": "is 0 times",
+        "a new text equal to the old": "inject: the new text is the one it replaces,"}
 check("the injected copy, exactly once: " + "; ".join(f"{k}: {v if isinstance(v, str) else 'replaced'}" for k, v in WANT.items()),
       INJ == WANT, {k: v for k, v in INJ.items() if v != WANT[k]})
 

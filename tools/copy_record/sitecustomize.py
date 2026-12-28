@@ -2,7 +2,7 @@
 
 tools/usage_evals.py copies this file into a folder of its own for each session, with a record.json beside it, and puts
 that folder on the session's PYTHONPATH: Python runs a module of this name at the start of every process. It writes to the
-folder `seen` beside it, one file per process, and never to the screen. Not part of the packaged skill.
+folder `seen` beside it, one file per process (a process made by fork writes in its parent's), and never to the screen. Not part of the packaged skill.
 
 record.json: names, the modules of the skill (a top-level import of one of them is looked at); copy, the folder of the
 copy under measurement, or null. A module counts when causal.py and reporting.py are in its folder: a package of
@@ -13,8 +13,9 @@ With `copy`, a process that starts without ECONOMETRICS_SKILL_DIR gets it back: 
 their script "as the user would" (7 of the 12 of the measurement of v2.12.34), and the script then found the plugin installed on the
 computer. A variable set to another folder is left as it is, and the record shows where the modules came from.
 
-Not seen: a process that does not read PYTHONPATH (python -E, -I or -S; a command that changes the variable). A failure
-here must not reach the session's script, so every step is in a try.
+Not seen: a process that does not read PYTHONPATH (python -E, -I or -S; a command that changes the variable), and a file
+loaded by its path and not kept in sys.modules. A failure here must not reach the session's script, so every step is in a
+try; the sitecustomize of the computer, which this one hides, runs as it would, its errors included.
 """
 
 
@@ -34,7 +35,11 @@ def _start():
     if restored:
         os.environ["ECONOMETRICS_SKILL_DIR"] = copy
     target = os.path.join(here, "seen", f"{os.getpid()}-{time.time_ns()}.jsonl")
-    known, started_in = set(), os.getcwd()
+    known = set()
+    try:
+        started_in = os.getcwd()
+    except OSError:                                # a folder that was removed
+        started_in = ""
 
     def note(origin):
         try:
@@ -90,14 +95,17 @@ def _next():
     import sys
     from importlib.machinery import PathFinder
     here = os.path.normcase(os.path.realpath(os.path.dirname(os.path.abspath(__file__))))
+    if getattr(sys, "_copy_record", False):        # another recorder on the path is already running the next ones
+        return
+    sys._copy_record = True
     rest = [p for p in sys.path if os.path.normcase(os.path.realpath(p or ".")) != here]
     spec = PathFinder.find_spec("sitecustomize", rest)
     if spec and spec.loader:
         spec.loader.exec_module(importlib.util.module_from_spec(spec))
 
 
-for _step in (_start, _next):
-    try:
-        _step()
-    except Exception:  # noqa: BLE001
-        pass
+try:
+    _start()
+except Exception:  # noqa: BLE001
+    pass
+_next()

@@ -919,8 +919,11 @@ for k, (text, inj) in enumerate((
         (b"a\nb\nc\n", {**LINES, "old": "a\nb", "new": "x\r\ny"}),               # a file in LF, new written in CRLF
         (b"x = 1\ny = 2\n", {**LINES, "old": "x = 1", "new": "x = 1\r\nz = 3"}))):   # old with no line end, new in CRLF
     (src / "scripts" / "a.py").write_bytes(text)
-    got_ends.append(attempt(lambda: ue.write_injected_copy(src, tmp / f"injends{k}", inj) and (
-        tmp / f"injends{k}" / "scripts" / "a.py").read_bytes(), None))
+    try:                                                                     # a refusal is its own error, not any error
+        ue.write_injected_copy(src, tmp / f"injends{k}", inj)
+        got_ends.append((tmp / f"injends{k}" / "scripts" / "a.py").read_bytes())
+    except ValueError as e:
+        got_ends.append(None if "times in scripts/a.py (it must be there once)" in str(e) else str(e))
 check("a text of more than one line is replaced in a file with CRLF line ends too (a checkout on Windows with "
       "core.autocrlf), and the new text takes the line ends of the text it replaces: CRLF with the case's text in LF "
       "(until v2.12.33 it was refused: the text was not found), LF in a file in LF, CRLF with both texts in CRLF, with "
