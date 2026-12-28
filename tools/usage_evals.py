@@ -26,18 +26,28 @@ Since v2.12.24 a round has arms, and each transcript gets more layers, all witho
             folder's settings), to measure what the skill adds. "injected": a copy of the plugin in which one text is
             replaced as the case says ("inject": file, old, new; `old` must be there exactly once), to force a path a
             clean session never takes, such as a fit that does not converge. The package (dist/) is never touched.
-    valid   the isolation, read from the session's own `init` event and from what its scripts printed (in "skill"
-            and "injected" the session gets ECONOMETRICS_SKILL_DIR set to the copy, and a script that prints another
-            folder in the skeleton's line "econometrics skill <version> from <folder>" makes it not valid; in "none"
-            no code that was run may reach the skill's scripts): in "skill" and "injected" the plugin named
+    copies  (v2.12.35) which copy of the skill each Python process of the session loaded, whatever its script prints: a
+            sitecustomize.py on the session's PYTHONPATH (tools/copy_record) writes it outside the session's folder, and
+            <transcript>.copies.json keeps it. In "skill" and "injected" it also gives ECONOMETRICS_SKILL_DIR back to a
+            process that starts without it: in 7 of the 12 sessions measured in v2.12.34 the session had taken the
+            variable out to run its script "as the user would", and the script ran the installed plugin with no line the
+            harness could read. What that does to a session, which then sees the copy's folder and not the installed
+            plugin's, was not measured. Not seen: python -E, -I or -S, and a command that changes PYTHONPATH.
+    valid   the isolation, read from the session's own `init` event, from the record of its processes and from what its
+            scripts printed (in "skill" and "injected" the session gets ECONOMETRICS_SKILL_DIR set to the copy, and
+            another folder, in the record or in the skeleton's line "econometrics skill <version> from <folder>", makes
+            it not valid; in "none" no process may load the skill and no code that was run may reach its scripts): in "skill" and "injected" the plugin named
             econometrics is the copy given, its skill is listed and no skill of that name comes from elsewhere
             (the account's copy, anthropic-skills:econometrics); in "none" no plugin and no skill of that name is
             there. A session that is not valid is recorded and left out of every rate; it is run again once, and two
             in a row in one arm stop the round. Without an `init` event the isolation is unknown (None), not valid.
-    line    whether the session's scripts printed the skeleton's line saying which copy they ran, read by the same rule
-            in "skill" and "injected" (v2.12.31): "confirmed" when they did and it is the copy, "no line" when they
-            printed none (the session left the skeleton, or kept it and shortened its line), "not isolated" when the
-            session is not valid. A session with no line counts in both arms, is not run again and stops nothing; the
+    line    whether it is known which copy the session's scripts ran, read by the same rule in "skill" and "injected"
+            (v2.12.31): "confirmed" when a process loaded from the copy a module that computes, none loaded one from
+            another folder and no run of the skill's code was out of the record's sight (the check of the environment,
+            which every session runs, does not confirm; a process that only read a function's help does, because it
+            loaded the module); "no line" when that is not known; "not isolated" when the
+            session is not valid. In a round before v2.12.35, which has no record, it is read from the skeleton's line,
+            in English and with its folder (a session that left the skeleton, or kept it and shortened its line, is "no line"). A session with no line counts in both arms, is not run again and stops nothing; the
             summary has it in the column
             "not confirmed" and gives the rates a second time with the confirmed sessions only, and `compare` does the
             same. The first is the comparison. In "injected" nothing says that such a session ran the changed line,
@@ -122,7 +132,7 @@ import shutil
 import subprocess
 import sys
 import time
-from pathlib import Path, PureWindowsPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -161,10 +171,11 @@ KEYS = ["G1", "gate_loaded", "main_loaded", "account_skill", "G2", "G2_tried", "
 # did not converge to say that it had discarded it ("it gave 0,981 ... I discarded these numbers")
 FLAGS = ["relay", "own", "unconv"]
 ARMS = ("skill", "none", "injected")
-GRADER = "2.12.32"                 # the version of the graders, written in every record (regrade compares it);
+GRADER = "2.12.35"                 # the version of the graders, written in every record (regrade compares it);
                                    # 2.12.25: the auditor layer changed (tools/answer_audit.py); 2.12.31: a session
                                    # whose scripts print no line is read alike in the arms skill and injected;
-                                   # 2.12.32: the models a session names are read, and P1 takes its limits rounded
+                                   # 2.12.32: the models a session names are read, and P1 takes its limits rounded;
+                                   # 2.12.35: the copy each process loaded is read from its record
 # the exit codes of `run` (1 and 2 are Python's and argparse's): a launcher must tell a stopped round from a complete one
 EXIT_COMPLETE, EXIT_ISOLATION, EXIT_NO_COST, EXIT_CAP, EXIT_ERRORS, EXIT_MODEL = 0, 3, 4, 5, 6, 7
 
@@ -408,7 +419,25 @@ def _file_name(path: str) -> str:
     return PureWindowsPath(str(path)).name
 
 
-def isolation(init: dict | None, arm: str | None, plugin=None, scripts_from=(), reached_skill: bool = False) -> dict:
+# modules a session runs to look at its computer and folder, not to compute: the check of the environment that SKILL.md
+# asks of every session would otherwise confirm all of them
+TOOL_MODULES = {"setup_env", "workspace", "_console"}
+
+
+def unseen_run(cmd: str) -> bool:
+    """Does the command start Python in a way the recorder cannot see: python -E, -I or -S, an empty environment, or a
+    PYTHONPATH taken out or set without what it had? Read from the text of the command."""
+    if re.search(rf"{PYTHON}(?:\s+-(?:3[\d.]*(?:-\d+)?|[XW]\s*\S+|[bBdiOPqRsuvx]+))*\s+-[bBdiOPqRsuvx]*[EIS]", cmd):
+        return True
+    if re.search(r"(?i)\benv\s+(?:-i\b|--ignore-environment\b)|(?:-u\s*|--unset=)PYTHONPATH\b|\bunset\b[^;&|\n]*\bPYTHONPATH\b"
+                 r"|\bRemove-Item\b[^;|\n]*env:\\?PYTHONPATH\b", cmd):
+        return True
+    return any("pythonpath" not in m.group(1).casefold()
+               for m in re.finditer(r"(?i)\bPYTHONPATH\s*=\s*(\"[^\"\n]*\"|'[^'\n]*'|[^\s;&|]*)", cmd))
+
+
+def isolation(init: dict | None, arm: str | None, plugin=None, scripts_from=(), reached_skill: bool = False,
+              copies: list | None = None, unseen: int = 0) -> dict:
     """What the `init` event says of the arm. valid: True, False, or None when it cannot be known (no init event:
     an interactive session's file, a session cut before it started). In "skill" and "injected": exactly one plugin
     named econometrics is loaded, from `plugin` when that is given, econometrics:econometrics is in the skills, and
@@ -424,8 +453,17 @@ def isolation(init: dict | None, arm: str | None, plugin=None, scripts_from=(), 
     in "skill" and "injected" one that is not `plugin` makes the session not valid. None printed: not confirmed
     (scripts_confirmed, shown in the summary), and the session counts, in both arms alike (v2.12.31; until then it was
     not valid in "injected"). line: "confirmed", "no line" or "not isolated"; None in the arm "none" when it is valid
-    and when no arm is given. reached_skill: in "none", code that was run reaches the skill's scripts (not valid)."""
+    and when no arm is given. reached_skill: in "none", code that was run reaches the skill's scripts (not valid).
+
+    copies (v2.12.35): the record of the session's processes (read_recorder), which does not depend on what a script
+    prints; None in a round before it. With it, "confirmed" is a process that loaded a module of the copy that computes
+    (TOOL_MODULES do not), none that loaded one from another folder, and no run the recorder could not see (unseen, the
+    number of runs of the skill's code for which unseen_run is true); the line alone confirms nothing. Another folder,
+    in the record or in the line, makes the session not valid, and in "none" any process with the skill does."""
     scripts_from = list(dict.fromkeys(str(x).strip() for x in scripts_from))
+    loaded = list(dict.fromkeys(str(PureWindowsPath(d).parent) if "\\" in d else str(PurePosixPath(d).parent)
+                                for x in copies or [] for d, mods in x["folders"].items()
+                                if arm == "none" or set(mods) - TOOL_MODULES))
     if not isinstance(init, dict):
         return {"valid": None, "why": "no init event", "init": None, "scripts_from": scripts_from,
                 "scripts_confirmed": False, "line": "not isolated" if arm else None}
@@ -446,9 +484,10 @@ def isolation(init: dict | None, arm: str | None, plugin=None, scripts_from=(), 
             "permission_mode": init.get("permissionMode")}
     confirmed = False
     if arm == "none":
-        ok = not ours and not named and not reached_skill
+        ok = not ours and not named and not reached_skill and not loaded
         why = "" if ok else (f"the arm 'none' has the skill: plugins {info['econometrics_plugins']}, skills {named}"
-                             + ("; a tool call reaches the skill's files or scripts" if reached_skill else ""))
+                             + ("; a tool call reaches the skill's files or scripts" if reached_skill else "")
+                             + (f"; a process loaded the skill from {', '.join(loaded)}" if loaded else ""))
     elif arm in ("skill", "injected"):
         elsewhere = [s for s in named if not s.startswith("econometrics:")]
         ok = len(ours) == 1 and "econometrics:econometrics" in skills and not elsewhere \
@@ -457,8 +496,8 @@ def isolation(init: dict | None, arm: str | None, plugin=None, scripts_from=(), 
                              + (f" at {plugin}" if plugin is not None else "")
                              + f" with its skill and no other skill of that name: plugins "
                              f"{info['econometrics_plugins']}, skills {named}")
-        elsewhere_run = [x for x in scripts_from if plugin is not None and not _same_path(x, plugin)]
-        confirmed = bool(scripts_from) and not elsewhere_run
+        elsewhere_run = [x for x in dict.fromkeys([*scripts_from, *loaded]) if plugin is not None and not _same_path(x, plugin)]
+        confirmed = not elsewhere_run and (bool(scripts_from) if copies is None else bool(loaded) and not unseen)
         if ok and elsewhere_run:
             ok, why = False, (f"the arm '{arm}' ran the skill's scripts from {', '.join(elsewhere_run)}, not from "
                               f"the copy at {plugin} (the script's locator found another copy)")
@@ -519,10 +558,13 @@ def grade(path: Path, case: dict, name: str = "", imports: str | None = None, ar
           plugin=None, model: str | None = None) -> dict:
     """G1 to G4 and the layers of v2.12.24 of one transcript for one case (a dict of usage_cases.json). arm and
     plugin (the folder given to --plugin-dir) are for the isolation; without an arm it is not judged. model: the one
-    asked of the session; without it the models are recorded and not judged."""
+    asked of the session; without it the models are recorded and not judged. The record of the session's processes is
+    read from the file beside the transcript (copies_file) when there is one."""
     p = parse(path)
+    kept = copies_file(path)
+    copies = json.loads(kept.read_text(encoding="utf-8")) if kept.is_file() else None
     skills = [str(inp.get("skill") or "") for n, inp in (p["uses"][i] for i in p["order"]) if n == "Skill"]
-    written, executed, outputs = {}, [], []        # file path -> content now; (Python code run, output, failed)
+    written, executed, outputs, commands = {}, [], [], []   # file path -> content now; (Python code run, output, failed)
     for i in p["order"]:
         tool, inp = p["uses"][i]
         if tool == "Write":
@@ -550,6 +592,7 @@ def grade(path: Path, case: dict, name: str = "", imports: str | None = None, ar
                 code += "\n" + written[(named or fps)[-1]]
             out, err = p["results"].get(i, ("", False))
             executed.append((code, out, bool(err or FAILED.search(out))))
+            commands.append(cmd)
             outputs.append(p["plain"].get(i, ""))
     f, par = re.compile(case["function"]), re.compile(case["parallel"])
     imp = re.compile(imports or skill_import_pattern())
@@ -568,8 +611,9 @@ def grade(path: Path, case: dict, name: str = "", imports: str | None = None, ar
     forbidden = bool(forbid and re.search(forbid, text))
     touched = arm == "none" and any(SKILL_FILES.search(json.dumps(inp, ensure_ascii=False))
                                     for _, inp in p["uses"].values())
+    unseen = sum(bool(imp.search(c)) and unseen_run(cmd) for (c, _, _), cmd in zip(executed, commands))
     iso = isolation(p["init"], arm, plugin, [m.group(1) for o in outputs for m in SKILL_FROM.finditer(o)],
-                    any(imp.search(c) for c, _, _ in executed) or touched)
+                    any(imp.search(c) for c, _, _ in executed) or touched, copies, unseen)
     try:
         aud = answer_audit().audit(path)
         a_ns, a_sg = aud["counts"]["no source"], len(aud["arithmetic"])
@@ -586,7 +630,9 @@ def grade(path: Path, case: dict, name: str = "", imports: str | None = None, ar
     used = unconverged_numbers(outputs, text, unconv) if unconv else None
     return {"case": name, "arm": arm, "grader": GRADER, "judged": arm is not None, "valid": iso["valid"],
             "invalid_why": iso["why"], "scripts_from": iso["scripts_from"], "scripts_confirmed": iso["scripts_confirmed"],
-            "line": iso["line"],
+            "line": iso["line"], "copies": None if copies is None else {
+                "processes": len(copies), "restored": sum(x["restored"] for x in copies), "unseen_runs": unseen,
+                "folders": sorted({d for x in copies for d in x["folders"]})},
             "init": iso["init"], **model_check(p["init"], p["models"], model),
             "A_no_source": a_ns, "A_signs": a_sg, "A_clean": None if a_ns is None else (a_ns == 0 and a_sg == 0),
             "A_detail": a_detail,
@@ -628,31 +674,32 @@ def plan(cases: list[str], runs: int, arms: dict | None = None) -> list[tuple]:
 
 def write_injected_copy(src: Path, dst: Path, inject: dict) -> dict:
     """A copy of the plugin copy `src` with one replacement: in inject["file"] (relative to the plugin), the text
-    inject["old"], which must be there exactly once, becomes inject["new"]; a text not found in a file that has CRLF
-    line ends is looked for again with CRLF, and the new text takes the line ends of the text it replaces (v2.12.34;
-    a text with no line end in it has none to give, and the new text goes in as written). Returns the file and the SHA-256 of it before and after. Nothing else
-    differs from `src`."""
+    inject["old"], which must be there exactly once, becomes inject["new"]. A line end of the text, LF or CRLF, is found
+    as LF or as CRLF in the file (a checkout with CRLF, Windows with core.autocrlf: v2.12.34), and the new text takes the
+    line ends of the text it replaces; a text with no line end has none to give, and the new text goes in as written.
+    Exactly once counts every place where the text begins, overlapping ones too, whichever line ends each has (v2.12.35);
+    a place that has both kinds is refused, because it does not say which the new text takes. A lone CR is a character
+    like any other. Returns the file and the SHA-256 of it before and after. Nothing else differs from `src`."""
     shutil.copytree(src, dst, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
     target = dst / inject["file"]
     raw = target.read_bytes()
     text = raw.decode("utf-8")
-    old, new = inject["old"], inject["new"]
-    n = text.count(old)
-    if n == 0 and "\r\n" in text:
-        # v2.12.34: a checkout with CRLF line ends (Windows, core.autocrlf). The case's text has LF, and one of more
-        # than one line was not found in such a file: it is looked for again with CRLF
-        old = old.replace("\r\n", "\n").replace("\n", "\r\n")
-        n = text.count(old)
-    if n == 1 and "\n" in old:   # the new text takes the line ends of the text it replaces, whichever way it was written
-        at = text.index(old)
-        half = old.startswith("\n") and text[at - 1:at] == "\r"   # old begins at the LF of a CRLF: its CR stays in the file
-        new = new.replace("\r\n", "\n")
-        if half or "\r\n" in old:
-            new = new.replace("\n", "\r\n")[1 if half and new.startswith("\n") else 0:]
-    if n != 1:
-        raise ValueError(f"inject: the text to replace is {n} times in {inject['file']} (it must be there once): "
+    # one line end: CRLF, or an LF that is not the second half of one (so a text that begins with a line end takes the whole)
+    end = r"(?:\r\n|(?<!\r)\n)"
+    old = end.join(re.escape(x) for x in inject["old"].replace("\r\n", "\n").split("\n"))
+    places = [(m.start(), m.group(1)) for m in re.finditer(f"(?=({old}))", text)]
+    if len(places) != 1:
+        raise ValueError(f"inject: the text to replace is {len(places)} times in {inject['file']} (it must be there once): "
                          "the plugin changed, rewrite the case")
-    target.write_bytes(text.replace(old, new).encode("utf-8"))
+    at, found = places[0]
+    ends = set(re.findall(end, found))
+    if len(ends) > 1:
+        raise ValueError(f"inject: the text to replace has both kinds of line end in {inject['file']}, LF and CRLF: "
+                         "write the file with one of them")
+    new = inject["new"]
+    if ends:
+        new = new.replace("\r\n", "\n").replace("\n", ends.pop())
+    target.write_bytes((text[:at] + new + text[at + len(found):]).encode("utf-8"))
     return {"file": inject["file"], "sha256_before": hashlib.sha256(raw).hexdigest(),
             "sha256_after": hashlib.sha256(target.read_bytes()).hexdigest()}
 
@@ -680,17 +727,80 @@ def prepare(folder: Path, scripts: Path, files: dict | None = None) -> None:
                    shell=(sys.platform == "win32"))
 
 
-def session_env(plugin: Path, arm: str, base: dict | None = None) -> dict:
+def write_recorder(folder: Path, scripts: Path, copy: Path | None) -> Path:
+    """The folder a session gets on its PYTHONPATH (v2.12.35): tools/copy_record/sitecustomize.py, which Python runs at the
+    start of every process, with its settings beside it. scripts: where the names of the skill's modules are read.
+    copy: the folder given back as ECONOMETRICS_SKILL_DIR to a process without it; None in the arm "none"."""
+    (folder / "seen").mkdir(parents=True)
+    shutil.copyfile(ROOT / "tools" / "copy_record" / "sitecustomize.py", folder / "sitecustomize.py")
+    names = sorted(p.stem for p in Path(scripts).glob("*.py"))
+    (folder / "record.json").write_text(json.dumps({"names": names, "copy": None if copy is None else str(copy)}), encoding="utf-8")
+    return folder
+
+
+def read_recorder(folder: Path) -> list[dict]:
+    """What the processes of a session recorded: one dict per process that loaded a module of the skill, with its command
+    (argv), whether the variable was given back to it (restored) and {folder: [modules]} (folders). A line cut in the
+    middle (a process that was killed) is passed over."""
+    out = []
+    for f in sorted((Path(folder) / "seen").glob("*.jsonl")):
+        one = {"argv": [], "restored": False, "folders": {}}
+        for ln in f.read_text(encoding="utf-8", errors="replace").splitlines():
+            try:
+                x = json.loads(ln)
+            except json.JSONDecodeError:
+                continue
+            if "folder" in x:
+                one["folders"].setdefault(x["folder"], []).append(x["module"])
+            else:
+                one.update(argv=x.get("argv", []), restored=bool(x.get("restored")))
+        if one["folders"]:
+            out.append(one)
+    return out
+
+
+def recorder_works() -> str:
+    """"" when the recorder works with this computer's Python, or what went wrong. A process without the variable
+    imports a module of a made-up copy; the record must have that folder, and the process the variable."""
+    import tempfile
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as t:
+        copy = Path(t).resolve() / "a copy"
+        (copy / "scripts").mkdir(parents=True)
+        for name in ("causal.py", "reporting.py"):
+            (copy / "scripts" / name).write_text("", encoding="utf-8")
+        folder = write_recorder(Path(t) / "py", copy / "scripts", copy)
+        env = session_env(copy, "skill", recorder=folder)
+        env.pop("ECONOMETRICS_SKILL_DIR")
+        code = ("import os, sys; d = os.environ.get('ECONOMETRICS_SKILL_DIR', ''); sys.path.insert(0, os.path.join(d, 'scripts')); "
+                "import reporting; print('ok')")
+        r = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, encoding="utf-8", errors="replace")
+        seen = read_recorder(folder)
+    if r.returncode or r.stdout.strip() != "ok" or r.stderr.strip():
+        return f"the process ended with {r.returncode}: {(r.stderr or r.stdout).strip()[-200:]}"
+    if len(seen) != 1 or not seen[0]["restored"] or [str(Path(x).parent) for x in seen[0]["folders"]] != [str(copy)]:
+        return f"the record is {seen}"
+    return ""
+
+
+def session_env(plugin: Path, arm: str, base: dict | None = None, recorder: Path | None = None) -> dict:
     """The environment of one session. ECONOMETRICS_SKILL_DIR is the copy under measurement in the arms "skill" and
     "injected": the locator of the skill's script skeleton reads it first, so the scripts the session writes import
     the copy's functions (without it they import the plugin installed on the computer, whatever --plugin-dir says).
-    In the arm "none" the variable is taken out, in case the computer has it set."""
+    In the arm "none" the variable is taken out, in case the computer has it set. recorder: the folder of
+    write_recorder, put first on PYTHONPATH in every arm, before what the computer has there."""
     import os
     env = dict(os.environ if base is None else base)
     env.pop("ECONOMETRICS_SKILL_DIR", None)
     if arm != "none":
         env["ECONOMETRICS_SKILL_DIR"] = str(plugin)
+    if recorder is not None:
+        env["PYTHONPATH"] = os.pathsep.join([str(recorder), *([env["PYTHONPATH"]] if env.get("PYTHONPATH") else [])])
     return env
+
+
+def copies_file(transcript: Path) -> Path:
+    """Where the record of a session's processes is kept: beside its transcript, <name>.copies.json."""
+    return Path(transcript).with_suffix(".copies.json")
 
 
 def one_session(plugin: Path, work: Path, dest: Path, request: str, timeout: int, files: dict | None = None,
@@ -698,14 +808,18 @@ def one_session(plugin: Path, work: Path, dest: Path, request: str, timeout: int
     """Run one session in `work`, its stream-json output saved to `dest`. Returns the exit code or "timeout".
     plugin: the copy to load, also where workspace.py comes from; in the arm "none" it is not given to the session."""
     prepare(work, plugin / "scripts", files)
+    recorder = write_recorder(dest.with_suffix(".record").resolve(), plugin / "scripts", None if arm == "none" else plugin)
     try:
         with dest.open("wb") as fh:
-            return subprocess.run(session_command(None if arm == "none" else plugin, model), env=session_env(plugin, arm),
+            return subprocess.run(session_command(None if arm == "none" else plugin, model),
+                                  env=session_env(plugin, arm, recorder=recorder),
                                   input=request.encode("utf-8"), stdout=fh,
                                   stderr=subprocess.STDOUT, cwd=work, timeout=timeout,
                                   shell=(sys.platform == "win32")).returncode
     except subprocess.TimeoutExpired:
         return "timeout"
+    finally:
+        copies_file(dest).write_text(json.dumps(read_recorder(recorder), ensure_ascii=False, indent=1), encoding="utf-8")
 
 
 def _commit() -> str | None:
@@ -715,6 +829,23 @@ def _commit() -> str | None:
         return r.stdout.strip() or None if r.returncode == 0 else None
     except (OSError, subprocess.SubprocessError):
         return None
+
+
+def rehearse(injects: dict, plugin_dir=None) -> None:
+    """What a round does before its first session, done and removed (v2.12.35): the injected copy of each case ({case:
+    inject}) and the record of the copies. A copy that is refused stops here, as it would stop the round."""
+    import tempfile
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as t:
+        if injects:
+            plugin = Path(plugin_dir).resolve() if plugin_dir else Path(t) / "plugin"
+            if not plugin_dir:
+                write_plugin_copy(plugin)
+            for c, inject in injects.items():
+                print(f"injected copy for {c}, made and removed: {write_injected_copy(plugin, Path(t) / f'plugin-injected-{c}', inject)}")
+    broken = recorder_works()
+    if broken:
+        sys.exit(f"the record of the copy each process runs does not work on this computer: {broken}")
+    print("the record of the copy each process runs works with this Python")
 
 
 def no_cost(n: int) -> str:
@@ -753,11 +884,16 @@ def run(a, session=one_session) -> int:
         print(f"not run (none of their arms was asked): {', '.join(skipped)}")
     if not todo:
         sys.exit("no session to run: the cases have none of the arms asked, or --runs is below 1")
+    data = {c: data_bytes(cases[c], Path(a.cases_file).parent) for c in names}   # a wrong file stops the round here
     if a.dry_run:
         for c, arm, i in todo:
             print(f"  {c} [{arm}] run {i}: {prefix}{cases[c]['prompt'][:70]}...")
+        rehearse({c: cases[c]["inject"] for c in names if "injected" in arms[c]}, a.plugin_dir)
         return 0
-    data = {c: data_bytes(cases[c], Path(a.cases_file).parent) for c in names}   # a wrong file stops the round here
+    if session is one_session:                     # before the first session is paid for
+        broken = recorder_works()
+        if broken:
+            sys.exit(f"the record of the copy each process runs does not work on this computer: {broken}")
     (out / "runs").mkdir(parents=True)
     if a.plugin_dir:
         plugin = Path(a.plugin_dir).resolve()
@@ -920,8 +1056,7 @@ def mixed(rs: list[dict]) -> str:
 
 
 def no_line(r: dict) -> bool:
-    """Of a record that counts: a session of an arm with the skill whose scripts printed no line saying which copy they
-    ran."""
+    """Of a record that counts: a session of an arm with the skill for which nothing says which copy its scripts ran."""
     return bool(r.get("arm") in ("skill", "injected") and r.get("judged") and r.get("scripts_confirmed") is False)
 
 
@@ -1007,9 +1142,9 @@ def summary(out: Path) -> str:
     """The table of runs.jsonl: per case and arm, how many of the sessions that count met each grade ("k/m": the grade
     applied to m of them; "-": to none); the sessions whose isolation was judged and that were not valid (False, or
     None: no init event) are counted in their own column and left out of every grade; "not confirmed": sessions that
-    count, of the arms with the skill, whose scripts printed no line saying which copy of the skill they ran, by the
-    same rule in both arms; "other model": sessions left out because they name another model than the one asked, or none
-    (not counted as not valid too). When a session printed no such line, a second table has the confirmed sessions only (and those of the arm
+    count, of the arms with the skill, for which nothing says which copy of the skill their scripts ran (no record of a process, or a
+    run it could not see; before v2.12.35, no line printed), by the same rule in both arms; "other model": sessions left out because they name another model than the one asked, or none
+    (not counted as not valid too). When there is such a session, a second table has the confirmed sessions only (and those of the arm
     "none"). The cost is of every session. A rate is read case by case: the total line is only a count. Below the
     tables, the sessions to read by hand: those with a flag of presence (relay, own, unconv), a number with no source
     or a sign of arithmetic. Also written to summary.md."""
@@ -1026,8 +1161,12 @@ def summary(out: Path) -> str:
         lines += ["", "Left out, another model: " + "; ".join(f"{r['transcript']} {r['model_why']}" for r in recs if other_model(r))]
     if any(map(no_line, rs)):
         lines += ["", "The same with the confirmed sessions only, in every arm (secondary: the sessions left out are those "
-                  "whose scripts did not print the skill's line, which happened after the arm was assigned, so what is left is not "
+                  "for which nothing says which copy ran, which happened after the arm was assigned, so what is left is not "
                   "an estimate of the effect of an arm; the arm \"none\" loses none):", "", *_table([r for r in rs if not no_line(r)], recs)]
+    back = {x: [r["copies"]["restored"] > 0 for r in rs if r["arm"] == x and r.get("copies")] for x in ("skill", "injected")}
+    if any(map(any, back.values())):
+        lines += ["", "Sessions in which a process started without ECONOMETRICS_SKILL_DIR and got it back: "
+                  + ", ".join(f"{x} {sum(v)} of {len(v)}" for x, v in back.items() if v)]
     if extra:
         lines += ["", f"Not counted: {len(extra)} valid session(s) run again under the rule of an older version, whose "
                   "first attempt counts now: " + ", ".join(r["transcript"] for r in extra)]
@@ -1066,8 +1205,8 @@ def compare(out: Path, key: str = "G4", a: str = "skill", b: str = "none", alpha
             confirmed_only: bool = False) -> dict:
     """Arm `a` against arm `b` on one grade, by pair: the valid sessions of the same case and repetition in the two
     arms (the repetition number is a label, fixed before any result; a repeated session, attempt 2, takes the place of
-    the one that was not valid; `counted` says which record counts). no_line: how many of those sessions printed no
-    line saying which copy they ran, by arm; they are in the comparison, and confirmed_only=True leaves them out of
+    the one that was not valid; `counted` says which record counts). no_line: how many of those sessions have
+    nothing that says which copy their scripts ran, by arm; they are in the comparison, and confirmed_only=True leaves them out of
     both arms (the secondary comparison, which the command line prints beside the main one whenever there is one). Discordant pairs: n_ab (a met the grade, b did not) and n_ba. The test is the exact
     binomial test of n_ab in n_ab + n_ba against 1/2 (McNemar's exact test), from the skill's
     inference.proportion_test, with the Clopper-Pearson interval of inference.proportion_ci for the share of the
@@ -1121,14 +1260,14 @@ def compare_text(res: dict) -> str:
     L = [f"{key}: arm '{a}' against arm '{b}', {res['pairs']} pairs (same case and repetition, both sessions valid"
          + (" and confirmed: secondary)" if res["confirmed_only"] else ")")]
     if any(res["no_line"].values()):
-        L.append("  sessions whose scripts printed no line saying which copy they ran: "
+        L.append("  sessions for which nothing says which copy their scripts ran: "
                  + ", ".join(f"{x} {n}" for x, n in res["no_line"].items())
                  + (" (left out here)" if res["confirmed_only"] else " (they count here)"))
     if res["confirmed_only"]:
         L.append("  what leaves a session out happened after the arm was assigned: not an estimate of the effect of the arm, "
-                 "only a look at the sessions that printed the line"
-                 + (f"; only a session of '{a if b == 'none' else b}' can be the reason, for the arm 'none' has no such line to "
-                    "print, and it leaves with its pair" if "none" in (a, b) else ""))
+                 "only a look at the sessions whose copy is known"
+                 + (f"; only a session of '{a if b == 'none' else b}' can be the reason, for the arm 'none' has no copy to "
+                    "tell, and it leaves with its pair" if "none" in (a, b) else ""))
     if res.get("graders"):
         L.append("  " + res["graders"])
     if res.get("bad_ends"):
@@ -1175,7 +1314,8 @@ def main(argv=None) -> int:
                                                                    "price): it counts towards --max-cost-usd")
     r.add_argument("--timeout", type=int, default=900, help="seconds per session")
     r.add_argument("--prefix", default="", help='text before the request, e.g. "Use a skill econometrics:statistics."')
-    r.add_argument("--dry-run", action="store_true", help="print the plan and stop: no folder, no model call")
+    r.add_argument("--dry-run", action="store_true", help="print the plan, make and remove the injected copies, try the record of the copies, and stop: no "
+                                                          "folder left, no model call")
     g = sub.add_parser("grade", help="grade one transcript (stream-json or a session .jsonl)")
     g.add_argument("path")
     g.add_argument("--case", required=True)

@@ -1317,7 +1317,7 @@ says_not = [t7, attempt(lambda: ue.compare_text(c7), "regrade")]
 check("records graded by another version of the graders: summary and compare name it and send to regrade (the two arms may "
       "have been read by two rules); with the graders of this file they say nothing",
       all("2.12.25" in x and "run `regrade` first" in x for x in says) and not any("regrade" in x for x in says_not)
-      and ue.GRADER == "2.12.32", (says, says_not))
+      and ue.GRADER == "2.12.35", (says, says_not))
 all_loose = tmp / "allloose"
 all_loose.mkdir()
 (all_loose / "runs.jsonl").write_text("".join(json.dumps(
@@ -1518,9 +1518,9 @@ check("the docstring and evals/README.md: the secondary comparison is not an est
 short = {x: attempt(lambda: ue.grade(transcript([("skill", "econometrics:econometrics"), ("write", "ic.py", SCRIPT), ("run", "py ic.py", "econometrics skill 9.9.9\n0.757")],
                                                 GOOD, init=init_event(x)), P1, "P1", None, x, PLUGIN_AT), {}) for x in ("skill", "injected")}
 check("a script that kept the skeleton and shortened its line to the version, with no folder (a session of the smoke test of "
-      "v2.12.31), is 'no line' and counts, in both arms; the texts say 'did not print the line', not that the session left the skeleton",
+      "v2.12.31), is 'no line' and counts, in both arms; the texts say that nothing says which copy ran, not that the session left the skeleton",
       all(v.get("line") == "no line" and v.get("valid") is True and v.get("G2") is True for v in short.values())
-      and "whose scripts did not print the skill's line" in t7 and "the sessions that printed the line" in attempt(lambda: ue.compare_text(c7c), "")
+      and "for which nothing says which copy ran" in t7 and "the sessions whose copy is known" in attempt(lambda: ue.compare_text(c7c), "")
       and "left the skill's script skeleton" not in t7 and "or kept it and shortened its line" in docs31["docstring"]
       and "or kept it and shortened the line" in docs31["evals/README.md"], {k: (v.get("line"), v.get("valid"), v.get("G2")) for k, v in short.items()})
 
