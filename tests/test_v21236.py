@@ -60,6 +60,11 @@ check("version 2.12.36 or later in reporting.py and the marketplace; the v2.12.3
 cases = ue.load_cases()
 DOC_LINE = b"    With show=True the last line (v2.12.36) is about the answer, which comes next; it reports nothing that was checked.\n"
 FIRST = "  Before you write the answer"
+RULES = "econometrics/references/interpretation-rules.md"
+RULES_CHANGED = [('Rounding a printed number to 2–3 significant digits is fine, unless it ends in a 5 at the place that is cut: the printed number may itself be rounded (0.975 printed for 0.9747 is 0.97, not 0.98), so print it with more places and round from that (v2.12.36); recomputing it is not.',
+                  'Rounding a printed number to 2–3 significant digits is fine; recomputing it is not.'),
+                 ('the call is asked of no script, and the line that says FAILED says so (the last one until v2.12.35; since v2.12.36 the last line is the one about the answer).',
+                  'the call is asked of no script, and the last printed line says so.')]
 
 
 def _copy(case, crlf=False):
@@ -124,13 +129,19 @@ if CURRENT:
         h = hashlib.sha256()
         for f in files:
             data = _copy("L1").replace(b'SKILL_VERSION = "2.12.36"', b'SKILL_VERSION = "2.12.35"').replace(DOC_LINE, b"") if f == REP else raw(f)
+            if f == RULES:                         # the two sentences changed after the review: each is there once, word for word
+                if any(data.count(new.encode()) != 1 for new, _ in RULES_CHANGED):
+                    return False, "a sentence of interpretation-rules.md is not the one of v2.12.36"
+                for new, old in RULES_CHANGED:
+                    data = data.replace(new.encode(), old.encode())
             h.update(f.encode() + b"\0" + hashlib.sha256(data).digest())
         with zipfile.ZipFile(ROOT / "dist" / "econometrics.skill") as z:
             packed = z.read("econometrics/scripts/reporting.py").replace(b"\r\n", b"\n")
         return (len(files) == 66 and h.hexdigest() == "6bca0775a5259b06659c4ec9a636da3fcfd9e2c3a5926682ffc1d43c6388d0b4" and packed == raw(REP),
                 (len(files), h.hexdigest(), packed == raw(REP)))
 
-    check("the package is that of v2.12.35 but for the version number, the line and the sentence of the docstring that speaks of it: the "
+    check("the package is that of v2.12.35 but for the version number, the line, the sentence of the docstring that speaks of it and two "
+          "sentences of interpretation-rules.md (rounding a printed number that ends in a 5; which line says FAILED): the "
           "66 files of the scripts, the references, SKILL.md, the entry points, the hooks and the agents, with those three undone, have "
           "the SHA-256 of that release (of all of them); the line is in the packed file", _package)
 else:
