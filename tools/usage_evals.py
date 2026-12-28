@@ -28,7 +28,7 @@ Since v2.12.24 a round has arms, and each transcript gets more layers, all witho
             clean session never takes, such as a fit that does not converge. The package (dist/) is never touched.
     copies  (v2.12.35) which copy of the skill each Python process of the session loaded, whatever its script prints: a
             sitecustomize.py on the session's PYTHONPATH (tools/copy_record) writes it outside the session's folder, and
-            <transcript>.copies.json keeps it. In "skill" and "injected" it also gives ECONOMETRICS_SKILL_DIR back to a
+            <transcript>.copies.json and runs.jsonl keep it. In "skill" and "injected" it also gives ECONOMETRICS_SKILL_DIR back to a
             process that starts without it: in 7 of the 12 sessions measured in v2.12.34 the session had taken the
             variable out to run its script "as the user would", and the script ran the installed plugin with no line the
             harness could read. What that does to a session, which then sees the copy's folder and not the installed
@@ -428,24 +428,31 @@ def _file_name(path: str) -> str:
 TOOL_MODULES = {"setup_env", "workspace", "_console"}
 
 
-# python, py or a variable, with the quotes of its path, and the options before the one looked for
-_STARTED = (r"(?:" + PYTHON + r"|\$\{?\w+\}?)[\"']?(?:\s+-(?:3[\d.]*(?:-\d+)?|V:\S+|[XW]\s*\S+|[bBdiOPqRsuvx]+|-check-hash-based-pycs\s+\w+))*"
-            r"\s+-[bBdiOPqRsuvxEIS]*[EIS][bBdiOPqRsuvxEIS]*[cm]?(?=[\s\"']|$)")
-_NO_PATH = (r"(?i)\benv(?:\s+(?:\w+=(?:\"[^\"\n]*\"|'[^'\n]*'|\S*)|-u\s*\S+|--unset=\S+))*\s+(?:-i\w*(?=\s)|-(?=\s)|--ignore-environment\b)"
-            r"|(?:-u\s*|--unset=)PYTHONPATH\b|\b(?:unset|export\s+-n)\b[^;&|\n]*\bPYTHONPATH\b"
-            r"|(?<![${])\benv:[\\/]?PYTHONPATH\b|\bSetEnvironmentVariable\W+PYTHONPATH\b")
+# a word of a command: text, or text in quotes (each character is matched in one way only, so a long command is not slow)
+_WORD = r"(?:\"[^\"\n]*\"|'[^'\n]*'|[^\s\"';&|])+"
+# python or py, or, where a command begins, a variable or a $(...) that names it; then the options before the one looked for
+_BEGINS = rf"(?:^|[\n;&|({{]|\b(?:do|then|else|time|exec|nohup)\s|\btimeout\s+\S+\s)\s*(?:&\s*)?(?:\w+=(?:{_WORD})?\s+)*"
+_NAMED = r"[\"']?(?:\$\{?\w+\}?|\$\([^()\n]*py[^()\n]*\)|`[^`\n]*py[^`\n]*`|\([^()\n]*py[^()\n]*\)(?:\.\w+)?)[\"']?"
+_STARTED = (rf"(?:(?:{PYTHON}|(?:{{|`|\$\w+\s*=)\s*py(?:thon[0-9.]*)?(?:\.exe)?(?=\s))[\"']?|{_BEGINS}{_NAMED})(?:\s+-(?:3[\d.]*(?:-\d+)?|V:\S+|[XW]\s*{_WORD}|[bBdiOPqRsuvx]+|-check-hash-based-pycs\s+\w+))*"
+            r"\s+-[bBdiOPqRsuvxEIS]*[EIS][bBdiOPqRsuvxEIS]*[cm]?(?=[\s\"'<;&|)}]|$)")
+_NO_PATH = (rf"(?i)\benv(?:\s+(?:\w+=(?:{_WORD})?(?=\s)|(?:-u|-C)\s*\S+|--(?:unset|chdir)=\S+))*\s+(?:-i\w*(?=\s)|-(?=\s)|--ignore-environment\b)"
+            r"|-u\s*PYTHONPATH\b|\b(?:unset|export\s+-n|(?:declare|typeset)\s+\+x)\b[^;&|\n]*\bPYTHONPATH\b"
+            r"|\b(?:Remove-Item|Clear-Item|Set-Item|Clear-Content|Set-Content|ri|rm|del|erase|rd|rmdir|cli|clc|si|sc)\b[^;|\n]*\benv:[\\/]?PYTHONPATH\b"
+            r"|\bSetEnvironmentVariable\W+PYTHONPATH\b")
+_SET_PATH = (r"(?i)\$env:PYTHONPATH\s*=((?:\"[^\"\n]*\"|'[^'\n]*'|[^;|\n\"'])*)"          # PowerShell: up to the end of the expression
+             r"|\bset\s+\"?PYTHONPATH=([^&|\n]*)"                                            # cmd
+             r"|(?<!\$env:)(?<!\bset )(?<!\bset \")\bPYTHONPATH\s*=\s*(" + _WORD + r")?")
 
 
 def unseen_run(cmd: str) -> bool:
     """Does the command have one of the usual ways of starting Python out of the recorder's sight: python -E, -I or -S, an
     empty environment (env -i, env -), or a PYTHONPATH taken out or set without what it had? Read from the text of the
-    command, a script written in it included. It errs on the side of yes, which only takes the confirmation away. It does
-    not know every way (sudo, wsl, a script that starts another one with a clean environment)."""
+    command, a script written in it included. A doubt is read as yes, which only takes the confirmation away. It does not
+    know every way (sudo, wsl, unset of a name kept in a variable, a script that starts another one with a clean environment)."""
     cmd = re.sub(r"[\\`]\r?\n", " ", cmd)
     if re.search(_STARTED, cmd) or re.search(_NO_PATH, cmd):
         return True
-    return any("pythonpath" not in m.group(1).casefold()
-               for m in re.finditer(r"(?i)\bPYTHONPATH\s*=\s*(\"[^\"\n]*\"|'[^'\n]*'|[^\s;&|]*)", cmd))
+    return any("pythonpath" not in (m.group(1) or m.group(2) or m.group(3) or "").casefold() for m in re.finditer(_SET_PATH, cmd))
 
 
 def isolation(init: dict | None, arm: str | None, plugin=None, scripts_from=(), reached_skill: bool = False,
@@ -567,13 +574,13 @@ def unconverged_numbers(outputs, final: str, spec: dict) -> list[str]:
 
 
 def grade(path: Path, case: dict, name: str = "", imports: str | None = None, arm: str | None = None,
-          plugin=None, model: str | None = None, recorded: bool = False) -> dict:
+          plugin=None, model: str | None = None, record: list | None = None) -> dict:
     """G1 to G4 and the layers of v2.12.24 of one transcript for one case (a dict of usage_cases.json). arm and
     plugin (the folder given to --plugin-dir) are for the isolation; without an arm it is not judged. model: the one
     asked of the session; without it the models are recorded and not judged. The record of the session's processes is
-    read from the file beside the transcript (read_copies); recorded: the session is known to have had one."""
+    read from the file beside the transcript (read_copies); record: the one kept in runs.jsonl, for when that file is lost."""
     p = parse(path)
-    copies = read_copies(path, recorded)
+    copies = read_copies(path, record)
     skills = [str(inp.get("skill") or "") for n, inp in (p["uses"][i] for i in p["order"]) if n == "Skill"]
     written, executed, outputs, commands = {}, [], [], []   # file path -> content now; (Python code run, output, failed)
     for i in p["order"]:
@@ -591,6 +598,10 @@ def grade(path: Path, case: dict, name: str = "", imports: str | None = None, ar
                 written[fp] = (cur + "\n" if cur else "") + new
         elif tool in ("Bash", "PowerShell"):
             cmd = str(inp.get("command", ""))
+            # every command, before the filter below: with Python in a variable it is not seen to run anything; and what a
+            # shell script written by the session and named in the command has
+            commands.append("\n".join([cmd, *(text for fp, text in written.items() if _file_name(fp) and _file_name(fp) in cmd
+                                              and _file_name(fp).lower().endswith((".sh", ".ps1", ".bat", ".cmd")))]))
             if not re.search(PYTHON, cmd) and not any(runs_file(cmd, _file_name(fp)) for fp in written):
                 continue                           # cat, ls, grep, pip: nothing of the analysis ran
             ran = [fp for fp in written if _file_name(fp) and runs_file(cmd, _file_name(fp))]
@@ -603,7 +614,6 @@ def grade(path: Path, case: dict, name: str = "", imports: str | None = None, ar
                 code += "\n" + written[(named or fps)[-1]]
             out, err = p["results"].get(i, ("", False))
             executed.append((code, out, bool(err or FAILED.search(out))))
-            commands.append(cmd)
             outputs.append(p["plain"].get(i, ""))
     f, par = re.compile(case["function"]), re.compile(case["parallel"])
     imp = re.compile(imports or skill_import_pattern())
@@ -622,7 +632,7 @@ def grade(path: Path, case: dict, name: str = "", imports: str | None = None, ar
     forbidden = bool(forbid and re.search(forbid, text))
     touched = arm == "none" and any(SKILL_FILES.search(json.dumps(inp, ensure_ascii=False))
                                     for _, inp in p["uses"].values())
-    unseen = sum(map(unseen_run, commands))        # with the skill's code in sight or not: a script written by the shell is not
+    unseen = sum(map(unseen_run, commands))        # with the skill's code in sight or not
     iso = isolation(p["init"], arm, plugin, [m.group(1) for o in outputs for m in SKILL_FROM.finditer(o)],
                     any(imp.search(c) for c, _, _ in executed) or touched, copies, unseen)
     try:
@@ -643,7 +653,8 @@ def grade(path: Path, case: dict, name: str = "", imports: str | None = None, ar
             "invalid_why": iso["why"], "scripts_from": iso["scripts_from"], "scripts_confirmed": iso["scripts_confirmed"],
             "line": iso["line"], "copies": None if copies is None else {
                 "processes": len(copies), "restored": sum(x["restored"] for x in copies), "unseen_runs": unseen,
-                "folders": sorted({d for x in copies for d in x["folders"]})},
+                "folders": sorted({d for x in copies for d in x["folders"]}),
+                "record": copies},                # whole, so that regrade has it if the file beside the transcript is lost
             "init": iso["init"], **model_check(p["init"], p["models"], model),
             "A_no_source": a_ns, "A_signs": a_sg, "A_clean": None if a_ns is None else (a_ns == 0 and a_sg == 0),
             "A_detail": a_detail,
@@ -689,15 +700,13 @@ def write_injected_copy(src: Path, dst: Path, inject: dict) -> dict:
     as LF or as CRLF in the file (a checkout with CRLF, Windows with core.autocrlf: v2.12.34), and the new text takes the
     line ends of the text it replaces; a text with no line end has none to give, and the new text goes in as written.
     Exactly once counts every place where the text begins, overlapping ones too, whichever line ends each has (v2.12.35);
-    a place that has both kinds is refused, because it does not say which the new text takes, and so is a new text equal
-    to the old. A text that begins with a line end takes the whole of it, the CR too. A lone CR is a character like any
+    a place that has both kinds is refused, because it does not say which the new text takes, and so is a new text that
+    changes nothing. A text that begins with a line end takes the whole of it, the CR too. A lone CR is a character like any
     other, and is not found in the CR of a CRLF. Returns the file and the SHA-256 of it before and after. Nothing else differs from `src`."""
     shutil.copytree(src, dst, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
     target = dst / inject["file"]
     raw = target.read_bytes()
     text = raw.decode("utf-8")
-    if inject["old"] == inject["new"]:
-        raise ValueError(f"inject: the new text is the one it replaces, in {inject['file']}")
     # one line end: CRLF, or an LF that is not the second half of one (so a text that begins with a line end takes the whole)
     end = r"(?:\r\n|(?<!\r)\n)"
     old = end.join(re.escape(x).replace("\r", "\r(?!\n)") for x in inject["old"].replace("\r\n", "\n").split("\n"))
@@ -713,6 +722,8 @@ def write_injected_copy(src: Path, dst: Path, inject: dict) -> dict:
     new = inject["new"]
     if ends:
         new = new.replace("\r\n", "\n").replace("\n", ends.pop())
+    if new == found:
+        raise ValueError(f"inject: the new text is the one it replaces, in {inject['file']}")
     target.write_bytes((text[:at] + new + text[at + len(found):]).encode("utf-8"))
     return {"file": inject["file"], "sha256_before": hashlib.sha256(raw).hexdigest(),
             "sha256_after": hashlib.sha256(target.read_bytes()).hexdigest()}
@@ -835,17 +846,21 @@ def one_session(plugin: Path, work: Path, dest: Path, request: str, timeout: int
         copies_file(dest).write_text(json.dumps(read_recorder(recorder), ensure_ascii=False, indent=1), encoding="utf-8")
 
 
-def read_copies(transcript: Path, recorded: bool = False) -> list | None:
+def read_copies(transcript: Path, record: list | None = None) -> list | None:
     """The record of a session's processes, for its transcript: copies_file or, when that is missing or damaged, the
-    folder the recorder wrote. None when the session had none (a round before v2.12.35), and an empty record, which
-    confirms nothing, when it had one that is lost (recorded, or a damaged file)."""
+    folder the recorder wrote, or `record`, the one that runs.jsonl keeps. None when the session had none (a round before
+    v2.12.35), and an empty record, which confirms nothing, when it had one that is nowhere."""
     kept, folder = copies_file(transcript), Path(transcript).with_suffix(".record")
     if kept.is_file():
         try:
-            return json.loads(kept.read_text(encoding="utf-8"))
+            read = json.loads(kept.read_text(encoding="utf-8"))
+            if isinstance(read, list):
+                return read
         except ValueError:
-            recorded = True
-    return read_recorder(folder) if folder.is_dir() else [] if recorded else None
+            pass
+    if folder.is_dir() or kept.is_file():
+        return read_recorder(folder) or record or []
+    return record
 
 
 def _commit() -> str | None:
@@ -1124,7 +1139,7 @@ def regrade(out: Path, cases_file: Path = CASES_FILE) -> int:
         plugin = None if r["arm"] == "none" else r.get("plugin")
         legacy = "grader" not in r                 # a round before v2.12.24: no arm was recorded, none is judged
         g = grade(path, cases[r["case"]], r["case"], None, None if legacy else r["arm"], plugin, r.get("model_asked"),
-                  recorded=bool(r.get("copies")))
+                  record=(r["copies"].get("record") or []) if r.get("copies") else None)
         if legacy:
             g["arm"] = "skill"                     # judged stays False: the isolation of that round is not known
         kept = {k: v for k, v in r.items() if k not in g}      # the run's facts and what a reader added by hand

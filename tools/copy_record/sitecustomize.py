@@ -89,19 +89,18 @@ def _start():
 
 
 def _next():
-    """The sitecustomize this one hides, if the computer has one, runs as it would."""
+    """The sitecustomize this one hides, if the computer has one, runs as it would, and is the module of that name."""
     import importlib.util
     import os
     import sys
     from importlib.machinery import PathFinder
     here = os.path.normcase(os.path.realpath(os.path.dirname(os.path.abspath(__file__))))
-    if getattr(sys, "_copy_record", False):        # another recorder on the path is already running the next ones
-        return
-    sys._copy_record = True
-    rest = [p for p in sys.path if os.path.normcase(os.path.realpath(p or ".")) != here]
+    passed = sys._copy_record = getattr(sys, "_copy_record", set()) | {here}      # with two recorders on the path, both are passed over
+    rest = [p for p in sys.path if os.path.normcase(os.path.realpath(p or ".")) not in passed]
     spec = PathFinder.find_spec("sitecustomize", rest)
     if spec and spec.loader:
-        spec.loader.exec_module(importlib.util.module_from_spec(spec))
+        sys.modules["sitecustomize"] = module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
 
 
 try:
