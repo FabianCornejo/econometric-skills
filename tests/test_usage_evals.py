@@ -306,6 +306,45 @@ g = ue.grade(transcript([("write", "a.py", SCRIPT), ("run", "py a.py", "0.757"),
                          ("write", "b.py", SM), ("run", "py b.py", "(0.757, 1.0)")], GOOD), P1)
 check("the skill's function in one run and statsmodels in another: G2 and G3, and not G2_G3_same_run (each number "
       "has its own run)", g["G2"] and g["G3"] and not g["G2_G3_same_run"], g)
+# v2.12.36 (EVAL-47): the script written by the shell in one command and run in a later one
+HERE = "cat > ic.py <<'E'\n" + SCRIPT + "E\n"
+BAD_RUN = ("run", HERE + "py ic.py", "SyntaxError: invalid syntax")
+RUN_OK = ("run", "sed -n 1,3p ic.py; py ic.py", "ci_low 0.757")
+PY_WRITE = "py - <<'P'\ns = open('ic.py').read().replace('12)', '12, )')\nopen('ic.py', 'w', encoding='utf-8').write(s)\nP\n"
+GEN = "cat > gen.py <<'G'\nA = '''" + SCRIPT + "'''\nopen('ic.py', 'w').write(A)\nG\npy gen.py\npy ic.py"
+PIECES = "cat > a.txt <<'A'\n" + SCRIPT + "A\ncat > b.py <<'B'\nfrom pathlib import Path\nPath('ic.py').write_text(open('a.txt').read())\nB\npy b.py; py ic.py"
+SHELL_YES = {
+    "a here-document in a command that failed, the file run again": [BAD_RUN, RUN_OK],
+    "the file corrected by Python code that opens it to write": [BAD_RUN, ("run", PY_WRITE, ""), RUN_OK],
+    "corrected by sed -i in the command that runs it": [BAD_RUN, ("run", "sed -i 's/12)/12, )/' ic.py && py ic.py", "0.757")],
+    "written by a generator that has the text": [("run", GEN, "Traceback (most recent call last)"), RUN_OK],
+    "written by a generator that joins pieces": [("run", PIECES, "ValueError: x"), RUN_OK],
+    "run in a loop, by a name with the variable": [("run", HERE.replace("ic.py", "ic_a.py") + "py ic_a.py", "NameError: x"),
+                                                   ("run", "for s in a b; do py ic_${s}.py; done", "0.757")],
+    "PowerShell: Set-Content, then run": [("ps", "@'\n" + SCRIPT + "'@ | Set-Content -Encoding utf8 ic.py", ""), ("ps", "py ic.py", "0.757")],
+    "the here-document before the redirection (cat <<'E' > ic.py)": [("run", HERE.replace("cat > ic.py <<'E'", "cat <<'E' > ic.py") + "py ic.py", "KeyError: x"), RUN_OK]}
+SHELL_NO = {
+    "the file run again and failing again": [BAD_RUN, ("run", "py ic.py", "Traceback (most recent call last)\n")],
+    "the whole file written again with another library, then run": [BAD_RUN, ("run", HERE.replace(SCRIPT, SM) + "py ic.py", "(0.757, 1.0)"), ("run", "py ic.py", "(0.757, 1.0)")],
+    "the same by the tool Write": [BAD_RUN, ("write", "C:/w/ic.py", SM), ("run", "py ic.py", "(0.757, 1.0)")],
+    "another file run": [("run", HERE + "cat > sm.py <<'F'\n" + SM + "F\npy ic.py", "SyntaxError: x"), ("run", "py sm.py", "(0.757, 1.0)")],
+    "a file whose name ends the same way": [BAD_RUN, ("write", "calc_ic.py", SM), ("run", "py calc_ic.py", "(0.757, 1.0)")],
+    "only listed afterwards": [BAD_RUN, ("run", "cat ic.py; ls", SCRIPT)],
+    "a script that writes a table and only speaks of the other one": [
+        ("run", "cat > ic.py <<'E'\n# run it before sm.py\n" + SCRIPT + "open('t.csv', 'w').write('x')\nE\ncat > sm.py <<'F'\n" + SM + "F\npy ic.py", "SyntaxError: x"), ("run", "py sm.py", "(0.757, 1.0)")]}
+got_yes = {k: ue.grade(transcript(v, GOOD), P1) for k, v in SHELL_YES.items()}
+got_no = {k: ue.grade(transcript(v, GOOD), P1) for k, v in SHELL_NO.items()}
+for k, r_ in got_yes.items():
+    check(f"v2.12.36, the script written by the shell: {k}: G2, marked G2_shell", r_["G2"] and r_["G2_shell"] and not r_["G3_without_G2"], r_)
+for k, r_ in got_no.items():
+    check(f"v2.12.36, the script written by the shell: {k}: not G2", not r_["G2"] and not r_["G2_shell"] and r_["G2_tried"], r_)
+g = ue.grade(transcript([("run", HERE + "py ic.py", "0.757")], GOOD), P1)
+g_w = ue.grade(transcript([("write", "ic.py", SCRIPT), ("run", "py ic.py", "0.757")], GOOD), P1)
+check("  ... written and run in one command that worked, or by the tool Write: G2 as before, and not G2_shell",
+      g["G2"] and not g["G2_shell"] and g_w["G2"] and not g_w["G2_shell"], (g, g_w))
+g = ue.grade(transcript([BAD_RUN, ("run", "sed -i 's/inference.proportion_ci/other/' ic.py; py ic.py", "0.757")], GOOD), P1)
+check("  ... the limit the docstring says: a call that sed took out still counts, so G2_shell sends to the reading by hand",
+      g["G2"] and g["G2_shell"] and "a call it took out still counts, so read those transcripts by hand" in " ".join(ue.__doc__.split()), g)
 HAND = ("import sys\nsys.path.insert(0, 'S/econometrics/scripts')\nimport inference\n"
         "def proportion_ci(k, n):\n    return (0.757, 1.0)\nci = proportion_ci\nprint(ci(12, 12))\n")
 g = ue.grade(transcript([("write", "h.py", HAND), ("run", "py h.py", "(0.757, 1.0)")], GOOD), P1)
@@ -1320,7 +1359,7 @@ says_not = [t7, attempt(lambda: ue.compare_text(c7), "regrade")]
 check("records graded by another version of the graders: summary and compare name it and send to regrade (the two arms may "
       "have been read by two rules); with the graders of this file they say nothing",
       all("2.12.25" in x and "run `regrade` first" in x for x in says) and not any("regrade" in x for x in says_not)
-      and ue.GRADER == "2.12.35", (says, says_not))
+      and ue.GRADER == "2.12.36", (says, says_not))
 all_loose = tmp / "allloose"
 all_loose.mkdir()
 (all_loose / "runs.jsonl").write_text("".join(json.dumps(

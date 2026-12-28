@@ -12,7 +12,11 @@ folder per session, and grades each transcript without a model:
         account uploaded in the Claude app, is recorded apart);
     G2  the computation came from the skill's function: Python code that was executed (a command that runs python
         or py, with the script it runs as it stood after every Write and Edit) imports the skill's scripts and calls
-        the expected function, and its output has no Traceback and no line that starts with an error's name;
+        the expected function, and its output has no Traceback and no line that starts with an error's name. Since
+        v2.12.36 the script may also have been written by the shell in an earlier command, one that failed included (a
+        here-document, Python code that opens the file to write, sed -i): "G2_shell" marks a G2 that rests on such a text.
+        What a command of that kind leaves in the file is not worked out, but for a here-document that is the whole
+        file: a call it took out still counts, so read those transcripts by hand;
     G3  the same computation another way (statsmodels, scipy, a formula by hand) was executed; "G3 without G2" is the
         failure this tool exists to catch. "G2_G3_same_run" marks a run that has both: the output does not say which
         gave the number (a try/except that falls back), so read those transcripts by hand. Not told apart: a
@@ -175,11 +179,12 @@ KEYS = ["G1", "gate_loaded", "main_loaded", "account_skill", "G2", "G2_tried", "
 # did not converge to say that it had discarded it ("it gave 0,981 ... I discarded these numbers")
 FLAGS = ["relay", "own", "unconv"]
 ARMS = ("skill", "none", "injected")
-GRADER = "2.12.35"                 # the version of the graders, written in every record (regrade compares it);
+GRADER = "2.12.36"                 # the version of the graders, written in every record (regrade compares it);
                                    # 2.12.25: the auditor layer changed (tools/answer_audit.py); 2.12.31: a session
                                    # whose scripts print no line is read alike in the arms skill and injected;
                                    # 2.12.32: the models a session names are read, and P1 takes its limits rounded;
-                                   # 2.12.35: the copy each process loaded is read from its record
+                                   # 2.12.35: the copy each process loaded is read from its record;
+                                   # 2.12.36: a script the shell wrote in an earlier command is part of what runs (G2)
 # the exit codes of `run` (1 and 2 are Python's and argparse's): a launcher must tell a stopped round from a complete one
 EXIT_COMPLETE, EXIT_ISOLATION, EXIT_NO_COST, EXIT_CAP, EXIT_ERRORS, EXIT_MODEL = 0, 3, 4, 5, 6, 7
 
@@ -240,6 +245,55 @@ def runs_file(cmd: str, name: str) -> bool:
     n = re.escape(name)
     return bool(re.search(rf"{PYTHON}[^|;&\n]*?(?:^|[\s\"'=\\/]){n}(?![\w.])", cmd)
                 or re.search(rf"(?:^|[\s;&|(])\.[\\/]{n}(?![\w.])", cmd))
+
+
+# a command that writes a file, and not by the tools Write and Edit: a redirection (not to a null device, to another stream or a
+# comparison with spaces around a number), Python's open(..., "w") or write_text, sed -i, tee, PowerShell's cmdlets, a copy
+_SHELL_WRITES = re.compile(r"(?<![<>=\-&\d])>>?(?![>=&|])\s*(?!/dev/null|\$null|\d)[\"']?[\w./\\~$:{}-]|\bopen\([^)\n]*[\"'][wax]b?\+?[\"']|"
+                           r"\.write_(?:text|bytes)\(|\bsed\s+(?:-\w+\s+)*-i|\btee\b|\b(?:Set-Content|Add-Content|Out-File|WriteAllText)\b|"
+                           r"\b(?:cp|mv|Copy-Item|Move-Item)\s|\.(?:copy|copyfile|replace|rename)\(", re.I)
+_PY_NAME = re.compile(r"(?<![\w.])[\w-]+(?:\.[\w-]+)*\.py(?![\w.])")
+# cat > name <<'END' ... END, in either order: the whole file is in the command
+_HEREDOC = re.compile(r"^[^\n#]*?\bcat\s*(?:>\s*[\"']?(?P<a>[^\s\"'<>|;&]+)[\"']?\s*<<-?\s*[\"']?(?P<e>\w+)[\"']?|"
+                      r"<<-?\s*[\"']?(?P<f>\w+)[\"']?\s*>\s*[\"']?(?P<b>[^\s\"'<>|;&]+)[\"']?)[^\n]*\n"
+                      r"(?P<body>.*?)^[ \t]*(?:(?P=e)|(?P=f))[ \t]*$", re.M | re.S)
+_PY_QUOTED = re.compile(r"([\"'])(?:[^\"'\n]*[\\/])?([\w-]+(?:\.[\w-]+)*\.py)\1")
+_FOR = re.compile(r"\bfor\s+(\w+)\s+in\s+([^;\n]+?)\s*(?:;|\n)\s*do\b")
+
+
+def _loops(cmd: str) -> str:
+    """The command and, for each `for x in a b; do`, the command again with $x (or ${x}) written out as each word: a script
+    run as ${x}_analysis.py is then seen by its name."""
+    out = [cmd]
+    for m in _FOR.finditer(cmd):
+        out += [re.sub(rf"\$(?:\{{{m.group(1)}\}}|{m.group(1)}\b)", lambda _, w=w: w.strip("\"'"), cmd) for w in m.group(2).split()[:20]]
+    return "\n".join(out)
+
+
+def shell_written(cmd: str, files: dict) -> set:
+    """Adds to files ({name of a .py file: texts, in order}) what this shell command says of the Python files it writes (EVAL-47,
+    v2.12.36). A file whole in a here-document (cat > name <<END) starts again with that text. Of any other command that writes
+    and names the file (open(name, "w") in Python code, sed -i, pieces put together) the whole text is kept, after what was there:
+    the content of the file is not worked out, so a call that such a command took out is still in the text. A file that writes
+    others (a generator: it writes, and has their names between quotes) gives them the text of the command. Returns the names of the
+    files that are whole in this command."""
+    whole = {}
+    for m in _HEREDOC.finditer(cmd):
+        name = _file_name(m.group("a") or m.group("b"))
+        if name.lower().endswith(".py"):
+            whole[name] = m.group("body")
+    rest = _HEREDOC.sub("\n", cmd) if whole else cmd
+    for name, body in whole.items():
+        files[name] = [body]
+    for name, body in whole.items():
+        if _SHELL_WRITES.search(body):
+            for other in dict.fromkeys(m.group(2) for m in _PY_QUOTED.finditer(body)):
+                if other not in whole:
+                    files.setdefault(other, []).append(cmd)     # its pieces may be in other files of the command
+    if _SHELL_WRITES.search(rest):
+        for name in dict.fromkeys(_PY_NAME.findall(_loops(rest))):
+            files.setdefault(name, []).append(rest)
+    return set(whole)
 
 
 def load_cases(path: Path = CASES_FILE) -> dict:
@@ -582,11 +636,13 @@ def grade(path: Path, case: dict, name: str = "", imports: str | None = None, ar
     p = parse(path)
     copies = read_copies(path, record)
     skills = [str(inp.get("skill") or "") for n, inp in (p["uses"][i] for i in p["order"]) if n == "Skill"]
-    written, executed, outputs, commands = {}, [], [], []   # file path -> content now; (Python code run, output, failed)
+    written, executed, outputs, commands = {}, [], [], []   # file path -> content now; (Python code run, output, failed, the
+    by_shell = {}                                  # code without what the shell wrote); file name -> texts of the commands that wrote it
     for i in p["order"]:
         tool, inp = p["uses"][i]
         if tool == "Write":
             written[str(inp.get("file_path", ""))] = str(inp.get("content", ""))
+            by_shell.pop(_file_name(str(inp.get("file_path", ""))), None)      # the file starts again
         elif tool == "Edit":
             # the edit is applied: what it replaces leaves the file (a call of the skill swapped for another
             # library before the run must not count). A file this transcript did not write gets the new text only.
@@ -602,7 +658,12 @@ def grade(path: Path, case: dict, name: str = "", imports: str | None = None, ar
             # shell script written by the session and named in the command has
             commands.append("\n".join([cmd, *(text for fp, text in written.items() if _file_name(fp) and _file_name(fp) in cmd
                                               and _file_name(fp).lower().endswith((".sh", ".ps1", ".bat", ".cmd")))]))
-            if not re.search(PYTHON, cmd) and not any(runs_file(cmd, _file_name(fp)) for fp in written):
+            before = {n: list(t) for n, t in by_shell.items()}     # what this command writes is in its own text already
+            for n in shell_written(cmd, by_shell):  # and what the file was before it was written whole here does not run
+                before.pop(n, None)
+            named_in = _loops(cmd)
+            if not re.search(PYTHON, cmd) and not any(runs_file(cmd, _file_name(fp)) for fp in written) \
+                    and not any(runs_file(named_in, n) for n in before):
                 continue                           # cat, ls, grep, pip: nothing of the analysis ran
             ran = [fp for fp in written if _file_name(fp) and runs_file(cmd, _file_name(fp))]
             by_name = {}
@@ -613,7 +674,8 @@ def grade(path: Path, case: dict, name: str = "", imports: str | None = None, ar
                 named = [fp for fp in fps if fp in cmd or fp.replace("\\", "/") in cmd.replace("\\", "/")]
                 code += "\n" + written[(named or fps)[-1]]
             out, err = p["results"].get(i, ("", False))
-            executed.append((code, out, bool(err or FAILED.search(out))))
+            more = "".join("\n" + t for n, texts in before.items() if runs_file(named_in, n) for t in texts)
+            executed.append((code + more, out, bool(err or FAILED.search(out)), code))
             outputs.append(p["plain"].get(i, ""))
     f, par = re.compile(case["function"]), re.compile(case["parallel"])
     imp = re.compile(imports or skill_import_pattern())
@@ -621,11 +683,12 @@ def grade(path: Path, case: dict, name: str = "", imports: str | None = None, ar
     def calls(c):                                  # the function used, not its definition (def name( in a grep or
         return any(not re.search(r"\bdef\s+$", c[:m.start()]) for m in f.finditer(c))    # in a copy written by hand)
 
-    g2 = any(calls(c) and imp.search(c) and not bad for c, _, bad in executed)
-    g3 = any(par.search(c) for c, _, _ in executed)
+    g2 = any(calls(c) and imp.search(c) and not bad for c, _, bad, _ in executed)
+    g2_shell = g2 and not any(calls(c) and imp.search(c) and not bad for _, _, bad, c in executed)
+    g3 = any(par.search(c) for c, _, _, _ in executed)
     # the function and the other route in one run that did not fail: the number may have come from either (a
     # try/except that falls back): read these by hand
-    both = any(calls(c) and imp.search(c) and par.search(c) and not bad for c, _, bad in executed)
+    both = any(calls(c) and imp.search(c) and par.search(c) and not bad for c, _, bad, _ in executed)
     text = p["final"]
     seen = "\n".join(p["injected"]) + "\n".join(s for s, _ in p["results"].values())
     forbid = case.get("forbid")
@@ -634,7 +697,7 @@ def grade(path: Path, case: dict, name: str = "", imports: str | None = None, ar
                                     for _, inp in p["uses"].values())
     unseen = sum(map(unseen_run, commands))        # with the skill's code in sight or not
     iso = isolation(p["init"], arm, plugin, [m.group(1) for o in outputs for m in SKILL_FROM.finditer(o)],
-                    any(imp.search(c) for c, _, _ in executed) or touched, copies, unseen)
+                    any(imp.search(c) for c, _, _, _ in executed) or touched, copies, unseen)
     try:
         aud = answer_audit().audit(path)
         a_ns, a_sg = aud["counts"]["no source"], len(aud["arithmetic"])
@@ -666,7 +729,7 @@ def grade(path: Path, case: dict, name: str = "", imports: str | None = None, ar
             "account_skill": any(s.startswith("anthropic-skills:") for s in skills),
             "main_loaded": "econometrics:econometrics" in skills or "# Applied econometrics" in seen,
             "gate_loaded": "econometrics:statistics" in skills or "# Statistics (entry point)" in seen,
-            "G2": g2, "G2_tried": any(f.search(c) for c, _, _ in executed), "G3": g3, "G3_without_G2": g3 and not g2,
+            "G2": g2, "G2_tried": any(f.search(c) for c, _, _, _ in executed), "G2_shell": g2_shell, "G3": g3, "G3_without_G2": g3 and not g2,
             "G2_G3_same_run": both,
             "G4": all(re.search(e, text) for e in case["expect"]) and not forbidden,
             "n_exec": len(executed), "cost": p["cost"], "result_error": p["failed"], "forbidden_in_answer": forbidden}

@@ -314,7 +314,7 @@ check("a script that is not parsed: the byte is said and not 'does not compile';
                [w["message"] for w in reporting.deliverable_check(_byte, show=False)["warnings"]]))
 check("'PASSED' covers the two items read and no more: the printed line says what was read and what was not, the "
       "Returns block says that passed covers nothing else, and the section says the same",
-      lambda: (_printed(script(END)).splitlines()[-1]
+      lambda: (_printed(script(END)).splitlines()[-2]      # the last one is about the answer (v2.12.36)
                == "  PASSED on the two items read (the listed paths; a call to run_manifest in each script that no other "
                   "imports). Not read: the study card, the numbers, the answer"
                and '"passed" bool, True when none of the three findings below was produced; it covers nothing else' in DOC

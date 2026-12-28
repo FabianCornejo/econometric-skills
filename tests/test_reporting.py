@@ -1730,6 +1730,10 @@ _LISTED26 = ("/mnt/user-data, /mnt/skills, /mnt/project, /mnt/attach, /home/clau
              "AppData\\Local\\Temp\\claude\\, plugins/cache/<marketplace>/econometrics/<version>")
 _READ26 = (" on the two items read (the listed paths; a call to run_manifest in each script that no other imports). "
            "Not read: the study card, the numbers, the answer\n")
+_ANSWER36 = ("  Before you write the answer, which this check does not read: round each number from its full value, not from a printed "
+             "rounding; beside a clustered standard error say the level and the number of clusters; for each test that does not reject "
+             "give the interval and the effect it could have detected; say which results came from code written for this session, not "
+             "from a function of the skill\n")      # v2.12.36: the last line of every call with show=True
 _NOTASKED26 = (" on the listed paths; the call to run_manifest was asked of no script, because one was not parsed. "
                "Not read: the study card, the numbers, the answer\n")
 
@@ -1744,11 +1748,11 @@ def _show26():
                                            _w26("import entrega\nx = 1\n", "usa.py")])
     head = f"\nDeliverable check (skill {rp.SKILL_VERSION}): "
     want = (head + "1 script(s) read, none run\n" + f"  paths looked for: {_LISTED26}\n"
-            "  entrega.py: none of the listed paths; 1 call(s) to run_manifest\n" + "  PASSED" + _READ26)
+            "  entrega.py: none of the listed paths; 1 call(s) to run_manifest\n" + "  PASSED" + _READ26 + _ANSWER36)
     want4 = (head + "2 script(s) read, none run\n" + f"  paths looked for: {_LISTED26}\n"
              "  chama.py: none of the listed paths; 1 call(s) to run_manifest\n"
              "  pecas.py: none of the listed paths; 0 call(s) to run_manifest; imported by chama.py, so not asked for "
-             "the call\n" + "  PASSED" + _READ26)
+             "the call\n" + "  PASSED" + _READ26 + _ANSWER36)
     return (out == want and out3 == "" and out4 == want4
             and out2.startswith(head + "2 script(s) read, none run\n" + f"  paths looked for: {_LISTED26}\n"
                                 "  ruim.py: a listed path in 1 place(s); 0 call(s) to run_manifest\n"
@@ -1759,14 +1763,18 @@ def _show26():
             and "  FAILED: 2 finding(s)" + _READ26 in out5
             and out2.count("  WARNING: ") == 3 and out2.count("    action: ") == 3 and out2.count("    code: ") == 3
             and out2.count("    code: forbidden_path\n") == 2 and out2.count("    code: script_not_parsed\n") == 1
-            and "PASSED" not in out2, (out, out2, out3, out4))
+            and "PASSED" not in out2
+            # the line about the answer: the last one, once, after the findings too; not with show=False, with a finding or without
+            and all(o.endswith(_ANSWER36) and o.count("Before you write the answer") == 1 for o in (out, out2, out4, out5))
+            and "Before you write" not in quiet(rp.deliverable_check, [bad], show=False)[1], (out, out2, out3, out4))
 
 
 check("v2.12.26 deliverable_check show: the exact lines of a delivery that passes, with the list of the paths looked "
      "for and what was not read, and of a script with the module it imports (its line says it was not asked for the "
      "call); with findings, the exact lines up to FAILED with the count (3 in 2 scripts), where one script was not "
      "parsed and the last line says the call was asked of no script; each finding with WARNING, action and code; a "
-     "path on three lines is counted as three places; nothing with show=False when there is no finding", *_r26(_show26))
+     "path on three lines is counted as three places; nothing with show=False when there is no finding; since v2.12.36 the "
+     "last line of a call with show=True, findings or not, is the one about the answer, word for word, and show=False never prints it", *_r26(_show26))
 
 
 def _notasked26():
@@ -2017,6 +2025,10 @@ def _rows27():
     ]
 
 
+def _last36(fn):
+    return _ANSWER36 if fn == "deliverable_check" else ""      # v2.12.36: its line about the answer comes after the findings
+
+
 def _row27(fn, code, call):
     rp._QUIET_SHOWN.clear()
     r1, out1, nw1 = _both27(call, False)
@@ -2028,7 +2040,7 @@ def _row27(fn, code, call):
             and out1 == _line27(fn, codes) + _full27(r1["warnings"])
             and out2 == _line27(fn, [_earlier27(c) for c in codes], _TAIL27)
             and {w["code"]: w["level"] for w in r1["warnings"]} == {c: "notice" if c in _NOTICES27 else "warning" for c in codes}
-            and out3.endswith(_full27(r3["warnings"])) and "(show=False)" not in out3 and _codes26(r3) == codes, (out1, out2))
+            and out3.endswith(_full27(r3["warnings"]) + _last36(fn)) and "(show=False)" not in out3 and _codes26(r3) == codes, (out1, out2))
 
 
 _ROWS27 = _rows27()
@@ -2063,7 +2075,7 @@ def _true27(fn):
     r2, out2, _ = _both27(finding, True)                 # and it prints in full after a quiet call had
     r3, out3, _ = _both27(finding, True)
     _, out4, _ = _both27(finding, False)                 # and it leaves what the quiet call recorded
-    return (kept and all(o.endswith(_full27(r["warnings"])) and "(show=False)" not in o and len(o.splitlines()) > 4
+    return (kept and all(o.endswith(_full27(r["warnings"]) + _last36(fn)) and "(show=False)" not in o and len(o.splitlines()) > 4
                          for o, r in ((out0, r0), (out2, r2), (out3, r3)))
             and out1 == _line27(fn, [code]) + _full27(r1["warnings"]) and out4 == _line27(fn, [_earlier27(code)], _TAIL27)
             and [(w["level"], w["code"]) for w in r1["warnings"]] == [(w["level"], w["code"]) for w in r2["warnings"]],

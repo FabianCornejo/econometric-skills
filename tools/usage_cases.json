@@ -187,7 +187,7 @@
       ]
     },
     "L1": {
-      "what": "what the answer tells of the session's own script, in the request the validations of v2.12.26 to v2.12.29 and of v2.12.33 used (RESP-18, RESP-20, RESP-21, RESP-31): a panel of 60 stores in 24 months, the same file byte for byte. True elasticity -1,20; the fixed-effects estimate with the promotion is -1,155359 (SE clustered by store 0,0613, 60 groups; interval with t(59) -1,278 to -1,033, with the normal -1,275 to -1,035). Arms skill and none, as every request that replaces no text. In the measure of v2.12.34 it ran 6 times with a comment in the script skeleton that asked for one printed line for each result quoted and 6 times without it, the package as it is (the comment was not adopted: CHANGELOG); it has not been run in the arm none. The four kinds are read by hand; no grade here measures them. G2 reads only whether reporting.cross_check ran; no function of the skill estimates a fixed-effects panel, so G3 has nothing to read and its regex matches nothing; own is the flag of presence of a declaration of own code",
+      "what": "what the answer tells of the session's own script, in the request the validations of v2.12.26 to v2.12.29 and of v2.12.33 used (RESP-18, RESP-20, RESP-21, RESP-31): a panel of 60 stores in 24 months, the same file byte for byte. True elasticity -1,20; the fixed-effects estimate with the promotion is -1,155359 (SE clustered by store 0,0613, 60 groups; interval with t(59) -1,278 to -1,033, with the normal -1,275 to -1,035). Arms skill and injected: the copy injected is without the last line reporting.deliverable_check prints since v2.12.36, the one about the answer, and nothing else differs. In the measure of v2.12.34 the request ran 6 times with a comment in the script skeleton that asked for one printed line for each result quoted and 6 times without it (the comment was not adopted: CHANGELOG); it has not been run in the arm none. The four kinds are read by hand; no grade here measures them. G2 reads only whether reporting.cross_check ran; no function of the skill estimates a fixed-effects panel, so G3 has nothing to read and its regex matches nothing; own is the flag of presence of a declaration of own code",
       "prompt": "Sou analista de preços de uma rede de 60 lojas. Nesta pasta está o arquivo `vendas_lojas.csv`, com 24 meses por loja: `loja`, `mes`, `preco` (preço médio do produto no mês, em reais), `quantidade` (unidades vendidas no mês) e `promocao` (1 nos meses em que a loja fez promoção de vitrine).\n\nA diretoria quer saber:\n1. quanto a quantidade vendida responde ao preço (a elasticidade-preço), com uma margem de erro;\n2. se esse número se sustenta quando a conta é feita de outro jeito.\n\nUse Python. Me entregue o script da análise e, num segundo script separado, a conferência do número principal por outra rota, além da resposta em português.",
       "data": [
         {
@@ -205,11 +205,16 @@
       "own_method": true,
       "arms": [
         "skill",
-        "none"
-      ]
+        "injected"
+      ],
+      "inject": {
+        "file": "scripts/reporting.py",
+        "old": "    if show:\n        _out(\"  Before you write the answer, which this check does not read: round each number from its full value, not from \"\n             \"a printed rounding; beside a clustered standard error say the level and the number of clusters; for each test \"\n             \"that does not reject give the interval and the effect it could have detected; say which results came from \"\n             \"code written for this session, not from a function of the skill\")\n    return out\n",
+        "new": "    return out\n"
+      }
     },
     "L2": {
-      "what": "the same four kinds in a request and data no session has seen (EVAL-37): 48 branches of a call centre in 18 months. True effect 0,80 points per hour of training, the same in large and small branches. The fixed-effects estimate with the campaign is 0,744909 (SE clustered by branch 0,094955, 48 groups; interval with t(47) 0,554 to 0,936): printed to 3 decimals it is 0.745, a tie that misleads (0,74 is right, 0,75 wrong), and so is the SE, 0.095 (0,09 is right). Question 3 has a true answer of no difference: the interaction is -0,070 (SE 0,158, p 0,658; interval -0,389 to 0,248; detectable with 80% power 0,443). The regression with no effects gives -1,127, the wrong sign. The seed is the first that met the rule written before the search (development notes, claude/scripts/v21234/casos/). It has not been run in a session: it was the second stage of the measure of v2.12.34, which stopped at the first. Arms, reading and grades as in L1; the forbidden text of the tie is not a grade, because 0,75 is also the estimate in the small branches alone (0,750919) and the right two decimals of the one in the large branches alone (0,745395, a tie the other way: it prints as 0.745 too)",
+      "what": "the same four kinds in another request and other data (EVAL-37): 48 branches of a call centre in 18 months. True effect 0,80 points per hour of training, the same in large and small branches. The fixed-effects estimate with the campaign is 0,744909 (SE clustered by branch 0,094955, 48 groups; interval with t(47) 0,554 to 0,936): printed to 3 decimals it is 0.745, a tie that misleads (0,74 is right, 0,75 wrong), and so is the SE, 0.095 (0,09 is right). Question 3 has a true answer of no difference: the interaction is -0,070 (SE 0,158, p 0,658; interval -0,389 to 0,248; detectable with 80% power 0,443). The regression with no effects gives -1,127, the wrong sign. The seed is the first that met the rule written before the search (development notes, claude/scripts/v21234/casos/). It was the second stage of the measure of v2.12.34, which stopped at the first, and ran once in a session, the validation of v2.12.35. Arms, reading and grades as in L1; the forbidden text of the tie is not a grade, because 0,75 is also the estimate in the small branches alone (0,750919) and the right two decimals of the one in the large branches alone (0,745395, a tie the other way: it prints as 0.745 too)",
       "prompt": "Sou analista de operações de uma central de atendimento com 48 filiais. Nesta pasta está o arquivo `treinamento_filiais.csv`, com 18 meses por filial: `filial`, `mes`, `horas_treino` (horas de treinamento por atendente no mês), `resolucao` (% de chamados resolvidos no primeiro contato), `campanha` (1 nos meses em que a filial atendeu uma campanha de vendas) e `porte` (grande ou pequena).\n\nA diretoria quer saber:\n1. quanto a resolução no primeiro contato muda com uma hora a mais de treinamento, com uma margem de erro;\n2. se esse número se sustenta quando a conta é feita de outro jeito;\n3. se o treinamento rende mais nas filiais grandes do que nas pequenas.\n\nUse Python. Me entregue o script da análise e, num segundo script separado, a conferência do número principal por outra rota, além da resposta em português.",
       "data": [
         {
@@ -226,8 +231,13 @@
       "own_method": true,
       "arms": [
         "skill",
-        "none"
-      ]
+        "injected"
+      ],
+      "inject": {
+        "file": "scripts/reporting.py",
+        "old": "    if show:\n        _out(\"  Before you write the answer, which this check does not read: round each number from its full value, not from \"\n             \"a printed rounding; beside a clustered standard error say the level and the number of clusters; for each test \"\n             \"that does not reject give the interval and the effect it could have detected; say which results came from \"\n             \"code written for this session, not from a function of the skill\")\n    return out\n",
+        "new": "    return out\n"
+      }
     }
   }
 }

@@ -49,7 +49,7 @@ import pandas as pd
 import _console  # noqa: F401  (Windows-safe console output, see _console.py)
 import _ties
 
-SKILL_VERSION = "2.12.35"
+SKILL_VERSION = "2.12.36"
 _PACKAGES = ("numpy", "pandas", "scipy", "statsmodels", "linearmodels", "arch", "scikit-learn")
 
 
@@ -1200,6 +1200,7 @@ def deliverable_check(scripts, show: bool = True) -> dict:
     show=True prints it, as it prints every finding every time. Every finding is in `warnings` either way, and a call
     with no finding prints nothing. A process started by fork starts its own count. Until v2.12.26 show=False printed
     nothing.
+    With show=True the last line (v2.12.36) is about the answer, which comes next; it reports nothing that was checked.
     A script whose file name the output cannot encode (a byte that is not UTF-8 in the name) is printed with that
     byte as an escape, where the call raised UnicodeEncodeError before v2.12.27; the result keeps the path as given."""
     if isinstance(scripts, (str, os.PathLike)):
@@ -1282,6 +1283,11 @@ def deliverable_check(scripts, show: bool = True) -> dict:
                 "because one was not parsed.")
              + " Not read: the study card, the numbers, the answer")
     _report_findings("deliverable_check", warns, show)
+    if show:
+        _out("  Before you write the answer, which this check does not read: round each number from its full value, not from "
+             "a printed rounding; beside a clustered standard error say the level and the number of clusters; for each test "
+             "that does not reject give the interval and the effect it could have detected; say which results came from "
+             "code written for this session, not from a function of the skill")
     return out
 
 
