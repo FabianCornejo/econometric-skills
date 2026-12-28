@@ -23,7 +23,7 @@ Since v2.12.24 a round has arms, and each transcript gets more layers, all witho
 
     arms    "skill": the copy of this repository's plugin, as before. "none": the same prepared folder with no plugin
             (no --plugin-dir; the installed plugin and the copy of the skill synced from the Claude app are off in the
-            folder's settings), to measure what the skill adds. "injected": a copy of the plugin in which one line is
+            folder's settings), to measure what the skill adds. "injected": a copy of the plugin in which one text is
             replaced as the case says ("inject": file, old, new; `old` must be there exactly once), to force a path a
             clean session never takes, such as a fit that does not converge. The package (dist/) is never touched.
     valid   the isolation, read from the session's own `init` event and from what its scripts printed (in "skill"
@@ -628,17 +628,31 @@ def plan(cases: list[str], runs: int, arms: dict | None = None) -> list[tuple]:
 
 def write_injected_copy(src: Path, dst: Path, inject: dict) -> dict:
     """A copy of the plugin copy `src` with one replacement: in inject["file"] (relative to the plugin), the text
-    inject["old"], which must be there exactly once, becomes inject["new"]. Returns the file and the SHA-256 of it
-    before and after. Nothing else differs from `src`."""
+    inject["old"], which must be there exactly once, becomes inject["new"]; a text not found in a file that has CRLF
+    line ends is looked for again with CRLF, and the new text takes the line ends of the text it replaces (v2.12.34;
+    a text with no line end in it has none to give, and the new text goes in as written). Returns the file and the SHA-256 of it before and after. Nothing else
+    differs from `src`."""
     shutil.copytree(src, dst, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
     target = dst / inject["file"]
     raw = target.read_bytes()
     text = raw.decode("utf-8")
-    n = text.count(inject["old"])
+    old, new = inject["old"], inject["new"]
+    n = text.count(old)
+    if n == 0 and "\r\n" in text:
+        # v2.12.34: a checkout with CRLF line ends (Windows, core.autocrlf). The case's text has LF, and one of more
+        # than one line was not found in such a file: it is looked for again with CRLF
+        old = old.replace("\r\n", "\n").replace("\n", "\r\n")
+        n = text.count(old)
+    if n == 1 and "\n" in old:   # the new text takes the line ends of the text it replaces, whichever way it was written
+        at = text.index(old)
+        half = old.startswith("\n") and text[at - 1:at] == "\r"   # old begins at the LF of a CRLF: its CR stays in the file
+        new = new.replace("\r\n", "\n")
+        if half or "\r\n" in old:
+            new = new.replace("\n", "\r\n")[1 if half and new.startswith("\n") else 0:]
     if n != 1:
         raise ValueError(f"inject: the text to replace is {n} times in {inject['file']} (it must be there once): "
                          "the plugin changed, rewrite the case")
-    target.write_bytes(text.replace(inject["old"], inject["new"]).encode("utf-8"))
+    target.write_bytes(text.replace(old, new).encode("utf-8"))
     return {"file": inject["file"], "sha256_before": hashlib.sha256(raw).hexdigest(),
             "sha256_after": hashlib.sha256(target.read_bytes()).hexdigest()}
 

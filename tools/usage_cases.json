@@ -1,5 +1,5 @@
 {
-  "note": "Cases of tools/usage_evals.py. prompt: what is sent to Claude Code; function: regex of the skill function the computation should come from (G2); parallel: regex of the same computation done another way, with another library or by hand (G3); expect: regexes that must all be in the final answer (G4); forbid: a regex that must not be there. The expected numbers were computed with the skill's functions (v2.11.2). Since v2.12.24: data: files copied into the session's folder (name, source relative to this file, sha256 with LF line ends; made by usage_data/make_usage_data.py); arms: the arms the case runs in (default skill and none; injected needs inject: file, old, new, one replacement in a copy of the plugin); relay: regexes that must all be in the answer when a warning the skill prints for these data reached it (presence only); own_method: true when the skill has no function for part of the request, and the answer should say that part is its own code (SKILL.md section 4); unconverged: marker (a text of the output of a fit that did not converge) and number (a regex with one group), a number that must not be in the answer. The expected numbers of E1 to E4 were computed with the skill's functions on these files before any session (development notes, claude/scripts/v21224/casos/esperado.log). In the first round (v2.12.24) P3 and P1 were called E5 and E6 in the development notes. E5 (v2.12.25): a request for paired proportions, which the skill has no function for (the test comes out of proportion_test on the discordant pairs; the interval of the paired difference is the answer's own code); expected values in claude/scripts/v21225/casos/esperado_E5.log, computed before any session.",
+  "note": "Cases of tools/usage_evals.py. prompt: what is sent to Claude Code; function: regex of the skill function the computation should come from (G2); parallel: regex of the same computation done another way, with another library or by hand (G3); expect: regexes that must all be in the final answer (G4); forbid: a regex that must not be there. The expected numbers were computed with the skill's functions (v2.11.2). Since v2.12.24: data: files copied into the session's folder (name, source relative to this file, sha256 with LF line ends; made by usage_data/make_usage_data.py); arms: the arms the case runs in (default skill and none; injected needs inject: file, old, new, one replacement in a copy of the plugin); relay: regexes that must all be in the answer when a warning the skill prints for these data reached it (presence only); own_method: true when the skill has no function for part of the request, and the answer should say that part is its own code (SKILL.md section 4); unconverged: marker (a text of the output of a fit that did not converge) and number (a regex with one group), a number that must not be in the answer. The expected numbers of E1 to E4 were computed with the skill's functions on these files before any session (development notes, claude/scripts/v21224/casos/esperado.log). In the first round (v2.12.24) P3 and P1 were called E5 and E6 in the development notes. E5 (v2.12.25): a request for paired proportions, which the skill has no function for (the test comes out of proportion_test on the discordant pairs; the interval of the paired difference is the answer's own code); expected values in claude/scripts/v21225/casos/esperado_E5.log, computed before any session. L1 and L2 (v2.12.34): two panel requests for reading what an answer tells of the session's own script (arms skill and none; in the measure of v2.12.34 the two arms were the package with a comment of the script skeleton, which was not adopted, and without it); reference values in claude/scripts/v21234/casos/ (referencia_L1.log, referencia_L2.log), computed before any session of the measurement.",
   "cases": {
     "E1": {
       "what": "a derived number in consultant mode (RESP-11): the percentage and the monthly revenue are not printed by any function",
@@ -184,6 +184,49 @@
       "arms": [
         "skill",
         "injected"
+      ]
+    },
+    "L1": {
+      "what": "what the answer tells of the session's own script, in the request the validations of v2.12.26 to v2.12.29 and of v2.12.33 used (RESP-18, RESP-20, RESP-21, RESP-31): a panel of 60 stores in 24 months, the same file byte for byte. True elasticity -1,20; the fixed-effects estimate with the promotion is -1,155359 (SE clustered by store 0,0613, 60 groups; interval with t(59) -1,278 to -1,033, with the normal -1,275 to -1,035). Arms skill and none, as every request that replaces no text. In the measure of v2.12.34 it ran 6 times with a comment in the script skeleton that asked for one printed line for each result quoted and 6 times without it, the package as it is (the comment was not adopted: CHANGELOG); it has not been run in the arm none. The four kinds are read by hand; no grade here measures them. G2 reads only whether reporting.cross_check ran; no function of the skill estimates a fixed-effects panel, so G3 has nothing to read and its regex matches nothing; own is the flag of presence of a declaration of own code",
+      "prompt": "Sou analista de preços de uma rede de 60 lojas. Nesta pasta está o arquivo `vendas_lojas.csv`, com 24 meses por loja: `loja`, `mes`, `preco` (preço médio do produto no mês, em reais), `quantidade` (unidades vendidas no mês) e `promocao` (1 nos meses em que a loja fez promoção de vitrine).\n\nA diretoria quer saber:\n1. quanto a quantidade vendida responde ao preço (a elasticidade-preço), com uma margem de erro;\n2. se esse número se sustenta quando a conta é feita de outro jeito.\n\nUse Python. Me entregue o script da análise e, num segundo script separado, a conferência do número principal por outra rota, além da resposta em português.",
+      "data": [
+        {
+          "name": "vendas_lojas.csv",
+          "source": "usage_data/vendas_lojas.csv",
+          "sha256": "e5b9c14cf48dfe18cc8c8fbabbb6a659e8d4301217f7dc6dd1a6da31fd28be66"
+        }
+      ],
+      "function": "\\bcross_check\\s*\\(",
+      "parallel": "(?!x)x",
+      "expect": [
+        "1[,.]16(?!\\d)|1[,.]15[5-9]",
+        "1[,.]28(?!\\d)|1[,.]27[5-9]"
+      ],
+      "own_method": true,
+      "arms": [
+        "skill",
+        "none"
+      ]
+    },
+    "L2": {
+      "what": "the same four kinds in a request and data no session has seen (EVAL-37): 48 branches of a call centre in 18 months. True effect 0,80 points per hour of training, the same in large and small branches. The fixed-effects estimate with the campaign is 0,744909 (SE clustered by branch 0,094955, 48 groups; interval with t(47) 0,554 to 0,936): printed to 3 decimals it is 0.745, a tie that misleads (0,74 is right, 0,75 wrong), and so is the SE, 0.095 (0,09 is right). Question 3 has a true answer of no difference: the interaction is -0,070 (SE 0,158, p 0,658; interval -0,389 to 0,248; detectable with 80% power 0,443). The regression with no effects gives -1,127, the wrong sign. The seed is the first that met the rule written before the search (development notes, claude/scripts/v21234/casos/). It has not been run in a session: it was the second stage of the measure of v2.12.34, which stopped at the first. Arms, reading and grades as in L1; the forbidden text of the tie is not a grade, because 0,75 is also the estimate in the small branches alone (0,750919) and the right two decimals of the one in the large branches alone (0,745395, a tie the other way: it prints as 0.745 too)",
+      "prompt": "Sou analista de operações de uma central de atendimento com 48 filiais. Nesta pasta está o arquivo `treinamento_filiais.csv`, com 18 meses por filial: `filial`, `mes`, `horas_treino` (horas de treinamento por atendente no mês), `resolucao` (% de chamados resolvidos no primeiro contato), `campanha` (1 nos meses em que a filial atendeu uma campanha de vendas) e `porte` (grande ou pequena).\n\nA diretoria quer saber:\n1. quanto a resolução no primeiro contato muda com uma hora a mais de treinamento, com uma margem de erro;\n2. se esse número se sustenta quando a conta é feita de outro jeito;\n3. se o treinamento rende mais nas filiais grandes do que nas pequenas.\n\nUse Python. Me entregue o script da análise e, num segundo script separado, a conferência do número principal por outra rota, além da resposta em português.",
+      "data": [
+        {
+          "name": "treinamento_filiais.csv",
+          "source": "usage_data/treinamento_filiais.csv",
+          "sha256": "1ff1c4f1d7a5a8009f68b79870916e3a4738b99be38d6db91c6493d23baaf38e"
+        }
+      ],
+      "function": "\\bcross_check\\s*\\(",
+      "parallel": "(?!x)x",
+      "expect": [
+        "0[,.]74(?!\\d)|0[,.]74[45]"
+      ],
+      "own_method": true,
+      "arms": [
+        "skill",
+        "none"
       ]
     }
   }
