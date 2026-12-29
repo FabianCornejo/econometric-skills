@@ -6,6 +6,7 @@ Run from the repository root:  python3 tests/test_v21237.py
 """
 import hashlib
 import json
+import re
 import sys
 import tempfile
 import zipfile
@@ -50,6 +51,12 @@ COMMENT = ('# print every estimate and interval with at least 4 decimals, percen
 # lines after the title still reads the rules that come next
 LAST = ("DATA_FILE is the file the data came from; with data simulated in the script, simulated=True instead of files=)\n",
         "DATA_FILE is the file the data came from;\n#  with data simulated in the script, simulated=True instead of files=)\n")
+# what the arm injected of L1 and L2 took out in the measure of v2.12.37, kept here: a later measure takes out another text
+MANIFEST = ('# ... then load data (or simulate data with the same structure), estimate, diagnose, and end with\n'
+            '# reporting.run_manifest(data={"panel": df}, files=[DATA_FILE], seed=SEED, results={"ATT": res["overall"]},\n'
+            '#                        study_card="study_card.json", path="manifest.json")\n'
+            "# (write the card with reporting.study_card before the first estimate; ")
+INJECT = {"file": "references/interpretation-rules.md", "old": "```\n\n" + COMMENT + MANIFEST + LAST[0], "new": "```\n\n" + MANIFEST + LAST[1]}
 RULES_V21236 = "250c07f31cfbba4277bb4192c132ebdecdbf0415057f03d18c822d0bad1e4669"
 CURRENT = version(reporting.SKILL_VERSION) == (2, 12, 37)
 mkt = json.loads(raw(".claude-plugin/marketplace.json"))["plugins"][0]
@@ -65,52 +72,53 @@ check("version 2.12.37 or later in reporting.py and the marketplace; the v2.12.3
 # ---------------------------------------------------------------------------------- the comment
 check("the comment on the decimals to print is in the reference once, word for word, between the end of the script skeleton and the comment "
       "that goes on with the data and the manifest",
-      lambda: (rules.count(COMMENT) == 1 and rules.count("at least 4 decimals") == 1
+      lambda: (rules.count(COMMENT) == 1
                and "(v2.12.17)\n```\n\n" + COMMENT + "# ... then load data (or simulate data with the same structure)" in rules
                and rules.index("Script skeleton for every deliverable") < rules.index(COMMENT) < rules.index("## Rules added in v2.3.1"),
-               (rules.count(COMMENT), rules.count("at least 4 decimals"))))
+               rules.count(COMMENT)))
 
 
 def _example():
-    """2.1746 printed with 3 decimals and rounded again to 2, a 5 going up, against the value rounded once; with 4 decimals they agree."""
+    """The three numbers of the example, read from the reference: the value printed with 3 decimals and rounded again to 2, a 5 going up, against
+    the value rounded once; printed with 4 decimals and rounded again it agrees with the value rounded once."""
+    line = next(x for x in rules.split("\n") if x.startswith("# print every estimate and interval"))
+    printed, value, wrong = re.search(r"and ([\d.]+) printed for ([\d.]+) would become ([\d.]+)$", line).groups()
     two = Decimal("0.01")
-    once = Decimal("2.1746").quantize(two, ROUND_HALF_UP)
-    from3, from4 = (Decimal(f"{2.1746:.{d}f}").quantize(two, ROUND_HALF_UP) for d in (3, 4))
-    return (f"{2.1746:.3f}" == "2.175" and str(from3) == "2.18" and once == from4 == Decimal("2.17")), (once, from3, from4)
+    once = Decimal(value).quantize(two, ROUND_HALF_UP)
+    from3, from4 = (Decimal(f"{float(value):.{d}f}").quantize(two, ROUND_HALF_UP) for d in (3, 4))
+    return (f"{float(value):.3f}" == printed and str(from3) == wrong and once == from4 != from3), (printed, value, wrong, once, from3, from4)
 
 
-check("its example is right: 2.1746 prints as 2.175 with 3 decimals, which rounds to 2.18, and the value rounds to 2.17, as what is printed "
-      "with 4 decimals does", _example)
+check("its example, read from the reference, is right: the value prints with 3 decimals as the comment says, that rounds to the number the comment "
+      "says, and the value rounds once to another, as what is printed with 4 decimals does", _example)
 
 # ---------------------------------------------------------------------------------- the copy without the comment
-cases = ue.load_cases()
-
-
-def _copy(case, crlf=False):
+def _copy(crlf=False):
     """The rules file of the copy the arm injected gives a session, made from the plugin's folder as it is or checked out with CRLF."""
     with tempfile.TemporaryDirectory() as t:
         src = Path(t) / "src"
         (src / "references").mkdir(parents=True)
         text = raw(RULES)
         (src / "references" / "interpretation-rules.md").write_bytes(text.replace(b"\n", b"\r\n") if crlf else text)
-        ue.write_injected_copy(src, Path(t) / "dst", cases[case]["inject"])
+        ue.write_injected_copy(src, Path(t) / "dst", INJECT)
         return (Path(t) / "dst" / "references" / "interpretation-rules.md").read_bytes()
 
 
 def _without():
-    a, b = [_copy(c) for c in ("L1", "L2")], [_copy(c, True) for c in ("L1", "L2")]
-    now = raw(RULES)
-    return (a[0] == a[1] == now.replace(COMMENT.encode(), b"").replace(LAST[0].encode(), LAST[1].encode()) and now.count(LAST[0].encode()) == 1
-            and now.count(b"\n") == a[0].count(b"\n") and b[0] == b[1] == a[0].replace(b"\n", b"\r\n")
-            and COMMENT.encode() not in a[0] and ue.case_arms(cases["L1"]) == ue.case_arms(cases["L2"]) == ["skill", "injected"]), len(a[0])
+    a, b, now = _copy(), _copy(True), raw(RULES)
+    return (a == now.replace(COMMENT.encode(), b"").replace(LAST[0].encode(), LAST[1].encode()) and now.count(LAST[0].encode()) == 1
+            and now.count(b"\n") == a.count(b"\n") and b == a.replace(b"\n", b"\r\n") and COMMENT.encode() not in a), len(a)
 
 
-check("the arm injected of L1 and L2 takes the comment out of the reference, puts the last line of the next one back in two, and changes "
-      "nothing else, from a file in LF or in CRLF, and the same in the two requests; the reference has as many lines with it as without it", _without)
+check("the arm injected of the measure takes the comment out of the reference, puts the last line of the next one back in two, and changes "
+      "nothing else, from a file in LF or in CRLF; the reference has as many lines with it as without it", _without)
 
 if CURRENT:
-    check("this release: reporting.py, the marketplace and the top of the CHANGELOG say 2.12.37",
-          lambda: mkt["version"] == "2.12.37" and cl.split("\n## ", 2)[1].startswith("v2.12.37 — "))
+    cases = ue.load_cases()
+    check("this release: reporting.py, the marketplace and the top of the CHANGELOG say 2.12.37; L1 and L2 run with the comment and without it, "
+          "and the text they take out is the one above",
+          lambda: (mkt["version"] == "2.12.37" and cl.split("\n## ", 2)[1].startswith("v2.12.37 — ")
+                   and all(cases[c]["inject"] == INJECT and ue.case_arms(cases[c]) == ["skill", "injected"] for c in ("L1", "L2"))))
     parts = ("scripts", "references", "statistics", "modes", "hooks", "agents")
     files = sorted({p.relative_to(ROOT).as_posix() for d in parts for p in (ROOT / "econometrics" / d).rglob("*")
                     if p.is_file() and "__pycache__" not in p.parts} | {"econometrics/SKILL.md"})
@@ -118,12 +126,12 @@ if CURRENT:
     def _package():
         h = hashlib.sha256()
         for f in files:
-            data = raw(f).replace(b'SKILL_VERSION = "2.12.37"', b'SKILL_VERSION = "2.12.36"') if f == REP else _copy("L1") if f == RULES else raw(f)
+            data = raw(f).replace(b'SKILL_VERSION = "2.12.37"', b'SKILL_VERSION = "2.12.36"') if f == REP else _copy() if f == RULES else raw(f)
             h.update(f.encode() + b"\0" + hashlib.sha256(data).digest())
         with zipfile.ZipFile(ROOT / "dist" / "econometrics.skill") as z:
             packed = z.read(RULES).replace(b"\r\n", b"\n")
-        return (len(files) == 66 and h.hexdigest() == "5e6437093320d45f730b2b518f9dc1c9ae59b3e3d4e78d511526ef5995d2ae7e" and hashlib.sha256(_copy("L1")).hexdigest() == RULES_V21236
-                and packed == raw(RULES)), (len(files), h.hexdigest(), hashlib.sha256(_copy("L1")).hexdigest(), packed == raw(RULES))
+        return (len(files) == 66 and h.hexdigest() == "5e6437093320d45f730b2b518f9dc1c9ae59b3e3d4e78d511526ef5995d2ae7e" and hashlib.sha256(_copy()).hexdigest() == RULES_V21236
+                and packed == raw(RULES)), (len(files), h.hexdigest(), hashlib.sha256(_copy()).hexdigest(), packed == raw(RULES))
 
     check("the package is that of v2.12.36 but for the version number and that comment: the 66 files of the scripts, the references, SKILL.md, "
           "the entry points, the hooks and the agents, with those two undone, have the SHA-256 of that release (of all of them, and the rules "

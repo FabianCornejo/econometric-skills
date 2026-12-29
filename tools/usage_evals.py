@@ -17,8 +17,11 @@ folder per session, and grades each transcript without a model:
         here-document, Python code that opens the file to write, sed -i): "G2_shell" marks a G2 that rests on such a text.
         What a command of that kind leaves in the file is not worked out, but for a here-document that is the whole
         file: a call it took out still counts, so read those transcripts by hand. So does a file of the tool Write that the
-        shell wrote to afterwards: the text of the Write still counts, and the G2 is marked. A loop that names a file counts
-        as running it when the command runs Python. A "no" can be false too, and the list is not complete: a draft that cp, mv
+        shell wrote to afterwards: the text of the Write still counts, and the G2 is marked. The mark is a hint, not a
+        proof (v2.12.37): any command that sends something to a file and names the script gets it, also one that only runs
+        it (python a.py > out.txt, | tee, | Out-File), and it stays for the runs that follow; it is missing after sed -Ei, sed
+        '...' -i a.py, sed -i on a pattern, cat >| a.py, open("a.py", "r+") and a script of the tool Write that rewrites
+        another. A loop that names a file counts as running it when the command runs Python. A "no" can be false too, and the list is not complete: a draft that cp, mv
         or Copy-Item puts in place, a file changed by perl -i, git apply, fileinput or os.replace, a name in a variable, a
         PowerShell foreach, a loop over a pattern (*.py) or while read, New-Item -Value, uv run, python -m, a shell script
         that runs the file, a script imported by the one that runs, and a script joined from pieces that the same command
