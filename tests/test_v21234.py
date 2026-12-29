@@ -94,9 +94,10 @@ check("the script skeleton and the comment lines after it are a Python file with
 
 # ---------------------------------------------------------------------------------- 2. the two requests and their data
 cases = ue.load_cases()
-check("L1 and L2 run with the plugin and without it, as every request that replaces no text of the plugin (the comment "
-      "they measured with the arm injected is not in the package), and are marked as requests with own code",
-      lambda: (all(ue.case_arms(cases[c]) == ["skill", "none"] and "inject" not in cases[c] and cases[c].get("own_method") is True
+check("L1 and L2 run with the plugin, and without it or, when they replace a text (since v2.12.36), in the arm injected; what "
+      "they replace is not the comment of this version, which is not in the package; both are marked as requests with own code",
+      lambda: (all(ue.case_arms(cases[c]) == ["skill", "injected" if "inject" in cases[c] else "none"] and cases[c].get("own_method") is True
+                   and not any(x in json.dumps(cases[c].get("inject", {}), ensure_ascii=False) for x in ("Print one line for each result", "A test that does not reject prints"))
                    for c in ("L1", "L2")), {c: (ue.case_arms(cases[c]), "inject" in cases[c]) for c in ("L1", "L2")}))
 check("the data of L1 and L2 are the files the generator writes from its seeds, with the SHA-256 the cases give; L1's "
       "is the file of the validation sessions of v2.12.26 to v2.12.29 and of v2.12.33",
@@ -180,7 +181,7 @@ def _l2():
         f"interaction is {comma(v['inter'], 3)} (SE {comma(v['se_inter'], 3)}, p {comma(v['p_inter'], 3)}; interval "
         f"{comma(v['inter'] - tc * v['se_inter'], 3)} to {comma(v['inter'] + tc * v['se_inter'], 3)}; detectable with 80% "
         f"power {comma((1.959964 + 0.841621) * v['se_inter'], 3)})", f"gives {comma(v['simple'], 3)}, the wrong sign", "48 groups",
-        "It has not been run in a session", f"small branches alone ({comma(v['small'], 6)})",
+        "ran once in a session, the validation of v2.12.35", f"small branches alone ({comma(v['small'], 6)})",
         f"large branches alone ({comma(v['large'], 6)}, a tie the other way"))
     e0 = re.compile(cases["L2"]["expect"][0])
     return (said and (v["n"], v["G"], v["big"]) == (864, 48, 24) and round(v["b"], 6) == 0.744909
@@ -195,7 +196,7 @@ def _l2():
 check("L2: the fixed-effects estimate of the file, with the campaign, is 0.744909 with 48 branches, 24 of them large, and "
       "864 rows; it and its SE print to 3 decimals as ties that mislead (0.745 for 0.74, 0.095 for 0.09); the interaction "
       "with the size does not reject and the regression with no effects has the wrong sign; the note of the case gives "
-      "each of these numbers as computed here and says that the request has not been run; the estimate in the large "
+      "each of these numbers as computed here and says that the request ran once; the estimate in the large "
       "branches alone, 0.745395, is a tie the other way (0,75 is right there), also in the note; the expected text "
       "takes 0,74 and refuses 0,75 and 0,749", _l2)
 
