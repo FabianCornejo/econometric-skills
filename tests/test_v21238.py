@@ -104,13 +104,16 @@ check("the call the sentence shows runs as written (estimate, se, df) and prints
 def _noncentral_calls():
     found = []
     for path in sorted((ROOT / "econometrics" / "scripts").glob("*.py")):
-        for m in re.finditer(r"\b(?:nct|ncx2|ncf)\s*[.(]|\bimport\b[^\n]*\b(?:nct|ncx2|ncf)\b", path.read_text(encoding="utf-8")):
+        for m in re.finditer(r"\b(?:nct|ncx2|ncf|nctdtr\w*|ncfdtr\w*|chndtr\w*|TTestIndPower|TTestPower|FTestAnovaPower|FTestPower|GofChisquarePower)\b"
+                             r"|statsmodels\.stats\.power", path.read_text(encoding="utf-8")):
             found.append((path.name, m.group(0)))
     return not found and len(list((ROOT / "econometrics" / "scripts").glob("*.py"))) >= 20, found
 
 
-check("no script of the package calls scipy's noncentral distributions (nct, ncx2, ncf): the power of the t tests is the integral of "
-      "inference.py for the three alternatives, also for 'greater', where scipy 1.18.1's upper tail showed no defect", _noncentral_calls)
+check("no script of the package has the name of a noncentral distribution of scipy (nct, ncx2, ncf, the nctdtr family of scipy.special) "
+      "or of a power class of statsmodels, which rest on them: the power of the t tests is the integral of inference.py for the three "
+      "alternatives, also for 'greater', where scipy 1.18.1's upper tail showed no defect. It reads names: a call built at run time "
+      "(getattr) is not seen", _noncentral_calls)
 
 
 def _marked(cmd):
@@ -120,14 +123,17 @@ def _marked(cmd):
 
 
 check("the docstring of tools/usage_evals.py on the mark of a script the shell may have rewritten says what the code does: a command that "
-      "sends its output to a file with >, >>, | tee or | Out-File gets it, one that uses 2>, 1> or &>, or /dev/null, or that only runs the "
-      "script, does not",
+      "sends its output to a file with >, >>, | tee or | Out-File gets it, and so do | Set-Content, | Tee-Object, | tee /dev/null and "
+      "> NUL; one that uses 2>, 1> or &>, or > to /dev/null or to $null, or that only runs the script, does not",
       lambda: ([_marked(c) for c in ("python a.py > out.txt", "python a.py >> log.txt", "python a.py | tee out.txt",
-                                     "python a.py | Out-File out.txt", "python a.py 2>&1 | tee o.txt")] == [True] * 5
+                                     "python a.py | Out-File out.txt", "python a.py 2>&1 | tee o.txt", "python a.py | Set-Content out.txt",
+                                     "python a.py | Tee-Object out.txt", "python a.py | tee /dev/null", "python a.py > NUL")] == [True] * 9
                and [_marked(c) for c in ("python a.py 2> err.txt", "python a.py 1> o.txt", "python a.py &> all.txt",
-                                         "python a.py > /dev/null", "python a.py")] == [False] * 5
+                                         "python a.py > /dev/null", "python a.py > $null", "python a.py >/dev/null 2>&1",
+                                         "python a.py")] == [False] * 7
                and "with >, >>, | tee or | Out-File and names the script gets" in " ".join((ue.__doc__ or "").split())
-               and "with 2>, 1> or &>, or to /dev/null, does not" in " ".join((ue.__doc__ or "").split())))
+               and "so do | Set-Content, | Tee-Object, | tee /dev/null and > NUL" in " ".join((ue.__doc__ or "").split())
+               and "with 2>, 1> or &>, or with > to /dev/null or to $null, does not" in " ".join((ue.__doc__ or "").split())))
 
 if CURRENT:
     cases = ue.load_cases()
@@ -187,23 +193,44 @@ if CURRENT:
                     "                else:\n"
                     "                    pw = stats.nct.cdf(-stats.t.ppf(1 - alpha, df), df, nc)\n")
 
+    N_DOC = ('not "what is the truth".\n'
+             "    The search goes up to max_n, included (v2.12.38: it used to stop at the last power of 2 below it); a\n"
+             "    ValueError says so when no n up to max_n reaches the power. The printed line gives the target power with up\n"
+             '    to 4 significant digits (99.9%, not 100%)."""\n')
+    N_SEARCH = ("    while f(hi) < power:\n"
+                "        if hi >= max_n:\n"
+                '            raise ValueError(f"power {power} not reached with n up to max_n = {max_n}")\n'
+                "        lo, hi = hi, min(hi * 2, max_n)\n")
+    N_SEARCH_V21237 = ("    while f(hi) < power:\n"
+                       "        lo, hi = hi, hi * 2\n"
+                       "        if hi > max_n:\n"
+                       '            raise ValueError(f"power {power} not reached below n = {max_n}")\n')
+    N_LINE = ('        print(f"\\nTo detect a difference of {effect:g} (d = {effect / sd:.3g}) with power {_pct(power)} at alpha "\n'
+              "              f\"{alpha:g}: n = {out['n']} {unit} (power {out['power']:.4g})\")\n")
+    N_LINE_V21237 = ('        print(f"\\nTo detect a difference of {effect:g} (d = {effect / sd:.3f}) with power {power:.0%} at alpha "\n'
+                     "              f\"{alpha:g}: n = {out['n']} {unit} (power {out['power']:.3f})\")\n")
+
     def _inference_only_adds():
         """inference.py against v2.12.37's, kept here as the SHA-256 of what is left when what this release did is undone: the function
         with its integral and its helpers, two lines of the module's list, the import of optimize and special, the helper of the version;
-        and, in power_curve, the lines of the t power and a sentence of its docstring."""
+        in power_curve, the lines of the t power and a sentence of its docstring; in n_for_power, the search, the printed line and a
+        sentence of its docstring."""
         a, b = src.index("\n\n_DET_X, _DET_W = "), src.index("\n\ndef adjust_pvalues(")
         old = src[:a] + src[b:]
         for now, before in (("from scipy import optimize, special, stats\n", "from scipy import stats\n"), (LISTED, ""),
                             ("def _skill_version():\n    from reporting import SKILL_VERSION\n    return SKILL_VERSION\n\n\n", ""),
-                            (CURVE_DOC, "The t power uses the noncentral t distribution, exact under normality.\n"), (CURVE, CURVE_V21237)):
+                            (CURVE_DOC, "The t power uses the noncentral t distribution, exact under normality.\n"), (CURVE, CURVE_V21237),
+                            (N_DOC, 'not "what is the truth"."""\n'), (N_SEARCH, N_SEARCH_V21237), (N_LINE, N_LINE_V21237)):
             if old.count(now) != 1:
                 return False, now
             old = old.replace(now, before)
         return hashlib.sha256(old.encode()).hexdigest() == "29d9c1581a1738b1e6b84ba4059c57ffcaee6d2636c688fea7a14c34479bb6e5", hashlib.sha256(old.encode()).hexdigest()
 
-    check("inference.py changed in two places: it gained the function, with its integral, its helpers, its two lines in the module's list, an "
-          "import and the version helper; and in power_curve the integral took the place of scipy's noncentral t (the lines of the t power "
-          "and one sentence of its docstring, kept here as they were). With both undone it is the file of v2.12.37 (SHA-256)",
+    check("inference.py changed in three places: it gained the function, with its integral, its helpers, its two lines in the module's list, "
+          "an import and the version helper; in power_curve the integral took the place of scipy's noncentral t (the lines of the t power "
+          "and one sentence of its docstring, kept here as they were); and in n_for_power the search goes up to max_n and the printed line "
+          "gives the target as given (four lines of each, and a sentence of the docstring). With the three undone it is the file of "
+          "v2.12.37 (SHA-256)",
           _inference_only_adds)
 else:
     print("SKIP the three places, the texts and the files of v2.12.37: a later release is current")

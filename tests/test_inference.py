@@ -28,11 +28,22 @@ from scipy import integrate, stats
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "econometrics" / "scripts"))
+ok = []
+
+
+def _stopped(kind, error, tb):
+    """An error outside a check (the import of the module, or a call with an accepted value that came to be refused) leaves a FAIL
+    line and the final line, as a failed check does; the exit code is 1 either way (reviews r1 and r2 of v2.12.38)."""
+    import traceback
+    traceback.print_exception(kind, error, tb)
+    print(f"FAIL the file ran to its end: {kind.__name__}: {error}")
+    print(f"\n{sum(ok)}/{len(ok) + 1} checks passed")
+
+
+sys.excepthook = _stopped
 import _console  # noqa: E402,F401
 import inference as inf  # noqa: E402
 import reporting  # noqa: E402
-
-ok = []
 
 
 def check(name, cond, info=""):
@@ -45,18 +56,6 @@ def check(name, cond, info=""):
         cond, info = cond
     ok.append(bool(cond))
     print(("PASS " if cond else "FAIL ") + name, "" if cond else info)
-
-
-def _stopped(kind, error, tb):
-    """A call outside a check that raises (an accepted value that came to be refused, say) leaves a FAIL line and the final line, as a
-    failed check does; the exit code is 1 either way (review r1 of v2.12.38)."""
-    import traceback
-    traceback.print_exception(kind, error, tb)
-    print(f"FAIL the file ran to its end: {kind.__name__}: {error}")
-    print(f"\n{sum(ok)}/{len(ok) + 1} checks passed")
-
-
-sys.excepthook = _stopped
 
 
 def same(mine, theirs, tol):
@@ -382,11 +381,15 @@ REFUSED = {"se 0": lambda: quiet(1.0, 0.0), "se negative": lambda: quiet(1.0, -0
            "df 1.0001e12": lambda: quiet(1.0, 1.0, df=1.0001e12), "df 1e306": lambda: quiet(1.0, 1.0, df=1e306),
            "a statistic that overflows": lambda: quiet(1e300, 1e-300, df=5), "se below the smallest normal float": lambda: quiet(0.0, 5e-320),
            "label of two lines": lambda: quiet(1.0, 1.0, label="price\nlagged"), "estimate masked": lambda: quiet(np.ma.masked, 1.0),
-           "se a time difference": lambda: quiet(1.0, np.timedelta64(1, "s")), "null a date": lambda: quiet(1.0, 1.0, null=np.datetime64("2026-01-01"))}
+           "se a time difference": lambda: quiet(1.0, np.timedelta64(1, "s")), "null a date": lambda: quiet(1.0, 1.0, null=np.datetime64("2026-01-01")),
+           "se 1e-310, estimate 0": lambda: quiet(0.0, 1e-310), "label ending in a line break": lambda: quiet(1.0, 1.0, label="price\n"),
+           "label with a carriage return": lambda: quiet(1.0, 1.0, label="price\rlagged"),
+           "label with a line separator": lambda: quiet(1.0, 1.0, label="price\u2028lagged"),
+           "estimate a masked 0-d array": lambda: quiet(np.ma.masked_array(0.3, mask=True), 1.0)}
 not_refused = [k for k, f in REFUSED.items() if not raises(f)]
 check(f"{len(REFUSED)} calls are refused with a ValueError of the function ('detectable_effect: ...'): se, estimate, null, df, alpha, power "
-      "and label out of what the docstring allows (a masked value, a date and a label of two lines among them), and values that overflow",
-      (not not_refused and len(REFUSED) == 39, not_refused))
+      "and label out of what the docstring allows (a masked value or 0-d array, a date, a subnormal standard error and a label "
+      "with any line break among them), and values that overflow", (not not_refused and len(REFUSED) == 44, not_refused))
 
 
 def _accepted():
@@ -401,13 +404,16 @@ def _accepted():
     return (all(np.isfinite(ends)) and all(v > 0 for v in ends) and max(abs(k / kinds[1] * 4 - 1) for k in kinds[2:] + kinds[:1]) <= 1e-7
             and abs(tiny["detectable"] / (det(59) * 5e-7) - 1) <= 1e-12 and np.isfinite(huge["detectable"])
             and [(r["alpha"], r["power"]) for r in single] == [(0.2, 0.999), (float(np.float32(0.001)), 0.5)]
-            and abs(single[0]["detectable"] / det(None, 0.2, 0.999) - 1) <= 1e-9), (ends, kinds, [(r["alpha"], r["power"]) for r in single])
+            and abs(single[0]["detectable"] / det(None, 0.2, 0.999) - 1) <= 1e-9
+            and quiet(np.ma.array(0.3), 1.0, show=False)[0]["estimate"] == 0.3
+            and quiet(0.3, 1.0, label="price\tlagged")[1].split("\n")[2].startswith("  price\tlagged: 0.30, 95% CI [")), (
+        ends, kinds, [(r["alpha"], r["power"]) for r in single])
 
 
 check("accepted: the ends of the ranges (alpha 0.001 and 0.2, power 0.5 and 0.999, df 1 and 1e12), also when alpha and power are a bound "
       "in single precision that falls outside (np.float32(0.2) is 0.2000000030 and np.float32(0.999) 0.9990000129: the result says 0.2 and "
-      "0.999); numpy, Decimal and Fraction numbers and 0-d arrays; a "
-      "standard error of 5e-7 and one of 1e300", _accepted)
+      "0.999); numpy, Decimal and Fraction numbers and 0-d arrays, a masked array with no mask too; a label with a tab, which is one "
+      "line; a standard error of 5e-7 and one of 1e300", _accepted)
 
 
 def _small_numbers_printed():
@@ -639,6 +645,120 @@ check("n_for_power returns the smallest n that reaches the power, by the integra
       "power at n is the target or more and at n - 1 below it, in 96 cells (one and two samples, two-sided and one-sided, effects 0.2 to "
       "0.8 SD, power 0.8 to 0.999, alpha 0.05 and 0.001); 329 a group for 0.5 SD with power 0.999 at alpha 0.001, where it returned 281 "
       "with scipy 1.18.1's noncentral t (power 0.9954)", _n_for_power)
+
+
+
+def _n_search():
+    z = statistics.NormalDist()
+    bad = []
+    for design, alt, e in [(d, a, e) for d in ("two_sample", "one_sample") for a in ("two-sided", "greater") for e in (3.0, 5.0, 10.0, 30.0)]:
+        r = inf.n_for_power(e, design=design, alternative=alt, show=False)
+        at = []
+        for n in (r["n"], r["n"] - 1):
+            df, nc = design_of(design, n, e)
+            c = stats.t.ppf(0.975, df) if alt == "two-sided" else stats.t.ppf(0.95, df)
+            at.append(tail_by_chi2(nc, df, c, alt == "two-sided") if df >= 1 else 0.0)
+        if not (at[0] >= 0.8 > at[1] and 2 <= r["n"] <= 4):
+            bad.append((design, alt, e, r["n"], at))
+    capped = [inf.n_for_power(0.43, max_n=m, show=False)["n"] for m in (86, 100, 127, 128, 10 ** 6)]
+    try:
+        inf.n_for_power(0.43, max_n=85, show=False)
+        refused = "no error"
+    except ValueError as err:
+        refused = str(err)
+    large = inf.n_for_power(0.004733, show=False)
+    crit = z.inv_cdf(0.975)
+
+    def z_power(n):                               # the two tails: the far one is 1e-6 here, and moves n by 2
+        return z.cdf(0.004733 * math.sqrt(n / 2) - crit) + z.cdf(-0.004733 * math.sqrt(n / 2) - crit)
+    nz = math.ceil(2 * ((crit + z.inv_cdf(0.8)) / 0.004733) ** 2)                 # one tail: an n that is enough for the z test
+    while z_power(nz - 1) >= 0.8:
+        nz -= 1                                   # the z test's smallest n; the t test needs it or 1 or 2 more
+    uneven = [inf.n_for_power(e, ratio=1.5, show=False) for e in (0.45, 0.5, 0.55, 0.6, 0.65, 0.7, 0.75, 0.8)]
+    return (not bad and capped == [86] * 5 and refused == "power 0.8 not reached with n up to max_n = 85"
+            and 524288 < nz <= large["n"] <= nz + 2 and z_power(nz) >= 0.8 > z_power(nz - 1)
+            and large["power"] >= 0.8 > curve(0.004733, large["n"] - 1)
+            and any(r["n"] % 2 for r in uneven) and all(r["n_total"] == r["n"] + math.ceil(1.5 * r["n"]) for r in uneven)), (
+        bad[:3], capped, refused, large["n"], nz, [(r["n"], r["n_total"]) for r in uneven])
+
+
+check("n_for_power searches from n = 2 up to max_n, included: with effects of 3 to 30 SD the n is 2 to 4 and the smallest by the integral "
+      "of this test (16 cells); 0.43 SD needs 86 a group and gets it with max_n = 86, 100 and 127, where it was refused below 128, and "
+      "with max_n = 85 the error says that no n up to max_n reaches the power; 0.004733 SD, refused before with the default max_n, gets "
+      "the smallest n of the z test by its two-tailed closed form (standard library) or 1 or 2 more, above 524288, with the power below "
+      "the target at n - 1; n_total is n + ceil(ratio * n)",
+      _n_search)
+
+
+def _n_line():
+    def line(*a, **k):
+        with contextlib.redirect_stdout(io.StringIO()) as buf:
+            inf.n_for_power(*a, **k)
+        return buf.getvalue()
+    return (line(0.5, power=0.999, alpha=0.001) == "\nTo detect a difference of 0.5 (d = 0.5) with power 99.9% at alpha 0.001: n = 329 per group (power 0.999)\n"
+            and "with power 99.99% at alpha 0.05: n = 259 per group (power 0.9999)" in line(0.5, power=0.9999)
+            and "with power 97.5% at alpha 0.0005: n = 240 per group (power 0.975" in line(0.5, power=0.975, alpha=0.0005)
+            and line(0.5) == "\nTo detect a difference of 0.5 (d = 0.5) with power 80% at alpha 0.05: n = 64 per group (power 0.8015)\n"
+            and "(d = 0.00473) with power 80%" in line(0.004733, max_n=2 ** 21)
+            and "n = 34 observations (power " in line(0.5, design="one_sample") and line(0.5, show=False) == ""), line(0.5, power=0.999, alpha=0.001)
+
+
+check("n_for_power prints the target power as given, not as a whole percentage: 'with power 99.9%' for 0.999 at alpha 0.001 (the line word "
+      "for word, with n = 329 and the power reached), 99.99% and 97.5%; the standardized effect with 3 significant digits (0.00473, not "
+      "0.005); show=False prints nothing", _n_line)
+
+
+def _limit_side():
+    z, out = statistics.NormalDist().inv_cdf(0.975), []
+    for est, null, low, verdict in ((0.1957, 0.0, "-0.0003", "does not reject"), (0.1963, 0.0, "0.0003", "rejects"),
+                                    (1.1957, 1.0, "0.9997", "does not reject"), (1.1963, 1.0, "1.0003", "rejects")):
+        r, text = quiet(est, 0.1, label="slope", null=null)
+        lines = text.split("\n")
+        out.append((lines[2] == f"  slope: {est:.3f}, 95% CI [{low}, {est + 0.196:.3f}]  (SE 0.1)" and lines[3].startswith(f"  Verdict: {verdict} H0 (slope = {null:g})")
+                    and (est - z * 0.1 > null) == r["rejects"] and abs(float(low) - (est - z * 0.1)) < 5e-5, lines[2]))
+    usual = quiet(0.5, 0.1, label="slope")[1].split("\n")[2]
+    return all(o[0] for o in out) and usual == "  slope: 0.500, 95% CI [0.304, 0.696]  (SE 0.1)", ([o[1] for o in out], usual)
+
+
+check("a limit of the interval that would read as the null gets the decimals that show its side: with SE 0.1, the lower limit of 0.1957 "
+      "is printed -0.0003 (the test does not reject) and that of 0.1963 is 0.0003 (it rejects), not 0.000 both; the same around a null "
+      "of 1 (0.9997 and 1.0003); the limits by the normal quantile of the standard library; a limit away from the null keeps 3 decimals",
+      _limit_side)
+
+
+def _nan_and_infinite():
+    nan = float("nan")
+    return (all(math.isnan(v) for v in (inf._two_sided_power(nan, 38, 2.02), inf._two_sided_power(nan, 38, 2.02, upper_only=True),
+                                        inf._two_sided_power(1.0, nan, 2.0), inf._two_sided_power(1.0, 38, nan), inf._t_power(nan, 38, 2.02),
+                                        inf._t_power(1.0, 38, nan), inf._t_power(nan, 38, 0.0, two_sided=True), curve(nan, 20),
+                                        curve(nan, 20, alternative="greater")))
+            and inf._t_power(1.0, 5, math.inf) == 0.0 and inf._t_power(1.0, 5, math.inf, two_sided=True) == 0.0
+            and inf._t_power(1.0, 5, -math.inf) == 1.0 and 1 - 1e-12 <= inf._two_sided_power(40.0, 5, 2.0) <= 1.0
+            and all(0.0 <= curve(e, n) <= 1.0 for e in (2.0, 2.5, 3.0, 6.0) for n in (20, 50, 400)))
+
+
+check("a NaN in the effect, the degrees of freedom or the critical value gives NaN, in the integral and in power_curve, not a power of 1 "
+      "or the normal's; an infinite critical value gives 0 (1 when it is minus infinity, one-sided); the power never exceeds 1",
+      _nan_and_infinite)
+
+
+def _screen_edges():
+    def line(*a, **k):
+        return quiet(*a, **k)[1].split("\n")[2]
+    det02 = quiet(0.1, 0.2, df=59)
+    return (line(4e-7, 1.23e-5) == "  effect: 0.0000004, 95% CI [-0.0000237, 0.00002451]  (SE 1.23e-05)"
+            and line(1e7, 50.0).startswith("  effect: 10000000.0, 95% CI [9999902.0, 10000098.0]")
+            and line(1.23456789e-5, 1e-12).startswith("  effect: 1.23456789e-05, 95% CI [")
+            and line(0.0, 1e-9).startswith("  effect: 0, 95% CI [-1.96e-09, 1.96e-09]")
+            and f"of {det(59) * 0.2:.3f} or more" in det02[1] and f"of {det(59) * 0.2:.4f} or more" not in det02[1]
+            and quiet(1.0, 0.5, null=1.00000000004)[0]["h0"] == "effect = 1.00000000004"), (
+        line(4e-7, 1.23e-5), line(1e7, 50.0), line(1.23456789e-5, 1e-12), line(0.0, 1e-9), det02[1].split("\n")[3][-90:])
+
+
+check("the screen at the edges of the rule of digits: 8 decimals at most (0.0000004 with SE 1.23e-5, not 4e-07), decimals up to 1e15 "
+      "(10000000.0 with SE 50), significant digits beyond (1.23456789e-05 with SE 1e-12; an estimate of 0 with SE 1e-9 is 0), the "
+      "detectable effect by the standard error too (3 decimals with SE 0.2, where 4 significant digits would be 4), and a null with 12 "
+      "significant digits", _screen_edges)
 
 sys.excepthook = sys.__excepthook__
 print(f"\n{sum(ok)}/{len(ok)} checks passed")

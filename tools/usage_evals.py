@@ -18,9 +18,10 @@ folder per session, and grades each transcript without a model:
         What a command of that kind leaves in the file is not worked out, but for a here-document that is the whole
         file: a call it took out still counts, so read those transcripts by hand. So does a file of the tool Write that the
         shell wrote to afterwards: the text of the Write still counts, and the G2 is marked. The mark is a hint, not a
-        proof (v2.12.37): any command that sends its output to a file with >, >>, | tee or | Out-File and names the script gets
-        it, also one that only runs it (python a.py > out.txt), and it stays for the runs that follow; one that sends it
-        with 2>, 1> or &>, or to /dev/null, does not (v2.12.38); it is missing after sed -Ei, sed
+        proof (v2.12.37): a command that sends its output to a file with >, >>, | tee or | Out-File and names the script gets
+        it, also one that only runs it (python a.py > out.txt), and it stays for the runs that follow; so do | Set-Content,
+        | Tee-Object, | tee /dev/null and > NUL. One that sends it with 2>, 1> or &>, or with > to /dev/null or to $null,
+        does not (v2.12.38). It is missing after sed -Ei, sed
         '...' -i a.py, sed -i on a pattern, cat >| a.py, open("a.py", "r+") and a script of the tool Write that rewrites
         another. A loop that names a file counts as running it when the command runs Python. A "no" can be false too, and the list is not complete: a draft that cp, mv
         or Copy-Item puts in place, a file changed by perl -i, git apply, fileinput or os.replace, a name in a variable, a

@@ -1165,16 +1165,19 @@ def n_for_power(effect: float, sd: float = 1.0, power: float = 0.8, design: str 
 
     Use it for "how many would we need to detect a difference this size?": compute the n for that effect,
     never read it off a power table built for other effect sizes. The effect is a guess about the truth;
-    plugging in the observed difference answers "if the truth were what we saw", not "what is the truth"."""
+    plugging in the observed difference answers "if the truth were what we saw", not "what is the truth".
+    The search goes up to max_n, included (v2.12.38: it used to stop at the last power of 2 below it); a
+    ValueError says so when no n up to max_n reaches the power. The printed line gives the target power with up
+    to 4 significant digits (99.9%, not 100%)."""
     if effect == 0:
         raise ValueError("effect must be non-zero")
     f = lambda nn: power_curve(effect, nn, sd=sd, test=test, design=design, alternative=alternative,  # noqa: E731
                                alpha=alpha, ratio=ratio, show=False)["power"].iloc[0]
     lo, hi = 2, 2
     while f(hi) < power:
-        lo, hi = hi, hi * 2
-        if hi > max_n:
-            raise ValueError(f"power {power} not reached below n = {max_n}")
+        if hi >= max_n:
+            raise ValueError(f"power {power} not reached with n up to max_n = {max_n}")
+        lo, hi = hi, min(hi * 2, max_n)
     while hi - lo > 1:                            # power increases with n: bisect on integers
         mid = (lo + hi) // 2
         lo, hi = (mid, hi) if f(mid) < power else (lo, mid)
@@ -1185,8 +1188,8 @@ def n_for_power(effect: float, sd: float = 1.0, power: float = 0.8, design: str 
            "method": f"exact {test} power ({design}, {alternative}), smallest n with power >= {power:g}"}
     if show:
         unit = "per group" if design == "two_sample" else ("pairs" if design == "paired" else "observations")
-        print(f"\nTo detect a difference of {effect:g} (d = {effect / sd:.3f}) with power {power:.0%} at alpha "
-              f"{alpha:g}: n = {out['n']} {unit} (power {out['power']:.3f})")
+        print(f"\nTo detect a difference of {effect:g} (d = {effect / sd:.3g}) with power {_pct(power)} at alpha "
+              f"{alpha:g}: n = {out['n']} {unit} (power {out['power']:.4g})")
     return out
 
 
@@ -1200,7 +1203,9 @@ def _two_sided_power(nc, df, c, upper_only=False):
     Given Z, |T| > c when V < df (Z + nc)^2 / c^2, so the power is the mean over Z of the chi-square CDF at that point,
     one integral against the normal density (Gauss-Legendre in panels, refined towards Z = -nc, where the CDF has a
     corner, and where it steps from 0 to 1 when df is large, around |Z + nc| = c). df = inf is the z test.
-    upper_only: P(T > c), the same integral over Z + nc > 0 alone (Z = -nc is an edge of the panels)."""
+    upper_only: P(T > c), the same integral over Z + nc > 0 alone (Z = -nc is an edge of the panels). NaN in, NaN out."""
+    if np.isnan(nc) or np.isnan(df) or np.isnan(c):
+        return float("nan")
     if not np.isfinite(df):
         return float(special.ndtr(nc - c) + (0.0 if upper_only else special.ndtr(-c - nc)))
     edges = [np.arange(-_DET_HALF, _DET_HALF + _DET_WIDTH / 2, _DET_WIDTH)]
@@ -1242,7 +1247,7 @@ def _t_power(nc, df, c, two_sided=False):
 
 def _pct(share):
     """A share as a percentage with up to 4 significant digits and nothing added: 0.05 is '5%', 0.001 '0.1%', 0.999
-    '99.9%' (f"{0.001:.0%}" is '0%', and 1 - 0.001 '100%')."""
+    '99.9%' (as a whole percentage 0.001 is '0%', and 1 - 0.001 '100%')."""
     return f"{float(f'{100 * share:.4g}'):g}%"
 
 
@@ -1264,10 +1269,23 @@ def _by_se(v, se):
     return _ties.general(v, min(max(int(np.floor(np.log10(abs(v)))) + place + 1, 1), 15))
 
 
+def _limit(v, se, null):
+    """A limit of the interval, as _by_se, with one decimal more at a time while it would read as the null: with
+    se = 0.1, a limit of 0.0003 is '0.0003' and one of -0.0003 '-0.0003', not '0.000' both, because the side of the
+    null the limit is on is the result of the test."""
+    s, text = se, _by_se(v, se)
+    for _ in range(8):
+        if v == null or text != _by_se(null, s):
+            break
+        s /= 10
+        text = _by_se(v, s)
+    return text
+
+
 def _one_number(v):
     """_real(v), and None for what it lets through or stops at: a masked value, which it reads as 0 or as the value
     under the mask, and a numpy time difference, at which float() raises a TypeError."""
-    if isinstance(v, np.ma.MaskedArray):
+    if np.ma.is_masked(v):
         return None
     try:
         return _real(v)
@@ -1316,11 +1334,14 @@ def detectable_effect(estimate, se, df=None, label: str = "effect", null: float 
     it does not use the estimate, only its standard error. Nor is it a bound on the coefficient: the interval says
     which values the data are compatible with, the detectable effect only how large an effect this test would seldom
     miss.
-    Printed: the level and the power as given (0.1%, 99.9%); the estimate, the limits and the detectable effect down to
-    the third significant digit of se, and one digit more when the last would be a rounded 5.
+    Printed: the level and the power with up to 4 significant digits (0.1%, 99.9%); the estimate, the limits and the
+    detectable effect down to the third significant digit of se (to the unit when se is 1000 or more), with the further
+    digits, 1 to 4, that show the side of a last 5 that rounding put there; a limit that would read as the null gets
+    the decimals that show which side of it the limit is on (0.0003, not 0.000).
     Refused: se not positive or below the smallest normal float, df below 1 or above 1e12 (there, df=None), alpha
     outside [0.001, 0.2], power outside [0.5, 0.999] (not measured there; power_curve gives the power of a test for any
-    effect), a label that is not one line of text, and values so large that the statistic or the interval overflows."""
+    effect), a label that is not one line of text, and values so large that the statistic or the interval overflows.
+    An alpha or a power within 1e-6 of a bound, relative, is taken as the bound (0.2 written in single precision)."""
     est, s, h0v = _one_number(estimate), _one_number(se), _one_number(null)
     if est is None or s is None or h0v is None:
         raise ValueError("detectable_effect: estimate, se and null must be finite numbers (one coefficient and its "
@@ -1331,7 +1352,7 @@ def detectable_effect(estimate, se, df=None, label: str = "effect", null: float 
     if s < np.finfo(float).tiny:
         raise ValueError("detectable_effect: se is below the smallest normal float; rescale the variable (another "
                          "unit) and call again")
-    if not isinstance(label, str) or not label.strip() or not label.isprintable():
+    if not isinstance(label, str) or not label.strip() or label.splitlines() != [label]:
         raise ValueError("detectable_effect: label must be one line of text that names the coefficient")
     if df is None or (isinstance(df, (float, np.floating)) and np.isposinf(df)):
         dfv = np.inf
@@ -1375,8 +1396,8 @@ def detectable_effect(estimate, se, df=None, label: str = "effect", null: float 
            "method": f"Two-sided {'z' if np.isinf(dfv) else 't'} test of one coefficient ({ref})",
            "used": {"reference": ref, "alpha": a, "power": pw, "null": h0v, "skill_version": _skill_version()}}
     if show:
-        print(f"\n{res['method']}\n  {label}: {_by_se(est, s)}, {_pct(1 - a)} CI [{_by_se(res['ci_low'], s)}, "
-              f"{_by_se(res['ci_high'], s)}]  (SE {_fmt(s)})\n  Verdict: {verdict}")
+        print(f"\n{res['method']}\n  {label}: {_by_se(est, s)}, {_pct(1 - a)} CI [{_limit(res['ci_low'], s, h0v)}, "
+              f"{_limit(res['ci_high'], s, h0v)}]  (SE {_fmt(s)})\n  Verdict: {verdict}")
     return res
 
 
