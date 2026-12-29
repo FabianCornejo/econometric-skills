@@ -61,9 +61,9 @@ cases = ue.load_cases()
 DOC_LINE = b"    With show=True the last line (v2.12.36) is about the answer, which comes next; it reports nothing that was checked.\n"
 FIRST = "  Before you write the answer"
 RULES = "econometrics/references/interpretation-rules.md"
-RULES_CHANGED = [('Rounding a printed number to 2–3 significant digits is fine, unless it ends in a 5 at the place that is cut: the printed number may itself be rounded (0.975 printed for 0.9747 is 0.97, not 0.98), so print it with more places and round from that (v2.12.36); recomputing it is not.',
+RULES_CHANGED = [('Rounding a printed number to 2–3 significant digits is fine, unless what is cut from it is exactly a 5, with or without zeros after it (0.975, 0.9750): the printed number may itself be rounded (0.975 printed for 0.9747 is 0.97, not 0.98), so print it with more places and round from that (v2.12.36); recomputing it is not.',
                   'Rounding a printed number to 2–3 significant digits is fine; recomputing it is not.'),
-                 ('the call is asked of no script, and the line that says FAILED says so (the last one until v2.12.35; since v2.12.36 the last line is the one about the answer).',
+                 ('the call is asked of no script; the line that says FAILED, printed with `show=True` before the findings, says so, and so does the message of the finding.',
                   'the call is asked of no script, and the last printed line says so.')]
 
 

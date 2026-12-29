@@ -16,9 +16,13 @@ folder per session, and grades each transcript without a model:
         v2.12.36 the script may also have been written by the shell in an earlier command, one that failed included (a
         here-document, Python code that opens the file to write, sed -i): "G2_shell" marks a G2 that rests on such a text.
         What a command of that kind leaves in the file is not worked out, but for a here-document that is the whole
-        file: a call it took out still counts, so read those transcripts by hand. A "no" can be false too: a draft that
-        cp or mv puts in place, a name in a variable, a PowerShell foreach, a loop over a pattern (*.py), New-Item -Value, uv
-        run, a script imported by the one that runs, and a script joined from pieces of the same command are not followed;
+        file: a call it took out still counts, so read those transcripts by hand. So does a file of the tool Write that the
+        shell wrote to afterwards: the text of the Write still counts, and the G2 is marked. A loop that names a file counts
+        as running it when the command runs Python. A "no" can be false too, and the list is not complete: a draft that cp, mv
+        or Copy-Item puts in place, a file changed by perl -i, git apply, fileinput or os.replace, a name in a variable, a
+        PowerShell foreach, a loop over a pattern (*.py) or while read, New-Item -Value, uv run, python -m, a shell script
+        that runs the file, a script imported by the one that runs, and a script joined from pieces that the same command
+        wrote as .py files are not followed;
     G3  the same computation another way (statsmodels, scipy, a formula by hand) was executed; "G3 without G2" is the
         failure this tool exists to catch. "G2_G3_same_run" marks a run that has both: the output does not say which
         gave the number (a try/except that falls back), so read those transcripts by hand. Not told apart: a
@@ -253,7 +257,7 @@ def runs_file(cmd: str, name: str) -> bool:
 # comparison with spaces around a number), Python's open(..., "w") or write_text, sed -i, tee, PowerShell's cmdlets. Not cp or mv: the text they put
 # in the file is in no word of the command
 _SHELL_WRITES = re.compile(r"(?<![<>=\-&\d])>>?(?![>=&|])\s*(?!/dev/null|\$null|\d)[\"']?[\w./\\~$:{}-]|\bopen\([^)\n]*[\"'][wax]b?\+?[\"']|"
-                           r"\.write_(?:text|bytes)\(|\bsed\s+(?:-\w+\s+)*-i|\btee\b|\b(?:Set-Content|Add-Content|Out-File|WriteAllText)\b", re.I)
+                           r"\.write_(?:text|bytes)\(|\bsed\s+(?:-\w+\s+)*(?:-i|--in-place)|\btee\b|\b(?:Set-Content|Add-Content|Out-File|WriteAllText)\b", re.I)
 _PY_NAME = re.compile(r"[\w-]+(?:\.[\w-]+)*\.py(?![\w.])")
 # cat > name <<'END' ... END, in either order: the whole file is in the command
 _HEREDOC = re.compile(r"^[^\n#]*?\bcat\s*(?:>\s*[\"']?(?P<a>[^\s\"'<>|;&]+)[\"']?\s*<<-?\s*[\"']?(?P<e>\w+)[\"']?|"
@@ -661,11 +665,8 @@ def grade(path: Path, case: dict, name: str = "", imports: str | None = None, ar
             commands.append("\n".join([cmd, *(text for fp, text in written.items() if _file_name(fp) and _file_name(fp) in cmd
                                               and _file_name(fp).lower().endswith((".sh", ".ps1", ".bat", ".cmd")))]))
             before = {n: list(t) for n, t in by_shell.items()}     # what this command writes is in its own text already
-            for n in shell_written(cmd, by_shell):  # and what the file was before it was written whole here does not run,
-                before.pop(n, None)                 # by the shell or by the tool Write (with two files of the name, the
-                same = [fp for fp in written if _file_name(fp) == n]        # here-document does not say which: both stay)
-                if len(same) == 1:
-                    del written[same[0]]
+            for n in shell_written(cmd, by_shell):  # and what the file was before it was written whole here does not run
+                before.pop(n, None)
             named_in = _loops(cmd)
             if not re.search(PYTHON, cmd) and not any(runs_file(named_in, _file_name(fp)) for fp in written) \
                     and not any(runs_file(named_in, n) for n in before):
@@ -680,7 +681,9 @@ def grade(path: Path, case: dict, name: str = "", imports: str | None = None, ar
                 code += "\n" + written[(named or fps)[-1]]
             out, err = p["results"].get(i, ("", False))
             more = "".join("\n" + t for n, texts in before.items() if runs_file(named_in, n) for t in texts)
-            executed.append((code + more, out, bool(err or FAILED.search(out)), code))
+            # a file of the tool Write that the shell wrote to afterwards (a Write starts by_shell again): which text ran is
+            mixed = any(_file_name(fp) in by_shell for fp in ran)      # not known, whatever the command was (review r2)
+            executed.append((code + more, out, bool(err or FAILED.search(out)), "" if mixed else code))
             outputs.append(p["plain"].get(i, ""))
     f, par = re.compile(case["function"]), re.compile(case["parallel"])
     imp = re.compile(imports or skill_import_pattern())
@@ -922,8 +925,9 @@ def read_copies(transcript: Path, record: list | None = None) -> list | None:
     if kept.is_file():
         try:
             read = json.loads(kept.read_text(encoding="utf-8"))
-            sound = isinstance(read, list) and all(isinstance(x, dict) and isinstance(x.get("folders"), dict) and "restored" in x
-                                                   for x in read)
+            sound = isinstance(read, list) and all(
+                isinstance(x, dict) and isinstance(x.get("restored"), bool) and isinstance(x.get("folders"), dict)
+                and all(isinstance(m, list) and all(isinstance(y, str) for y in m) for m in x["folders"].values()) for x in read)
             if sound and (read or not record):         # an empty file does not win over the record runs.jsonl keeps
                 return read
         except ValueError:
@@ -1198,7 +1202,7 @@ def regrade(out: Path, cases_file: Path = CASES_FILE) -> int:
     """Grade the saved transcripts of a results folder again with the graders of this file: no session. The run's
     own facts (label, version, commit, repetition, exit code, seconds) are kept; the old runs.jsonl is kept beside
     the new one as runs.grader-<its GRADER>.<k>.jsonl. Returns how many records changed in some grade, or in what is
-    known of the copy that ran (line; a round before v2.12.31 has none, and gets it without counting as changed)."""""
+    known of the copy that ran (line; a round before v2.12.31 has none, and gets it without counting as changed)."""
     out = Path(out)
     cases = load_cases(Path(cases_file))
     old = records(out)
@@ -1224,7 +1228,7 @@ def regrade(out: Path, cases_file: Path = CASES_FILE) -> int:
     shutil.copyfile(out / "runs.jsonl", out / f"runs.grader-{'+'.join(was)}.{k}.jsonl")
     (out / "runs.jsonl").write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in new), encoding="utf-8")
     print(f"{len(new)} transcripts graded again with the graders {GRADER} (they were {', '.join(was)}); "
-          f"{changed} changed in some grade; the records before are in runs.grader-{'+'.join(was)}.{k}.jsonl")
+          f"{changed} changed in some grade or in the line; the records before are in runs.grader-{'+'.join(was)}.{k}.jsonl")
     print(summary(out))
     return changed
 

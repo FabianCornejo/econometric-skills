@@ -318,7 +318,7 @@ PIECES = "cat > a.txt <<'A'\n" + SCRIPT + "A\ncat > b.py <<'B'\nfrom pathlib imp
 SHELL_YES = {
     "a here-document in a command that failed, the file run again": [BAD_RUN, RUN_OK],
     "the file corrected by Python code that opens it to write": [NO_CALL, ("run", PY_WRITE, ""), RUN_OK],
-    "corrected by sed -i in the command that runs it": [NO_CALL, ("run", f"sed -i 's/CALL/{CALLED}/' ic.py && py ic.py", "0.757")],
+    "the call put in by sed -i in the command that runs it (the call is in the command's own text)": [NO_CALL, ("run", f"sed -i 's/CALL/{CALLED}/' ic.py && py ic.py", "0.757")],
     "written by a generator that has the text": [("run", GEN, "Traceback (most recent call last)"), RUN_OK],
     "written by a generator that joins pieces": [("run", PIECES, "ValueError: x"), RUN_OK],
     "run in a loop, by a name with the variable": [("run", HERE.replace("ic.py", "ic_b.py") + "py ic_b.py", "NameError: x"),
@@ -327,6 +327,7 @@ SHELL_YES = {
                                              ("run", "for s in ic_a ic_b\ndo py $s.py; done", "0.757")],
     "the call put in by sed -i, in a command of its own": [
         NO_CALL, ("run", f"sed -i 's/CALL/{CALLED}/' ic.py", ""), RUN_OK],
+    "the call put in by sed --in-place": [NO_CALL, ("run", f"sed --in-place 's/CALL/{CALLED}/' ic.py", ""), RUN_OK],
     "by tee": [("run", "cat <<'E' | tee ic.py\n" + SCRIPT + "E\npy ic.py", "KeyError: x"), RUN_OK],
     "added to the end of the file (cat >> ic.py)": [("run", "cat >> ic.py <<'E'\n" + SCRIPT + "E\npy ic.py", "KeyError: x"), RUN_OK],
     "run as ./ic.py, with no python in the command": [BAD_RUN, ("run", "chmod +x ic.py; ./ic.py", "0.757")],
@@ -342,8 +343,6 @@ SHELL_NO = {
         BAD_RUN, ("run", HERE.replace(SCRIPT, SM).replace("cat > ic.py <<'E'", "cat <<'E' > ic.py"), ""), ("run", "py ic.py", "(0.757, 1.0)")],
     "written again whole by a here-document with a dash (<<-)": [
         BAD_RUN, ("run", HERE.replace(SCRIPT, SM).replace("<<'E'", "<<-'E'"), ""), ("run", "py ic.py", "(0.757, 1.0)")],
-    "written by the tool Write, then whole by a here-document": [
-        ("write", "C:/w/ic.py", SCRIPT), ("run", "py ic.py", "KeyError: x"), ("run", HERE.replace(SCRIPT, SM), ""), ("run", "py ic.py", "(0.757, 1.0)")],
     "another file, that sed changes in the command that writes this one": [
         ("write", "sm.py", SM), ("run", HERE + "sed -i 's/a/a/' sm.py\npy ic.py", "KeyError: x"), ("run", "py sm.py", "(0.757, 1.0)")],
     "another file, of which code that failed speaks, its output sent to /dev/null": [
@@ -370,8 +369,14 @@ check("  ... and the other library in the text the shell wrote is seen when the 
       got_no["written again whole, the redirection last"]["G3"], got_no["written again whole, the redirection last"])
 g = ue.grade(transcript([("write", "ic_a.py", "x = 1\n"), ("write", "ic_b.py", SCRIPT), ("run", "for s in a b; do py ic_$s.py; done", "0.757")], GOOD), P1)
 check("  ... two files of the tool Write run in a loop over their names: G2, and not G2_shell", g["G2"] and not g["G2_shell"], g)
-g = ue.grade(transcript([("write", "C:/a/ic.py", SCRIPT), ("write", "C:/b/ic.py", SM), ("run", HERE.replace(SCRIPT, SM), ""), ("run", "py C:/a/ic.py", "0.757")], GOOD), P1)
-check("  ... with two files of the name by the tool Write, a here-document takes out neither", g["G2"], g)
+W_THEN = {"whole by a here-document": HERE.replace(SCRIPT, SM), "by a here-document in another folder": HERE.replace(SCRIPT, SM).replace("> ic.py", "> /tmp/d/ic.py"),
+          "by tee": "cat <<'E' | tee ic.py\n" + SM + "E\n", "by Python code that opens it to write": "py - <<'P'\nopen('ic.py', 'w').write('x')\nP\n"}
+got_w = {k: ue.grade(transcript([("write", "C:/w/ic.py", SCRIPT), ("run", v, ""), ("run", "py ic.py", "0.757")], GOOD), P1) for k, v in W_THEN.items()}
+for k, r_ in got_w.items():
+    check(f"  ... a file of the tool Write that the shell wrote to afterwards, {k}: the text of the Write still counts (G2), marked G2_shell to be read by hand",
+          r_["G2"] and r_["G2_shell"], r_)
+g = ue.grade(transcript([("write", "C:/w/ic.py", SM), ("run", HERE, ""), ("write", "C:/w/ic.py", SCRIPT), ("run", "py ic.py", "0.757")], GOOD), P1)
+check("  ... and one that the tool Write wrote again after the shell: G2, not marked", g["G2"] and not g["G2_shell"], g)
 g = ue.grade(transcript([("run", HERE + "py ic.py", "0.757")], GOOD), P1)
 g_w = ue.grade(transcript([("write", "ic.py", SCRIPT), ("run", "py ic.py", "0.757")], GOOD), P1)
 check("  ... written and run in one command that worked, or by the tool Write: G2 as before, and not G2_shell",
