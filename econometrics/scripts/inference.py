@@ -1115,7 +1115,10 @@ def power_curve(effect, n, sd: float = 1.0, test: str = "t", design: str = "two_
 
     effect: true difference in means (scalar or list), in the units of sd. n: sample size (per group for
     two_sample; pairs for paired), scalar or list. design: 'one_sample', 'paired' (sd = SD of the differences)
-    or 'two_sample' (n2 = ratio * n). The t power uses the noncentral t distribution, exact under normality.
+    or 'two_sample' (n2 = ratio * n). The t power is that of the noncentral t distribution, exact under normality,
+    computed by one integral against the normal density (v2.12.38: scipy's own noncentral t returns no number for some
+    of these cells, a power of 1 among them; with it n_for_power stopped at an n that was too small). It is NaN when n
+    leaves no degrees of freedom.
     Use it to say how large an effect a non-significant test could have missed, next to simulation.power_mde."""
     _check_alt(alternative)
     rows = []
@@ -1139,12 +1142,11 @@ def power_curve(effect, n, sd: float = 1.0, test: str = "t", design: str = "two_
                     pw = stats.norm.cdf(-stats.norm.ppf(1 - alpha) - nc)
             elif test == "t":
                 if alternative == "two-sided":
-                    c = stats.t.ppf(1 - alpha / 2, df)
-                    pw = stats.nct.sf(c, df, nc) + stats.nct.cdf(-c, df, nc)
+                    pw = _t_power(nc, df, stats.t.ppf(1 - alpha / 2, df), two_sided=True)
                 elif alternative == "greater":
-                    pw = stats.nct.sf(stats.t.ppf(1 - alpha, df), df, nc)
-                else:
-                    pw = stats.nct.cdf(-stats.t.ppf(1 - alpha, df), df, nc)
+                    pw = _t_power(nc, df, stats.t.ppf(1 - alpha, df))
+                else:                             # P(T < -c) with nc is P(T > c) with -nc
+                    pw = _t_power(-nc, df, stats.t.ppf(1 - alpha, df))
             else:
                 raise ValueError("test must be 't' or 'z'")
             rows.append({"n": nn, "effect": ef, "d": d, "power": float(pw), "beta": float(1 - pw)})
@@ -1192,14 +1194,15 @@ _DET_X, _DET_W = np.polynomial.legendre.leggauss(8)
 _DET_HALF, _DET_WIDTH = 9.5, 0.125      # the normal is integrated over +-9.5 SD (outside: 1e-21), in panels 0.125 wide
 
 
-def _two_sided_power(nc, df, c):
+def _two_sided_power(nc, df, c, upper_only=False):
     """P(|T| > c) for T = (Z + nc) / sqrt(V / df), Z standard normal and V chi-square with df degrees of freedom,
-    independent: the power of the two-sided t test with critical value c when the true effect is nc standard errors.
+    independent: the power of the two-sided t test with critical value c > 0 when the true effect is nc standard errors.
     Given Z, |T| > c when V < df (Z + nc)^2 / c^2, so the power is the mean over Z of the chi-square CDF at that point,
     one integral against the normal density (Gauss-Legendre in panels, refined towards Z = -nc, where the CDF has a
-    corner, and where it steps from 0 to 1 when df is large, around |Z + nc| = c). df = inf is the z test."""
+    corner, and where it steps from 0 to 1 when df is large, around |Z + nc| = c). df = inf is the z test.
+    upper_only: P(T > c), the same integral over Z + nc > 0 alone (Z = -nc is an edge of the panels)."""
     if not np.isfinite(df):
-        return float(special.ndtr(nc - c) + special.ndtr(-c - nc))
+        return float(special.ndtr(nc - c) + (0.0 if upper_only else special.ndtr(-c - nc)))
     edges = [np.arange(-_DET_HALF, _DET_HALF + _DET_WIDTH / 2, _DET_WIDTH)]
     step = c / np.sqrt(2.0 * df)
     for x0 in (-nc, c - nc, -c - nc):
@@ -1217,7 +1220,66 @@ def _two_sided_power(nc, df, c):
     x = (a + b) / 2 + (b - a) / 2 * _DET_X
     t = nc + x
     cdf = special.gammainc(df / 2.0, df * t * t / (2.0 * c * c))
-    return float(np.sum((b - a) / 2 * _DET_W * np.exp(-x * x / 2) * cdf) / np.sqrt(2 * np.pi))
+    if upper_only:
+        cdf = np.where(t > 0, cdf, 0.0)
+    return float(min(1.0, np.sum((b - a) / 2 * _DET_W * np.exp(-x * x / 2) * cdf) / np.sqrt(2 * np.pi)))   # 1 + 2e-16 is 1
+
+
+def _t_power(nc, df, c, two_sided=False):
+    """The power of a t test with critical value c and df degrees of freedom when the true effect is nc standard errors:
+    P(|T| > c) with two_sided, else P(T > c). Any c: the integral takes c > 0, and P(T > c) with c < 0 is
+    1 - P(-T > -c), -T having the effect -nc. NaN without degrees of freedom or with a NaN in nc or c."""
+    if not df > 0 or np.isnan(nc) or np.isnan(c):
+        return float("nan")
+    if np.isposinf(c):
+        return 0.0
+    if two_sided:
+        return 1.0 if c <= 0 else _two_sided_power(nc, df, c)
+    if c > 0:
+        return _two_sided_power(nc, df, c, upper_only=True)
+    return float(special.ndtr(nc)) if c == 0 else (1.0 if np.isneginf(c) else 1.0 - _two_sided_power(-nc, df, -c, upper_only=True))
+
+
+def _pct(share):
+    """A share as a percentage with up to 4 significant digits and nothing added: 0.05 is '5%', 0.001 '0.1%', 0.999
+    '99.9%' (f"{0.001:.0%}" is '0%', and 1 - 0.001 '100%')."""
+    return f"{float(f'{100 * share:.4g}'):g}%"
+
+
+def _plain(x):
+    """A number the caller gave, as text: up to 12 significant digits, and 0 for -0.0."""
+    return f"{x + 0.0:.12g}"
+
+
+def _by_se(v, se):
+    """v printed down to the third significant digit of its standard error (4 decimals with se = 0.0666, 1 with
+    se = 50, none with se = 4321), whatever the size of v; a last 5 that rounding put there gets the digits that show
+    its side (_ties). In decimals up to 8 of them and below 1e15; else in significant digits."""
+    place = 2 - int(np.floor(np.log10(se)))
+    if place <= 8 and abs(v) < 1e15:
+        text = _ties.fixed(v, max(place, 0))
+        return text.lstrip("-") if float(text) == 0 else text
+    if v == 0:
+        return "0"
+    return _ties.general(v, min(max(int(np.floor(np.log10(abs(v)))) + place + 1, 1), 15))
+
+
+def _one_number(v):
+    """_real(v), and None for what it lets through or stops at: a masked value, which it reads as 0 or as the value
+    under the mask, and a numpy time difference, at which float() raises a TypeError."""
+    if isinstance(v, np.ma.MaskedArray):
+        return None
+    try:
+        return _real(v)
+    except TypeError:
+        return None
+
+
+def _in_range(x, lo, hi):
+    """x, or the bound when x is the bound written in single precision (np.float32(0.2) is 0.2000000030)."""
+    if x is None:
+        return None
+    return lo if lo * (1 - 1e-6) <= x < lo else hi if hi < x <= hi * (1 + 1e-6) else x
 
 
 def detectable_effect(estimate, se, df=None, label: str = "effect", null: float = 0.0, alpha: float = ALPHA,
@@ -1251,26 +1313,34 @@ def detectable_effect(estimate, se, df=None, label: str = "effect", null: float 
     and below it with few degrees of freedom (1.6% with 59, 9.9% with 10). It rests on the same approximation as the
     interval: with few clusters, a weak instrument or a standard error that is itself imprecise, say so.
     It is not a plan: before the data exist use simulation.power_mde or n_for_power. And it is not "observed power":
-    it does not use the estimate, only its standard error.
-    Refused: se not positive, df below 1, alpha outside [0.001, 0.2], power outside [0.5, 0.999] (not measured there;
-    power_curve gives the power of a test for any effect), and values so large that the interval overflows."""
-    est, s, h0v = _real(estimate), _real(se), _real(null)
+    it does not use the estimate, only its standard error. Nor is it a bound on the coefficient: the interval says
+    which values the data are compatible with, the detectable effect only how large an effect this test would seldom
+    miss.
+    Printed: the level and the power as given (0.1%, 99.9%); the estimate, the limits and the detectable effect down to
+    the third significant digit of se, and one digit more when the last would be a rounded 5.
+    Refused: se not positive or below the smallest normal float, df below 1 or above 1e12 (there, df=None), alpha
+    outside [0.001, 0.2], power outside [0.5, 0.999] (not measured there; power_curve gives the power of a test for any
+    effect), a label that is not one line of text, and values so large that the statistic or the interval overflows."""
+    est, s, h0v = _one_number(estimate), _one_number(se), _one_number(null)
     if est is None or s is None or h0v is None:
         raise ValueError("detectable_effect: estimate, se and null must be finite numbers (one coefficient and its "
                          "standard error; call it once for each coefficient)")
     if s <= 0:
         raise ValueError("detectable_effect: se must be positive (a standard error of 0 or below is not an estimate "
                          "of sampling error)")
-    if not isinstance(label, str) or not label.strip():
-        raise ValueError("detectable_effect: label must be a text that names the coefficient")
+    if s < np.finfo(float).tiny:
+        raise ValueError("detectable_effect: se is below the smallest normal float; rescale the variable (another "
+                         "unit) and call again")
+    if not isinstance(label, str) or not label.strip() or not label.isprintable():
+        raise ValueError("detectable_effect: label must be one line of text that names the coefficient")
     if df is None or (isinstance(df, (float, np.floating)) and np.isposinf(df)):
         dfv = np.inf
     else:
-        dfv = _real(df)
-        if dfv is None or dfv < 1:
-            raise ValueError("detectable_effect: df must be a number of 1 or more (clusters - 1 for a clustered "
+        dfv = _one_number(df)
+        if dfv is None or not 1 <= dfv <= 1e12:
+            raise ValueError("detectable_effect: df must be a number from 1 to 1e12 (clusters - 1 for a clustered "
                              "standard error), or None for the normal")
-    a, pw = _real(alpha), _real(power)
+    a, pw = _in_range(_one_number(alpha), 0.001, 0.2), _in_range(_one_number(power), 0.5, 0.999)
     if a is None or not 0.001 <= a <= 0.2:
         raise ValueError("detectable_effect: alpha must be between 0.001 and 0.2")
     if pw is None or not 0.5 <= pw <= 0.999:
@@ -1286,27 +1356,27 @@ def detectable_effect(estimate, se, df=None, label: str = "effect", null: float 
     nc = optimize.brentq(lambda v: _two_sided_power(v, dfv, crit) - pw, 0.0, hi, xtol=1e-14, rtol=1e-15)
     det = float(nc * s)
     lo_ci, hi_ci = est - crit * s, est + crit * s
-    if not (np.isfinite(det) and np.isfinite(lo_ci) and np.isfinite(hi_ci)):
-        raise ValueError("detectable_effect: the interval or the detectable effect overflows with these values; "
-                         "rescale the variable (another unit) and call again")
-    ref = "normal" if np.isinf(dfv) else f"t({dfv:g})"
-    h0 = f"{label} = {h0v:g}"
+    if not (np.isfinite(det) and np.isfinite(lo_ci) and np.isfinite(hi_ci) and np.isfinite(stat)):
+        raise ValueError("detectable_effect: the statistic, the interval or the detectable effect overflows with "
+                         "these values; rescale the variable (another unit) and call again")
+    ref = "normal" if np.isinf(dfv) else f"t({_plain(dfv)})"
+    h0 = f"{label} = {_plain(h0v)}"
     rejects = bool(p < a)
-    what = "an effect" if h0v == 0 else f"a difference from {h0v:g}"
+    what = "an effect" if h0v == 0 else f"a difference from {_plain(h0v)}"
     if rejects:
-        verdict = f"rejects H0 ({h0}) at the {a:.0%} level (p = {_fmt(p)})"
+        verdict = f"rejects H0 ({h0}) at the {_pct(a)} level (p = {_fmt(p)})"
     else:
-        verdict = (f"does not reject H0 ({h0}) at the {a:.0%} level (p = {_fmt(p)}), which is not evidence that H0 is "
-                   f"true: with {pw:.0%} power this test would detect {what} of {_fmt(det)} or more in absolute "
-                   "value. Report the interval and that number with the result")
+        verdict = (f"does not reject H0 ({h0}) at the {_pct(a)} level (p = {_fmt(p)}), which is not evidence that H0 "
+                   f"is true: with {_pct(pw)} power this test would detect {what} of {_by_se(det, s)} or more in "
+                   "absolute value. Report the interval and that number with the result")
     res = {"estimand": label, "estimate": est, "se": s, "ci_low": float(lo_ci), "ci_high": float(hi_ci), "p": p,
            "n": None, "statistic": float(stat), "df": None if np.isinf(dfv) else float(dfv), "null": h0v, "alpha": a,
            "power": pw, "rejects": rejects, "detectable": det, "h0": h0, "verdict": verdict,
            "method": f"Two-sided {'z' if np.isinf(dfv) else 't'} test of one coefficient ({ref})",
            "used": {"reference": ref, "alpha": a, "power": pw, "null": h0v, "skill_version": _skill_version()}}
     if show:
-        print(f"\n{res['method']}\n  {label}: {_fmt(est)}, {1 - a:.0%} CI [{_fmt(res['ci_low'])}, "
-              f"{_fmt(res['ci_high'])}]  (SE {_fmt(s)})\n  Verdict: {verdict}")
+        print(f"\n{res['method']}\n  {label}: {_by_se(est, s)}, {_pct(1 - a)} CI [{_by_se(res['ci_low'], s)}, "
+              f"{_by_se(res['ci_high'], s)}]  (SE {_fmt(s)})\n  Verdict: {verdict}")
     return res
 
 

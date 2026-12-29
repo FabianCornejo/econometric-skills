@@ -242,7 +242,8 @@
    "tolerance": 1e-09,
    "kind": "rel",
    "what": "test_inference.py: detectable_effect: R power.t.test(strict = TRUE), relative 1e-9, in the 116 cells of the grid (8 degrees of freedom, 4 levels, 4 powers) whose effect is within R's limit of 37.62 standard errors",
-   "all_within_tolerance": true
+   "all_within_tolerance": true,
+   "measured": "2026-12-29, alone, with Python 3.13.18, numpy 2.5.3 and scipy 1.18.1; the date and the packages at the top of this file are those of the other entries"
   },
   "inference.n_for_proportion": {
    "comparisons": 2,
@@ -251,6 +252,15 @@
    "kind": "abs",
    "what": "±3 points, 95%",
    "all_within_tolerance": true
+  },
+  "inference.power_curve": {
+   "comparisons": 116,
+   "worst_diff": 1.9840795673076173e-12,
+   "tolerance": 1e-09,
+   "kind": "rel",
+   "what": "test_inference.py: power_curve: R power.t.test(strict = TRUE), relative 1e-9: at the effect R gives for each of the 116 cells within its limit, the power of the one-sample two-sided t test with n = df + 1 is the power R was asked for",
+   "all_within_tolerance": true,
+   "measured": "2026-12-29, alone, with Python 3.13.18, numpy 2.5.3 and scipy 1.18.1; the date and the packages at the top of this file are those of the other entries"
   },
   "risk.basel_traffic_light": {
    "comparisons": 3,

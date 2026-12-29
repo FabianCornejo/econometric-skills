@@ -146,7 +146,8 @@ GENERIC = {
         "bayes.beta_binomial": ["beta_binomial k=", "beta_binomial predictive against R", "beta_binomial one-sided bound (k = 0, n = 30, uniform) against R"],
         "bayes.normal_mean": ["normal_mean reference prior against R t.test"]}),
     "test_inference.py": ("same", {                          # v2.12.38
-        "inference.detectable_effect": ["detectable_effect: R power.t.test"]}),
+        "inference.detectable_effect": ["detectable_effect: R power.t.test"],
+        "inference.power_curve": ["power_curve: R power.t.test"]}),
     "test_finance_empirics.py": ("close", {                  # v2.12.22
         "finance_empirics.efficient_frontier": ["v2.12.22: long-only GMV and tangency weights equal R quadprog's",
                                                 "v2.12.22: the long-only frontier points at R's targets",

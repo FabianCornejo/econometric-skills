@@ -1,8 +1,9 @@
-"""v2.12.38: inference.detectable_effect. The function has its own file (tests/test_inference.py). Here: where the package names it (the
-list at the top of inference.py, one sentence of statistics-foundations.md, one entry of the map of teaching.md); that the call the sentence
-shows runs as written; and that nothing else of the package changed: interpretation-rules.md and SKILL.md are those of v2.12.37, so no
-text a session reads when it writes its script sends to the function yet. A comment after the script skeleton that does is left for the
-next release, to be measured with the function already in the installed plugin (CHANGELOG).
+"""v2.12.38: inference.detectable_effect, and power_curve without scipy's noncentral t. The functions have their own file
+(tests/test_inference.py). Here: where the package names the new one (the list at the top of inference.py, one sentence of
+statistics-foundations.md, one entry of the map of teaching.md); that the call the sentence shows runs as written; and that nothing else
+of the package changed: interpretation-rules.md and SKILL.md are those of v2.12.37, so the script skeleton and section 4 do not send to
+the function yet. A comment after the skeleton that does is left for the next release, to be measured with the function already in the
+installed plugin (CHANGELOG). And the commands that a sentence of the docstring of tools/usage_evals.py names.
 
 Run from the repository root:  python3 tests/test_v21238.py
 """
@@ -98,13 +99,43 @@ def _call_runs():
 check("the call the sentence shows runs as written (estimate, se, df) and prints what the sentence says: the interval and the effect the "
       "test could have detected", _call_runs)
 
+
+
+def _noncentral_calls():
+    found = []
+    for path in sorted((ROOT / "econometrics" / "scripts").glob("*.py")):
+        for m in re.finditer(r"\b(?:nct|ncx2|ncf)\s*[.(]|\bimport\b[^\n]*\b(?:nct|ncx2|ncf)\b", path.read_text(encoding="utf-8")):
+            found.append((path.name, m.group(0)))
+    return not found and len(list((ROOT / "econometrics" / "scripts").glob("*.py"))) >= 20, found
+
+
+check("no script of the package calls scipy's noncentral distributions (nct, ncx2, ncf): the power of the t tests is the integral of "
+      "inference.py for the three alternatives, also for 'greater', where scipy 1.18.1's upper tail showed no defect", _noncentral_calls)
+
+
+def _marked(cmd):
+    files = {}
+    ue.shell_written(cmd, files)
+    return "a.py" in files
+
+
+check("the docstring of tools/usage_evals.py on the mark of a script the shell may have rewritten says what the code does: a command that "
+      "sends its output to a file with >, >>, | tee or | Out-File gets it, one that uses 2>, 1> or &>, or /dev/null, or that only runs the "
+      "script, does not",
+      lambda: ([_marked(c) for c in ("python a.py > out.txt", "python a.py >> log.txt", "python a.py | tee out.txt",
+                                     "python a.py | Out-File out.txt", "python a.py 2>&1 | tee o.txt")] == [True] * 5
+               and [_marked(c) for c in ("python a.py 2> err.txt", "python a.py 1> o.txt", "python a.py &> all.txt",
+                                         "python a.py > /dev/null", "python a.py")] == [False] * 5
+               and "with >, >>, | tee or | Out-File and names the script gets" in " ".join((ue.__doc__ or "").split())
+               and "with 2>, 1> or &>, or to /dev/null, does not" in " ".join((ue.__doc__ or "").split())))
+
 if CURRENT:
     cases = ue.load_cases()
     check("this release: reporting.py, the marketplace and the top of the CHANGELOG say 2.12.38",
           lambda: mkt["version"] == "2.12.38" and cl.split("\n## ", 2)[1].startswith("v2.12.38 — "))
-    check("no text a session reads when it writes its script sends to the function in this release: interpretation-rules.md is the file of "
-          "v2.12.37, byte for byte (its SHA-256), and neither it nor SKILL.md names the function; tools/usage_cases.json is that release's "
-          "too, so the arm injected of L1 and L2 still takes out the comment on the decimals",
+    check("the script skeleton and SKILL.md do not send to the function in this release: interpretation-rules.md is the file of v2.12.37, "
+          "byte for byte (its SHA-256), and neither it nor SKILL.md names the function; tools/usage_cases.json is that release's too, so the "
+          "arm injected of L1 and L2 still takes out the comment on the decimals",
           lambda: (hashlib.sha256(raw(RULES)).hexdigest() == RULES_V21237 and b"detectable_effect" not in raw(RULES)
                    and b"detectable_effect" not in raw("econometrics/SKILL.md")
                    and hashlib.sha256(raw("tools/usage_cases.json")).hexdigest() == CASES_V21237
@@ -138,20 +169,42 @@ if CURRENT:
           "the entry points, the hooks and the agents, with the first three undone, have the SHA-256 of that release; the function and the "
           "two texts are in the packed files", _package)
 
+    CURVE_DOC = ("The t power is that of the noncentral t distribution, exact under normality,\n"
+                 "    computed by one integral against the normal density (v2.12.38: scipy's own noncentral t returns no number for some\n"
+                 "    of these cells, a power of 1 among them; with it n_for_power stopped at an n that was too small). It is NaN when n\n"
+                 "    leaves no degrees of freedom.\n")
+    CURVE = ('                if alternative == "two-sided":\n'
+             "                    pw = _t_power(nc, df, stats.t.ppf(1 - alpha / 2, df), two_sided=True)\n"
+             '                elif alternative == "greater":\n'
+             "                    pw = _t_power(nc, df, stats.t.ppf(1 - alpha, df))\n"
+             "                else:                             # P(T < -c) with nc is P(T > c) with -nc\n"
+             "                    pw = _t_power(-nc, df, stats.t.ppf(1 - alpha, df))\n")
+    CURVE_V21237 = ('                if alternative == "two-sided":\n'
+                    "                    c = stats.t.ppf(1 - alpha / 2, df)\n"
+                    "                    pw = stats.nct.sf(c, df, nc) + stats.nct.cdf(-c, df, nc)\n"
+                    '                elif alternative == "greater":\n'
+                    "                    pw = stats.nct.sf(stats.t.ppf(1 - alpha, df), df, nc)\n"
+                    "                else:\n"
+                    "                    pw = stats.nct.cdf(-stats.t.ppf(1 - alpha, df), df, nc)\n")
+
     def _inference_only_adds():
-        """inference.py against v2.12.37's, kept here as the SHA-256 of what is left when the pieces this release added are taken out:
-        the function and its integral, two lines of the module's list, the import of optimize and special, and the helper of the version."""
+        """inference.py against v2.12.37's, kept here as the SHA-256 of what is left when what this release did is undone: the function
+        with its integral and its helpers, two lines of the module's list, the import of optimize and special, the helper of the version;
+        and, in power_curve, the lines of the t power and a sentence of its docstring."""
         a, b = src.index("\n\n_DET_X, _DET_W = "), src.index("\n\ndef adjust_pvalues(")
         old = src[:a] + src[b:]
         for now, before in (("from scipy import optimize, special, stats\n", "from scipy import stats\n"), (LISTED, ""),
-                            ("def _skill_version():\n    from reporting import SKILL_VERSION\n    return SKILL_VERSION\n\n\n", "")):
+                            ("def _skill_version():\n    from reporting import SKILL_VERSION\n    return SKILL_VERSION\n\n\n", ""),
+                            (CURVE_DOC, "The t power uses the noncentral t distribution, exact under normality.\n"), (CURVE, CURVE_V21237)):
             if old.count(now) != 1:
                 return False, now
             old = old.replace(now, before)
         return hashlib.sha256(old.encode()).hexdigest() == "29d9c1581a1738b1e6b84ba4059c57ffcaee6d2636c688fea7a14c34479bb6e5", hashlib.sha256(old.encode()).hexdigest()
 
-    check("inference.py only gained: with the function, its integral, its two lines in the module's list, the import and the version helper "
-          "taken out, it is the file of v2.12.37 (SHA-256)", _inference_only_adds)
+    check("inference.py changed in two places: it gained the function, with its integral, its helpers, its two lines in the module's list, an "
+          "import and the version helper; and in power_curve the integral took the place of scipy's noncentral t (the lines of the t power "
+          "and one sentence of its docstring, kept here as they were). With both undone it is the file of v2.12.37 (SHA-256)",
+          _inference_only_adds)
 else:
     print("SKIP the three places, the texts and the files of v2.12.37: a later release is current")
 

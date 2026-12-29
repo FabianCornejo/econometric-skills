@@ -47,6 +47,18 @@ def check(name, cond, info=""):
     print(("PASS " if cond else "FAIL ") + name, "" if cond else info)
 
 
+def _stopped(kind, error, tb):
+    """A call outside a check that raises (an accepted value that came to be refused, say) leaves a FAIL line and the final line, as a
+    failed check does; the exit code is 1 either way (review r1 of v2.12.38)."""
+    import traceback
+    traceback.print_exception(kind, error, tb)
+    print(f"FAIL the file ran to its end: {kind.__name__}: {error}")
+    print(f"\n{sum(ok)}/{len(ok) + 1} checks passed")
+
+
+sys.excepthook = _stopped
+
+
 def same(mine, theirs, tol):
     """Relative agreement with an external reference (tools/validation_diffs.py measures these calls)."""
     return abs(float(mine) - float(theirs)) <= tol * max(abs(float(theirs)), 1e-300)
@@ -365,10 +377,16 @@ REFUSED = {"se 0": lambda: quiet(1.0, 0.0), "se negative": lambda: quiet(1.0, -0
            "power 0.49": lambda: quiet(1.0, 1.0, power=0.49), "power 0.9991": lambda: quiet(1.0, 1.0, power=0.9991),
            "power 1": lambda: quiet(1.0, 1.0, power=1.0), "power NaN": lambda: quiet(1.0, 1.0, power=nan),
            "label empty": lambda: quiet(1.0, 1.0, label=" "), "label None": lambda: quiet(1.0, 1.0, label=None),
-           "an interval that overflows": lambda: quiet(1e308, 1e308), "a detectable effect that overflows": lambda: quiet(0.0, 1e308, df=1)}
+           "an interval that overflows": lambda: quiet(1e308, 1e308), "a detectable effect that overflows": lambda: quiet(0.0, 1e308, df=1),
+           # review r1 of v2.12.38
+           "df 1.0001e12": lambda: quiet(1.0, 1.0, df=1.0001e12), "df 1e306": lambda: quiet(1.0, 1.0, df=1e306),
+           "a statistic that overflows": lambda: quiet(1e300, 1e-300, df=5), "se below the smallest normal float": lambda: quiet(0.0, 5e-320),
+           "label of two lines": lambda: quiet(1.0, 1.0, label="price\nlagged"), "estimate masked": lambda: quiet(np.ma.masked, 1.0),
+           "se a time difference": lambda: quiet(1.0, np.timedelta64(1, "s")), "null a date": lambda: quiet(1.0, 1.0, null=np.datetime64("2026-01-01"))}
 not_refused = [k for k, f in REFUSED.items() if not raises(f)]
 check(f"{len(REFUSED)} calls are refused with a ValueError of the function ('detectable_effect: ...'): se, estimate, null, df, alpha, power "
-      "and label out of what the docstring allows, and values that overflow", (not not_refused and len(REFUSED) == 31, not_refused))
+      "and label out of what the docstring allows (a masked value, a date and a label of two lines among them), and values that overflow",
+      (not not_refused and len(REFUSED) == 39, not_refused))
 
 
 def _accepted():
@@ -379,26 +397,249 @@ def _accepted():
         (np.float64(0.1), np.float32(0.5), np.int64(7)), (1, 2, 7), (Decimal("0.1"), Fraction(1, 2), 7.0), (np.array(0.1), np.array(0.5), 7))]
     tiny = quiet(4.34e-7, 5e-7, df=59, show=False)[0]
     huge = quiet(0.0, 1e300, show=False)[0]
+    single = [quiet(1.0, 1.0, df=d, alpha=np.float32(a), power=np.float32(pw), show=False)[0] for d, a, pw in ((1e12, 0.2, 0.999), (1, 0.001, 0.5))]
     return (all(np.isfinite(ends)) and all(v > 0 for v in ends) and max(abs(k / kinds[1] * 4 - 1) for k in kinds[2:] + kinds[:1]) <= 1e-7
-            and abs(tiny["detectable"] / (det(59) * 5e-7) - 1) <= 1e-12 and np.isfinite(huge["detectable"])), (ends, kinds)
+            and abs(tiny["detectable"] / (det(59) * 5e-7) - 1) <= 1e-12 and np.isfinite(huge["detectable"])
+            and [(r["alpha"], r["power"]) for r in single] == [(0.2, 0.999), (float(np.float32(0.001)), 0.5)]
+            and abs(single[0]["detectable"] / det(None, 0.2, 0.999) - 1) <= 1e-9), (ends, kinds, [(r["alpha"], r["power"]) for r in single])
 
 
-check("accepted: the ends of the ranges (alpha 0.001 and 0.2, power 0.5 and 0.999, df 1); numpy, Decimal and Fraction numbers and 0-d "
-      "arrays; a standard error of 5e-7 and one of 1e300", _accepted)
+check("accepted: the ends of the ranges (alpha 0.001 and 0.2, power 0.5 and 0.999, df 1 and 1e12), also when alpha and power are a bound "
+      "in single precision that falls outside (np.float32(0.2) is 0.2000000030 and np.float32(0.999) 0.9990000129: the result says 0.2 and "
+      "0.999); numpy, Decimal and Fraction numbers and 0-d arrays; a "
+      "standard error of 5e-7 and one of 1e300", _accepted)
 
 
 def _small_numbers_printed():
     t = quiet(0.000434, 0.0005, df=59, label="mean return")[1]
     c = stats.t.ppf(0.975, 59)
     r60 = next(r for df, a, pw, r in CELLS if (df, a, pw) == (59, 0.05, 0.8))
-    return ("  mean return: 0.000434, 95% CI [-0.000566498, 0.001434]  (SE 0.0005)\n" in t and "an effect of 0.001424 or more" in t
-            and f"{0.000434 - c * 0.0005:.4g}" == "-0.0005665" and f"{0.000434 - c * 0.0005:.6g}" == "-0.000566498"
-            and f"{0.000434 + c * 0.0005:.4g}" == "0.001434" and f"{r60 * 0.0005:.4g}" == "0.001424"), t
+    return ("  mean return: 0.000434, 95% CI [-0.000566, 0.001434]  (SE 0.0005)\n" in t and "an effect of 0.001424 or more" in t
+            and f"{0.000434 - c * 0.0005:.6f}" == "-0.000566" and f"{0.000434 + c * 0.0005:.6f}" == "0.001434"
+            and f"{r60 * 0.0005:.6f}" == "0.001424"), t
 
 
-check("a small estimate keeps its digits on the screen: 0.000434 with SE 0.0005 prints as such, with 4 significant digits in the upper limit "
-      "and in the detectable effect (R's number times the SE) and 6 in the lower limit, which with 4 would end in a rounded 5; not as 0.0004 "
-      "and 0.0000", _small_numbers_printed)
+check("a small estimate keeps its digits on the screen: 0.000434 with SE 0.0005 prints as such, the limits and the detectable effect (R's "
+      "number times the SE) with 6 decimals, the third significant digit of the standard error; not as 0.0004 and 0.0000",
+      _small_numbers_printed)
 
+
+# ---------------------------------------------------------------------------------- review r1 of v2.12.38: what is printed off 5% and 80%
+def r_cell(df, a, pw):
+    return next(r for d_, a_, p_, r in CELLS if (d_, a_, p_) == (df, a, pw))
+
+
+def _levels_printed():
+    """alpha 0.001 with power 0.999, the ends the docstring names: the whole text, its numbers by another route (scipy's t for the limits,
+    R's cell for the detectable effect). Then a level and a power that are not whole percentages."""
+    res, t = quiet(-0.0302, 0.0666, df=59, alpha=0.001, power=0.999, label="lagged price")
+    c = stats.t.ppf(1 - 0.0005, 59)
+    lo, hi, d = f"{-0.0302 - c * 0.0666:.4f}", f"{-0.0302 + c * 0.0666:.4f}", f"{r_cell(59, 0.001, 0.999) * 0.0666:.4f}"
+    want = ("\nTwo-sided t test of one coefficient (t(59))\n"
+            f"  lagged price: -0.0302, 99.9% CI [{lo}, {hi}]  (SE 0.0666)\n"
+            "  Verdict: does not reject H0 (lagged price = 0) at the 0.1% level (p = 0.6519), which is not evidence that H0 is true: with "
+            f"99.9% power this test would detect an effect of {d} or more in absolute value. Report the interval and that number with the "
+            "result\n")
+    res2, t2 = quiet(-0.0302, 0.0666, df=59, alpha=0.05 / 3, power=0.625)
+    res3, t3 = quiet(-1.155359, 0.0613, df=59, alpha=0.001, label="log price")
+    return (t == want and (lo, hi, d) == ("-0.2608", "0.2004", "0.4459") and (res["alpha"], res["power"]) == (0.001, 0.999)
+            and (res["used"]["alpha"], res["used"]["power"]) == (0.001, 0.999)
+            and ", 98.33% CI [" in t2 and " at the 1.667% level (p = 0.6519)" in t2 and ": with 62.5% power this test would detect" in t2
+            and (res2["alpha"], res2["power"], res2["used"]["alpha"], res2["used"]["power"]) == (0.05 / 3, 0.625, 0.05 / 3, 0.625)
+            and ", 99.9% CI [" in t3 and t3.endswith("  Verdict: rejects H0 (log price = 0) at the 0.1% level (p = 1.198e-26)\n")
+            and [inf._pct(x) for x in (0.05, 0.001, 0.999, 0.2, 0.5, 0.8, 0.025, 0.975, 0.01, 0.99, 0.1, 0.9, 1 - 0.001, 1 - 0.2)]
+            == ["5%", "0.1%", "99.9%", "20%", "50%", "80%", "2.5%", "97.5%", "1%", "99%", "10%", "90%", "99.9%", "80%"]), (t, t2, t3)
+
+
+check("the level, the level of the interval and the power are printed as given, not as whole percentages: alpha 0.001 with power 0.999 "
+      "prints '99.9% CI', 'at the 0.1% level' and 'with 99.9% power' (word for word, the numbers by another route), alpha 0.05/3 with power "
+      "0.625 prints 98.33%, 1.667% and 62.5%, a test that rejects at 0.1% says so; the result and `used` carry the alpha and the power given",
+      _levels_printed)
+
+
+def _rejecting_line():
+    res, t = quiet(-1.155359, 0.0613, df=59, label="log price")
+    c = stats.t.ppf(0.975, 59)
+    lo, hi, p = f"{-1.155359 - c * 0.0613:.4f}", f"{-1.155359 + c * 0.0613:.4f}", f"{2 * stats.t.sf(1.155359 / 0.0613, 59):.4g}"
+    want = ("\nTwo-sided t test of one coefficient (t(59))\n"
+            f"  log price: -1.1554, 95% CI [{lo}, {hi}]  (SE 0.0613)\n"
+            f"  Verdict: rejects H0 (log price = 0) at the 5% level (p = {p})\n")
+    res1, t1 = quiet(-1.155359, 0.0613, df=59, null=-1.0, label="log price")
+    p1 = f"{2 * stats.t.sf(0.155359 / 0.0613, 59):.4g}"
+    return (t == want and (lo, hi, p) == ("-1.2780", "-1.0327", "1.198e-26") and "detect" not in t and res["rejects"]
+            and t1.endswith(f"  Verdict: rejects H0 (log price = -1) at the 5% level (p = {p1})\n") and p1 == "0.01394"), (t, t1)
+
+
+check("a test that rejects prints its three lines, word for word: the limits with the 4 decimals the standard error 0.0613 gives them "
+      "(-1.2780, not -1.278), the p-value by scipy's t (1.198e-26; 0.01394 against -1), and no detectable effect", _rejecting_line)
+
+
+def _null_and_reference_text():
+    res, t = quiet(1.2, 0.4, df=20, null=1.0)
+    res2, t2 = quiet(1.0, 2.0, df=7, null=1.0000004)
+    res3, t3 = quiet(0.1, 0.4, df=1234567.89, null=-0.0)
+    d = f"{det(20) * 0.4:.3f}"
+    return (f"H0 (effect = 1) at the 5% level" in t and f"this test would detect a difference from 1 of {d} or more" in t
+            and res["used"]["null"] == 1.0 and res["null"] == 1.0 and res["h0"] == "effect = 1"
+            and abs(res["statistic"] - 0.5) <= 1e-12 and res2["h0"] == "effect = 1.0000004" and "a difference from 1.0000004 of " in t2
+            and res3["h0"] == "effect = 0" and "would detect an effect of " in t3 and "(t(1234567.89))" in t3
+            and res3["used"]["reference"] == "t(1234567.89)"), (t, t2, t3)
+
+
+check("the null and the reference are printed as given: a positive null reads 'a difference from 1' (and `used` carries it), 1.0000004 is "
+      "not printed as 1, -0.0 is 0 and reads 'an effect', and 1234567.89 degrees of freedom are 't(1234567.89)'", _null_and_reference_text)
+
+
+def _digits_by_se():
+    c = stats.t.ppf(0.975, 12345.6)
+    _, big_ = quiet(1234567.2, 50, df=12345.6, null=1234567.89)
+    lo, hi, d = f"{1234567.2 - c * 50:.1f}", f"{1234567.2 + c * 50:.1f}", f"{det(12345.6) * 50:.1f}"
+    _, whole = quiet(123456.0, 4321.0)
+    z = stats.norm.ppf(0.975)
+    _, small = quiet(3.2e-11, 3.7e-11, df=30)
+    c59 = stats.t.ppf(0.975, 59)
+    _, five_est = quiet(0.12346, 0.0666, df=59)                      # 0.1235 to 4 decimals: a 5 that rounding put there
+    _, five_hi = quiet(0.40246 - c59 * 0.0666, 0.0666, df=59)        # the upper limit is 0.40246
+    _, zero = quiet(-1e-9, 0.0666, df=59)
+    return (f"  effect: 1234567.2, 95% CI [{lo}, {hi}]  (SE 50)\n" in big_ and (lo, hi, d) == ("1234469.2", "1234665.2", "140.1")
+            and f"a difference from 1234567.89 of {d} or more" in big_
+            and f"  effect: 123456, 95% CI [{123456 - z * 4321:.0f}, {123456 + z * 4321:.3f}]  (SE 4321)\n" in whole
+            and f"{123456 + z * 4321:.3f}" == "131925.004"
+            and "  effect: 3.2e-11, 95% CI [-4.36e-11, 1.076e-10]  (SE 3.7e-11)\n" in small
+            and "  effect: 0.12346, 95% CI [" in five_est and f"{0.12346:.4f}" == "0.1235"
+            and ", 0.40246]  (SE 0.0666)\n" in five_hi and "  effect: 0.0000, 95% CI [-0.1333, 0.1333]" in zero), (big_, whole, small, five_est, five_hi, zero)
+
+
+check("the estimate and the limits are printed down to the third significant digit of the standard error, whatever their size: 1234567.2 "
+      "with SE 50 keeps its decimal (limits 1234469.2 and 1234665.2 by scipy's t, not 1.234e+06), 123456 with SE 4321 is printed whole (its upper limit, 131925.004, with the digits that show the side of "
+      "the 5), "
+      "3.2e-11 with SE 3.7e-11 in significant digits; an estimate and an upper limit that would end in a rounded 5 get one digit more "
+      "(0.12346, 0.40246); an estimate of -1e-9 with SE 0.0666 is 0.0000, without the sign", _digits_by_se)
+
+
+def _docstring_limits():
+    flat = " ".join(DOC.split())
+    m = re.search(r"df below ([\d.e]+) or above ([\d.e]+) \(there, df=None\), alpha outside \[([\d.]+), ([\d.]+)\], power outside "
+                  r"\[([\d.]+), ([\d.]+)\]", flat)
+    d0, d1, a0, a1, p0, p1 = (float(x) for x in m.groups())
+    inside_ok = all(np.isfinite(quiet(1.0, 1.0, df=d, alpha=a, power=pw, show=False)[0]["detectable"])
+                    for d, a, pw in ((d0, a0, p0), (d1, a1, p1), (d0, a1, p0), (d1, a0, p1)))
+    outside = [lambda: quiet(1.0, 1.0, df=d0 * 0.999), lambda: quiet(1.0, 1.0, df=d1 * 1.001), lambda: quiet(1.0, 1.0, alpha=a0 * 0.999),
+               lambda: quiet(1.0, 1.0, alpha=a1 * 1.001), lambda: quiet(1.0, 1.0, power=p0 * 0.999), lambda: quiet(1.0, 1.0, power=p1 * 1.0005)]
+    return ((d0, d1, a0, a1, p0, p1) == (1.0, 1e12, 0.001, 0.2, 0.5, 0.999) and inside_ok and all(raises(f) for f in outside)
+            and "with a standard error clustered in G groups, G - 1; with a classical one, the residual degrees of freedom" in flat
+            and "Nor is it a bound on the coefficient" in flat), m.groups()
+
+
+check("the limits the docstring gives are the code's: df from 1 to 1e12, alpha from 0.001 to 0.2 and power from 0.5 to 0.999 are taken at "
+      "both ends and refused just outside; it says G - 1 for G clusters, and that the detectable effect is not a bound on the coefficient",
+      _docstring_limits)
+
+
+# ---------------------------------------------------------------------------------- power_curve and n_for_power (v2.12.38)
+# The power of the t test was scipy's noncentral t, which returns no number for some cells (scipy 1.18.1: a power of 1 among them), and
+# n_for_power stopped at an n that was too small. It is now the integral of the function above, for the three alternatives.
+def tail_by_chi2(nc, df, c, two_sided):
+    """P(T > c), or P(|T| > c), as power_by_chi2: the mean over S of the normal tail (or tails), over the density of S, normalized."""
+    lo, hi = (math.sqrt(q / df) for q in (stats.chi2.ppf(1e-18, df), stats.chi2.isf(1e-18, df)))
+    d = lambda s: 2 * df * s * stats.chi2.pdf(df * s * s, df)  # noqa: E731
+    f = lambda s: d(s) * (stats.norm.sf(c * s - nc) + (stats.norm.cdf(-c * s - nc) if two_sided else 0.0))  # noqa: E731
+    pts = sorted({x for x in (nc / c, 1.0) if lo < x < hi})
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        num, den = (integrate.quad(h, lo, hi, points=pts, epsabs=1e-13, epsrel=1e-13, limit=2000)[0] for h in (f, d))
+    return num / den
+
+
+def curve(effect, n, **k):
+    return float(inf.power_curve(effect, n, show=False, **k)["power"].iloc[0])
+
+
+def design_of(design, n, effect):
+    """Degrees of freedom and noncentrality of the design (sd 1, groups of the same size), written here."""
+    return (n - 1, effect * math.sqrt(n)) if design == "one_sample" else (2 * n - 2, effect / math.sqrt(2 / n))
+
+
+pc_r = [(k, curve(r / math.sqrt(k[0] + 1), k[0] + 1, design="one_sample", alpha=k[1]), k[2]) for k, r in inside]
+pc_bad = [x for x in pc_r if not same(x[1], x[2], 1e-9)]
+check("power_curve: R power.t.test(strict = TRUE), relative 1e-9: at the effect R gives for each of the 116 cells within its limit, the "
+      "power of the one-sample two-sided t test with n = df + 1 is the power R was asked for", (not pc_bad and len(pc_r) == 116, pc_bad[:3]))
+PGRID = [(design, alt, n, e, a) for design in ("one_sample", "two_sample") for alt in ("two-sided", "greater", "less")
+         for n in (2, 5, 20, 50, 400) for e in (-1.0, 0.0, 0.3, 1.0, 2.5) for a in (0.001, 0.05)]
+
+
+def _curve_grid():
+    worst, nct_worst, nct_none = (0.0, None), (0.0, None), 0
+    for design, alt, n, e, a in PGRID:
+        df, nc = design_of(design, n, e)
+        c = stats.t.ppf(1 - a / 2, df) if alt == "two-sided" else stats.t.ppf(1 - a, df)
+        mine = curve(e, n, design=design, alternative=alt, alpha=a)
+        if not (np.isfinite(mine) and 0 <= mine <= 1):
+            return False, ("not a probability", design, alt, n, e, a, mine)
+        ref = tail_by_chi2(-nc if alt == "less" else nc, df, c, alt == "two-sided")
+        worst = max(worst, (abs(mine - ref), (design, alt, n, e, a)), key=lambda x: x[0])
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            sp = (stats.nct.sf(c, df, nc) + stats.nct.cdf(-c, df, nc) if alt == "two-sided" else stats.nct.sf(c, df, nc) if alt == "greater"
+                  else stats.nct.cdf(-c, df, nc))
+        if np.isfinite(sp):
+            nct_worst = max(nct_worst, (abs(mine - sp), (design, alt, n, e, a)), key=lambda x: x[0])
+        else:
+            nct_none += 1
+    print("   power_curve: scipy's noncentral t returns no number in", nct_none, "of", len(PGRID), "cells of the grid")
+    return worst[0] <= 1e-10 and nct_worst[0] <= 1e-9 and len(PGRID) == 300, (worst, nct_worst)
+
+
+check("power_curve gives a probability in the 300 cells of a grid (one and two samples, the three alternatives, n from 2 to 400, effects "
+      "from -1 to 2.5 SD, alpha 0.001 and 0.05), equal to 1e-10 to the integral over the chi-square density written in this test, and to "
+      "1e-9 to scipy's noncentral t where it returns a number", _curve_grid)
+
+
+def _curve_was_nan():
+    t = inf.power_curve([0.5, 1.0, 1.5, 2.0, 2.5, 3.0], [10, 20, 50], design="two_sample", show=False)
+    high = {(n, e): float(t[(t.n == n) & (t.effect == e)]["power"].iloc[0]) for n, e in ((20, 3.0), (50, 2.0), (50, 2.5))}
+    edge = float(inf.power_curve(0.5, 1, design="one_sample", show=False)["power"].iloc[0])
+    return (len(t) == 18 and bool(np.isfinite(t["power"]).all()) and all(1 - 1e-12 <= v <= 1 for v in high.values())
+            and bool(((t["power"] + t["beta"] - 1).abs() <= 1e-15).all()) and np.isnan(edge)
+            and abs(curve(0.3, 20, alternative="less") - curve(-0.3, 20, alternative="greater")) <= 1e-15
+            and abs(curve(0.3, 20, alpha=0.05) - curve(0.3, 20, alpha=0.025, alternative="greater")
+                    - curve(0.3, 20, alpha=0.025, alternative="less")) <= 1e-14
+            and inf._t_power(0.7, 5, 0.0, two_sided=True) == 1.0 and inf._t_power(0.7, 5, -1.0, two_sided=True) == 1.0
+            and abs(inf._t_power(0.7, 5, 0.0) - stats.norm.cdf(0.7)) <= 1e-15
+            and abs(curve(0.3, 20, alpha=0.6, alternative="greater") - stats.nct.sf(stats.t.ppf(0.4, 38), 38, 0.3 / math.sqrt(0.1))) <= 1e-9), (high, edge)
+
+
+check("power_curve returns a number where scipy 1.18.1's noncentral t returned none: effects 0.5 to 3 SD with 10, 20 and 50 a group are 18 "
+      "powers, 1 to 1e-12 with (20, 3), (50, 2) and (50, 2.5); 'less' mirrors 'greater', the two tails at alpha/2 add up to the two-sided "
+      "power, a critical value of 0 or below (alpha 0.6, one-sided) is handled (two-sided, such a test always rejects), and n = 1 in one "
+      "sample, which has no degrees of freedom, "
+      "is NaN as the docstring says", _curve_was_nan)
+
+
+def _n_for_power():
+    known = inf.n_for_power(0.5, power=0.999, alpha=0.001, show=False)
+    bad = []
+    for design in ("two_sample", "one_sample"):
+        for alt in ("two-sided", "greater"):
+            for e in (0.2, 0.5, 0.8):
+                for pw in (0.8, 0.9, 0.99, 0.999):
+                    for a in (0.05, 0.001):
+                        r = inf.n_for_power(e, power=pw, alpha=a, design=design, alternative=alt, show=False)
+                        at = []
+                        for n in (r["n"], r["n"] - 1):
+                            df, nc = design_of(design, n, e)
+                            c = stats.t.ppf(1 - a / 2, df) if alt == "two-sided" else stats.t.ppf(1 - a, df)
+                            at.append(tail_by_chi2(nc, df, c, alt == "two-sided") if df >= 1 else 0.0)
+                        if not (at[0] >= pw > at[1] and r["power"] >= pw and abs(r["power"] - at[0]) <= 1e-10):
+                            bad.append((design, alt, e, pw, a, r["n"], r["power"], at))
+    return known["n"] == 329 and known["power"] >= 0.999 and not bad, (known["n"], known["power"], bad[:3])
+
+
+check("n_for_power returns the smallest n that reaches the power, by the integral over the chi-square density written in this test: the "
+      "power at n is the target or more and at n - 1 below it, in 96 cells (one and two samples, two-sided and one-sided, effects 0.2 to "
+      "0.8 SD, power 0.8 to 0.999, alpha 0.05 and 0.001); 329 a group for 0.5 SD with power 0.999 at alpha 0.001, where it returned 281 "
+      "with scipy 1.18.1's noncentral t (power 0.9954)", _n_for_power)
+
+sys.excepthook = sys.__excepthook__
 print(f"\n{sum(ok)}/{len(ok)} checks passed")
 sys.exit(0 if all(ok) else 1)
