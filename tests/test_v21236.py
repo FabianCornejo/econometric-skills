@@ -57,7 +57,14 @@ check("version 2.12.36 or later in reporting.py and the marketplace; the v2.12.3
                (reporting.SKILL_VERSION, mkt["version"], "@@" in entry)))
 
 # ---------------------------------------------------------------------------------- the copy without the line
-cases = ue.load_cases()
+# what the arm injected of L1 and L2 took out in the measure of v2.12.36; since v2.12.37 the cases take out another text
+INJECT = {"file": "scripts/reporting.py", "old": '    if show:\n'
+                 '        _out("  Before you write the answer, which this check does not read: round each number from its full value, not from "\n'
+                 '             "a printed rounding; beside a clustered standard error say the level and the number of clusters; for each test "\n'
+                 '             "that does not reject give the interval and the effect it could have detected; say which results came from "\n'
+                 '             "code written for this session, not from a function of the skill")\n'
+                 '    return out\n',
+          "new": "    return out\n"}
 DOC_LINE = b"    With show=True the last line (v2.12.36) is about the answer, which comes next; it reports nothing that was checked.\n"
 FIRST = "  Before you write the answer"
 RULES = "econometrics/references/interpretation-rules.md"
@@ -67,25 +74,22 @@ RULES_CHANGED = [('Rounding a printed number to 2–3 significant digits is fine
                   'the call is asked of no script, and the last printed line says so.')]
 
 
-def _copy(case, crlf=False):
-    """reporting.py of the copy the arm injected gives a session, made from the plugin's folder as it is or checked out with CRLF."""
+def _copy(crlf=False):
+    """reporting.py of the copy the arm injected gave a session, made from the plugin's folder as it is or checked out with CRLF."""
     with tempfile.TemporaryDirectory() as t:
         src = Path(t) / "src"
         (src / "scripts").mkdir(parents=True)
         text = raw(REP)
         (src / "scripts" / "reporting.py").write_bytes(text.replace(b"\n", b"\r\n") if crlf else text)
-        ue.write_injected_copy(src, Path(t) / "dst", cases[case]["inject"])
+        ue.write_injected_copy(src, Path(t) / "dst", INJECT)
         return (Path(t) / "dst" / "scripts" / "reporting.py").read_bytes()
 
 
 def _same_change():
-    a = [_copy(c) for c in ("L1", "L2")]
-    b = [_copy(c, True) for c in ("L1", "L2")]
-    now = raw(REP)
-    gone = len(now) - len(a[0])
-    return (a[0] == a[1] and b[0] == b[1] and b[0] == a[0].replace(b"\n", b"\r\n") and FIRST.encode() in now and FIRST.encode() not in a[0]
-            and now.startswith(a[0][:100]) and gone > 300 and cases["L1"]["inject"] == cases["L2"]["inject"]
-            and ue.case_arms(cases["L1"]) == ue.case_arms(cases["L2"]) == ["skill", "injected"]), (gone, len(now))
+    a, b, now = _copy(), _copy(True), raw(REP)
+    gone = len(now) - len(a)
+    return (b == a.replace(b"\n", b"\r\n") and FIRST.encode() in now and FIRST.encode() not in a
+            and now.startswith(a[:100]) and gone > 300), (gone, len(now))
 
 
 def _printed(folder):
@@ -104,7 +108,7 @@ def _two_arms():
     with tempfile.TemporaryDirectory() as t:
         other = Path(t) / "scripts"
         shutil.copytree(ROOT / "econometrics" / "scripts", other, ignore=shutil.ignore_patterns("__pycache__"))
-        (other / "reporting.py").write_bytes(_copy("L1"))
+        (other / "reporting.py").write_bytes(_copy())
         rc1, with_line = _printed(ROOT / "econometrics" / "scripts")
         rc2, without = _printed(other)
     lines = with_line.splitlines()
@@ -113,8 +117,8 @@ def _two_arms():
             and lines[-1].startswith(FIRST)), (rc1, rc2, with_line, without)
 
 
-check("the arm injected of L1 and L2 takes the line about the answer out of reporting.py and nothing else, from a file in LF or in "
-      "CRLF, and the same in the two requests", _same_change)
+check("the arm injected of the measure of v2.12.36 takes the line about the answer out of reporting.py and nothing else, from a file "
+      "in LF or in CRLF", _same_change)
 check("  ... run, the copy prints what the package prints but for that line, which is there once for each call with show=True (a script "
       "that passes and one that does not) and never with show=False", _two_arms)
 
@@ -128,7 +132,7 @@ if CURRENT:
     def _package():
         h = hashlib.sha256()
         for f in files:
-            data = _copy("L1").replace(b'SKILL_VERSION = "2.12.36"', b'SKILL_VERSION = "2.12.35"').replace(DOC_LINE, b"") if f == REP else raw(f)
+            data = _copy().replace(b'SKILL_VERSION = "2.12.36"', b'SKILL_VERSION = "2.12.35"').replace(DOC_LINE, b"") if f == REP else raw(f)
             if f == RULES:                         # the two sentences changed after the review: each is there once, word for word
                 if any(data.count(new.encode()) != 1 for new, _ in RULES_CHANGED):
                     return False, "a sentence of interpretation-rules.md is not the one of v2.12.36"
