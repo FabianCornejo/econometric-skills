@@ -762,11 +762,21 @@ else:
 
 # ---- VALIDATION.md, the tests named in the entry, counts and package
 val = read("VALIDATION.md")
+# v2.12.38: the count this check reads is the one of this release, 317: the count VALIDATION.md has now less the public functions added
+# since, each named here and with its row there
+ADDED_SINCE = ["inference.detectable_effect"]   # v2.12.38
+
+
+def _count_317():
+    m = re.search(r"^(\d+) public functions", val, re.M)
+    return bool(m) and int(m.group(1)) - len(ADDED_SINCE) == 317 and all(val.count(f"\n| `{f}` |") == 1 for f in ADDED_SINCE)
+
+
 check("VALIDATION.md: the rows of the four functions say what changed in v2.12.27, each once, and the count of "
       "functions is unchanged (317, as the entry's line of levels says)",
       lambda: (all(len(re.findall(r"^\| `reporting\.%s` \| B \|.*v2\.12\.27" % f, val, re.M)) == 1
                    for f in ("study_card", "run_manifest", "deliverable_check", "cross_check"))
-               and "317 public functions" in val and "(317): A replicated against a fixed reference: 153" in ef
+               and _count_317() and "(317): A replicated against a fixed reference: 153" in ef
                and "(unchanged: no function was added)" in ef))
 check("the entry's sentences on the mutants and on the reviews are records of the development repository that this "
       "test cannot count: they are only required to be there, the mutants with the number caught equal to the number "

@@ -33,6 +33,8 @@ Ranks and correlation
 Planning and many tests
     power_curve(effect, n)                    power and beta of z/t tests (one-sample, paired, two-sample)
     n_for_power(effect, sd, power=0.8)        smallest n reaching the target power for a given true difference
+    detectable_effect(estimate, se, df=None)  after a test that does not reject: the interval and the smallest effect
+                                              that test would detect with 80% power, from the estimate and its SE
     adjust_pvalues(p, method)                 Bonferroni, Holm, Benjamini-Hochberg, Benjamini-Yekutieli
 
 Conventions (SKILL.md section 5): a test returns a dict with estimand, estimate, se, ci_low, ci_high, p, n,
@@ -49,7 +51,7 @@ import warnings
 
 import numpy as np
 import pandas as pd
-from scipy import stats
+from scipy import optimize, special, stats
 
 import _console  # noqa: F401  (Windows-safe console output, see _console.py)
 import _quiet
@@ -148,6 +150,11 @@ def _verdict(p, alpha, h0):
         return f"rejects H0 ({h0}) at the {alpha:.0%} level (p = {p:.3g})"
     return (f"does not reject H0 ({h0}) at the {alpha:.0%} level (p = {p:.3g}): the data are compatible "
             "with H0, which is not evidence that H0 is true; report the interval and the power")
+
+
+def _skill_version():
+    from reporting import SKILL_VERSION
+    return SKILL_VERSION
 
 
 def _fmt(v, d=4):
@@ -1179,6 +1186,128 @@ def n_for_power(effect: float, sd: float = 1.0, power: float = 0.8, design: str 
         print(f"\nTo detect a difference of {effect:g} (d = {effect / sd:.3f}) with power {power:.0%} at alpha "
               f"{alpha:g}: n = {out['n']} {unit} (power {out['power']:.3f})")
     return out
+
+
+_DET_X, _DET_W = np.polynomial.legendre.leggauss(8)
+_DET_HALF, _DET_WIDTH = 9.5, 0.125      # the normal is integrated over +-9.5 SD (outside: 1e-21), in panels 0.125 wide
+
+
+def _two_sided_power(nc, df, c):
+    """P(|T| > c) for T = (Z + nc) / sqrt(V / df), Z standard normal and V chi-square with df degrees of freedom,
+    independent: the power of the two-sided t test with critical value c when the true effect is nc standard errors.
+    Given Z, |T| > c when V < df (Z + nc)^2 / c^2, so the power is the mean over Z of the chi-square CDF at that point,
+    one integral against the normal density (Gauss-Legendre in panels, refined towards Z = -nc, where the CDF has a
+    corner, and where it steps from 0 to 1 when df is large, around |Z + nc| = c). df = inf is the z test."""
+    if not np.isfinite(df):
+        return float(special.ndtr(nc - c) + special.ndtr(-c - nc))
+    edges = [np.arange(-_DET_HALF, _DET_HALF + _DET_WIDTH / 2, _DET_WIDTH)]
+    step = c / np.sqrt(2.0 * df)
+    for x0 in (-nc, c - nc, -c - nc):
+        if -_DET_HALF < x0 < _DET_HALF:
+            edges.append([x0])
+    if -_DET_HALF < -nc < _DET_HALF:        # at Z = -nc the CDF behaves as |Z + nc|^df: panels that halve towards it
+        near = _DET_WIDTH * 0.5 ** np.arange(1, 41)
+        edges.append(np.clip(np.concatenate([-nc - near, -nc + near]), -_DET_HALF, _DET_HALF))
+    if step < _DET_WIDTH:
+        for x0 in (c - nc, -c - nc):
+            if -_DET_HALF - 12 * step < x0 < _DET_HALF + 12 * step:
+                edges.append(np.clip(x0 + np.arange(-12.0, 12.25, 0.5) * step, -_DET_HALF, _DET_HALF))
+    e = np.unique(np.concatenate(edges))
+    a, b = e[:-1, None], e[1:, None]
+    x = (a + b) / 2 + (b - a) / 2 * _DET_X
+    t = nc + x
+    cdf = special.gammainc(df / 2.0, df * t * t / (2.0 * c * c))
+    return float(np.sum((b - a) / 2 * _DET_W * np.exp(-x * x / 2) * cdf) / np.sqrt(2 * np.pi))
+
+
+def detectable_effect(estimate, se, df=None, label: str = "effect", null: float = 0.0, alpha: float = ALPHA,
+                      power: float = 0.8, show: bool = True) -> dict:
+    """For one coefficient already estimated: the two-sided test of H0: coefficient = null, its interval, and the
+    smallest difference from null that this test, with this standard error, would detect with the given power. It is
+    what an answer needs for a test that does not reject: the interval and the effect the test could have detected.
+
+    Returns a dict (v2.12.38: keys exact):
+      "estimand"          str, the label
+      "estimate", "se"    floats, as given
+      "ci_low", "ci_high" floats, estimate -+ critical value * se, at level 1 - alpha
+      "p"                 float, two-sided p-value of (estimate - null) / se
+      "n"                 None (the function sees no data)
+      "statistic"         float, (estimate - null) / se
+      "df"                float or None: the degrees of freedom of the t reference; None is the normal
+      "null", "alpha", "power"  floats, as given
+      "rejects"           bool, p < alpha
+      "detectable"        float, > 0: the smallest |true coefficient - null| at which this test rejects in a share
+                          `power` of samples, taking se for the standard deviation of the estimate
+      "h0", "verdict", "method"  str
+      "used"              dict, keys ["reference", "alpha", "power", "null", "skill_version"]
+    It returns no "warnings" entry: the function has no finding to give, and show=False prints nothing.
+
+    estimate and se come from the fit (res.params["x"], res.bse["x"] in statsmodels; res.std_errors["x"] in
+    linearmodels), in the units of the coefficient. df: with a standard error clustered in G groups, G - 1; with a
+    classical one, the residual degrees of freedom; None (or inf) when the fit's own interval uses the normal. Use the
+    reference of the interval you report, so that the two agree.
+    The detectable effect is exact for a t statistic under normal errors (the noncentral t, computed here by one
+    integral); (z_{1-alpha/2} + z_power) * se, the usual formula, is 1.2e-6 above it with the normal at 5% and 80%,
+    and below it with few degrees of freedom (1.6% with 59, 9.9% with 10). It rests on the same approximation as the
+    interval: with few clusters, a weak instrument or a standard error that is itself imprecise, say so.
+    It is not a plan: before the data exist use simulation.power_mde or n_for_power. And it is not "observed power":
+    it does not use the estimate, only its standard error.
+    Refused: se not positive, df below 1, alpha outside [0.001, 0.2], power outside [0.5, 0.999] (not measured there;
+    power_curve gives the power of a test for any effect), and values so large that the interval overflows."""
+    est, s, h0v = _real(estimate), _real(se), _real(null)
+    if est is None or s is None or h0v is None:
+        raise ValueError("detectable_effect: estimate, se and null must be finite numbers (one coefficient and its "
+                         "standard error; call it once for each coefficient)")
+    if s <= 0:
+        raise ValueError("detectable_effect: se must be positive (a standard error of 0 or below is not an estimate "
+                         "of sampling error)")
+    if not isinstance(label, str) or not label.strip():
+        raise ValueError("detectable_effect: label must be a text that names the coefficient")
+    if df is None or (isinstance(df, (float, np.floating)) and np.isposinf(df)):
+        dfv = np.inf
+    else:
+        dfv = _real(df)
+        if dfv is None or dfv < 1:
+            raise ValueError("detectable_effect: df must be a number of 1 or more (clusters - 1 for a clustered "
+                             "standard error), or None for the normal")
+    a, pw = _real(alpha), _real(power)
+    if a is None or not 0.001 <= a <= 0.2:
+        raise ValueError("detectable_effect: alpha must be between 0.001 and 0.2")
+    if pw is None or not 0.5 <= pw <= 0.999:
+        raise ValueError("detectable_effect: power must be between 0.5 and 0.999 (inference.power_curve gives the "
+                         "power of a test for any effect)")
+    dist = stats.norm() if np.isinf(dfv) else stats.t(dfv)
+    crit = float(dist.ppf(1 - a / 2))
+    stat = (est - h0v) / s
+    p = float(min(1.0, 2 * dist.sf(abs(stat))))
+    hi = max(1.0, crit + stats.norm.ppf(pw))
+    while _two_sided_power(hi, dfv, crit) < pw:
+        hi *= 2
+    nc = optimize.brentq(lambda v: _two_sided_power(v, dfv, crit) - pw, 0.0, hi, xtol=1e-14, rtol=1e-15)
+    det = float(nc * s)
+    lo_ci, hi_ci = est - crit * s, est + crit * s
+    if not (np.isfinite(det) and np.isfinite(lo_ci) and np.isfinite(hi_ci)):
+        raise ValueError("detectable_effect: the interval or the detectable effect overflows with these values; "
+                         "rescale the variable (another unit) and call again")
+    ref = "normal" if np.isinf(dfv) else f"t({dfv:g})"
+    h0 = f"{label} = {h0v:g}"
+    rejects = bool(p < a)
+    what = "an effect" if h0v == 0 else f"a difference from {h0v:g}"
+    if rejects:
+        verdict = f"rejects H0 ({h0}) at the {a:.0%} level (p = {_fmt(p)})"
+    else:
+        verdict = (f"does not reject H0 ({h0}) at the {a:.0%} level (p = {_fmt(p)}), which is not evidence that H0 is "
+                   f"true: with {pw:.0%} power this test would detect {what} of {_fmt(det)} or more in absolute "
+                   "value. Report the interval and that number with the result")
+    res = {"estimand": label, "estimate": est, "se": s, "ci_low": float(lo_ci), "ci_high": float(hi_ci), "p": p,
+           "n": None, "statistic": float(stat), "df": None if np.isinf(dfv) else float(dfv), "null": h0v, "alpha": a,
+           "power": pw, "rejects": rejects, "detectable": det, "h0": h0, "verdict": verdict,
+           "method": f"Two-sided {'z' if np.isinf(dfv) else 't'} test of one coefficient ({ref})",
+           "used": {"reference": ref, "alpha": a, "power": pw, "null": h0v, "skill_version": _skill_version()}}
+    if show:
+        print(f"\n{res['method']}\n  {label}: {_fmt(est)}, {1 - a:.0%} CI [{_fmt(res['ci_low'])}, "
+              f"{_fmt(res['ci_high'])}]  (SE {_fmt(s)})\n  Verdict: {verdict}")
+    return res
 
 
 def adjust_pvalues(pvalues, method: str = "holm", alpha: float = ALPHA) -> pd.DataFrame:

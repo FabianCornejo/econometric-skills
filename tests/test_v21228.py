@@ -544,10 +544,20 @@ check("'its line says how many are printed below, how many repeat a text printed
 
 # ---- VALIDATION.md, the audit tool, counts and package
 val = read("VALIDATION.md")
+# v2.12.38: the count this check reads is the one of this release, 317: the count VALIDATION.md has now less the public functions added
+# since, each named here and with its row there
+ADDED_SINCE = ["inference.detectable_effect"]   # v2.12.38
+
+
+def _count_317():
+    m = re.search(r"^(\d+) public functions", val, re.M)
+    return bool(m) and int(m.group(1)) - len(ADDED_SINCE) == 317 and all(val.count(f"\n| `{f}` |") == 1 for f in ADDED_SINCE)
+
+
 check("VALIDATION.md says what of the new printing is tested and what is not, and the count of functions is unchanged "
       "(317, as the entry's line of levels says)",
       lambda: (val.count("on 10 of them with a real call (`tests/test_quiet.py`); the other 73 are not called there "
-                         "with a warning") == 1 and "317 public functions" in val
+                         "with a warning") == 1 and _count_317()
                and "(317): A replicated against a fixed reference: 153" in ef
                and "(unchanged: no public function was added)" in ef
                and "`did_sensitivity.honest_did_from`, which takes no `show` of its own" in val

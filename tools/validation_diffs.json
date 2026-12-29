@@ -236,6 +236,14 @@
    "what": "MAPIE split half-width, alpha 0.05",
    "all_within_tolerance": true
   },
+  "inference.detectable_effect": {
+   "comparisons": 116,
+   "worst_diff": 7.181601748696606e-11,
+   "tolerance": 1e-09,
+   "kind": "rel",
+   "what": "test_inference.py: detectable_effect: R power.t.test(strict = TRUE), relative 1e-9, in the 116 cells of the grid (8 degrees of freedom, 4 levels, 4 powers) whose effect is within R's limit of 37.62 standard errors",
+   "all_within_tolerance": true
+  },
   "inference.n_for_proportion": {
    "comparisons": 2,
    "worst_diff": 0.0,
