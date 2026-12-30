@@ -2,6 +2,10 @@
 which rounds them again, does not get the last place wrong. Here: the comment, word for word and in its place; that its example is right; and
 that the copy without it, the other arm of the measure, is the reference of v2.12.36.
 
+v2.12.39 put a line after that comment and made one line of the two of the call to run_manifest that follows. The checks here are about the
+text as v2.12.37 left it: they read the reference with those two changes undone, each of which has to be there exactly once (or, in
+v2.12.37 and v2.12.38, not at all).
+
 Run from the repository root:  python3 tests/test_v21237.py
 """
 import hashlib
@@ -58,11 +62,33 @@ MANIFEST = ('# ... then load data (or simulate data with the same structure), es
             "# (write the card with reporting.study_card before the first estimate; ")
 INJECT = {"file": "references/interpretation-rules.md", "old": "```\n\n" + COMMENT + MANIFEST + LAST[0], "new": "```\n\n" + MANIFEST + LAST[1]}
 RULES_V21236 = "250c07f31cfbba4277bb4192c132ebdecdbf0415057f03d18c822d0bad1e4669"
+# what v2.12.39 changed in the comment, as (text now, text in v2.12.37)
+LATER = (('# a test that does not reject: inference.detectable_effect(estimate, se, df=n_clusters - 1, label="lagged price") prints its '
+          "interval and the effect it could have detected; the answer gives both numbers\n", ""),
+         ('# reporting.run_manifest(data={"panel": df}, files=[DATA_FILE], seed=SEED, results={"ATT": res["overall"]}, '
+          'study_card="study_card.json", path="manifest.json")\n',
+          '# reporting.run_manifest(data={"panel": df}, files=[DATA_FILE], seed=SEED, results={"ATT": res["overall"]},\n'
+          '#                        study_card="study_card.json", path="manifest.json")\n'))
+
+
+def rules_v21237():
+    """The rules file with the changes of LATER undone; unchanged when none of them is there (v2.12.37 and v2.12.38)."""
+    text = raw(RULES)
+    counts = [text.count(now.encode()) for now, _ in LATER]
+    if counts == [0] * len(LATER):
+        return text
+    if counts != [1] * len(LATER):
+        raise ValueError(f"the changes of v2.12.39 are in the reference {counts} times, not once each")
+    for now, before in LATER:
+        text = text.replace(now.encode(), before.encode())
+    return text
+
+
 CURRENT = version(reporting.SKILL_VERSION) == (2, 12, 37)
 mkt = json.loads(raw(".claude-plugin/marketplace.json"))["plugins"][0]
 cl = raw("CHANGELOG.md").decode("utf-8")
 entry = cl.split("## v2.12.37 — ", 1)[1].split("\n## v2.12.36 — ", 1)[0] if "## v2.12.37 — " in cl else ""
-rules = raw(RULES).decode("utf-8")
+rules = rules_v21237().decode("utf-8") if raw(RULES) else ""
 check("version 2.12.37 or later in reporting.py and the marketplace; the v2.12.37 entry of the CHANGELOG exists, before "
       "v2.12.36's, with no placeholder left in it",
       lambda: (version(reporting.SKILL_VERSION) >= (2, 12, 37) and version(mkt["version"]) >= (2, 12, 37)
@@ -98,14 +124,14 @@ def _copy(crlf=False):
     with tempfile.TemporaryDirectory() as t:
         src = Path(t) / "src"
         (src / "references").mkdir(parents=True)
-        text = raw(RULES)
+        text = rules_v21237()
         (src / "references" / "interpretation-rules.md").write_bytes(text.replace(b"\n", b"\r\n") if crlf else text)
         ue.write_injected_copy(src, Path(t) / "dst", INJECT)
         return (Path(t) / "dst" / "references" / "interpretation-rules.md").read_bytes()
 
 
 def _without():
-    a, b, now = _copy(), _copy(True), raw(RULES)
+    a, b, now = _copy(), _copy(True), rules_v21237()
     return (a == now.replace(COMMENT.encode(), b"").replace(LAST[0].encode(), LAST[1].encode()) and now.count(LAST[0].encode()) == 1
             and now.count(b"\n") == a.count(b"\n") and b == a.replace(b"\n", b"\r\n") and COMMENT.encode() not in a), len(a)
 
