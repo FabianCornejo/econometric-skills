@@ -2,7 +2,8 @@
 function of v2.12.38 (tests/test_inference.py). Here: the comment, word for word and in its place; that the call it shows runs as written
 and prints what the comment says; that the reference has as many lines as before; that the copy without the comment, the other arm of the
 measure, is the reference of v2.12.38; and that nothing else of the package changed but the version number and max_n in
-inference.n_for_power (a search that did not end when max_n was not a whole number; its checks are in tests/test_inference.py).
+inference.n_for_power (a search that did not end when max_n was not a whole number) and the sentence on df in the docstring of
+inference.detectable_effect; the checks of both are in tests/test_inference.py.
 
 Run from the repository root:  python3 tests/test_v21239.py
 """
@@ -11,6 +12,7 @@ import hashlib
 import io
 import json
 import re
+import statistics
 import sys
 import tempfile
 import zipfile
@@ -75,10 +77,19 @@ mkt = json.loads(raw(".claude-plugin/marketplace.json"))["plugins"][0]
 cl = raw("CHANGELOG.md").decode("utf-8")
 entry = cl.split("## v2.12.39 — ", 1)[1].split("\n## v2.12.38 — ", 1)[0] if "## v2.12.39 — " in cl else ""
 rules = raw(RULES).decode("utf-8")
+
+
+def _below(clusters):
+    """How far (z + z) * se is below the exact detectable effect, in percent of the exact one, with one decimal."""
+    z = statistics.NormalDist().inv_cdf
+    return f"{100 * (1 - (z(0.975) + z(0.8)) / inference.detectable_effect(0.0, 1.0, df=clusters - 1, show=False)['detectable']):.1f}"
+
+
 check("version 2.12.39 or later in reporting.py and the marketplace; the v2.12.39 entry of the CHANGELOG exists, before v2.12.38's, with "
-      "no placeholder left in it",
+      "no placeholder left in it; the distances it gives between the usual formula and the exact effect are the function's (60, 20 and 5 clusters)",
       lambda: (version(reporting.SKILL_VERSION) >= (2, 12, 39) and version(mkt["version"]) >= (2, 12, 39)
-               and entry != "" and "@@" not in entry and cl.index("## v2.12.39 — ") < cl.index("## v2.12.38 — "),
+               and entry != "" and "@@" not in entry and cl.index("## v2.12.39 — ") < cl.index("## v2.12.38 — ")
+               and "which is {}% below the exact effect with 60 clusters, {}% with 20 and {}% with 5;".format(*(_below(g) for g in (60, 20, 5))) in entry,
                (reporting.SKILL_VERSION, mkt["version"], "@@" in entry)))
 
 # ---------------------------------------------------------------------------------- the comment
@@ -108,12 +119,13 @@ def _call_runs():
 def _df_of_the_interval():
     """Why the comment says where df comes from: 100 observations in 5 groups, a standard error that is not clustered, t = 2.4."""
     own, clusters = (inference.detectable_effect(0.24, 0.1, df=d, show=False) for d in (98, 4))
-    return (own["rejects"] and round(own["p"], 4) == 0.0183 and not clusters["rejects"] and round(clusters["p"], 4) == 0.0744), (own["p"], clusters["p"])
+    said = "(df is that of the interval you report: n_clusters - 1 only if se is clustered)" in rules
+    return (said and own["rejects"] and round(own["p"], 4) == 0.0183 and not clusters["rejects"] and round(clusters["p"], 4) == 0.0744), (said, own["p"], clusters["p"])
 
 
 check("the call the comment shows runs as written (estimate, se, df=n_clusters - 1, label=) and prints what the comment says: the interval "
       "and the effect the test could have detected, 1.66% above (z + z) * se with 60 clusters", _call_runs)
-check("df is that of the interval reported: with a standard error that is not clustered, the 4 of 5 groups in place of the 98 of the residuals "
+check("the reference says that df is that of the interval reported, and why: with a standard error that is not clustered, the 4 of 5 groups in place of the 98 of the residuals "
       "takes the same statistic from p 0.0183 to 0.0744, across the level", _df_of_the_interval)
 
 
@@ -150,8 +162,18 @@ if CURRENT:
     files = sorted({p.relative_to(ROOT).as_posix() for d in parts for p in (ROOT / "econometrics" / d).rglob("*")
                     if p.is_file() and "__pycache__" not in p.parts} | {"econometrics/SKILL.md"})
 
-    # what changed in inference.py, as (text now, text in v2.12.38): max_n in n_for_power
-    max_n = (("""The search goes up to max_n, included (v2.12.38: it used to stop at the last power of 2 below it), and a
+    # what changed in inference.py, as (text now, text in v2.12.38): df in the docstring of detectable_effect, max_n in n_for_power
+    later = (("""with a standard error clustered in G groups, G - 1; clustered in
+    two ways, the smaller of the two numbers of groups, minus 1 (60 stores and 24 months: 23); with a classical one, the
+    residual degrees of freedom; None (or inf) when the fit's own interval uses the normal. Use the reference of the
+    interval you report, so that the two agree. An interval from bootstrap percentiles has no df: report that interval,
+    and take from here only the detectable effect.
+""",
+              """with a standard error clustered in G groups, G - 1; with a
+    classical one, the residual degrees of freedom; None (or inf) when the fit's own interval uses the normal. Use the
+    reference of the interval you report, so that the two agree.
+"""),
+             ("""The search goes up to max_n, included (v2.12.38: it used to stop at the last power of 2 below it), and a
     fraction in max_n is dropped (v2.12.39: in v2.12.38 the search could not end with one); a ValueError says so
     when no n up to max_n reaches the power, or when max_n is below 2.""",
               """The search goes up to max_n, included (v2.12.38: it used to stop at the last power of 2 below it); a
@@ -163,12 +185,12 @@ if CURRENT:
 
     def _inference():
         text = raw(INF)
-        for now, before in max_n:
+        for now, before in later:
             text = text.replace(now.encode(), before.encode()) if text.count(now.encode()) == 1 else b"not there once"
         return text
 
     def _package():
-        """Every file of the package with the three changes undone: the version number, the comment (the copy above) and max_n."""
+        """Every file of the package with the changes undone: the version number, the comment (the copy above) and those of inference.py."""
         h = hashlib.sha256()
         for f in files:
             data = (raw(f).replace(b'SKILL_VERSION = "2.12.39"', b'SKILL_VERSION = "2.12.38"') if f == REP else _copy() if f == RULES
@@ -178,9 +200,9 @@ if CURRENT:
             same = all(z.read(f).replace(b"\r\n", b"\n") == raw(f) for f in (RULES, REP, INF))
         return (len(files) == 66 and h.hexdigest() == PACKAGE_V21238 and same), (len(files), h.hexdigest(), same)
 
-    check("the package is that of v2.12.38 but for the version number, that comment and max_n in n_for_power: the 66 files of the scripts, the "
-          "references, SKILL.md, the entry points, the hooks and the agents, with the three undone, have the SHA-256 of that release; the "
-          "three files are in the packed skill as they are here", _package)
+    check("the package is that of v2.12.38 but for the version number, that comment, max_n in n_for_power and the sentence on df in the docstring "
+          "of detectable_effect: the 66 files of the scripts, the references, SKILL.md, the entry points, the hooks and the "
+          "agents, with these undone, have the SHA-256 of that release; the three files are in the packed skill as they are here", _package)
 else:
     print("SKIP the texts and the files of v2.12.38: a later release is current")
 

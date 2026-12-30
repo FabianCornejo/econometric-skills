@@ -1327,9 +1327,11 @@ def detectable_effect(estimate, se, df=None, label: str = "effect", null: float 
     It returns no "warnings" entry: the function has no finding to give, and show=False prints nothing.
 
     estimate and se come from the fit (res.params["x"], res.bse["x"] in statsmodels; res.std_errors["x"] in
-    linearmodels), in the units of the coefficient. df: with a standard error clustered in G groups, G - 1; with a
-    classical one, the residual degrees of freedom; None (or inf) when the fit's own interval uses the normal. Use the
-    reference of the interval you report, so that the two agree.
+    linearmodels), in the units of the coefficient. df: with a standard error clustered in G groups, G - 1; clustered in
+    two ways, the smaller of the two numbers of groups, minus 1 (60 stores and 24 months: 23); with a classical one, the
+    residual degrees of freedom; None (or inf) when the fit's own interval uses the normal. Use the reference of the
+    interval you report, so that the two agree. An interval from bootstrap percentiles has no df: report that interval,
+    and take from here only the detectable effect.
     The detectable effect is exact for a t statistic under normal errors (the noncentral t, computed here by one
     integral); (z_{1-alpha/2} + z_power) * se, the usual formula, is 1.2e-6 above it with the normal at 5% and 80%,
     and below it with few degrees of freedom (1.6% with 59, 9.9% with 10). It rests on the same approximation as the

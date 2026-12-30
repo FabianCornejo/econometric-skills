@@ -339,6 +339,21 @@ def _printed_numbers():
 
 check("show=True prints these lines, word for word: the method, the estimate with its interval and standard error, and the verdict with the "
       "detectable effect; show=False prints nothing and returns the same result", (text == PRINTED and nothing == "" and shown == silent, text))
+def _two_way():
+    """60 stores and 24 months, both with their own shocks: statsmodels' interval with t, clustered in the two, against the df of the docstring."""
+    g = np.random.default_rng(7)
+    u, m = np.repeat(np.arange(60), 24), np.tile(np.arange(24), 60)
+    x, e = (g.normal(size=60)[u] + g.normal(size=24)[m] + 2 * g.normal(size=1440) for _ in range(2))
+    got = {}
+    for name, groups in (("one", u), ("two", np.column_stack([u, m]))):
+        fit = sm.OLS(0.1 * x + e, sm.add_constant(x)).fit(cov_type="cluster", cov_kwds={"groups": groups}, use_t=True)
+        got[name] = [d for d in (59, 23, 1438, None)
+                     if np.allclose([quiet(fit.params[1], fit.bse[1], df=d)[0][k] for k in ("ci_low", "ci_high")], fit.conf_int()[1], rtol=1e-9, atol=0)]
+    return got == {"one": [59], "two": [23]} and "(60 stores and 24 months: 23)" in inf.detectable_effect.__doc__, got
+
+
+check("df with a standard error clustered in two ways is the smaller number of groups minus 1, as the docstring says: with 60 stores and 24 "
+      "months the interval equals statsmodels' (use_t=True) with df = 23 and not with 59; with the stores alone, with 59", _two_way)
 check("the numbers of those lines are right by another route: the detectable effect is R's number for 59 degrees of freedom times the "
       "standard error, the interval and p are scipy's t; the lower limit, -0.1635 to 4 digits, is printed with one more (-0.16347) "
       "because it would end in a rounded 5", _printed_numbers)
@@ -533,7 +548,8 @@ def _docstring_limits():
     outside = [lambda: quiet(1.0, 1.0, df=d0 * 0.999), lambda: quiet(1.0, 1.0, df=d1 * 1.001), lambda: quiet(1.0, 1.0, alpha=a0 * 0.999),
                lambda: quiet(1.0, 1.0, alpha=a1 * 1.001), lambda: quiet(1.0, 1.0, power=p0 * 0.999), lambda: quiet(1.0, 1.0, power=p1 * 1.0005)]
     return ((d0, d1, a0, a1, p0, p1) == (1.0, 1e12, 0.001, 0.2, 0.5, 0.999) and inside_ok and all(raises(f) for f in outside)
-            and "with a standard error clustered in G groups, G - 1; with a classical one, the residual degrees of freedom" in flat
+            and "with a standard error clustered in G groups, G - 1; clustered in two ways, the smaller of the two numbers of groups, minus 1" in flat
+            and "with a classical one, the residual degrees of freedom" in flat
             and "Nor is it a bound on the coefficient" in flat), m.groups()
 
 
@@ -699,35 +715,55 @@ def _max_n():
         if calls[0] > 200:
             raise RuntimeError("the search does not end")
         return curve_of(*a, **k)
+
+    def smallest(e, **k):
+        calls[0] = 0
+        try:
+            return inf.n_for_power(e, show=False, **k)["n"]
+        except (ValueError, RuntimeError) as err:
+            return str(err)
     inf.power_curve = counted
     try:
         for e, m, pw in ((0.43, 86.5, 0.8), (0.43, 86.0, 0.8), (0.43, 100.7, 0.8), (0.43, 127.99, 0.8), (0.43, math.inf, 0.8), (30, 2, 0.8), (30, 2.5, 0.8),
-                         (0.43, 85.9, 0.8), (0.43, 2, 0.9), (30, 1, 0.8), (30, 1.9, 0.8), (30, 0, 0.8), (30, -5, 0.8), (30, math.nan, 0.8)):
-            calls[0] = 0
-            try:
-                got[(e, str(m))] = inf.n_for_power(e, max_n=m, power=pw, show=False)["n"]
-            except (ValueError, RuntimeError) as err:
-                got[(e, str(m))] = str(err)
+                         (0.43, 85.9, 0.8), (0.43, 2, 0.9), (30, 1, 0.8), (30, 1.9, 0.8), (30, 1.97, 0.8), (30, 0, 0.8), (30, -5, 0.8), (30, math.nan, 0.8)):
+            got[(e, str(m))] = smallest(e, max_n=m, power=pw)
         rng, wrong = np.random.default_rng(39), []
         for m in rng.uniform(80, 172, 60):                       # the smallest n is 86: found when max_n reaches it, refused when not
-            calls[0] = 0
-            try:
-                n = inf.n_for_power(0.43, max_n=m, show=False)["n"]
-            except (ValueError, RuntimeError) as err:
-                n = str(err)
+            n = smallest(0.43, max_n=m)
             if n != (86 if m >= 86 else f"power 0.8 not reached with n up to max_n = {math.floor(m)}"):
                 wrong.append((m, n))
+        far = [smallest(0.003, max_n=m) for m in (5e6, 1744193.9, math.inf)]                 # beyond the default of max_n
+        others = [smallest(0.1, max_n=1571.5) == 1571, *(smallest(0.3, design=d, max_n=90.5) == 90 for d in ("one_sample", "paired"))]
     finally:
         inf.power_curve = curve_of
-    low = {(30, m): f"max_n must be 2 or more (the search starts at n = 2), not {m}" for m in ("1", "1.9", "0", "-5", "nan")}
+    norm, nz, top = statistics.NormalDist(), 2, 4_000_000
+    crit = norm.inv_cdf(0.975)
+    while top - nz > 1:                                 # the z test, both tails, by the standard library: the t test needs 1 more here
+        mid = (nz + top) // 2
+        d = 0.003 * math.sqrt(mid / 2)
+        nz, top = (mid, top) if norm.cdf(d - crit) + norm.cdf(-d - crit) < 0.8 else (nz, mid)
+    others.append(far == [1744193] * 3 and top == 1744192)
+    low = {(30, m): f"max_n must be 2 or more (the search starts at n = 2), not {m}" for m in ("1", "1.9", "1.97", "0", "-5", "nan")}
     want = {**{(0.43, m): 86 for m in ("86.5", "86.0", "100.7", "127.99", "inf")}, (30, "2"): 2, (30, "2.5"): 2,
             (0.43, "85.9"): "power 0.8 not reached with n up to max_n = 85", (0.43, "2"): "power 0.9 not reached with n up to max_n = 2", **low}
-    return got == want and not wrong, ({k: v for k, v in got.items() if v != want.get(k)}, wrong[:3])
+    return got == want and not wrong and all(others), ({k: v for k, v in got.items() if v != want.get(k)}, wrong[:3], others, far, top)
 
 
 check("n_for_power with a max_n that is not a whole number ends (in v2.12.38 86.5 and 85.9 did not): 0.43 SD, which needs 86 a group, gets it "
       "with 86.5, 100.7, 127.99 and infinity and with each of 60 random max_n between 80 and 172 that reaches 86, and is refused by the "
-      "others with the whole number in the error; a max_n below 2, or NaN, is refused and gives no n of 2 above it", _max_n)
+      "others with the whole number in the error; so do 0.1 SD with 1571.5, 0.3 SD in one sample and in pairs with 90.5, and 0.003 SD "
+      "(1744193) with 5e6 and infinity; a max_n below 2, or NaN, is refused and gives no n of 2 above it", _max_n)
+
+
+def _n_dict():
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        r = inf.n_for_power(0.123456, power=0.975, max_n=10 ** 5)
+    return (r["effect"] == 0.123456 and r["target_power"] == 0.975 and r["method"].endswith("smallest n with power >= 0.975")
+            and out.getvalue().startswith("\nTo detect a difference of 0.123456 (d = 0.123) with power 97.5% ")), (r, out.getvalue())
+
+
+check("n_for_power returns and prints the effect and the target power as given, and names the target in `method` (0.975, not 98%)", _n_dict)
 
 
 def _n_line():
@@ -758,22 +794,26 @@ def _limit_side():
         lines = text.split("\n")
         out.append((lines[2] == f"  slope: {est:.3f}, 95% CI [{low}, {est + 0.196:.3f}]  (SE 0.1)" and lines[3].startswith(f"  Verdict: {verdict} H0 (slope = {null:g})")
                     and (est - z * 0.1 > null) == r["rejects"] and abs(float(low) - (est - z * 0.1)) < 5e-5, lines[2]))
-    for est, null, side, text, verdict in ((-0.1957, 0.0, 1, "0.0003", "does not reject"), (-0.1963, 0.0, 1, "-0.0003", "rejects"),     # the upper limit
-                                           (0.1960164, 0.0, 0, "0.00002", "rejects"),                                                 # two steps more
-                                           (0.3194364, 0.1234, 0, "0.12344", "rejects"), (0.3193564, 0.1234, 0, "0.12336", "does not reject")):
-        r, screen = quiet(est, 0.1, label="slope", null=null)
-        lines, limit = screen.split("\n"), est + (z if side else -z) * 0.1
+    t59 = stats.t.ppf(0.975, 59)
+    for limit, null, side, df, text, verdict in (
+            (0.0003, 0.0, 1, None, "0.0003", "does not reject"), (-0.0003, 0.0, 1, None, "-0.0003", "rejects"),            # the upper limit
+            (0.00002, 0.0, 0, None, "0.00002", "rejects"), (0.0000002, 0.0, 0, None, "0.0000002", "rejects"),              # 2 and 4 steps more
+            (0.12344, 0.1234, 0, None, "0.12344", "rejects"), (0.12336, 0.1234, 0, None, "0.12336", "does not reject"),
+            (1.0003, 1.0, 1, None, "1.0003", "does not reject"), (-1.0003, -1.0, 0, None, "-1.0003", "does not reject"),
+            (0.0003, 0.0, 0, 59, "0.0003", "rejects"), (-0.0003, 0.0, 0, 59, "-0.0003", "does not reject")):
+        crit = z if df is None else t59
+        r, screen = quiet(limit - crit * 0.1 if side else limit + crit * 0.1, 0.1, df=df, label="slope", null=null)
+        lines = screen.split("\n")
         shown = re.search(r"CI \[(\S+), (\S+)\]", lines[2]).group(1 + side)
-        out.append((shown == text and abs(float(shown) - limit) <= 0.5 * 10 ** -len(text.split(".")[1]) and (float(shown) > null) == (limit > null)
-                    and lines[3].startswith(f"  Verdict: {verdict} H0 (slope = {null:g})"), lines[2]))
+        out.append((shown == text and lines[3].startswith(f"  Verdict: {verdict} H0 (slope = {null:g})"), lines[2]))
     usual = quiet(0.5, 0.1, label="slope")[1].split("\n")[2]
     return all(o[0] for o in out) and usual == "  slope: 0.500, 95% CI [0.304, 0.696]  (SE 0.1)", ([o[1] for o in out], usual)
 
 
 check("a limit of the interval that would read as the null gets the decimals that show its side: with SE 0.1, the lower limit of 0.1957 "
       "is printed -0.0003 (the test does not reject) and that of 0.1963 is 0.0003 (it rejects), not 0.000 both; the same around a null "
-      "of 1 (0.9997 and 1.0003), to the upper limit, to a limit that needs two decimals more (0.00002) and to a null of 0.1234 (0.12344 and "
-      "0.12336, not 0.1234 both); the limits by the normal quantile of the standard library; a limit away from the null keeps 3 decimals",
+      "of 1 (0.9997 and 1.0003), to the upper limit, to limits that need more decimals (0.00002, 0.0000002), to a null of 0.1234 (0.12344 "
+      "and 0.12336, not 0.1234 both) and of -1, and with 59 degrees of freedom; the limits by the normal quantile of the standard library; a limit away from the null keeps 3 decimals",
       _limit_side)
 
 
