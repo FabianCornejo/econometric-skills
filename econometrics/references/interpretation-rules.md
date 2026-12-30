@@ -94,7 +94,7 @@ print(f"econometrics skill {reporting.SKILL_VERSION} from {SKILL_DIR}")   # whic
 ```
 
 # print every estimate and interval with at least 4 decimals, percentages too (tab.round(4), f"{x:.4f}"): the answer rounds them again, and 2.175 printed for 2.1746 would become 2.18
-# a test that does not reject: inference.detectable_effect(estimate, se, df=n_clusters - 1, label="lagged price") prints its interval and the effect it could have detected; the answer gives both numbers
+# one coefficient whose test does not reject: inference.detectable_effect(estimate, se, df=n_clusters - 1, label="lagged price") prints its interval and the effect it could have detected, in place of (z + z) * se (df is that of the interval you report: n_clusters - 1 only if se is clustered); the answer gives both numbers
 # ... then load data (or simulate data with the same structure), estimate, diagnose, and end with
 # reporting.run_manifest(data={"panel": df}, files=[DATA_FILE], seed=SEED, results={"ATT": res["overall"]}, study_card="study_card.json", path="manifest.json")
 # (write the card with reporting.study_card before the first estimate; DATA_FILE is the file the data came from; with data simulated in the script, simulated=True instead of files=)

@@ -24,6 +24,7 @@ sys.path.insert(0, str(ROOT / "econometrics" / "scripts"))
 sys.path.insert(0, str(ROOT / "tools"))
 sys.path.insert(0, str(ROOT / "tools" / "usage_data"))
 import _console  # noqa: E402,F401
+import inference  # noqa: E402
 import make_usage_data as mk  # noqa: E402
 import reporting  # noqa: E402
 import usage_evals as ue  # noqa: E402
@@ -180,7 +181,9 @@ def _l2():
         comma(v["b"], 6), comma(v["se"], 6), f"{comma(v['b'] - tc * v['se'], 3)} to {comma(v['b'] + tc * v['se'], 3)}",
         f"interaction is {comma(v['inter'], 3)} (SE {comma(v['se_inter'], 3)}, p {comma(v['p_inter'], 3)}; interval "
         f"{comma(v['inter'] - tc * v['se_inter'], 3)} to {comma(v['inter'] + tc * v['se_inter'], 3)}; detectable with 80% "
-        f"power {comma((1.959964 + 0.841621) * v['se_inter'], 3)})", f"gives {comma(v['simple'], 3)}, the wrong sign", "48 groups",
+        f"power {comma((1.959964 + 0.841621) * v['se_inter'], 3)} by the usual formula, (z + z) * se, and "
+        f"{comma(inference.detectable_effect(v['inter'], v['se_inter'], df=47, show=False)['detectable'], 3)} by "
+        "inference.detectable_effect with t(47))", f"gives {comma(v['simple'], 3)}, the wrong sign", "48 groups",
         "ran once in a session, the validation of v2.12.35", f"small branches alone ({comma(v['small'], 6)})",
         f"large branches alone ({comma(v['large'], 6)}, a tie the other way"))
     e0 = re.compile(cases["L2"]["expect"][0])

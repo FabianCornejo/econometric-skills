@@ -1166,11 +1166,15 @@ def n_for_power(effect: float, sd: float = 1.0, power: float = 0.8, design: str 
     Use it for "how many would we need to detect a difference this size?": compute the n for that effect,
     never read it off a power table built for other effect sizes. The effect is a guess about the truth;
     plugging in the observed difference answers "if the truth were what we saw", not "what is the truth".
-    The search goes up to max_n, included (v2.12.38: it used to stop at the last power of 2 below it); a
-    ValueError says so when no n up to max_n reaches the power. The printed line gives the target power with up
+    The search goes up to max_n, included (v2.12.38: it used to stop at the last power of 2 below it), and a
+    fraction in max_n is dropped (v2.12.39: in v2.12.38 the search could not end with one); a ValueError says so
+    when no n up to max_n reaches the power, or when max_n is below 2. The printed line gives the target power with up
     to 4 significant digits (99.9%, not 100%)."""
     if effect == 0:
         raise ValueError("effect must be non-zero")
+    if not max_n >= 2:                            # a NaN too
+        raise ValueError(f"max_n must be 2 or more (the search starts at n = 2), not {max_n}")
+    max_n = max_n if max_n == np.inf else int(max_n)              # 85.9 is up to 85: the bisection needs integers
     f = lambda nn: power_curve(effect, nn, sd=sd, test=test, design=design, alternative=alternative,  # noqa: E731
                                alpha=alpha, ratio=ratio, show=False)["power"].iloc[0]
     lo, hi = 2, 2

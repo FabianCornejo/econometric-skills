@@ -63,8 +63,9 @@ MANIFEST = ('# ... then load data (or simulate data with the same structure), es
 INJECT = {"file": "references/interpretation-rules.md", "old": "```\n\n" + COMMENT + MANIFEST + LAST[0], "new": "```\n\n" + MANIFEST + LAST[1]}
 RULES_V21236 = "250c07f31cfbba4277bb4192c132ebdecdbf0415057f03d18c822d0bad1e4669"
 # what v2.12.39 changed in the comment, as (text now, text in v2.12.37)
-LATER = (('# a test that does not reject: inference.detectable_effect(estimate, se, df=n_clusters - 1, label="lagged price") prints its '
-          "interval and the effect it could have detected; the answer gives both numbers\n", ""),
+LATER = (('# one coefficient whose test does not reject: inference.detectable_effect(estimate, se, df=n_clusters - 1, label="lagged price") prints '
+          "its interval and the effect it could have detected, in place of (z + z) * se (df is that of the interval you report: n_clusters - 1 "
+          "only if se is clustered); the answer gives both numbers\n", ""),
          ('# reporting.run_manifest(data={"panel": df}, files=[DATA_FILE], seed=SEED, results={"ATT": res["overall"]}, '
           'study_card="study_card.json", path="manifest.json")\n',
           '# reporting.run_manifest(data={"panel": df}, files=[DATA_FILE], seed=SEED, results={"ATT": res["overall"]},\n'
@@ -88,7 +89,10 @@ CURRENT = version(reporting.SKILL_VERSION) == (2, 12, 37)
 mkt = json.loads(raw(".claude-plugin/marketplace.json"))["plugins"][0]
 cl = raw("CHANGELOG.md").decode("utf-8")
 entry = cl.split("## v2.12.37 — ", 1)[1].split("\n## v2.12.36 — ", 1)[0] if "## v2.12.37 — " in cl else ""
-rules = rules_v21237().decode("utf-8") if raw(RULES) else ""
+try:
+    rules, undone = rules_v21237().decode("utf-8"), ""
+except ValueError as e:                           # one of the two texts was reworded: a FAIL line below, not a script that stops
+    rules, undone = raw(RULES).decode("utf-8"), str(e)
 check("version 2.12.37 or later in reporting.py and the marketplace; the v2.12.37 entry of the CHANGELOG exists, before "
       "v2.12.36's, with no placeholder left in it",
       lambda: (version(reporting.SKILL_VERSION) >= (2, 12, 37) and version(mkt["version"]) >= (2, 12, 37)
@@ -98,10 +102,10 @@ check("version 2.12.37 or later in reporting.py and the marketplace; the v2.12.3
 # ---------------------------------------------------------------------------------- the comment
 check("the comment on the decimals to print is in the reference once, word for word, between the end of the script skeleton and the comment "
       "that goes on with the data and the manifest",
-      lambda: (rules.count(COMMENT) == 1
+      lambda: (undone == "" and rules.count(COMMENT) == 1
                and "(v2.12.17)\n```\n\n" + COMMENT + "# ... then load data (or simulate data with the same structure)" in rules
                and rules.index("Script skeleton for every deliverable") < rules.index(COMMENT) < rules.index("## Rules added in v2.3.1"),
-               rules.count(COMMENT)))
+               (undone, rules.count(COMMENT))))
 
 
 def _example():
