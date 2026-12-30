@@ -94,9 +94,9 @@ print(f"econometrics skill {reporting.SKILL_VERSION} from {SKILL_DIR}")   # whic
 ```
 
 # print every estimate and interval with at least 4 decimals, percentages too (tab.round(4), f"{x:.4f}"): the answer rounds them again, and 2.175 printed for 2.1746 would become 2.18
+# one coefficient whose test does not reject: inference.detectable_effect(estimate, se, df=n_clusters - 1, label="lagged price") prints its interval and the effect it could have detected, in place of (z + z) * se (df is that of the interval you report: n_clusters - 1 only if se is clustered); the answer gives both numbers
 # ... then load data (or simulate data with the same structure), estimate, diagnose, and end with
-# reporting.run_manifest(data={"panel": df}, files=[DATA_FILE], seed=SEED, results={"ATT": res["overall"]},
-#                        study_card="study_card.json", path="manifest.json")
+# reporting.run_manifest(data={"panel": df}, files=[DATA_FILE], seed=SEED, results={"ATT": res["overall"]}, study_card="study_card.json", path="manifest.json")
 # (write the card with reporting.study_card before the first estimate; DATA_FILE is the file the data came from; with data simulated in the script, simulated=True instead of files=)
 
 To run it in your own environment, set `ECONOMETRICS_SKILL_DIR` to the skill folder there; never write that path, a sandbox path or the versioned plugin cache path (`plugins/cache/econometric-skills/econometrics/<version>/`, which changes at every release) into the file. List the modules the script really uses in the second `import` line of the block; `reporting` has a line of its own and stays (the version line and the run manifest). Since v2.12.17 the block prints the skill version and the folder it found: an old copy synced from the Claude app, found before the plugin, no longer runs in silence. Relay that line when the version is not the one the doctor reported.
