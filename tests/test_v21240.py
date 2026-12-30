@@ -75,8 +75,14 @@ BLOCK_V21240 = ('             "a printed rounding; beside a clustered standard e
 
 
 # ---------------------------------------------------------------------------------- grids: what the two functions gave in v2.12.39
+# The power of the grids is rounded to 5 places before it is hashed: the minimum dependencies (scipy 1.14.1) give the same cells to within 3.3e-11,
+# and no cell of the grids lies within 6e-9 of a rounding boundary at 5 places, 190 times that difference (at 9 places the minimum job of the CI
+# of PR #120 differed in one cell). The margin is computed in claude/scripts/v21240/testes/margem_arredondamento.py of the development notes.
+PLACES = 5
+
+
 def _n_grid():
-    """n_for_power at every value of a grid of arguments the function accepted in v2.12.39: n, n_total and the power at n, to 9 decimals."""
+    """n_for_power at every value of a grid of arguments the function accepted in v2.12.39: n, n_total and the power at n, to 5 decimals (see PLACES)."""
     rows = []
     for design, alt, test, e, pw, a, ratio in itertools.product(
             ("two_sample", "one_sample", "paired"), ("two-sided", "less", "greater"), ("t", "z"), (0.2, 0.7, -1.0, 3.0), (0.8, 0.873, 0.95),
@@ -86,7 +92,7 @@ def _n_grid():
         if (alt == "less" and e > 0) or (alt == "greater" and e < 0):     # the test of the other side never reaches the power
             continue
         r = inf.n_for_power(e, sd=1.5, power=pw, design=design, alternative=alt, alpha=a, ratio=ratio, test=test, show=False)
-        rows.append((design, alt, test, e, pw, a, ratio, r["n"], r["n_total"], round(r["power"], 9)))
+        rows.append((design, alt, test, e, pw, a, ratio, r["n"], r["n_total"], round(r["power"], PLACES)))
     return rows
 
 
@@ -98,7 +104,7 @@ def _curve_grid():
             continue
         c = inf.power_curve([0.1, 0.5, 1.0, -0.4], [3, 10, 50, 300], sd=sd, test=test, design=design, alternative=alt, alpha=a, ratio=ratio,
                             show=False)
-        rows.append([round(float(v), 9) for v in c["power"]])
+        rows.append([round(float(v), PLACES) for v in c["power"]])
     return rows
 
 
@@ -141,8 +147,8 @@ if "--print-hashes" in sys.argv:
     sys.exit(0)
 
 # what v2.12.39 gave, taken from the tree of that release with --print-hashes
-N_GRID = "4f88e327a192971a405b3de59ecdefa8deab8cc29fc81b6d3966cdbc555e776b"
-CURVE_GRID = "75b9ec1188429a0bb875b66651cb594096e845caf5c3079be8ec462bf7e215a3"
+N_GRID = "59053368f918256be6fbb1abea1be815f6dccac4cbf817b304524e6bda9ece59"
+CURVE_GRID = "0a03ea46f9cc2dfaee104a5c3ba160461883aa856ffba1802386f30270d4170d"
 PACKAGE = "17d4329316b5e3b2529be85ca8ce375465cc19bd8f6d3d30c78dae87d078f3b9"
 
 mkt = json.loads(raw(".claude-plugin/marketplace.json"))["plugins"][0]
@@ -397,9 +403,9 @@ check("a power that comes back NaN stops the search with a ValueError at its fir
 
 # ---------------------------------------------------------------------------------- 3. what both functions accepted, the same
 check("n_for_power gives, in each of the 720 sets of arguments it accepted in v2.12.39 (three designs, three alternatives, z and t, four "
-      "effects, three powers, three alphas, ratios 1, 2 and 0.5, but for the one-sided tests of the other side), the same n, n_total and power (to 9 decimals): the SHA-256 of the table is that "
+      "effects, three powers, three alphas, ratios 1, 2 and 0.5, but for the one-sided tests of the other side), the same n, n_total and power (to 5 decimals): the SHA-256 of the table is that "
       "taken from the tree of v2.12.39", lambda: (_digest(_n_grid()) == N_GRID, _digest(_n_grid())))
-check("power_curve gives the same power (9 decimals) in each of the 2304 cells of a grid (4 effects x 4 n, in 144 combinations of design, alternative, test, sd, alpha "
+check("power_curve gives the same power (5 decimals) in each of the 2304 cells of a grid (4 effects x 4 n, in 144 combinations of design, alternative, test, sd, alpha "
       "and ratio) as v2.12.39: the SHA-256 of the table is that taken from the tree of v2.12.39",
       lambda: (_digest(_curve_grid()) == CURVE_GRID, _digest(_curve_grid())))
 
