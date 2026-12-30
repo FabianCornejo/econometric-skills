@@ -49,7 +49,7 @@ import pandas as pd
 import _console  # noqa: F401  (Windows-safe console output, see _console.py)
 import _ties
 
-SKILL_VERSION = "2.12.39"
+SKILL_VERSION = "2.12.40"
 _PACKAGES = ("numpy", "pandas", "scipy", "statsmodels", "linearmodels", "arch", "scikit-learn")
 
 
@@ -1285,9 +1285,9 @@ def deliverable_check(scripts, show: bool = True) -> dict:
     _report_findings("deliverable_check", warns, show)
     if show:
         _out("  Before you write the answer, which this check does not read: round each number from its full value, not from "
-             "a printed rounding; beside a clustered standard error say the level and the number of clusters; for each test "
-             "that does not reject give the interval and the effect it could have detected; say which results came from "
-             "code written for this session, not from a function of the skill")
+             "a printed rounding; beside a clustered standard error say the level and the number of clusters; each test "
+             "that does not reject goes in its own table row or sentence, with its own interval and its own detectable "
+             "effect; say which results came from code written for this session, not from a function of the skill")
     return out
 
 

@@ -1109,6 +1109,30 @@ def correlation_test(x, y, method: str = "pearson", alpha: float = ALPHA, show: 
 # =============================================================================
 # Power and many tests
 # =============================================================================
+_N_LIMIT = 2 ** 53          # above it a float no longer counts whole numbers (n_for_power with max_n = inf stops here)
+
+
+def _check_power_args(fn, sd, alpha, ratio, design):
+    """What power_curve and n_for_power refuse (v2.12.40, INF-05): sd that is not a positive finite number (0 gave a
+    ZeroDivisionError or a power of 1, a negative one the power of its absolute value), alpha outside (0, 1) (1.5 gave a
+    power of 1), and for two_sample a ratio that is not a positive finite number (0 gave the power of alpha, NaN gave NaN).
+    Returns (sd, alpha, ratio) as floats; the ratio is None when the design has no second group."""
+    s = _real(sd)
+    if s is None or s <= 0:
+        raise ValueError(f"{fn}: sd must be a positive finite number, got {sd!r}")
+    try:
+        a = _check_alpha(alpha)
+    except ValueError as err:
+        raise ValueError(f"{fn}: {err}") from None
+    r = None
+    if design == "two_sample":
+        r = _real(ratio)
+        if r is None or r <= 0:
+            raise ValueError(f"{fn}: ratio (the size of the second group over the first) must be a positive finite number, "
+                             f"got {ratio!r}")
+    return s, a, r
+
+
 def power_curve(effect, n, sd: float = 1.0, test: str = "t", design: str = "two_sample",
                 alternative: str = "two-sided", alpha: float = ALPHA, ratio: float = 1.0, show: bool = True) -> pd.DataFrame:
     """Power (and beta = 1 - power) of a z or t test for every combination of true effects and sample sizes.
@@ -1118,9 +1142,15 @@ def power_curve(effect, n, sd: float = 1.0, test: str = "t", design: str = "two_
     or 'two_sample' (n2 = ratio * n). The t power is that of the noncentral t distribution, exact under normality,
     computed by one integral against the normal density (v2.12.38: scipy's own noncentral t returns no number for some
     of these cells, a power of 1 among them; with it n_for_power stopped at an n that was too small). It is NaN when n
-    leaves no degrees of freedom.
+    leaves no degrees of freedom, or when the second group of a two_sample design would have fewer than 1 observation
+    (v2.12.40; it was the power of a group of 0.02 observation). It refuses an sd that is not positive, an alpha outside
+    (0, 1) and, in two_sample, a ratio that is not positive (v2.12.40: they gave a power of 1, of alpha or an error of
+    arithmetic); a masked effect is a NaN, as a masked n was already.
     Use it to say how large an effect a non-significant test could have missed, next to simulation.power_mde."""
     _check_alt(alternative)
+    sd, alpha, ratio = _check_power_args("power_curve", sd, alpha, ratio, design)
+    if np.ma.isMaskedArray(effect):
+        effect = np.ma.filled(effect.astype(float), np.nan)
     rows = []
     for nn in np.atleast_1d(n):
         for ef in np.atleast_1d(effect):
@@ -1129,6 +1159,9 @@ def power_curve(effect, n, sd: float = 1.0, test: str = "t", design: str = "two_
                 df, nc = nn - 1, d * np.sqrt(nn)
             elif design == "two_sample":
                 n2 = ratio * nn
+                if n2 < 1 - 1e-9:                 # a group of 0.02 observation is no design: NaN, as with no degrees of freedom
+                    rows.append({"n": nn, "effect": ef, "d": d, "power": float("nan"), "beta": float("nan")})
+                    continue
                 df, nc = nn + n2 - 2, d / np.sqrt(1 / nn + 1 / n2)
             else:
                 raise ValueError("design must be 'one_sample', 'paired' or 'two_sample'")
@@ -1169,19 +1202,44 @@ def n_for_power(effect: float, sd: float = 1.0, power: float = 0.8, design: str 
     The search goes up to max_n, included (v2.12.38: it used to stop at the last power of 2 below it), and a
     fraction in max_n is dropped (v2.12.39: in v2.12.38 the search could not end with one); a ValueError says so
     when no n up to max_n reaches the power, or when max_n is below 2. The printed line gives the target power with up
-    to 4 significant digits (99.9%, not 100%)."""
-    if effect == 0:
+    to 4 significant digits (99.9%, not 100%).
+    It refuses (v2.12.40, INF-05) an effect that is not a finite number, a power that is not strictly between 0 and 1
+    (NaN gave n = 3, 1 gave a power of 1, 0 gave n = 2), an sd that is not positive, an alpha outside (0, 1) and, in
+    two_sample, a ratio that is not positive; with a ratio below 1 the search starts at the first n whose second group has
+    an observation, which is above 2 when the ratio is below 1/2. max_n = inf stops at 2**53, where a float no longer
+    counts whole numbers, and says so in a ValueError, as a max_n that is reached does (a one-sided test in the direction
+    opposite to the effect, which never reaches the power, ended in an OverflowError)."""
+    e = _one_number(effect)                       # None for NaN, infinity, a masked value, a string
+    if e is None:
+        raise ValueError(f"n_for_power: effect must be a finite number, got {effect!r}")
+    if e == 0:
         raise ValueError("effect must be non-zero")
+    pw = _real(power)
+    if pw is None or not 0 < pw < 1:
+        raise ValueError(f"n_for_power: power must be strictly between 0 and 1, got {power!r}")
+    _check_alt(alternative)
+    sd, alpha, ratio = _check_power_args("n_for_power", sd, alpha, ratio, design)
     if not max_n >= 2:                            # a NaN too
         raise ValueError(f"max_n must be 2 or more (the search starts at n = 2), not {max_n}")
     max_n = max_n if max_n == np.inf else int(max_n)              # 85.9 is up to 85: the bisection needs integers
+    limit = min(max_n, _N_LIMIT)
+    start = 2 if ratio is None else max(2, int(np.ceil(1 / ratio - 1e-9)))     # the second group needs an observation
+    if start > limit:
+        raise ValueError(f"max_n = {max_n} is below {start}, the first n at which the second group has an observation "
+                         f"with ratio = {ratio:g}")
     f = lambda nn: power_curve(effect, nn, sd=sd, test=test, design=design, alternative=alternative,  # noqa: E731
-                               alpha=alpha, ratio=ratio, show=False)["power"].iloc[0]
-    lo, hi = 2, 2
-    while f(hi) < power:
-        if hi >= max_n:
-            raise ValueError(f"power {power} not reached with n up to max_n = {max_n}")
-        lo, hi = hi, min(hi * 2, max_n)
+                               alpha=alpha, ratio=ratio if ratio is not None else 1.0, show=False)["power"].iloc[0]
+    lo, hi = start, start
+    while True:
+        at_hi = f(hi)
+        if np.isnan(at_hi):                       # `NaN < power` is False: without this the search would end at its start
+            raise ValueError(f"n_for_power: the power at n = {hi} is not a number (effect {effect!r}, sd {sd!r}, alpha {alpha!r})")
+        if at_hi >= power:
+            break
+        if hi >= limit:
+            where = f"max_n = {max_n}" if limit == max_n else f"{limit}, where the search stops (max_n = {max_n})"
+            raise ValueError(f"power {power} not reached with n up to {where}")
+        lo, hi = hi, min(hi * 2, limit)
     while hi - lo > 1:                            # power increases with n: bisect on integers
         mid = (lo + hi) // 2
         lo, hi = (mid, hi) if f(mid) < power else (lo, mid)

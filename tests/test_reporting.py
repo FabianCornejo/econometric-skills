@@ -1731,9 +1731,9 @@ _LISTED26 = ("/mnt/user-data, /mnt/skills, /mnt/project, /mnt/attach, /home/clau
 _READ26 = (" on the two items read (the listed paths; a call to run_manifest in each script that no other imports). "
            "Not read: the study card, the numbers, the answer\n")
 _ANSWER36 = ("  Before you write the answer, which this check does not read: round each number from its full value, not from a printed "
-             "rounding; beside a clustered standard error say the level and the number of clusters; for each test that does not reject "
-             "give the interval and the effect it could have detected; say which results came from code written for this session, not "
-             "from a function of the skill\n")      # v2.12.36: the last line of every call with show=True
+             "rounding; beside a clustered standard error say the level and the number of clusters; each test that does not reject "
+             "goes in its own table row or sentence, with its own interval and its own detectable effect; say which results came from "
+             "code written for this session, not from a function of the skill\n")      # v2.12.36: the last line of every call with show=True; v2.12.40: the clause on the tests that do not reject
 _NOTASKED26 = (" on the listed paths; the call to run_manifest was asked of no script, because one was not parsed. "
                "Not read: the study card, the numbers, the answer\n")
 
