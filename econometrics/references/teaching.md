@@ -104,7 +104,7 @@ Where each topic of a standard sequence (statistics, econometrics, time series: 
 | Sampling distributions, CLT | 0 | `statistics-foundations.md §3`, `simulation.demo_clt` |
 | Bias, variance, MSE; method of moments; maximum likelihood | 0 | `statistics-foundations.md §4`, `simulation.demo_estimator_mse`, `estimation.mle`, `estimation.delta_method` |
 | Confidence intervals: mean, proportion, variance; sample size | 0 | `statistics-foundations.md §5`, `inference.one_sample`, `inference.proportion_ci`, `inference.variance_test`, `inference.n_for_proportion`, `simulation.demo_ci_coverage` |
-| Tests: logic, errors, power | 0 | `statistics-foundations.md §6`, `inference.power_curve`, `inference.n_for_power`, `simulation.power_mde` |
+| Tests: logic, errors, power | 0 | `statistics-foundations.md §6`, `inference.power_curve`, `inference.n_for_power`, `inference.detectable_effect`, `simulation.power_mde` |
 | Two means: Welch, pooled, paired | 0 | `inference.two_sample` |
 | Rank tests | 0 | `inference.nonparametric` |
 | Two variances | 0 | `inference.variance_test` |
