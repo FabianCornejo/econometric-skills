@@ -49,7 +49,7 @@ import pandas as pd
 import _console  # noqa: F401  (Windows-safe console output, see _console.py)
 import _ties
 
-SKILL_VERSION = "2.12.39"
+SKILL_VERSION = "2.12.40"
 _PACKAGES = ("numpy", "pandas", "scipy", "statsmodels", "linearmodels", "arch", "scikit-learn")
 
 
