@@ -762,14 +762,12 @@ else:
 
 # ---- VALIDATION.md, the tests named in the entry, counts and package
 val = read("VALIDATION.md")
-# v2.12.38: the count this check reads is the one of this release, 317: the count VALIDATION.md has now less the public functions added
-# since, each named here and with its row there
-ADDED_SINCE = ["inference.detectable_effect"]   # v2.12.38
-
-
+# v2.12.41 (TST-22 of the backlog): that the count was 317 in this release is what its entry's line of levels says, which the check
+# reads; the count of VALIDATION.md today is that of a later release (tests/test_validation_md.py counts it against the rows), so here it
+# is only required not to be below 317. From v2.12.38 to v2.12.40 this was a list of the functions added since, to edit at each new one
 def _count_317():
     m = re.search(r"^(\d+) public functions", val, re.M)
-    return bool(m) and int(m.group(1)) - len(ADDED_SINCE) == 317 and all(val.count(f"\n| `{f}` |") == 1 for f in ADDED_SINCE)
+    return bool(m) and int(m.group(1)) >= 317
 
 
 check("VALIDATION.md: the rows of the four functions say what changed in v2.12.27, each once, and the count of "

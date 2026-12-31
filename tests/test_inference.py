@@ -786,6 +786,37 @@ check("n_for_power prints the target power as given, not as a whole percentage: 
       "0.005), with its sign and apart from the effect when sd is not 1; pairs and observations by their names; show=False prints nothing", _n_line)
 
 
+def _n_line_ratio():
+    """v2.12.41 (INF-11): with groups of different size the line gives the two sizes and the total. With ratio 4 the first is the
+    smallest whose power, by statsmodels with those two sizes, reaches the target. With ratio 0.4 the function searches with a second
+    group of 0.4 n, a fraction, and prints its ceiling: the sizes printed reach the target by statsmodels, and the first is at most one
+    above the smallest that does (111 and 45 reach it too; the power printed is that of 112 and 44.8)."""
+    from statsmodels.stats.power import TTestIndPower
+    def line(*a, **k):
+        with contextlib.redirect_stdout(io.StringIO()) as buf:
+            r = inf.n_for_power(*a, **k)
+        return buf.getvalue(), r
+    t4, r4 = line(0.5, ratio=4)
+    t04, r04 = line(0.5, ratio=0.4)
+    t1, r1 = line(0.5, ratio=0.999)
+    pw = TTestIndPower().power
+    first4 = next(n for n in range(2, 500) if pw(0.5, nobs1=n, alpha=0.05, ratio=4.0) >= 0.8)
+    pw04 = lambda n: pw(0.5, nobs1=n, alpha=0.05, ratio=np.ceil(0.4 * n) / n)          # noqa: E731
+    return (t4 == "\nTo detect a difference of 0.5 (d = 0.5) with power 80% at alpha 0.05: n = 40 in the first group and 160 in the "
+                  "second (ratio 4), 200 in all (power 0.8036)\n"
+            and (r4["n"], r4["n_total"]) == (first4, 5 * first4) == (40, 200)
+            and t04 == "\nTo detect a difference of 0.5 (d = 0.5) with power 80% at alpha 0.05: n = 112 in the first group and 45 in "
+                       "the second (ratio 0.4), 157 in all (power 0.8026)\n"
+            and (r04["n"], r04["n_total"]) == (112, 112 + int(np.ceil(0.4 * 112))) == (112, 157) and pw04(112) >= 0.8 > pw04(110)
+            and "per group" not in t4 + t04
+            and ": n = 64 per group (power " in t1 and r1["n_total"] == 128), (t4, t04, t1, first4, pw04(112), pw04(110))
+
+
+check("n_for_power with groups of different size prints the size of each group and the total (v2.12.41: it said 'n = 40 per "
+      "group' with a second group of 160); the sizes are the ones statsmodels' power confirms; equal sizes keep 'per group'",
+      _n_line_ratio)
+
+
 def _limit_side():
     z, out = statistics.NormalDist().inv_cdf(0.975), []
     for est, null, low, verdict in ((0.1957, 0.0, "-0.0003", "does not reject"), (0.1963, 0.0, "0.0003", "rejects"),

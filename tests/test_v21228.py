@@ -469,13 +469,13 @@ def _adapter():
                    for x in ast.walk(n)):
                 silent.append(f"{m}.{n.name}")
     return (sf.count(words) == 1 and ef.count(words) == 1 and not silent
-            and "honest_did_from" in wired["did_sensitivity"] and sum(len(v) for v in wired.values()) == 84,
+            and "honest_did_from" in wired["did_sensitivity"] and sum(len(v) for v in wired.values()) >= 84,     # v2.12.41: 84 in this release, more since
             (silent, sum(len(v) for v in wired.values())))
 
 
 check("'honest_did_from takes no show of its own and hands the one among its keyword arguments to honest_did: called "
       "with show=False it prints the warnings it returns' (both texts): it hands its result to the helper, 84 "
-      "functions do (the 83 and this one), and no public function is left that returns the call of one of them, or "
+      "functions did in this release (the 83 and this one; no fewer do now), and no public function is left that returns the call of one of them, or "
       "a name assigned from it, without handing its own result to the helper (read in the source; the scan does "
       "not see other shapes of such a function)", _adapter)
 
@@ -544,20 +544,25 @@ check("'its line says how many are printed below, how many repeat a text printed
 
 # ---- VALIDATION.md, the audit tool, counts and package
 val = read("VALIDATION.md")
-# v2.12.38: the count this check reads is the one of this release, 317: the count VALIDATION.md has now less the public functions added
-# since, each named here and with its row there
-ADDED_SINCE = ["inference.detectable_effect"]   # v2.12.38
 
 
+def _real_calls():
+    """v2.12.41: the sentence of VALIDATION.md with the numbers it has today (in v2.12.28: 83 functions, 10 with a real call, the other
+    73), which must add up: the functions with a real call and the others are all the functions that call the helper."""
+    m = re.findall(r"on the source of the (\d+) functions that call it .*? and on (\d+) of them with a real call "
+                   r"\(`tests/test_quiet\.py`\); the other (\d+) are not called there with a warning", val)
+    return len(m) == 1 and int(m[0][0]) >= 83 and int(m[0][1]) >= 10 and int(m[0][1]) + int(m[0][2]) == int(m[0][0])
+# v2.12.41 (TST-22 of the backlog): that the count was 317 in this release is what its entry's line of levels says, which the check
+# reads; the count of VALIDATION.md today is that of a later release (tests/test_validation_md.py counts it against the rows), so here it
+# is only required not to be below 317. From v2.12.38 to v2.12.40 this was a list of the functions added since, to edit at each new one
 def _count_317():
     m = re.search(r"^(\d+) public functions", val, re.M)
-    return bool(m) and int(m.group(1)) - len(ADDED_SINCE) == 317 and all(val.count(f"\n| `{f}` |") == 1 for f in ADDED_SINCE)
+    return bool(m) and int(m.group(1)) >= 317
 
 
 check("VALIDATION.md says what of the new printing is tested and what is not, and the count of functions is unchanged "
       "(317, as the entry's line of levels says)",
-      lambda: (val.count("on 10 of them with a real call (`tests/test_quiet.py`); the other 73 are not called there "
-                         "with a warning") == 1 and _count_317()
+      lambda: (_real_calls() and _count_317()
                and "(317): A replicated against a fixed reference: 153" in ef
                and "(unchanged: no public function was added)" in ef
                and "`did_sensitivity.honest_did_from`, which takes no `show` of its own" in val

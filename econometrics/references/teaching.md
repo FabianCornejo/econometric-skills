@@ -133,6 +133,7 @@ Where each topic of a standard sequence (statistics, econometrics, time series: 
 | Counts | 7 | `limited-dependent.md §7`, `diagnostics.count_diagnostics` |
 | Likelihood tests, delta method, bootstrap | 8 | `estimation-theory.md §2`, `estimation.trinity_test`, `estimation.bootstrap`, `estimation.wild_cluster_bootstrap` |
 | Decomposition, filters, seasonality | TS | `time-series.md §2`, `ts_univariate.detrend`, `simulation.demo_trend_vs_difference` |
+| Level and noise of a series (local level, measurement error, missing dates); how much the level changed between two dates, with an interval | TS | `state_space.unobserved_components`, `state_space.level_change` |
 | Stationarity, unit roots | TS | `time-series.md §3`, `diagnostics.stationarity`, `ts_univariate.adf_bootstrap`, `simulation.demo_spurious_regression`, `simulation.demo_unit_root_power`, `simulation.demo_break_unit_root` |
 | Structural breaks | TS | `time-series.md §4`, `diagnostics.chow`, `ts_univariate.sup_wald` |
 | ARMA and Box-Jenkins | TS | `time-series.md §5`, `ts_univariate.ts_identify`, `forecasting.auto_arima`, `forecasting.select_d`, `simulation.demo_ar1_forecast_variance` |
