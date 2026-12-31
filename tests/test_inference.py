@@ -789,8 +789,9 @@ check("n_for_power prints the target power as given, not as a whole percentage: 
 def _n_line_ratio():
     """v2.12.41 (INF-11): with groups of different size the line gives the two sizes and the total. With ratio 4 the first is the
     smallest whose power, by statsmodels with those two sizes, reaches the target. With ratio 0.4 the function searches with a second
-    group of 0.4 n, a fraction, and prints its ceiling: the sizes printed reach the target by statsmodels, and the first is at most one
-    above the smallest that does (111 and 45 reach it too; the power printed is that of 112 and 44.8)."""
+    group of 0.4 n, a fraction, and prints its ceiling: the sizes printed reach the target by statsmodels, and here the first is one
+    above the smallest that does (111 and 45 reach it too; the power printed is that of 112 and 44.8). With other ratios it can be two
+    above, and the ceiling of ratio * n in floating point can be one more than the exact product: not corrected in v2.12.41."""
     from statsmodels.stats.power import TTestIndPower
     def line(*a, **k):
         with contextlib.redirect_stdout(io.StringIO()) as buf:

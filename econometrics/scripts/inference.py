@@ -1211,9 +1211,10 @@ def n_for_power(effect: float, sd: float = 1.0, power: float = 0.8, design: str 
     an observation, which is above 2 when the ratio is below 1/2. max_n = inf stops at 2**53, where a float no longer
     counts whole numbers, and says so in a ValueError, as a max_n that is reached does (a one-sided test in the direction
     opposite to the effect, which never reaches the power, ended in an OverflowError).
-    In two_sample with a ratio other than 1, "n" is the size of the first group, the second has ceil(ratio * n) and
-    "n_total" is their sum; the printed line gives the three numbers (v2.12.41: it said "n = 51 per group" with a
-    second group of 204)."""
+    In two_sample with a ratio other than 1, "n" is the size of the first group and "n_total" that of the two; the
+    printed line gives n, n_total - n and n_total (v2.12.41: it said "n = 51 per group" with a second group of 204).
+    The second group is ratio * n rounded up in floating point, which can be one more than the exact product
+    (1.1 * 100 gives 111), and the power printed is that of ratio * n before rounding: both as in v2.12.40."""
     e = _one_number(effect)                       # None for NaN, infinity, a masked value, a string
     if e is None:
         raise ValueError(f"n_for_power: effect must be a finite number, got {effect!r}")
