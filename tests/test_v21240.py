@@ -1,9 +1,7 @@
-"""v2.12.40: the last line of reporting.deliverable_check asks for the form of the answer to a test that does not reject (each one in its own
-table row or sentence, with its own interval and its own detectable effect), and inference.power_curve and inference.n_for_power refuse the
-arguments that gave a number that means nothing (INF-05 of the backlog). Here: the line, word for word and against the line of v2.12.39;
-the arm injected of the measure, which is that line of v2.12.39; the refusals, one for each argument; that every value the functions
-accepted in v2.12.39 gives the same result (a grid whose results were taken from that release); and that nothing else of the package
-changed.
+"""v2.12.40: inference.power_curve and inference.n_for_power refuse the arguments that gave a number that means nothing (INF-05 of the
+backlog). Here: the refusals, one for each argument; that every value the functions accepted in v2.12.39 gives the same result (a grid whose
+results were taken from that release); and that nothing else of the package changed, the last line of reporting.deliverable_check included (a
+new form of one of its clauses was measured for this release and not adopted: CHANGELOG).
 
 Run from the repository root:  python3 tests/test_v21240.py
 With --print-hashes it prints the constants of the grids and of the package for the tree it is in (they were taken from the tree of v2.12.39).
@@ -15,11 +13,7 @@ import io
 import itertools
 import json
 import math
-import os
-import shutil
-import subprocess
 import sys
-import tempfile
 import zipfile
 from pathlib import Path
 
@@ -27,11 +21,9 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "econometrics" / "scripts"))
-sys.path.insert(0, str(ROOT / "tools"))
 import _console  # noqa: E402,F401
 import inference as inf  # noqa: E402
 import reporting  # noqa: E402
-import usage_evals as ue  # noqa: E402
 
 ok = []
 
@@ -58,21 +50,6 @@ def version(v):
 
 
 REP, INF = "econometrics/scripts/reporting.py", "econometrics/scripts/inference.py"
-# the clause of the last line of deliverable_check about the tests that do not reject, before (v2.12.39) and now (v2.12.40)
-OLD_CLAUSE = "for each test that does not reject give the interval and the effect it could have detected"
-NEW_CLAUSE = ("each test that does not reject goes in its own table row or sentence, with its own interval and its own detectable "
-              "effect")
-LINE_V21239 = ("  Before you write the answer, which this check does not read: round each number from its full value, not from a printed "
-               "rounding; beside a clustered standard error say the level and the number of clusters; " + OLD_CLAUSE + "; say which results "
-               "came from code written for this session, not from a function of the skill")
-LINE_V21240 = LINE_V21239.replace(OLD_CLAUSE, NEW_CLAUSE)
-# the three lines of reporting.py that hold the clause (the string of the print is cut where the source cuts it), before and now
-BLOCK_V21239 = ('             "a printed rounding; beside a clustered standard error say the level and the number of clusters; for each test "\n'
-                '             "that does not reject give the interval and the effect it could have detected; say which results came from "\n'
-                '             "code written for this session, not from a function of the skill")')
-BLOCK_V21240 = ('             "a printed rounding; beside a clustered standard error say the level and the number of clusters; each test "\n'
-                '             "that does not reject goes in its own table row or sentence, with its own interval and its own detectable "\n'
-                '             "effect; say which results came from code written for this session, not from a function of the skill")')
 
 
 # ---------------------------------------------------------------------------------- grids: what the two functions gave in v2.12.39
@@ -144,13 +121,13 @@ def _inference_outside():
 
 
 def _package():
-    """Every file of the package, the version number and the clause of reporting.py undone, and inference.py without the part of the two
-    functions: one SHA-256 of all of them."""
+    """Every file of the package, the version number of reporting.py undone, and inference.py without the part of the two functions: one
+    SHA-256 of all of them."""
     h = hashlib.sha256()
     for f in FILES:
         data = raw(f)
         if f == REP:
-            data = data.replace(BLOCK_V21240.encode(), BLOCK_V21239.encode()).replace(b'SKILL_VERSION = "2.12.40"', b'SKILL_VERSION = "2.12.39"')
+            data = data.replace(b'SKILL_VERSION = "2.12.40"', b'SKILL_VERSION = "2.12.39"')
         if f == INF:
             data = _inference_outside().encode()
         h.update(f.encode() + b"\0" + hashlib.sha256(data).digest())
@@ -181,93 +158,7 @@ check("version 2.12.40 or later in reporting.py and the marketplace; the v2.12.4
                (reporting.SKILL_VERSION, mkt["version"], "@@" in entry)))
 
 
-# ---------------------------------------------------------------------------------- 1. the last line of deliverable_check
-def _printed(folder):
-    """What deliverable_check of a script that passes prints with show=True and with show=False, in a new process, with the scripts of `folder`."""
-    code = ("import sys; sys.path.insert(0, sys.argv[1]); import reporting as r\n"
-            "r.deliverable_check('good.py')\nprint('=====')\nr.deliverable_check('good.py', show=False)\n")
-    with tempfile.TemporaryDirectory() as t:
-        (Path(t) / "good.py").write_text("import reporting\nreporting.run_manifest(simulated=True)\n", encoding="utf-8")
-        p = subprocess.run([sys.executable, "-c", code, str(folder)], cwd=t, capture_output=True, text=True, encoding="utf-8",
-                           env={**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONDONTWRITEBYTECODE": "1"})
-        return p.returncode, p.stdout
-
-
-def _line():
-    rc, out = _printed(ROOT / "econometrics" / "scripts")
-    shown, silent = out.split("=====\n")
-    last = shown.rstrip("\n").split("\n")[-1]
-    return (rc == 0 and last == LINE_V21240 and shown.count("Before you write the answer") == 1 and "Before you write" not in silent
-            and LINE_V21239 != LINE_V21240 and last.replace(NEW_CLAUSE, OLD_CLAUSE) == LINE_V21239), (rc, last)
-
-
-check("the last line of deliverable_check with show=True is the sentence of v2.12.40, word for word, once, and never with show=False; the "
-      "other three clauses are those of v2.12.39 (the sentence with the old clause back in is the whole line of v2.12.39)", _line)
-
-
-def _injected(crlf):
-    """reporting.py of the copy that the arm injected of L1 and L2 gives a session, from the plugin's folder as it is or checked out with CRLF."""
-    cases = ue.load_cases()
-    with tempfile.TemporaryDirectory() as t:
-        src = Path(t) / "src"
-        src.mkdir()
-        (src / "scripts").mkdir()
-        text = raw(REP)
-        (src / "scripts" / "reporting.py").write_bytes(text.replace(b"\n", b"\r\n") if crlf else text)
-        outs = []
-        for c in ("L1", "L2"):
-            ue.write_injected_copy(src, Path(t) / f"dst{c}", cases[c]["inject"])
-            outs.append((Path(t) / f"dst{c}" / "scripts" / "reporting.py").read_bytes())
-        return outs, text
-
-
-def _arm():
-    (a1, a2), now = _injected(False)
-    (b1, b2), _ = _injected(True)
-    want = now.replace(BLOCK_V21240.encode(), BLOCK_V21239.encode())
-    return (now.count(BLOCK_V21240.encode()) == 1 and a1 == a2 == want and b1 == b2 == want.replace(b"\n", b"\r\n") and want != now
-            and len(now) - len(want) == len(BLOCK_V21240) - len(BLOCK_V21239)), (len(now), len(want))
-
-
-if CURRENT:               # a later release measures another text with L1 and L2, and changes the arm
-    check("the arm injected of L1 and L2 (usage_cases.json) puts the clause of v2.12.39 in the line of reporting.py and changes nothing else, "
-          "from a file in LF or in CRLF; both cases take the same text, and the two arms are the package and that copy",
-          _arm)
-
-
-def _cases():
-    cases = ue.load_cases()
-    text = raw(REP).decode("utf-8")
-    return all(cases[c]["inject"]["file"] == "scripts/reporting.py" and ue.case_arms(cases[c]) == ["skill", "injected"]
-               and text.count(cases[c]["inject"]["old"]) == 1 and cases[c]["inject"]["old"] == BLOCK_V21240.lstrip()
-               and cases[c]["inject"]["new"] == BLOCK_V21239.lstrip() for c in ("L1", "L2")), [ue.case_arms(ue.load_cases()[c]) for c in ("L1", "L2")]
-
-
-if CURRENT:
-    check("L1 and L2 run in the arms skill and injected; the text the injection replaces is the three lines of reporting.py with the clause of "
-          "v2.12.40, exactly once there, and the text it puts in is the same three lines with the clause of v2.12.39", _cases)
-
-
-def _copy_prints():
-    (a1, _), _now = _injected(False)
-    with tempfile.TemporaryDirectory() as t:
-        other = Path(t) / "scripts"
-        shutil.copytree(ROOT / "econometrics" / "scripts", other, ignore=shutil.ignore_patterns("__pycache__"))
-        (other / "reporting.py").write_bytes(a1)
-        rc1, with_new = _printed(ROOT / "econometrics" / "scripts")
-        rc2, with_old = _printed(other)
-    lines_new, lines_old = with_new.splitlines(), with_old.splitlines()
-    differ = [i for i, (x, y) in enumerate(zip(lines_new, lines_old)) if x != y]
-    return (rc1 == rc2 == 0 and len(lines_new) == len(lines_old) and len(differ) == 1 and lines_old[differ[0]] == LINE_V21239
-            and lines_new[differ[0]] == LINE_V21240), (rc1, rc2, differ)
-
-
-if CURRENT:
-    check("run, the copy of the other arm prints what the package prints but for one line, the last of the call with show=True: in the copy it is "
-          "the line of v2.12.39, in the package that of v2.12.40", _copy_prints)
-
-
-# ---------------------------------------------------------------------------------- 2. INF-05: what power_curve and n_for_power refuse
+# ---------------------------------------------------------------------------------- 1. INF-05: what power_curve and n_for_power refuse
 def _refused(fn, expect, **k):
     try:
         fn(show=False, **k)
@@ -482,7 +373,7 @@ def _nan_power():
 check("a power that comes back NaN stops the search with a ValueError at its first n, after one call (`NaN < power` is False: it ended there "
       "with n = 3 and a NaN)", _nan_power)
 
-# ---------------------------------------------------------------------------------- 3. what both functions accepted, the same
+# ---------------------------------------------------------------------------------- 2. what both functions accepted, the same
 check("n_for_power gives, in each of the 720 sets of arguments it accepted in v2.12.39 (three designs, three alternatives, z and t, four "
       "effects, three powers, three alphas, ratios 1, 2 and 0.5, but for the one-sided tests of the other side), the same n, n_total and power (to 5 decimals): the SHA-256 of the table is that "
       "taken from the tree of v2.12.39", lambda: (_digest(_n_grid()) == N_GRID, _digest(_n_grid())))
@@ -492,7 +383,7 @@ check("power_curve gives the same power (5 decimals) in each of the 2304 cells o
 check("both give what they gave in v2.12.39 far from those values too, in 120 sets: sd of 0.01 and 300, ratio of 0.2 and 25, a target of 0.3, "
       "0.55 and 0.99, alpha of 0.05 and 0.4 (n, n_total, d and the powers to 5 decimals)", lambda: (_digest(_wide_grid()) == WIDE_GRID, _digest(_wide_grid())))
 
-# ---------------------------------------------------------------------------------- 4. nothing else changed
+# ---------------------------------------------------------------------------------- 3. nothing else changed
 if CURRENT:
     check("this release: reporting.py, the marketplace and the top of the CHANGELOG say 2.12.40", lambda: (
         mkt["version"] == "2.12.40" and cl.split("\n## ", 2)[1].startswith("v2.12.40 — ")))
@@ -503,10 +394,10 @@ if CURRENT:
             same = all(z.read(f).replace(b"\r\n", b"\n") == raw(f) for f in (REP, INF))
         return (n == 66 and h == PACKAGE and same), (n, h, same)
 
-    check("the package is that of v2.12.39 but for the version number, the clause of the last line of deliverable_check and the text between "
-          "the constant that precedes power_curve and the integral after n_for_power in inference.py: the 66 files of the scripts, the "
-          "references, SKILL.md, the entry points, the hooks and the agents, with the first two undone and that part of inference.py "
-          "taken out, have the SHA-256 of that release (of all of them); the two files that changed are in the packed skill as they are here",
+    check("the package is that of v2.12.39 but for the version number and the text between the constant that precedes power_curve and the "
+          "integral after n_for_power in inference.py: the 66 files of the scripts, the references, SKILL.md, the entry points, the hooks and "
+          "the agents, with the first undone and that part of inference.py taken out, have the SHA-256 of that release (of all of them); the "
+          "two files that changed are in the packed skill as they are here",
           _same_package)
 else:
     print("SKIP the files of v2.12.39: a later release is current")

@@ -57,13 +57,12 @@ check("version 2.12.36 or later in reporting.py and the marketplace; the v2.12.3
                (reporting.SKILL_VERSION, mkt["version"], "@@" in entry)))
 
 # ---------------------------------------------------------------------------------- the copy without the line
-# what the arm injected of L1 and L2 took out in the measure of v2.12.36; since v2.12.37 the cases take out another text.
-# The clause of the line about tests that do not reject is the one of v2.12.40 (it changed then; the rest of the line is that of v2.12.36)
+# what the arm injected of L1 and L2 took out in the measure of v2.12.36; since v2.12.37 the cases take out another text
 INJECT = {"file": "scripts/reporting.py", "old": '    if show:\n'
                  '        _out("  Before you write the answer, which this check does not read: round each number from its full value, not from "\n'
-                 '             "a printed rounding; beside a clustered standard error say the level and the number of clusters; each test "\n'
-                 '             "that does not reject goes in its own table row or sentence, with its own interval and its own detectable "\n'
-                 '             "effect; say which results came from code written for this session, not from a function of the skill")\n'
+                 '             "a printed rounding; beside a clustered standard error say the level and the number of clusters; for each test "\n'
+                 '             "that does not reject give the interval and the effect it could have detected; say which results came from "\n'
+                 '             "code written for this session, not from a function of the skill")\n'
                  '    return out\n',
           "new": "    return out\n"}
 DOC_LINE = b"    With show=True the last line (v2.12.36) is about the answer, which comes next; it reports nothing that was checked.\n"
