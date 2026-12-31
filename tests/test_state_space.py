@@ -1482,23 +1482,33 @@ check("v2.12.41 level_change against the mixture made with the dense form on a f
       "weight of q and the q of the largest likelihood within one step of the function's grid (0.4 in log q)",
       _cases41 == 9 and _w41 < 2e-4 and _lev41 < 2e-4 and _rat41 < 0.4, (_w41, _lev41, _rat41))
 
-# --- a likelihood that is sharp against a grid a hundred times finer, through the engine: the window of the refinement
-_rng41 = np.random.default_rng(4148)
-_ysh = np.cumsum(_rng41.normal(0, 1, 150)) + _rng41.normal(0, 1, 150)
-_rsh = _lc(_ysh, 100, 149)
-_Psh = ss._lc_setup((_ysh - np.median(_ysh)) / _rsh["used"]["scale"], 100, 149, None)
-_ash = np.linspace(np.log(1e-3), np.log(100), 6000)
-_Rsh = np.array([ss._lc_point(float(np.exp(2 * a)), _Psh) for a in _ash])
-_lsh = _Rsh[:, 0] - np.log1p(np.exp(_ash) ** 2) + _ash
-_wsh = np.exp(_lsh - _lsh.max())
-_wsh /= _wsh.sum()
-_msh, _ssh = _Rsh[:, 2] - _Rsh[:, 1], np.sqrt(_Rsh[:, 4] / _Psh["nu"] * _Rsh[:, 3])
-_losh = ss._lc_quantile(0.025, _msh, _ssh, _wsh, _Psh["nu"]) * _rsh["used"]["scale"]
-_hish = ss._lc_quantile(0.975, _msh, _ssh, _wsh, _Psh["nu"]) * _rsh["used"]["scale"]
-check("v2.12.41 level_change with 150 dates and a signal-to-noise ratio of 1: the limits are those of 6000 points over the "
-      "whole range of the ratio to 1e-5 of the width (a window of the refinement that drops weight moves them by 3e-4)",
-      max(abs(_rsh["ci_low"] - _losh), abs(_rsh["ci_high"] - _hish)) < 1e-5 * (_hish - _losh),
-      (_rsh["ci_low"] - _losh, _rsh["ci_high"] - _hish, _hish - _losh))
+# --- the grid against one a hundred times finer, through the engine: the window of the refinement, its passes, its ends
+def _fine41(y, s_, e_, scale):
+    """Limits of the 95% interval from 6000 points over the whole range of the ratio (the two end points with half weight)."""
+    P = ss._lc_setup((y - np.median(y)) / scale, s_, e_, None)
+    a = np.linspace(np.log(1e-3), np.log(100), 6000)
+    R = np.array([ss._lc_point(float(np.exp(2 * x)), P) for x in a])
+    lw = R[:, 0] - np.log1p(np.exp(a) ** 2) + a
+    w = np.exp(lw - lw.max())
+    w[[0, -1]] *= 0.5
+    w /= w.sum()
+    m, sc = R[:, 2] - R[:, 1], np.sqrt(R[:, 4] / P["nu"] * R[:, 3])
+    return ss._lc_quantile(0.025, m, sc, w, P["nu"]) * scale, ss._lc_quantile(0.975, m, sc, w, P["nu"]) * scale
+
+
+_fine_err = []
+for _seed, _nn, _qq, _s, _e in ((4148, 150, 1.0, 100, 149), (4150, 1200, 1.0, 900, 1199), (4147, 60, None, 40, 41)):
+    _g = np.random.default_rng(_seed)
+    _yf = np.cumsum(_g.normal(0, np.sqrt(_qq or 1.0), _nn)) + (_g.normal(0, 1, _nn) if _qq else 0.0)
+    _rf = _lc(_yf, _s, _e)
+    _lof, _hif = _fine41(_yf, _s, _e, _rf["used"]["scale"])
+    _fine_err.append((max(abs(_rf["ci_low"] - _lof), abs(_rf["ci_high"] - _hif)) / (_hif - _lof), _rf["used"]["passes"]))
+check("v2.12.41 level_change against 6000 points over the whole range of the ratio: with 150 dates and a ratio of 1 the "
+      "limits agree to 1e-5 of the width in one pass (a window that drops weight moves them by 3e-4); with 1200 dates, "
+      "to 1e-5 after a second pass (without it, 2e-3); in a random walk with no measurement error, where the weight "
+      "reaches the upper end of the grid, to 5e-5 (with whole weight at the two ends, 3e-4)",
+      _fine_err[0][0] < 1e-5 and _fine_err[0][1] == 1 and _fine_err[1][0] < 1e-5 and _fine_err[1][1] >= 2
+      and _fine_err[2][0] < 5e-5, _fine_err)
 
 # --- a long series: the likelihood is sharp and the grid has to follow it
 _rng41 = np.random.default_rng(4143)
