@@ -9,6 +9,7 @@ Run from the repository root:  python3 tests/test_v21240.py
 With --print-hashes it prints the constants of the grids and of the package for the tree it is in (they were taken from the tree of v2.12.39).
 """
 import contextlib
+import decimal
 import hashlib
 import io
 import itertools
@@ -108,6 +109,22 @@ def _curve_grid():
     return rows
 
 
+def _wide_grid():
+    """Both functions far from the values of the two grids above: sd of 0.01 and 300, ratio of 0.2 and 25, a target power of 0.3, 0.55 and 0.99,
+    alpha of 0.4. n_for_power's n and n_total, its power and power_curve's at n = 7 and 40, to 5 decimals (see PLACES)."""
+    rows = []
+    for design, test, d, sd, pw, ratio, a in itertools.product(("two_sample", "one_sample"), ("t", "z"), (0.12, -0.31), (0.01, 300.0),
+                                                                (0.3, 0.55, 0.99), (0.2, 25.0), (0.05, 0.4)):
+        if design != "two_sample" and ratio != 25.0:
+            continue
+        if pw < a:                # any n reaches a target below alpha: with ratio 0.2 v2.12.39 gave n = 2, 0.4 observation in the second group
+            continue
+        r = inf.n_for_power(d * sd, sd=sd, power=pw, design=design, alpha=a, ratio=ratio, test=test, show=False)
+        c = inf.power_curve(d * sd, [7, 40], sd=sd, test=test, design=design, alpha=a, ratio=ratio, show=False)["power"]
+        rows.append((design, test, d, sd, pw, ratio, a, r["n"], r["n_total"], *(round(float(v), PLACES) for v in (r["power"], r["d"], *c))))
+    return rows
+
+
 def _digest(rows):
     return hashlib.sha256(json.dumps(rows, sort_keys=True).encode()).hexdigest()
 
@@ -143,12 +160,14 @@ def _package():
 if "--print-hashes" in sys.argv:
     print("N_GRID", _digest(_n_grid()))
     print("CURVE_GRID", _digest(_curve_grid()))
+    print("WIDE_GRID", _digest(_wide_grid()), len(_wide_grid()))
     print("PACKAGE", _package())
     sys.exit(0)
 
 # what v2.12.39 gave, taken from the tree of that release with --print-hashes
 N_GRID = "59053368f918256be6fbb1abea1be815f6dccac4cbf817b304524e6bda9ece59"
 CURVE_GRID = "0a03ea46f9cc2dfaee104a5c3ba160461883aa856ffba1802386f30270d4170d"
+WIDE_GRID = "864b3920897da881946d00f29aacb7c9da3995b05ea640b69bb27ded4124570c"
 PACKAGE = "17d4329316b5e3b2529be85ca8ce375465cc19bd8f6d3d30c78dae87d078f3b9"
 
 mkt = json.loads(raw(".claude-plugin/marketplace.json"))["plugins"][0]
@@ -210,9 +229,10 @@ def _arm():
             and len(now) - len(want) == len(BLOCK_V21240) - len(BLOCK_V21239)), (len(now), len(want))
 
 
-check("the arm injected of L1 and L2 (usage_cases.json) puts the clause of v2.12.39 in the line of reporting.py and changes nothing else, "
-      "from a file in LF or in CRLF; both cases take the same text, and the two arms are the package and that copy",
-      _arm)
+if CURRENT:               # a later release measures another text with L1 and L2, and changes the arm
+    check("the arm injected of L1 and L2 (usage_cases.json) puts the clause of v2.12.39 in the line of reporting.py and changes nothing else, "
+          "from a file in LF or in CRLF; both cases take the same text, and the two arms are the package and that copy",
+          _arm)
 
 
 def _cases():
@@ -223,8 +243,9 @@ def _cases():
                and cases[c]["inject"]["new"] == BLOCK_V21239.lstrip() for c in ("L1", "L2")), [ue.case_arms(ue.load_cases()[c]) for c in ("L1", "L2")]
 
 
-check("L1 and L2 run in the arms skill and injected; the text the injection replaces is the three lines of reporting.py with the clause of "
-      "v2.12.40, exactly once there, and the text it puts in is the same three lines with the clause of v2.12.39", _cases)
+if CURRENT:
+    check("L1 and L2 run in the arms skill and injected; the text the injection replaces is the three lines of reporting.py with the clause of "
+          "v2.12.40, exactly once there, and the text it puts in is the same three lines with the clause of v2.12.39", _cases)
 
 
 def _copy_prints():
@@ -241,8 +262,9 @@ def _copy_prints():
             and lines_new[differ[0]] == LINE_V21240), (rc1, rc2, differ)
 
 
-check("run, the copy of the other arm prints what the package prints but for one line, the last of the call with show=True: in the copy it is "
-      "the line of v2.12.39, in the package that of v2.12.40", _copy_prints)
+if CURRENT:
+    check("run, the copy of the other arm prints what the package prints but for one line, the last of the call with show=True: in the copy it is "
+          "the line of v2.12.39, in the package that of v2.12.40", _copy_prints)
 
 
 # ---------------------------------------------------------------------------------- 2. INF-05: what power_curve and n_for_power refuse
@@ -256,48 +278,7 @@ def _refused(fn, expect, **k):
     return False
 
 
-def _curve_refusals():
-    pc = inf.power_curve
-    bad = []
-    for sd in (0, -1, math.nan, math.inf, "1", None, True):
-        if not _refused(pc, "sd must be a positive finite number", effect=0.5, n=10, sd=sd):
-            bad.append(("sd", sd))
-    for a in (0, 1, 1.5, -0.1, math.nan, 1e-17, "0.05", None):
-        if not _refused(pc, "alpha must be strictly between 0 and 1", effect=0.5, n=10, alpha=a):
-            bad.append(("alpha", a))
-    for r in (0, -1, math.nan, math.inf, "1", None):
-        if not _refused(pc, "ratio (the size of the second group over the first) must be a positive finite number", effect=0.5, n=10, ratio=r):
-            bad.append(("ratio", r))
-    kept = [float(pc(0.5, 10, design=d, ratio=r, show=False)["power"].iloc[0]) for d in ("one_sample", "paired") for r in (0, -1, "x", None)]
-    return not bad and len(set(kept)) == 1 and 0.2 < kept[0] < 0.4, (bad, kept)
-
-
-check("power_curve refuses an sd that is not a positive finite number (0 gave a power of 1, -1 that of 1), an alpha outside (0, 1) (1.5 gave "
-      "a power of 1, 0 a power of 0) and, in two_sample, a ratio that is not (0 gave the power of alpha), each with a ValueError that "
-      "names the function and the argument; in one sample and in pairs the ratio is not read and gives the same power whatever it is", _curve_refusals)
-
-
-def _n_refusals():
-    nf = inf.n_for_power
-    bad = []
-    for e in (math.nan, math.inf, -math.inf, np.ma.masked, None, "1", True):
-        if not _refused(nf, "effect must be a finite number", effect=e):
-            bad.append(("effect", e))
-    for p in (math.nan, 0, 1, -1, 1.5, math.inf, None, "0.8", True):
-        if not _refused(nf, "power must be strictly between 0 and 1", effect=0.5, power=p):
-            bad.append(("power", p))
-    for sd in (0, -1, math.nan, math.inf, "1", None):
-        if not _refused(nf, "sd must be a positive finite number", effect=0.5, sd=sd):
-            bad.append(("sd", sd))
-    for a in (0, 1, 1.5, math.nan, 1e-17, None):
-        if not _refused(nf, "alpha must be strictly between 0 and 1", effect=0.5, alpha=a):
-            bad.append(("alpha", a))
-    for r in (0, -1, math.nan, math.inf, None):
-        if not _refused(nf, "ratio (the size of the second group over the first) must be a positive finite number", effect=0.5, ratio=r):
-            bad.append(("ratio", r))
-    zero = _refused(nf, "", effect=0) and "effect must be non-zero" in _msg(nf, effect=0)
-    ok_args = [nf(0.5, power=0.8, show=False)["n"], nf(0.5, power=np.float64(0.8), sd=np.float32(1.0), show=False)["n"]]
-    return not bad and zero and ok_args == [64, 64], (bad, zero, ok_args)
+MASKED, TIME = np.ma.array(0.5, mask=True), np.timedelta64(1, "D")       # a value under a mask, and a time difference
 
 
 def _msg(fn, **k):
@@ -308,10 +289,60 @@ def _msg(fn, **k):
     return ""
 
 
+def _curve_refusals():
+    pc = inf.power_curve
+    bad = []
+    for sd in (0, -1, math.nan, math.inf, "1", None, True, MASKED, TIME):
+        if not _refused(pc, "sd must be a positive finite number", effect=0.5, n=10, sd=sd):
+            bad.append(("sd", sd))
+    for a in (0, 1, 1.5, -0.1, math.nan, 1e-17, "0.05", None, MASKED, TIME):
+        if not _refused(pc, "alpha must be strictly between 0 and 1", effect=0.5, n=10, alpha=a):
+            bad.append(("alpha", a))
+    for r in (0, -1, math.nan, math.inf, "1", None, MASKED, TIME):
+        if not _refused(pc, "ratio (the size of the second group over the first) must be a positive finite number", effect=0.5, n=10, ratio=r):
+            bad.append(("ratio", r))
+    kept = [float(pc(0.5, 10, design=d, ratio=r, show=False)["power"].iloc[0]) for d in ("one_sample", "paired") for r in (0, -1, "x", None)]
+    names = [_msg(pc, effect=0.5, n=2, ratio=0.01, test="foo"), _msg(pc, effect=0.5, n=2, ratio=0.01, design="foo")]      # not a NaN
+    return (not bad and len(set(kept)) == 1 and 0.2 < kept[0] < 0.4
+            and names == ["test must be 't' or 'z'", "design must be 'one_sample', 'paired' or 'two_sample'"]), (bad, kept, names)
+
+
+check("power_curve refuses an sd that is not a positive finite number (0 gave a power of 1, -1 that of 1), an alpha outside (0, 1) (1.5 gave "
+      "a power of 1, 0 a power of 0) and, in two_sample, a ratio that is not (0 gave the power of alpha), each with a ValueError that "
+      "names the function and the argument, a masked value and a time difference among them; in one sample and in pairs the ratio is not read and "
+      "gives the same power whatever it is; a test or a design it does not know is refused also where the row would be a NaN", _curve_refusals)
+
+
+def _n_refusals():
+    nf = inf.n_for_power
+    bad = []
+    for e in (math.nan, math.inf, -math.inf, np.ma.masked, None, "1", True):
+        if not _refused(nf, "effect must be a finite number", effect=e):
+            bad.append(("effect", e))
+    for p in (math.nan, 0, 1, -1, 1.5, math.inf, None, "0.8", True, MASKED, TIME):
+        if not _refused(nf, "power must be strictly between 0 and 1", effect=0.5, power=p):
+            bad.append(("power", p))
+    for sd in (0, -1, math.nan, math.inf, "1", None, MASKED, TIME):
+        if not _refused(nf, "sd must be a positive finite number", effect=0.5, sd=sd):
+            bad.append(("sd", sd))
+    for a in (0, 1, 1.5, math.nan, 1e-17, None, MASKED, TIME):
+        if not _refused(nf, "alpha must be strictly between 0 and 1", effect=0.5, alpha=a):
+            bad.append(("alpha", a))
+    for r in (0, -1, math.nan, math.inf, None, MASKED, TIME):
+        if not _refused(nf, "ratio (the size of the second group over the first) must be a positive finite number", effect=0.5, ratio=r):
+            bad.append(("ratio", r))
+    zero = _refused(nf, "", effect=0) and "effect must be non-zero" in _msg(nf, effect=0)
+    ok_args = [nf(0.5, power=0.8, show=False)["n"], nf(0.5, power=np.float64(0.8), sd=np.float32(1.0), show=False)["n"]]
+    D = decimal.Decimal
+    ok_args.append(nf(0.5, sd=D(1), alpha=D("0.05"), ratio=D(1), power=D("0.8"), show=False)["n"])
+    unread = {nf(0.5, design="one_sample", ratio=r, show=False)["n"] for r in (1, 0, "x", None, MASKED)}        # no second group: not read
+    return not bad and zero and ok_args == [64, 64, 64] and unread == {34}, (bad, zero, ok_args, unread)
+
+
 check("n_for_power refuses an effect that is not a finite number (NaN gave n = 3 with a power of NaN, infinity n = 2), a power outside (0, 1) "
       "(NaN gave n = 3, 1 gave n = 798 with a power of 1, 0 and -1 n = 2), and an sd, alpha and ratio as power_curve does (sd = 0 gave a "
       "ZeroDivisionError), each with a ValueError that names the function and the argument; an effect of 0 is refused as before; numpy "
-      "scalars are accepted and give the n of the Python ones (64 a group for 0.5 SD)", _n_refusals)
+      "scalars and Decimal are accepted and give the n of the Python ones (64 a group for 0.5 SD); in one sample the ratio is not read", _n_refusals)
 
 
 def _small_groups():
@@ -336,7 +367,7 @@ def _small_groups():
             and (third["n"], third["n_total"]) == (3, 4) and close and (n_big["n"], n_big["n_total"]) == (100, 101) and n_big["power"] > 0.99
             and (n_mid["n"], n_mid["n_total"]) == (3, 3 + math.ceil(0.4 * 3)) and (n_half["n"], n_half["n_total"]) == (2, 3)
             and far["n"] == 3173 and far["n_total"] == 3173 + 32
-            and refused == "max_n = 50 is below 100, the first n at which the second group has an observation with ratio = 0.01"), (
+            and refused == "no n up to max_n = 50 gives the second group an observation with ratio = 0.01"), (
         got, at100, n_big, n_mid, n_half, far["n"], refused)
 
 
@@ -345,6 +376,45 @@ check("with ratio 0.01 the second group has 0.02 observation at n = 2 and 0.99 a
       "effect of 50 SD, where v2.12.39 gave n = 4 with 0.04; 3 for ratio 0.4, 2 for ratio 0.5, as the ceiling of 1 / ratio says), refuses a "
       "max_n below it; a group of exactly 1 observation, with the product in floating point a hair below 1 (49 x 1/49, 98 x 1/98), "
       "is a design; and for 0.5 SD, where n is far above, it gives the 3173 of v2.12.39", _small_groups)
+
+
+def _one_rule():
+    """The first n of the search is the first n that power_curve takes, at any ratio: below 1 by more than 1e-9 is a NaN and the search starts later."""
+    pc, nf = inf.power_curve, inf.n_for_power
+    bad = []
+    for r in (0.0996, 0.0999, 0.4, 1 / 3, 1 / 49, 0.07, 1 / 8388609, 1 / 835359932923, 3.3e-13):
+        n = nf(1e9, ratio=r, max_n=math.inf, show=False)["n"]                    # an effect that any design with an observation detects
+        at = [math.isnan(pc(1e9, m, ratio=r, show=False)["power"].iloc[0]) for m in (n - 1, n)]
+        if at != [n - 1 >= 1, False]:
+            bad.append((r, n, at))
+    starts = [nf(50, ratio=r, show=False)["n"] for r in (0.0996, 0.0999, 0.1)]                    # 0.996 and 0.999 of an observation at n = 10
+    row = pc(2.0, 10, sd=4.0, ratio=0.0996, show=False).iloc[0]                                    # a NaN row: its other cells are its own
+    first = [pc(0.5, n, design=g, ratio=q, test=t, show=False)["power"].iloc[0] for n, g, q, t in (
+        (0.02, "two_sample", 400, "t"), (0.02, "one_sample", 1, "z"), (0.99, "paired", 1, "z"))]    # the first group, or the only one
+    never = [_msg(nf, effect=0.5, ratio=1e-17, max_n=math.inf), _msg(nf, effect=0.5, ratio=1e-320)]
+    return (not bad and starts == [11, 11, 10] and row["d"] == 0.5 and row["n"] == 10 and row["effect"] == 2.0 and math.isnan(row["beta"])
+            and math.isnan(row["power"]) and all(math.isnan(v) for v in first)
+            and never == ["no n up to 9007199254740992, where the search stops (max_n = inf) gives the second group an observation with ratio = 1e-17",
+                          "no n up to max_n = 1000000 gives the second group an observation with ratio = 9.99989e-321"]), (bad, starts, dict(row), first, never)
+
+
+check("one rule for a group with an observation: n_for_power starts at the first n that power_curve takes, for ratios from 0.4 down to 3e-13 "
+      "(0.996 and 0.999 of an observation are not one); the first group, one sample and pairs are held to it too; the row of a NaN has the n, "
+      "the effect and the d of its own arguments; a ratio no n can serve is refused by name (it was an OverflowError or a false sentence)", _one_rule)
+
+
+def _target():
+    """The printed target is not 100% when it is below it."""
+    def said(p):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            inf.n_for_power(0.5, power=p)
+        return out.getvalue().split("with power ")[1].split(" at alpha")[0]
+    got = [said(p) for p in (0.8, 0.999, 0.99996, 0.9999999)]
+    return got == ["80%", "99.9%", "99.996%", "99.99999%"], got
+
+
+check("n_for_power prints the target power as given, 99.996% and not 100%", _target)
 
 
 def _masked():
@@ -408,6 +478,8 @@ check("n_for_power gives, in each of the 720 sets of arguments it accepted in v2
 check("power_curve gives the same power (5 decimals) in each of the 2304 cells of a grid (4 effects x 4 n, in 144 combinations of design, alternative, test, sd, alpha "
       "and ratio) as v2.12.39: the SHA-256 of the table is that taken from the tree of v2.12.39",
       lambda: (_digest(_curve_grid()) == CURVE_GRID, _digest(_curve_grid())))
+check("both give what they gave in v2.12.39 far from those values too, in 120 sets: sd of 0.01 and 300, ratio of 0.2 and 25, a target of 0.3, "
+      "0.55 and 0.99, alpha of 0.05 and 0.4 (n, n_total, d and the powers to 5 decimals)", lambda: (_digest(_wide_grid()) == WIDE_GRID, _digest(_wide_grid())))
 
 # ---------------------------------------------------------------------------------- 4. nothing else changed
 if CURRENT:
