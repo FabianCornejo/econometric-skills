@@ -809,33 +809,62 @@ def _lc_position(index, label, name: str) -> int:
     return int(hits[0])
 
 
-def _lc_spacing(index) -> None:
-    """The model takes neighbouring rows as neighbouring dates. An index of dates or of numbers therefore has to be
-    increasing with a regular step (a date with no value is a row with NaN): otherwise the function refuses (v2.12.41,
-    review r1: with 30 months dropped from the index the 95% interval held the true change in 36% to 86% of series).
-    Labels of text cannot be checked."""
-    if isinstance(index, (pd.RangeIndex, pd.MultiIndex)) or len(index) < 3:
-        return
-    dates = isinstance(index, (pd.DatetimeIndex, pd.PeriodIndex))
-    if not dates and index.dtype.kind not in "iuf":
-        return
-    fix = ("level_change takes neighbouring rows as neighbouring dates: give y with every date of its frequency, a date "
-           "with no value being a row with NaN (y.asfreq(...) for dates, y.reindex(range(first, last + 1)) for numbers; "
-           "do not drop the missing rows)")
-    if index.hasnans or not index.is_monotonic_increasing or not index.is_unique:
-        raise ValueError("level_change: the index of y is not in increasing order, repeats a label or has a missing "
-                         "label: sort it (y.sort_index()) and keep one row for each date. " + fix)
-    if isinstance(index, pd.PeriodIndex):
-        steps = np.diff(index.asi8)
-        regular = bool((steps == steps[0]).all())
-    elif isinstance(index, pd.DatetimeIndex):
-        regular = index.freq is not None or pd.infer_freq(index) is not None
-    else:
-        steps = np.diff(index.to_numpy(dtype=float))
-        regular = bool(np.allclose(steps, steps[0], rtol=1e-9, atol=0.0))
-    if not regular:
-        raise ValueError(f"level_change: the index of y, from {index[0]} to {index[-1]}, is not regular (its "
-                         f"{len(index)} labels are not equally spaced: dates are missing from it). " + fix)
+def _lc_spacing(index):
+    """The model takes neighbouring rows as neighbouring dates, and the index cannot always say whether a date is missing
+    (v2.12.41, reviews r1 and r2). Refused, because it is certain: periods with one missing, and dates out of order or
+    repeated. Returned, for a NOTICE: ("dates", smallest, largest step in days) when dates are not equally spaced in any
+    unit of the calendar (seconds to years) and are not consecutive business days; ("numbers", smallest, largest step)
+    when the labels are increasing numbers with unequal steps. Not checked: numbers out of order, text that is not an
+    ISO date, a MultiIndex."""
+    n = len(index)
+    if n < 3 or isinstance(index, (pd.RangeIndex, pd.MultiIndex, pd.IntervalIndex)):
+        return None
+    if isinstance(index, pd.CategoricalIndex):
+        index = pd.Index(index.astype(object))
+    kind, periods, dates = index.inferred_type, None, None
+    try:
+        if isinstance(index, pd.PeriodIndex) or kind == "period":
+            periods = pd.PeriodIndex(index)
+        elif isinstance(index, pd.DatetimeIndex) or kind in ("datetime64", "datetime", "date"):
+            dates = pd.DatetimeIndex(index)
+        elif kind == "string":
+            parsed = pd.to_datetime(pd.Index(index.astype(object)), format="ISO8601", errors="coerce")
+            dates = None if parsed.isna().any() else pd.DatetimeIndex(parsed)
+    except (ValueError, TypeError):
+        return None
+    order = ("level_change: the dates of the index of y are out of order or repeated: sort y by date (y.sort_index()) and "
+             "keep one row for each date. The function takes neighbouring rows as neighbouring dates")
+    if periods is not None:
+        steps = np.diff(periods.asi8)
+        if (steps <= 0).any():
+            raise ValueError(order)
+        if not (steps == steps[0]).all():
+            raise ValueError(f"level_change: the index of y, from {index[0]} to {index[-1]}, has periods missing ({n} rows). "
+                             "The function takes neighbouring rows as neighbouring dates: put each missing period back as "
+                             f"a row with NaN, y.reindex(pd.period_range(y.index[0], y.index[-1], freq={periods.freqstr!r}))")
+        return None
+    if dates is not None:
+        if dates.hasnans:
+            return None
+        if dates.tz is not None:
+            dates = dates.tz_convert("UTC").tz_localize(None)
+        if not (dates.is_monotonic_increasing and dates.is_unique):
+            raise ValueError(order)
+        for unit in ("s", "min", "h", "D", "W", "M", "Q", "Y"):
+            steps = np.diff(dates.to_period(unit).asi8)
+            if (steps > 0).all() and (steps == steps[0]).all():
+                return None
+        days = dates.to_numpy().astype("datetime64[D]")
+        if np.is_busday(days).all() and (np.busday_count(days[:-1], days[1:]) == 1).all():
+            return None
+        gap = np.diff(dates.to_numpy().astype("datetime64[s]").astype("int64")) / 86400.0
+        return ("dates", float(gap.min()), float(gap.max()))
+    if kind in ("integer", "floating", "timedelta64"):
+        v = index.total_seconds().to_numpy() if kind == "timedelta64" else index.to_numpy(dtype=float)
+        steps = np.diff(v)
+        if np.isfinite(steps).all() and (steps > 0).all() and not np.allclose(steps, steps[0], rtol=1e-9, atol=0.0):
+            return ("numbers", float(steps.min()), float(steps.max()))
+    return None
 
 
 def _lc_setup(yz: np.ndarray, start: int, end: int, X, shift=None) -> dict:
@@ -953,6 +982,7 @@ def level_change(y, start, end, seasonal: int | None = None, exog=None, stochast
       "excludes_zero"  bool, the interval does not contain zero
       "levels"         dict, keys ["start", "end"], the level at each date (estimate = end - start), with the
                        regressors at zero as in unobserved_components (with a step dummy: the level without the step)
+                       and, with a seasonal, averaged over the seasons
       "information"    float in [0, 1], share of the variance the model gives such a change that the data removed
       "detectable"     float, the true change this interval would separate from zero in about two series out of
                        three to four out of five (inf: none); see below
@@ -969,9 +999,13 @@ def level_change(y, start, end, seasonal: int | None = None, exog=None, stochast
     (_quiet.py).
 
     y, exog: as in unobserved_components (NaN in y = missing; regressors without missing values, standardized
-    inside). Neighbouring rows are taken as neighbouring dates: an index of dates or of numbers that is not increasing
-    and regular is refused (a date with no value has to be a row with NaN: with 30 months dropped from the index the
-    interval held the true change in 36% to 86% of series, review r1); an index of text cannot be checked.
+    inside). Neighbouring rows are taken as neighbouring dates, and a date with no value has to be a row with NaN:
+    with 30 months dropped from the index and the two dates across or next to the hole, the interval held the true
+    change in 36% to 86% of series (review r1). What the function can tell from the index: periods with one missing,
+    and dates out of order or repeated, are refused; dates that are not equally spaced in any unit of the calendar
+    (and are not consecutive business days) and increasing numbers with unequal steps get a NOTICE, not a refusal,
+    because a trading calendar and a code such as 202412 are legitimate; numbers out of order, text that is not an
+    ISO date and a MultiIndex are not checked.
     seasonal: a period; the seasonal is a fixed pattern (period - 1 contrasts, treated as regressors).
     stochastic_seasonal=True is refused: it was measured and did not pass (below). start, end: labels of the index
     of y (a date), or positions 0 to n - 1 when y has no index; the change is end minus start, in whichever order.
@@ -1008,11 +1042,12 @@ def level_change(y, start, end, seasonal: int | None = None, exog=None, stochast
     - with a stochastic seasonal, which is why it is refused: 88.6% in one design of 40 dates (90.2% in 4000 more
       series), below the limit of the rule, and a month with no observed value stopped the calculation.
     - with little or no measurement error (review r1: 1000 series of 40 dates for each ratio of 10, 100, 1000 and
-      10000) it held in 95% to 100%, but was 1.1 to 27 times as wide as the interval of someone who knew the ratio,
-      and between neighbouring dates the estimate was 0.72 to 0.83 of the true change. No NOTICE says so (the most
+      10000, change between two neighbouring dates) it held in 95% to 100%, but was 1.1 to 27 times as wide as the
+      interval of someone who knew the ratio, and the estimate was 0.72 to 0.83 of the true change (median). No NOTICE says so (the most
       likely ratio is not a reliable sign of it): if y has no measurement error, the change of y itself is the answer.
     Not measured by the rule: regressors other than the seasonal contrasts, a period other than 12, dates missing in
-    blocks, an alpha other than 0.05, fewer than 40 or more than 200 dates, ratios outside 0.01 to 1. The review r1
+    blocks, an alpha other than 0.05, fewer than 40 or more than 200 dates, ratios outside 0.01 to 1, distances other
+    than 1 date, 12 dates and the whole series. The review r1
     ran 22 smaller designs outside that grid (12 to 500 dates, ratios of 0.001 to 10, 30% of the dates missing, periods
     4 and 12, two regressors): 91% to 97%.
     "information": the model gives a change over h dates the variance h * q * variance of the error before seeing
@@ -1023,9 +1058,10 @@ def level_change(y, start, end, seasonal: int | None = None, exog=None, stochast
     30000 series (40, 80 and 200 dates; change over 12 dates and over the whole series; the ratios 0.01, 0.1 and 1
     together): of the series whose true change was 0.9 to 1.1 times this number, the interval excluded zero in 72%
     to 79%, not 80%. By design it varied (review r1, smaller simulations): 64% with 80 dates and a change over 3
-    dates; 69% and 76% with the ratios 0.1 and 1 alone (80 dates, 12 apart); 71% to 76% with another alpha or with
-    seasonal=12. With the ratio 0.01 alone almost no simulated change reached the number (88 of 30000 series, 24 of
-    them separated from zero): there, and between two neighbouring dates, it says that the data hardly speak.
+    dates; 69% and 76% with the ratios 0.1 and 1 alone (80 dates, 12 apart); 70.9% to 75.5% with another alpha or
+    with seasonal=12. With the ratio 0.01 alone almost no simulated change reached the number (none of 30000 series
+    with 80 dates and 12 apart; 88 of 30000 with 40 dates and the whole series, 24 of them separated from zero):
+    there, and between two neighbouring dates, it says that the data hardly speak.
     The levels are smoothed (the whole series is used): a description of the past, never a signal, a forecast or
     a backtest. A step dummy in exog between the two dates takes its jump out of the level: the change is then net
     of it (the function does not return the coefficient of the step). The function does not check the model: run
@@ -1047,11 +1083,11 @@ def level_change(y, start, end, seasonal: int | None = None, exog=None, stochast
                          "period 12, the 95% interval held the true change in 88.6% of 1000 simulated series of 40 dates "
                          "(90.2% in 4000 more), below the limit set before the measurement. Leave "
                          "stochastic_seasonal=False: the seasonal is then a fixed pattern (period - 1 contrasts), and "
-                         "that interval held in 92% to 98% of simulated series whose seasonal moved")
+                         "that interval held in 92% to 98% of simulated series whose seasonal moved (change over 12 dates)")
     if isinstance(alpha, bool) or not isinstance(alpha, (int, float, np.integer, np.floating)) or not 0 < alpha < 1:
         raise ValueError("alpha must be a number in (0, 1)")
     ys = _as_series(y)
-    _lc_spacing(ys.index)
+    spacing = _lc_spacing(ys.index)
     v = ys.to_numpy(dtype=float)
     n = len(v)
     miss = np.isnan(v)
@@ -1115,8 +1151,9 @@ def level_change(y, start, end, seasonal: int | None = None, exog=None, stochast
                          f"regressors): it needs {free + 3} observed values or more")
     unidentified = ("level_change: these data do not identify the model (a season with no observed value, or a "
                     "regressor that the seasonal pattern or the level reproduces at the observed dates): drop the "
-                    "regressor, use a shorter period or give more data. In simulated series of 40 dates with 15% "
-                    "of them missing and seasonal=12, 1% to 3% of the series had a month with no observed value")
+                    "regressor, use a shorter period or give more data"
+                    + (". In simulated series of 40 dates with 15% of them missing and seasonal=12, 1% to 3% of the "
+                       "series had a month with no observed value" if period else ""))
     if X is not None:                                  # the level's start, the regressors and the contrasts, where y is observed
         M = np.column_stack([np.ones(n_seen), X[~miss]])
         norms = np.linalg.norm(M, axis=0)
@@ -1147,6 +1184,23 @@ def level_change(y, start, end, seasonal: int | None = None, exog=None, stochast
     fixed = {"q": float(q[best]), "estimate": f_est * scale, "se": f_se * scale, "ci_low": (f_est - z * f_se) * scale,
              "ci_high": (f_est + z * f_se) * scale}
     warns = []
+    if spacing is not None and spacing[0] == "dates":
+        warns.append(_finding(
+            "notice", f"the dates of y are not equally spaced: neighbouring rows are from {spacing[1]:.4g} to "
+                      f"{spacing[2]:.4g} days apart. The function takes neighbouring rows as neighbouring dates (start and "
+                      f"end are {abs(e_pos - s_pos)} rows apart)",
+            "if dates are missing from y, put each one back as a row with NaN (reindex y to every date of its calendar) "
+            "and run again: with a block of dates missing and the two dates across or next to it, the interval held the "
+            "true change in 36% to 86% of simulated series. If the calendar itself is irregular (trading days, the weeks "
+            "of a 4-4-5 calendar), say that the distance is counted in rows"))
+    elif spacing is not None:
+        warns.append(_finding(
+            "notice", f"the index of y is made of increasing numbers that are not equally spaced (steps from "
+                      f"{spacing[1]:.6g} to {spacing[2]:.6g}). The function takes neighbouring rows as neighbouring dates "
+                      f"(start and end are {abs(e_pos - s_pos)} rows apart)",
+            "if those numbers count dates, or rows were dropped from y, put each missing date back as a row with NaN and "
+            "run again; if they are only labels (a code such as 202412, the row numbers of a filtered table whose rows "
+            "are consecutive dates), there is nothing to do"))
     for nm, pos, lab in (("start", s_pos, start), ("end", e_pos, end)):
         if miss[pos]:
             warns.append(_finding("notice", f"y has no observed value at {nm} = {lab!r}: the level there comes from "
@@ -1179,7 +1233,9 @@ def level_change(y, start, end, seasonal: int | None = None, exog=None, stochast
         g = lambda x: _ties.general(float(x), 4)                # noqa: E731
         print(f"\nChange in the level from {start!r} to {end!r} ({used['model']}; n = {n_seen} observed, "
               f"{int(miss.sum())} missing)")
-        print(f"level at start {g(out['levels']['start'])}, at end {g(out['levels']['end'])}: change {g(out['estimate'])} "
+        conv = [c_ for c_, on in (("the regressors at zero", bool(xnames)), ("the seasonal averaged over its period", bool(period))) if on]
+        print(f"level at start {g(out['levels']['start'])}, at end {g(out['levels']['end'])}"
+              f"{' (with ' + ' and '.join(conv) + ')' if conv else ''}: change {g(out['estimate'])} "
               f"(SD {g(out['se'])}), {100 * (1 - alpha):g}% interval [{g(out['ci_low'])}, {g(out['ci_high'])}], which "
               + ("excludes zero" if out["excludes_zero"] else "contains zero"))
         print(f"  the interval averages over q = variance of the level's shock / variance of the error (most weight at "
