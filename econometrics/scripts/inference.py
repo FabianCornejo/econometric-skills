@@ -1234,7 +1234,7 @@ def n_for_power(effect: float, sd: float = 1.0, power: float = 0.8, design: str 
             start += 1
         if start > limit:
             raise ValueError(f"no n up to {where} gives the second group an observation with ratio = {ratio:g}")
-    f = lambda nn: power_curve(effect, nn, sd=sd, test=test, design=design, alternative=alternative,  # noqa: E731
+    f = lambda nn: power_curve(e, nn, sd=sd, test=test, design=design, alternative=alternative,  # noqa: E731
                                alpha=alpha, ratio=ratio if ratio is not None else 1.0, show=False)["power"].iloc[0]
     lo, hi = start, start
     while True:
@@ -1250,14 +1250,15 @@ def n_for_power(effect: float, sd: float = 1.0, power: float = 0.8, design: str 
         mid = (lo + hi) // 2
         lo, hi = (mid, hi) if f(mid) < power else (lo, mid)
     n = hi if f(hi) >= power else hi + 1
+    # the target as given: 80%, and with as many digits as it takes not to round it to 100% (0.99996 is 99.996%)
+    target = next((t for t in (f"{100 * pw:.{d}g}" for d in range(4, 16)) if float(t) < 100), "100")
     out = {"n": int(n), "n_total": int(n + (np.ceil(ratio * n) if design == "two_sample" else 0)),
-           "effect": effect, "d": effect / sd, "power": float(f(n)), "target_power": power, "alpha": alpha,
+           "effect": effect, "d": e / sd, "power": float(f(n)), "target_power": power, "alpha": alpha,
            "design": design, "alternative": alternative,
-           "method": f"exact {test} power ({design}, {alternative}), smallest n with power >= {power:g}"}
+           "method": f"exact {test} power ({design}, {alternative}), smallest n with power >= {float(target) / 100:.15g}"}
     if show:
         unit = "per group" if design == "two_sample" else ("pairs" if design == "paired" else "observations")
-        target = _pct(power) if _pct(power) != "100%" else f"{100 * pw:.15g}%"          # 0.99996 is not 100%
-        print(f"\nTo detect a difference of {effect:g} (d = {effect / sd:.3g}) with power {target} at alpha "
+        print(f"\nTo detect a difference of {e:g} (d = {e / sd:.3g}) with power {float(target):.15g}% at alpha "
               f"{alpha:g}: n = {out['n']} {unit} (power {out['power']:.4g})")
     return out
 

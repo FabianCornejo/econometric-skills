@@ -335,8 +335,12 @@ def _n_refusals():
     ok_args = [nf(0.5, power=0.8, show=False)["n"], nf(0.5, power=np.float64(0.8), sd=np.float32(1.0), show=False)["n"]]
     D = decimal.Decimal
     ok_args.append(nf(0.5, sd=D(1), alpha=D("0.05"), ratio=D(1), power=D("0.8"), show=False)["n"])
+    dec = nf(D("0.5"), show=False)                                                                 # a TypeError in v2.12.39
+    ok_args += [dec["n"], nf(np.array(0.5), show=False)["n"], nf(0.5e5, sd=1e5, show=False)["n"]]    # a 0-d array; an sd of 100000
+    low = nf(0.5, power=0.1, show=False)["n"]
     unread = {nf(0.5, design="one_sample", ratio=r, show=False)["n"] for r in (1, 0, "x", None, MASKED)}        # no second group: not read
-    return not bad and zero and ok_args == [64, 64, 64] and unread == {34}, (bad, zero, ok_args, unread)
+    return (not bad and zero and ok_args == [64] * 6 and unread == {34} and dec["effect"] == D("0.5") and dec["d"] == 0.5
+            and low == 5), (bad, zero, ok_args, unread, dec, low)
 
 
 check("n_for_power refuses an effect that is not a finite number (NaN gave n = 3 with a power of NaN, infinity n = 2), a power outside (0, 1) "
@@ -382,20 +386,24 @@ def _one_rule():
     """The first n of the search is the first n that power_curve takes, at any ratio: below 1 by more than 1e-9 is a NaN and the search starts later."""
     pc, nf = inf.power_curve, inf.n_for_power
     bad = []
-    for r in (0.0996, 0.0999, 0.4, 1 / 3, 1 / 49, 0.07, 1 / 8388609, 1 / 835359932923, 3.3e-13):
+    for r in (0.0996, 0.0999, 0.4, 1 / 3, 1 / 49, 0.07, 1 / 8388609, 1 / 835359932923, 3.3e-13,
+              float.fromhex("0x1.99999992ba61ap-3")):          # the last: the ceiling of the division is one n short of the rule
         n = nf(1e9, ratio=r, max_n=math.inf, show=False)["n"]                    # an effect that any design with an observation detects
         at = [math.isnan(pc(1e9, m, ratio=r, show=False)["power"].iloc[0]) for m in (n - 1, n)]
         if at != [n - 1 >= 1, False]:
             bad.append((r, n, at))
-    starts = [nf(50, ratio=r, show=False)["n"] for r in (0.0996, 0.0999, 0.1)]                    # 0.996 and 0.999 of an observation at n = 10
+    # 0.996, 0.999 and 1 - 1e-7 of an observation at n = 10 are not one; 1 - 1e-10 is (the tolerance is 1e-9), and so is exactly 1
+    starts = [nf(50, ratio=r, show=False)["n"] for r in (0.0996, 0.0999, (1 - 1e-7) / 10, (1 - 1e-10) / 10, 0.1)]
+    starts += [nf(50, ratio=0.01, max_n=100, show=False)["n"]]                                     # the start is the last n allowed
+    one = pc(0.5, 1, design="one_sample", test="z", show=False)["power"].iloc[0]                   # one observation, z: a power
     row = pc(2.0, 10, sd=4.0, ratio=0.0996, show=False).iloc[0]                                    # a NaN row: its other cells are its own
     first = [pc(0.5, n, design=g, ratio=q, test=t, show=False)["power"].iloc[0] for n, g, q, t in (
         (0.02, "two_sample", 400, "t"), (0.02, "one_sample", 1, "z"), (0.99, "paired", 1, "z"))]    # the first group, or the only one
     never = [_msg(nf, effect=0.5, ratio=1e-17, max_n=math.inf), _msg(nf, effect=0.5, ratio=1e-320)]
-    return (not bad and starts == [11, 11, 10] and row["d"] == 0.5 and row["n"] == 10 and row["effect"] == 2.0 and math.isnan(row["beta"])
+    return (not bad and starts == [11, 11, 11, 10, 10, 100] and 0 < one < 1 and row["d"] == 0.5 and row["n"] == 10 and row["effect"] == 2.0 and math.isnan(row["beta"])
             and math.isnan(row["power"]) and all(math.isnan(v) for v in first)
             and never == ["no n up to 9007199254740992, where the search stops (max_n = inf) gives the second group an observation with ratio = 1e-17",
-                          "no n up to max_n = 1000000 gives the second group an observation with ratio = 9.99989e-321"]), (bad, starts, dict(row), first, never)
+                          "no n up to max_n = 1000000 gives the second group an observation with ratio = 9.99989e-321"]), (bad, starts, one, dict(row), first, never)
 
 
 check("one rule for a group with an observation: n_for_power starts at the first n that power_curve takes, for ratios from 0.4 down to 3e-13 "
@@ -410,11 +418,13 @@ def _target():
         with contextlib.redirect_stdout(out):
             inf.n_for_power(0.5, power=p)
         return out.getvalue().split("with power ")[1].split(" at alpha")[0]
-    got = [said(p) for p in (0.8, 0.999, 0.99996, 0.9999999)]
-    return got == ["80%", "99.9%", "99.996%", "99.99999%"], got
+    got = [said(p) for p in (0.8, 0.999, 0.99996, 0.9999999, np.float32(0.99996), 0.123456)]
+    how = [inf.n_for_power(0.5, power=p, show=False)["method"].split(">= ")[1] for p in (0.8, 0.9999999, 0.123456)]
+    return got == ["80%", "99.9%", "99.996%", "99.99999%", "99.996%", "12.35%"] and how == ["0.8", "0.9999999", "0.1235"], (got, how)
 
 
-check("n_for_power prints the target power as given, 99.996% and not 100%", _target)
+check("n_for_power prints the target power with 4 significant digits, or with those it takes not to round it to 100% (99.996%), and names the same "
+      "target in its method", _target)
 
 
 def _masked():
@@ -422,9 +432,10 @@ def _masked():
     m = pc(np.ma.masked_array([0.5, 0.7], mask=[True, False]), 10, show=False)["power"].tolist()
     k = pc(0.5, np.ma.masked_array([10, 20], mask=[True, False]), show=False)["power"].tolist()      # already NaN in v2.12.39
     p = pc([0.5, 0.7], [10, 20], show=False)["power"]
+    w = pc(np.ma.masked_array([1, 2], mask=[True, False]), 10, show=False)["power"].tolist()          # masked whole numbers
     pe = pc(0.7, 10, show=False)["power"].iloc[0]
     pn = pc(0.5, 20, show=False)["power"].iloc[0]
-    return (math.isnan(m[0]) and abs(m[1] - pe) < 1e-15 and math.isnan(k[0]) and abs(k[1] - pn) < 1e-15 and 0 < p.min() < p.max() < 1), (m, k)
+    return (math.isnan(w[0]) and w[1] > 0.9 and math.isnan(m[0]) and abs(m[1] - pe) < 1e-15 and math.isnan(k[0]) and abs(k[1] - pn) < 1e-15 and 0 < p.min() < p.max() < 1), (m, k)
 
 
 check("a masked effect in power_curve is a NaN in its row and the other rows are the power of their own values (a masked effect gave 1.0; "
