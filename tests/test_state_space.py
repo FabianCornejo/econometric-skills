@@ -1772,14 +1772,14 @@ _bdp41 = pd.bdate_range("2024-01-01", periods=_n).to_period("D")
 _alld41 = pd.period_range("2024-01-01", periods=200, freq="D")
 _mon41 = _alld41[_alld41.dayofweek == 0]                               # one row a week, held as the period of its Monday
 _pb41 = pd.Index(list(pd.period_range("2024-01-01", periods=_n, freq="B")), dtype=object)      # pandas warns that B is deprecated
-_mon_y41 = pd.Series(_yp.to_numpy()[:len(_mon41)], index=_mon41)
-_rec41["Mondays"] = (_recipe41(_mon_y41.drop(_mon41[[5, 6, 7]]), _mon41[2], _mon41[20]),
-                     _try41(lambda: _lc(_holed41(_mon_y41, [5, 6, 7]), _mon41[2], _mon41[20])))
+_fri41 = pd.PeriodIndex([p_ for p_ in pd.period_range("2019-01-01", periods=_n * 31, freq="D")
+                         if p_.dayofweek == 4 and p_.day <= 7][:_n], freq="D")                  # the first Friday of each month
+_wkp41 = pd.period_range("2024-01-01", periods=_n, freq="W")
 check("v2.12.41 level_change refuses periods with ten missing, and with one, and the reindex that the message writes, run "
       "as written, gives back the series with its missing values (monthly, also as objects; quarterly; a frequency of two "
-      "months; months kept one in three, where the line ends in [::3]; months two and three apart, where it does not; "
-      "Mondays held as daily periods, [::7]): the rows, the distance and the estimate of that series; with periods that are "
-      "not on the grid of their frequency the message gives no line to run",
+      "months; months kept one in three, where the line ends in [::3]; months two and three apart, where it does not): "
+      "the rows, the distance and the estimate of that series; weekly periods with one out are refused too; with periods "
+      "that are not on the grid of their frequency the message gives no line to run",
       _raises41("the index of y, from 2019-01 to 2024-12, has periods missing (62 rows). The function takes neighbouring rows "
                 "as neighbouring dates: put each missing period back as a row with NaN, "
                 "y.reindex(pd.period_range(y.index[0], y.index[-1], freq='M'))", _hole, "2019-06", "2024-06")
@@ -1787,44 +1787,53 @@ check("v2.12.41 level_change refuses periods with ten missing, and with one, and
       and _try41(lambda: len(_recm41[0]) == 72 and _recm41[1]["used"]["distance"] == 60 and _recm41[1]["used"]["n_missing"] == 12
                  and close(_recm41[1]["estimate"], _lc(_holed41(_yp, range(30, 40)), "2019-06", "2024-06")["estimate"], 1e-12))
       and _try41(lambda: len(_reco41[0]) == 72 and close(_reco41[1]["estimate"], _recm41[1]["estimate"], 1e-12))
-      and all(_try41(lambda v_=v_, nm=nm: len(v_[0][0]) == {"steps of 2 and 3": 86, "Mondays": len(_mon41)}.get(nm, 40)
-                     and v_[0][1]["used"]["distance"] == {"steps of 2 and 3": 53, "Mondays": 18}.get(nm, 28)
+      and all(_try41(lambda v_=v_, nm=nm: len(v_[0][0]) == (86 if nm == "steps of 2 and 3" else 40)
+                     and v_[0][1]["used"]["distance"] == (53 if nm == "steps of 2 and 3" else 28)
                      and v_[0][1]["used"]["n_missing"] == v_[1]["used"]["n_missing"] and close(v_[0][1]["estimate"], v_[1]["estimate"], 1e-12))
               for nm, v_ in _rec41.items())
       and _raises41("freq='Q-DEC'))", _q41.drop(_q41.index[10:15]), _q41.index[7], _q41.index[35])
       and _raises41("freq='2M'))", _2m41.drop(_2m41.index[10:15]), _2m41.index[7], _2m41.index[35])
       and _raises41("freq='M')[::3])", _3m41.drop(_3m41.index[10:15]), _3m41.index[7], _3m41.index[35])
-      and _raises41("freq='D')[::7])", _mon_y41.drop(_mon41[[5, 6, 7]]), _mon41[2], _mon41[20])
+      and "has periods missing (71 rows)" in str(_v41(_wkp41.delete(20)))
       and _try41(lambda: "put each missing period back as a row with NaN, reindex y to every period of its calendar" in _v41(
           pd.PeriodIndex([f"2015-{m_:02d}" for m_ in (1, 2, 3, 4, 6, 7, 8, 9)], freq="2M")) and "y.reindex(" not in _v41(
           pd.PeriodIndex([f"2015-{m_:02d}" for m_ in (1, 2, 3, 4, 6, 7, 8, 9)], freq="2M"))),
       (_recm41 and _recm41[1]["used"], {k_: v_[0] and (len(v_[0][0]), v_[0][1]["used"]["distance"]) for k_, v_ in _rec41.items()}))
 check("v2.12.41 level_change: periods with a constant step are regular (one, three months, two months as a frequency, "
-      "quarters, a Monday a week, business-day periods as objects), and so are daily periods on consecutive business days; "
-      "with one business day out those get the NOTICE of dates (1 to 4 days apart) and no refusal, while daily periods of "
-      "every day, of Monday to Saturday and of business days as objects, with one out, are refused",
-      all(_v41(ix_) is None for ix_ in (_yp.index, _3m41.index, _2m41.index, _q41.index, _bdp41, _mon41, _pb41))
-      and _v41(_bdp41.delete(20)) == ("dates", 1.0, 4.0)
-      and "has periods missing (71 rows)" in str(_v41(pd.period_range("2024-01-01", periods=_n, freq="D").delete(20)))
-      and "has periods missing (71 rows)" in str(_v41(_alld41[_alld41.dayofweek < 6][:_n].delete(20)))
-      and "has periods missing (71 rows)" in str(_v41(_pb41.delete(20))),
+      "quarters, a Monday a week, business-day periods as objects); periods of a day or finer are judged as dates: daily "
+      "periods on consecutive business days and on the first Friday of each month say nothing, and with rows out they get "
+      "the NOTICE of dates and no refusal (business days with one out, 1 to 4 days apart; every day and Monday to Saturday "
+      "with one out, 1 to 2; Mondays with three weeks out, 7 to 28; the first Fridays with ten months out; hours of the "
+      "working day)",
+      all(_v41(ix_) is None for ix_ in (_yp.index, _3m41.index, _2m41.index, _q41.index, _bdp41, _mon41, _pb41, _fri41))
+      and _v41(_bdp41.delete(20)) == ("dates", 1.0, 4.0) and _v41(_pb41.delete(20)) == ("dates", 1.0, 4.0)
+      and _v41(pd.period_range("2024-01-01", periods=_n, freq="D").delete(20)) == ("dates", 1.0, 2.0)
+      and _v41(_alld41[_alld41.dayofweek < 6][:_n].delete(20)) == ("dates", 1.0, 2.0)
+      and _v41(_mon41.delete([5, 6, 7])) == ("dates", 7.0, 28.0)
+      and _try41(lambda: _v41(_fri41[np.r_[0:30, 40:_n]])[0] == "dates" and _v41(_fri41[np.r_[0:30, 40:_n]])[2] > 300)
+      and _try41(lambda: _v41(pd.PeriodIndex([t_ for t_ in pd.date_range("2024-01-01", periods=400, freq="h")
+                                              if 9 <= t_.hour < 17 and t_.dayofweek < 5][:_n], freq="h"))[0] == "dates"),
       (_v41(_3m41.index), _v41(_bdp41), _v41(_bdp41.delete(20))))
 _yd41 = pd.DatetimeIndex(list(_yd.index))                             # as read from a file: no frequency attached
 _ord41 = ("the dates of the index of y are not in the order of time. If the rows of y are in that order, the dates were read wrong (a "
           "day-first date read month-first does this): make the index again, stating the format of the dates. If they are not, sort y "
           "by date (y.sort_index()) and the rows of exog with it. The function takes neighbouring rows as neighbouring dates")
-_twice41 = (" of the index of y comes more than once, and each date needs one row. If the index is local time and an hour comes twice "
-            "because the clocks went back, give the index its time zone (or UTC) and keep both hours: with one of them dropped the "
-            "rows look equally spaced and the function cannot see the gap. Otherwise keep one row for each date.")
+_twice41 = (" of the index of y comes more than once, and each date needs one row. If the rows of y are different dates, the dates "
+            "were read wrong (a day-first date read month-first does this): make the index again, stating the format of the dates. If "
+            "the index is local time and an hour comes twice because the clocks went back, give the index its time zone "
+            "(index.tz_localize(zone, ambiguous='infer')) and keep both hours: with one of them dropped the rows look equally spaced "
+            "and the function cannot see the gap. Otherwise keep one row for each date.")
 _min41 = pd.date_range("2024-11-03 04:30", periods=240, freq="1min", tz="UTC").tz_convert("America/New_York")    # 00:30 to 04:29 there
 _minw41 = _min41.tz_localize(None)                                     # the local clock: the hour from 01:00 to 01:59 comes twice
 _2nd41 = np.asarray(_minw41.duplicated(keep="first"))                  # its second pass: 60 rows
 _lost41 = "the index of y has 1 label missing (NaN or NaT), and every row needs its date"
 check("v2.12.41 level_change refuses, each alone and with its own message: periods and dates in decreasing order (the rows "
       "are out of the order of time, or the dates were read wrong: it does not say to sort as if there were one cause), a "
-      "period and a date that come twice (it names the hour that comes twice when the clocks go back and does not say to "
-      "drop rows first), the 60 minutes of that hour on a local clock with no zone; and a label that is missing (NaT "
-      "among dates, among periods and among date objects, NaN among numbers; two of them are counted)",
+      "period and a date that come twice (dates read wrong first, then the hour that comes twice when the clocks go back; it "
+      "does not say to drop rows first, and it counts dates, not rows: one date three times is 1, three months twelve times "
+      "each are 3), the 60 minutes of that hour on a local clock with no zone, which the line of the message, run as written, "
+      "turns into an index that is regular; and a label that is missing (NaT among dates, among periods and among date "
+      "objects, NaN among numbers; two of them are counted)",
       _raises41(_ord41, _yp.iloc[::-1], "2019-06", "2024-06")
       and _ord41 in str(_v41(_yd41[::-1])) and _ord41 in str(_v41(pd.Index([t_.date() for t_ in _yd41[::-1]], dtype=object)))
       and all(("level_change: 1 date" + _twice41) in str(_v41(ix_)) for ix_ in (
@@ -1833,6 +1842,10 @@ check("v2.12.41 level_change refuses, each alone and with its own message: perio
       and _raises41("level_change: 1 date" + _twice41, pd.Series(_yp.to_numpy(), index=list(_yd41[:-1]) + [_yd41[0]]), _yd41[5], _yd41[9])
       and ("level_change: 60 dates" + _twice41.replace("comes more", "come more")) in str(_v41(_minw41))
       and int(_2nd41.sum()) == 60 and _v41(_min41) is None
+      and ("level_change: 1 date" + _twice41) in str(_v41(pd.DatetimeIndex([_yd41[0], _yd41[0], _yd41[0]] + list(_yd41[1:]))))
+      and ("level_change: 3 dates" + _twice41.replace("comes more", "come more")) in str(_v41(pd.PeriodIndex(
+          [str(p_) for p_ in _yp.index[:3]] * 12, freq="M").sort_values()))
+      and _try41(lambda: _v41(eval("index.tz_localize(zone, ambiguous='infer')", {"index": _minw41, "zone": "America/New_York"})) is None)
       and _raises41(_lost41, pd.Series(_yp.to_numpy(), index=pd.DatetimeIndex([pd.NaT] + list(_yd41[1:]))), _yd41[5], _yd41[9])
       and _lost41 in str(_v41(pd.PeriodIndex(["NaT"] + [str(p_) for p_ in _yp.index[1:]], freq="M")))
       and _lost41 in str(_v41(pd.Index([None] + [t_.date() for t_ in _yd41[1:]], dtype=object)))
@@ -1906,16 +1919,24 @@ _reg41 = {
     "dates as numpy objects": pd.Index([np.datetime64(t_) for t_ in _yd41], dtype=object),
     "whole numbers from 2 to the 53 (exact: as decimals they would not increase)": pd.Index(2 ** 53 + np.arange(_n)),
     "nanoseconds since 1970, 100 apart": pd.Index(1_700_000_000_000_000_000 + 100 * np.arange(_n)),
-    "tenths held in 32 bits (equal up to the rounding of that type)": pd.Index((0.1 * np.arange(_n)).astype("float32"))}
+    "tenths held in 32 bits (equal up to the rounding of that type)": pd.Index((0.1 * np.arange(_n)).astype("float32")),
+    "tenths in the nullable 32-bit type": pd.Index((0.1 * np.arange(_n)).astype("float32"), dtype="Float32"),
+    "whole numbers from 2 to the 49 held as decimals (compared as whole numbers)": pd.Index(2.0 ** 49 + np.arange(_n))}
 _regv41 = {nm: _v41(ix_) for nm, ix_ in _reg41.items()}
+with warnings.catch_warnings(record=True) as _seen41:
+    warnings.simplefilter("always")
+    _v41(_pb41), _v41(_pb41.delete(20)), _v41(_bdp41.delete(20))
+_quiet41 = len(_seen41)
+warnings.filterwarnings("ignore")
 _ny41 = _reg41["midnight in New York stored in UTC, across a change of clock (one row a day)"]
 check("v2.12.41 level_change says nothing about the index when it has checked that the rows are equally spaced: a constant "
       "step in the dates' own resolution (100 ms, 36 hours); one row in each day (midnight in New York stored in UTC across "
       "a change of clock: steps of 23 and 24 hours), week, month, quarter or year; every third month; business days; with a "
       "time zone, in its local time (days in London, business days in Tokyo) or in UTC (hours in New York across the "
       "hour that comes twice); one row every second month; whole numbers or durations with a constant step, compared "
-      "exactly, and decimals up to the rounding of their type (25 indexes)",
-      all(v_ is None for v_ in _regv41.values()) and len(_regv41) == 25
+      "exactly, also when they are held as decimals, and other decimals up to the rounding of their type (27 indexes); no "
+      "warning of pandas reaches the caller (business-day periods, which pandas calls deprecated)",
+      all(v_ is None for v_ in _regv41.values()) and len(_regv41) == 27 and _quiet41 == 0
       and _try41(lambda: sorted({int(x_) for x_ in np.diff(_ny41.to_numpy()) / np.timedelta64(1, "h")}) == [23, 24])
       and all(_ix41(r_) == [] for r_ in (
           _lc(pd.Series(_yp.to_numpy(), index=_yd41), _yd41[5], _yd41[65]), _lc(pd.Series(_yp.to_numpy(), index=_d15), _d15[5], _d15[65]),
@@ -1944,6 +1965,9 @@ check("v2.12.41 level_change with increasing numbers of unequal steps gives a NO
       and _v41(pd.Index(np.delete(2 ** 50 + np.arange(_n), 40))) == ("numbers", 1.0, 2.0, "")
       and _v41(pd.Index(0.5 * np.r_[0, 5:_n])) == ("numbers", 0.5, 2.5, "")
       and _v41(pd.Index(np.delete(2.0 ** 42 + np.arange(_n), 40))) == ("numbers", 1.0, 2.0, "")
+      and _v41(pd.Index(np.delete(2.0 ** 49 + np.arange(_n), 40))) == ("numbers", 1.0, 2.0, "")
+      and _try41(lambda: _v41(pd.Index(np.delete(1e6 + 2e-9 * np.arange(_n), 40)))[0] == "numbers")
+      and _v41(pd.to_timedelta(np.arange(_n)[_k41], unit="D").as_unit("s")) == ("numbers", 1.0, 11.0, " days")
       and _try41(lambda: _v41(pd.Index(np.delete((0.1 * np.arange(_n)).astype("float32"), 40)))[0] == "numbers")
       and _v41(pd.Index(1.7e9 + 1e-6 * np.arange(_n))) == ("unread", "numbers whose steps are within the rounding of the labels")
       and _try41(lambda: "(steps from 3600.25 to 7200.5). The function" in _ix41(_lc(pd.Series(
@@ -2011,14 +2035,53 @@ check("v2.12.41 level_change: in a random walk of 400 dates with no measurement 
       {k_: _lvl41(v_) for k_, v_ in _lv41.items()})
 _wp41 = np.tile([10.0, 12, 15, 11, 9, 0, 0], 12)                       # a weekly pattern with no error at all
 _x41e = np.random.default_rng(4161).normal(size=84)
-_ex41 = "reproduce y exactly at the observed dates: no error is left to estimate, so there is no interval to give. In these data the level does not change"
-check("v2.12.41 level_change refuses a series that the model reproduces exactly, naming what reproduces it (a weekly pattern "
-      "with seasonal=7; y = 2 + 3 x with x as regressor; both): it gave an interval made of rounding error; with an error of "
-      "a millionth of the pattern, or a random walk with no measurement error, there is an answer",
-      _raises41("level_change: a constant level and the seasonal pattern " + _ex41, _wp41, 5, 60, seasonal=7)
-      and _raises41("level_change: a constant level and the regressors " + _ex41, 2 + 3 * _x41e, 5, 60, exog=_x41e)
-      and _raises41("level_change: a constant level, the seasonal pattern and the regressors " + _ex41, _wp41 + 3 * _x41e, 5, 60, seasonal=7, exog=_x41e)
-      and _try41(lambda: np.isfinite(_lc(_wp41 + 1e-6 * _x41e, 5, 60, seasonal=7)["estimate"]))
+_ex41 = ("y at the observed dates up to rounding: what is left is below 2e-11 of the size of the series, which the calculation cannot "
+         "tell from rounding error, so there is no error to estimate and no interval to give. A value or a regressor many orders of "
+         "magnitude larger than the rest of the series has the same effect: it hides the rest")
+_g41x = np.random.default_rng(4162)
+_dr41 = {n_: np.round(np.cumsum(_g41x.normal(0.5, 1, n_)), 2) for n_ in (1000, 2000)}        # a price with a drift, two decimals
+_t41e = np.arange(1000.0)
+_c41a = _g41x.normal(size=250)
+_c41b = _c41a + 1e-5 * _g41x.normal(size=250)
+_rw41 = np.cumsum(_g41x.normal(0, 0.5, 84)) + _g41x.normal(0, 1, 84)
+_pu41 = (np.arange(84) == 40).astype(float)
+
+
+def _close41(j_):
+    """A series that two regressors a hundred-thousandth apart reproduce, but only with coefficients of a million: what is
+    left of it is 1e-11 to 5e-11 of its own size and 1e-16 of the size of the coefficients times the regressors."""
+    r_ = np.random.default_rng(500 + j_)
+    a_ = r_.normal(size=250)
+    b_ = a_ + 1e-5 * r_.normal(size=250)
+    return a_ + 1e6 * (b_ - a_), np.column_stack([a_, b_])
+
+
+check("v2.12.41 level_change refuses a series that the fixed part of the model reproduces up to rounding, naming what "
+      "reproduces it (a weekly pattern with seasonal=7; y = 2 + 3 x with x as regressor; both), also where the sum of squares "
+      "of the engine was above any fixed limit: the series itself as regressor with 1000 and 2000 dates and a drift, the same "
+      "in another unit, an exact trend on t with 1000 dates (it was called a constant regressor), two regressors that are "
+      "almost the same (also when it takes coefficients of a million to do it), a series with dates that have no value; a "
+      "value 1e13 times the rest has the same effect and the "
+      "message says so; a constant that is not an "
+      "exact binary number is called constant; with an error of a millionth or a billionth of the pattern there is an "
+      "answer, with one of 1e-12 there is not; a random walk with no measurement error has an answer",
+      _raises41("level_change: a constant level and the seasonal pattern reproduce " + _ex41, _wp41, 5, 60, seasonal=7)
+      and _raises41("level_change: a constant level and the regressors reproduce " + _ex41, 2 + 3 * _x41e, 5, 60, exog=_x41e)
+      and _raises41("level_change: a constant level, the seasonal pattern and the regressors reproduce " + _ex41, _wp41 + 3 * _x41e, 5, 60, seasonal=7, exog=_x41e)
+      and all(_raises41("level_change: a constant level and the regressors reproduce " + _ex41, y_, len(y_) // 4, 3 * len(y_) // 4, exog=y_.copy())
+              for y_ in _dr41.values())
+      and _raises41("level_change: a constant level and the regressors reproduce " + _ex41, 5.1234 * _dr41[1000], 250, 750, exog=_dr41[1000])
+      and _raises41("level_change: a constant level and the regressors reproduce " + _ex41, 0.37 * _t41e + 5.25, 250, 750, exog=_t41e)
+      and _raises41("level_change: a constant level and the regressors reproduce " + _ex41, 1 + 2 * _c41a - 3 * _c41b, 60, 190,
+                    exog=np.column_stack([_c41a, _c41b]))
+      and _raises41("level_change: a constant level and the regressors reproduce " + _ex41,
+                    np.where(np.isin(np.arange(84), [10, 30]), np.nan, 2 + 3 * _x41e), 5, 60, exog=_x41e)
+      and all(_raises41("level_change: a constant level and the regressors reproduce " + _ex41, y_, 60, 190, exog=x_)
+              for y_, x_ in map(_close41, range(6)))
+      and _raises41("it hides the rest", _rw41 + 1e13 * _pu41, 5, 60, exog=_pu41)
+      and _raises41("y is constant (or has fewer than two observed values)", np.full(84, 0.1), 5, 60)
+      and all(_try41(lambda e_=e_: np.isfinite(_lc(_wp41 + e_ * np.std(_wp41) * _x41e, 5, 60, seasonal=7)["estimate"])) for e_ in (1e-6, 1e-9))
+      and _raises41("reproduce " + _ex41, _wp41 + 1e-12 * np.std(_wp41) * _x41e, 5, 60, seasonal=7)
       and _try41(lambda: _lc(np.cumsum(_x41e), 5, 60)["excludes_zero"] in (True, False)))
 _m0 = pd.Series((np.arange(_n) % 12 == 0).astype(float), index=_yp.index, name="january")
 _g41r = np.random.default_rng(4159)               # 300 series of 48 to 120 dates and three signal-to-noise ratios
