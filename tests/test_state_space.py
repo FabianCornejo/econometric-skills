@@ -1821,42 +1821,67 @@ _ord41 = ("the dates of the index of y are not in the order of time. If the rows
 _twice41 = (" of the index of y comes more than once, and each date needs one row. If the rows of y are different dates, the dates "
             "were read wrong (a day-first date read month-first does this): make the index again, stating the format of the dates. If "
             "the index is local time and an hour comes twice because the clocks went back, give the index its time zone "
-            "(index.tz_localize(zone, ambiguous='infer')) and keep both hours: with one of them dropped the rows look equally spaced "
+            "(pd.DatetimeIndex(index).tz_localize(zone, ambiguous='infer')) and keep both hours: with one of them dropped the rows look equally spaced "
             "and the function cannot see the gap. Otherwise keep one row for each date.")
 _clock41 = ("If the index is local time and an hour comes twice because the clocks went back, give the index its time zone "
-            "(index.tz_localize(zone, ambiguous='infer')) and keep both hours: with one of them dropped the rows look equally spaced "
+            "(pd.DatetimeIndex(index).tz_localize(zone, ambiguous='infer')) and keep both hours: with one of them dropped the rows look equally spaced "
             "and the function cannot see the gap. ")
-_twicep41 = _twice41.replace(_clock41, "")                             # periods, and dates that have a zone: no line on the clock
+_twicep41 = _twice41.replace(_clock41, "")                             # periods of a day or coarser, and dates that have a zone: no clock
+_twiceh41 = _twice41.replace("pd.DatetimeIndex(index)", "pd.PeriodIndex(index).to_timestamp()")   # periods of an hour or finer
+
+
+def _line41(index, zone="America/New_York"):
+    """The index that the line of the refusal of repeated dates gives, run as it is written (the text between "time zone (" and
+    ") and keep both hours"); False when the refusal has no such line, or when the line raises."""
+    msg = str(_v41(index))
+    if "give the index its time zone (" not in msg:
+        return False
+    try:
+        return eval(msg[msg.index("time zone (") + 11:msg.index(") and keep both hours")], {"pd": pd, "index": index, "zone": zone})   # noqa: S307
+    except Exception:  # noqa: BLE001
+        return False
+
+
 _min41 = pd.date_range("2024-11-03 04:30", periods=240, freq="1min", tz="UTC").tz_convert("America/New_York")    # 00:30 to 04:29 there
 _minw41 = _min41.tz_localize(None)                                     # the local clock: the hour from 01:00 to 01:59 comes twice
 _2nd41 = np.asarray(_minw41.duplicated(keep="first"))                  # its second pass: 60 rows
+_hl41 = pd.date_range("2024-03-01", periods=48, freq="h").to_period("h")   # hours held as periods
+_q15h41 = pd.period_range("2024-03-01", periods=48, freq="15min")             # a multiple of a frequency finer than the hour
 _lost41 = "the index of y has 1 label missing (NaN or NaT), and every row needs its date"
 check("v2.12.41 level_change refuses, each alone and with its own message: periods and dates in decreasing order (the rows "
       "are out of the order of time, or the dates were read wrong: it does not say to sort as if there were one cause), a "
       "period and a date that come twice (dates read wrong first, then the hour that comes twice when the clocks go back; it "
       "does not say to drop rows first, and it counts dates, not rows: one date three times is 1, three months twelve times "
       "each are 3), the 60 minutes of that hour on a local clock with no zone, which the line of the message, run as written, "
-      "turns into an index that is regular; periods and dates that have a zone get the message without the line on the "
-      "clock, which does not run on them; and a label that is missing (NaT among dates, among periods and among date "
+      "turns into an index that is regular, whether the index is of dates, of date objects or of periods of a minute or an "
+      "hour (each kind gets a line that runs on it); periods of a day or coarser and dates that have a zone get the message "
+      "without the sentence on the clock; and a label that is missing (NaT among dates, among periods and among date "
       "objects, NaN among numbers; two of them are counted)",
       _raises41(_ord41, _yp.iloc[::-1], "2019-06", "2024-06")
       and _ord41 in str(_v41(_yd41[::-1])) and _ord41 in str(_v41(pd.Index([t_.date() for t_ in _yd41[::-1]], dtype=object)))
       and all(("level_change: 1 date" + _twice41) in str(_v41(ix_)) for ix_ in (
           pd.DatetimeIndex([_yd41[0]] + list(_yd41[:-1])), pd.DatetimeIndex(list(_yd41[:-1]) + [_yd41[0]])))
-      and _clock41 in _twice41 and "tz_localize" not in _twicep41 and "clocks" not in _twicep41
-      and all(("level_change: 1 date" + _twicep41) in str(_v41(ix_)) and "tz_localize" not in str(_v41(ix_)) for ix_ in (
-          pd.PeriodIndex([_yp.index[0]] + list(_yp.index[:-1]), freq="M"),
-          pd.DatetimeIndex([_yd41[0]] + list(_yd41[:-1])).tz_localize("UTC"),
-          pd.DatetimeIndex([_min41[0]] + list(_min41[:-1]))))
-      and all(_try41(lambda ix_=ix_: eval("index.tz_localize(zone, ambiguous='infer')", {"index": ix_, "zone": "America/New_York"})) is False
-              for ix_ in (pd.PeriodIndex(list(_yp.index), freq="M"), _min41))
+      and _clock41 in _twice41 and "tz_localize" not in _twicep41 and "clocks" not in _twicep41 and _twiceh41 != _twice41
+      and all(("level_change: 1 date" + _twicep41) in str(_v41(ix_)) and "tz_localize" not in str(_v41(ix_)) and _line41(ix_) is False
+              for ix_ in (pd.PeriodIndex([_yp.index[0]] + list(_yp.index[:-1]), freq="M"),
+                          pd.PeriodIndex([_alld41[0]] + list(_alld41[:71]), freq="D"),
+                          pd.DatetimeIndex([_yd41[0]] + list(_yd41[:-1])).tz_localize("UTC"),
+                          pd.DatetimeIndex([_min41[0]] + list(_min41[:-1]))))
+      and all(_try41(lambda tw_=tw_, ix_=ix_: ("level_change: 60 dates" + tw_.replace("comes more", "come more")) in str(_v41(ix_))
+                     and len(_line41(ix_)) == 240 and _v41(_line41(ix_)) is None)
+              for tw_, ix_ in ((_twice41, _minw41), (_twice41, pd.Index(list(_minw41), dtype=object)),
+                               (_twice41, pd.Index([t_.to_pydatetime() for t_ in _minw41], dtype=object)),
+                               (_twiceh41, _minw41.to_period("min")), (_twiceh41, pd.Index(list(_minw41.to_period("min")), dtype=object))))
+      and ("level_change: 1 date" + _twiceh41) in str(_v41(pd.PeriodIndex([_hl41[0]] + list(_hl41[:47]), freq="h")))
+      and ("level_change: 1 date" + _twiceh41) in str(_v41(pd.PeriodIndex([_q15h41[0]] + list(_q15h41[:47]), freq="15min")))
+      and ("level_change: 1 date" + _twice41) in str(_v41(pd.Index([_yd41[0].date()] + [t_.date() for t_ in _yd41[:-1]], dtype=object)))
       and _raises41("level_change: 1 date" + _twice41, pd.Series(_yp.to_numpy(), index=list(_yd41[:-1]) + [_yd41[0]]), _yd41[5], _yd41[9])
       and ("level_change: 60 dates" + _twice41.replace("comes more", "come more")) in str(_v41(_minw41))
       and int(_2nd41.sum()) == 60 and _v41(_min41) is None
       and ("level_change: 1 date" + _twice41) in str(_v41(pd.DatetimeIndex([_yd41[0], _yd41[0], _yd41[0]] + list(_yd41[1:]))))
       and ("level_change: 3 dates" + _twicep41.replace("comes more", "come more")) in str(_v41(pd.PeriodIndex(
           [str(p_) for p_ in _yp.index[:3]] * 12, freq="M").sort_values()))
-      and _try41(lambda: _v41(eval("index.tz_localize(zone, ambiguous='infer')", {"index": _minw41, "zone": "America/New_York"})) is None)
+      and _try41(lambda: _line41(_minw41).equals(_min41))
       and _raises41(_lost41, pd.Series(_yp.to_numpy(), index=pd.DatetimeIndex([pd.NaT] + list(_yd41[1:]))), _yd41[5], _yd41[9])
       and _lost41 in str(_v41(pd.PeriodIndex(["NaT"] + [str(p_) for p_ in _yp.index[1:]], freq="M")))
       and _lost41 in str(_v41(pd.Index([None] + [t_.date() for t_ in _yd41[1:]], dtype=object)))
@@ -2046,8 +2071,8 @@ check("v2.12.41 level_change: in a random walk of 400 dates with no measurement 
       {k_: _lvl41(v_) for k_, v_ in _lv41.items()})
 _wp41 = np.tile([10.0, 12, 15, 11, 9, 0, 0], 12)                       # a weekly pattern with no error at all
 _x41e = np.random.default_rng(4161).normal(size=84)
-_ex41 = ("y at the observed dates up to rounding: what is left is below 2e-11 of the size of the terms that add up to y (the level "
-         "and the effect of each regressor or season), which cannot be told from the rounding of those terms, so there is no error to "
+_ex41 = ("y at the observed dates up to rounding: what is left is below 2e-11 of the size of the terms that add up to y (the level, "
+         "counted from the median of y, and the effect of each regressor or season), which cannot be told from the rounding of those terms, so there is no error to "
          "estimate and no interval to give. A value many orders of magnitude larger than the rest of the series has the same effect, "
          "and so have regressors whose effects are large and nearly cancel: the rounding of the large terms hides the rest")
 _g41x = np.random.default_rng(4162)
@@ -2179,17 +2204,52 @@ _yb41 = 2 + 3 * _xb41
 _sb41 = lambda m_: (m_ * 1e5 * np.finfo(float).eps * (1 + np.sqrt(2)) * np.linalg.norm(_yb41 - np.median(_yb41))      # noqa: E731
                     / np.linalg.norm(_eb41))
 _rb41 = _try41(lambda: _lc(_eb41, 75, 225, exog=_xb41))
-_ob41 = _try41(lambda: _lc(_yb41 + _sb41(1.1) * _eb41, 75, 225, exog=_xb41))
+_ob41 = _try41(lambda: _lc(_yb41 + _sb41(1.01) * _eb41, 75, 225, exog=_xb41))
 check("v2.12.41 level_change, where the refusal of a reproduced series stops, by a closed form: with one regressor and no "
       "date missing, what the fixed part leaves over the size of the terms is ||e|| / ((1 + sqrt 2) ||y - median of y||) "
-      "when e has no part on the constant or on the regressor; at 0.9 times the limit of 1e5 machine epsilons the series is "
-      "refused, at 1.1 times it is answered, and the answer is that of e alone times its size (1e-3 of the SD: at the limit "
+      "when e has no part on the constant or on the regressor; at 0.99 times the limit of 1e5 machine epsilons the series is "
+      "refused, at 1.01 times it is answered, and the answer is that of e alone times its size (1e-3 of the SD: at the limit "
       "the rounding of the terms is 1e-5 of e)",
-      _raises41("level_change: a constant level and the regressors reproduce " + _ex41, _yb41 + _sb41(0.9) * _eb41, 75, 225, exog=_xb41)
+      _raises41("level_change: a constant level and the regressors reproduce " + _ex41, _yb41 + _sb41(0.99) * _eb41, 75, 225, exog=_xb41)
       and bool(_rb41) and bool(_ob41)
-      and all(abs(_ob41[k_] - _sb41(1.1) * _rb41[k_]) <= 1e-3 * _sb41(1.1) * _rb41["se"] for k_ in ("estimate", "se", "ci_low", "ci_high"))
+      and all(abs(_ob41[k_] - _sb41(1.01) * _rb41[k_]) <= 1e-3 * _sb41(1.01) * _rb41["se"] for k_ in ("estimate", "se", "ci_low", "ci_high"))
       and _ob41["excludes_zero"] == _rb41["excludes_zero"],
-      (_sb41(1.0), _ob41 and _rb41 and [(_ob41[k_] / _sb41(1.1), _rb41[k_]) for k_ in ("estimate", "se")]))
+      (_sb41(1.0), _ob41 and _rb41 and [(_ob41[k_] / _sb41(1.01), _rb41[k_]) for k_ in ("estimate", "se")]))
+_g41u = np.random.default_rng(4166)
+_xu41 = _g41u.normal(size=200)
+_Au41 = np.column_stack([np.ones(200), _xu41])
+_eu41 = _g41u.normal(size=200)
+_eu41 = _eu41 - _Au41 @ np.linalg.lstsq(_Au41, _eu41, rcond=None)[0]         # no part of it on the constant or on x
+_yu41 = 5 + 2 * _xu41
+_su41 = 1.5 * 1e5 * np.finfo(float).eps * (1 + np.sqrt(2)) * np.linalg.norm(_yu41 - np.median(_yu41)) / np.linalg.norm(_eu41)
+_ru41 = _try41(lambda: _lc(_eu41, 100, 101, exog=_xu41))
+_ou41 = _try41(lambda: _lc(_yu41 + _su41 * _eu41, 100, 101, exog=_xu41))
+_du41 = (max(abs(_ou41[k_] - _su41 * _ru41[k_]) for k_ in ("estimate", "se", "ci_low", "ci_high")) / (_su41 * _ru41["se"])
+         if _ou41 and _ru41 else float("nan"))
+check("v2.12.41 level_change, next to that limit and between two neighbouring dates, gives the limits of the interval of e "
+      "alone times its size to 1e-4 of the SD (200 dates, a regressor of noise, e at 1.5 times the limit): the engine takes "
+      "what the fixed part leaves at unit scale, and at the scale of y the absolute tolerances of the quantile put the limits "
+      "1.4e-2 of the SD away (review r7)", _du41 <= 1e-4, _du41)
+_g41q = np.random.default_rng(4167)
+_aq41 = _g41q.normal(size=250)
+_bq41 = _aq41 + 1e-5 * _g41q.normal(size=250)
+_eq41 = 1e-3 * _g41q.normal(size=250)
+_Xq41 = np.column_stack([_aq41, _bq41])
+_yq41 = _aq41 + 1e6 * (_bq41 - _aq41) + _eq41
+_wk41 = np.resize([10.0, 12, 15, 11, 9, 0, 0], 250)
+_dq41 = [(max(abs(o_[k_] - r_[k_]) for k_ in ("estimate", "se", "ci_low", "ci_high")) / r_["se"]) if o_ and r_ else float("nan")
+         for o_, r_ in ((_try41(lambda: _lc(_yq41, 50, 200, exog=_Xq41)), _try41(lambda: _lc(_eq41, 50, 200, exog=_Xq41))),
+                        (_try41(lambda: _lc(_yq41 + _wk41, 50, 200, seasonal=7, exog=_Xq41)),
+                         _try41(lambda: _lc(_eq41, 50, 200, seasonal=7, exog=_Xq41))))]
+_es41 = 3e-10 * float(np.std(_wk41[:7])) * np.random.default_rng(4172).normal(size=2100)
+_os41, _rs41 = _try41(lambda: _lc(np.resize(_wk41[:7], 2100) + _es41, 525, 1575, seasonal=7)), _try41(lambda: _lc(_es41, 525, 1575, seasonal=7))
+_dq41.append((max(abs(_os41[k_] - _rs41[k_]) for k_ in ("estimate", "se", "ci_low", "ci_high")) / _rs41["se"]) if _os41 and _rs41
+             else float("nan"))
+check("v2.12.41 level_change with 250 dates and two regressors a hundred-thousandth apart that take coefficients of a "
+      "million: the change, its SD and the interval are those of the error alone given the same regressors (1e-4 of the SD), "
+      "without a seasonal and with a weekly pattern and seasonal=7; the engine on y itself was 0.28 SD off in both (review r7: "
+      "the defect of r6 was not of long series only). With a seasonal alone too (2100 dates, a weekly pattern plus an error of "
+      "3e-10 of its SD): the engine on y itself was 1.4e-2 SD off", len(_dq41) == 3 and all(d_ <= 1e-4 for d_ in _dq41), _dq41)
 _pf41 = {f_: pd.period_range("2024-01-01", periods=72, freq=f_).delete(20) for f_ in ("min", "s", "ms", "15min", "2D")}
 _py41 = pd.Series(_yp.to_numpy()[:39], index=pd.period_range("1990", periods=40, freq="Y").delete(20))
 _pyr41 = _recipe41(_py41, _py41.index[5], _py41.index[30])

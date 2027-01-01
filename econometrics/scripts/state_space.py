@@ -793,8 +793,9 @@ _LC_POWER = 0.8                  # the power that "detectable" aims at; measured
 _LC_EXACT = 1e5 * float(np.finfo(float).eps)   # 2.2e-11: relative size below which what the fixed part of the model leaves of
 #                                  y is not told from rounding: at the limit the rounding of the terms of the fit is 1e-5 of
 #                                  it (measured after the review r5: 1.5e-15 at most in 3500 series that the fixed part
-#                                  reproduces, of 60 to 8000 dates; accepted series come as close as 3.7e-11)
+#                                  reproduces, of 60 to 8000 dates; a series just above the limit is answered)
 _LC_FINE = ("D", "B", "h", "H", "min", "T", "s", "S", "ms", "L", "us", "U", "ns", "N")   # period frequencies of a day or finer
+_LC_CLOCK = _LC_FINE[2:]         # of an hour or finer: a period can come twice when the clocks go back
 
 
 def _lc_position(index, label, name: str) -> int:
@@ -873,11 +874,11 @@ def _lc_read(index):
              "the dates were read wrong (a day-first date read month-first does this): make the index again, stating the "
              f"format of the dates. If they are not, sort y by date (y.sort_index()) and the rows of exog with it. {rows}")
 
-    def twice(labels, clock):
+    def twice(labels, line):
         k = int(pd.Index(labels[labels.duplicated()]).nunique())
         hour = ("If the index is local time and an hour comes twice because the clocks went back, give the index its time zone "
-                "(index.tz_localize(zone, ambiguous='infer')) and keep both hours: with one of them dropped the rows look "
-                "equally spaced and the function cannot see the gap. ") if clock else ""       # dates with no zone only
+                f"({line}) and keep both hours: with one of them dropped the rows look "
+                "equally spaced and the function cannot see the gap. ") if line else ""        # `line` runs on that kind of index
         return (f"level_change: {k} date{'' if k == 1 else 's'} of the index of y come{'s' if k == 1 else ''} more than once, "
                 "and each date needs one row. If the rows of y are different dates, the dates were read wrong (a day-first "
                 "date read month-first does this): make the index again, stating the format of the dates. "
@@ -885,7 +886,8 @@ def _lc_read(index):
     if periods is not None:
         steps = np.diff(periods.asi8)
         if not periods.is_unique:
-            raise ValueError(twice(periods, False))
+            raise ValueError(twice(periods, "pd.PeriodIndex(index).to_timestamp().tz_localize(zone, ambiguous='infer')"
+                                   if periods.freqstr.lstrip("0123456789") in _LC_CLOCK else ""))   # a day or coarser has no hour
         if (steps < 0).any():
             raise ValueError(order)
         if (steps == steps[0]).all():
@@ -905,7 +907,7 @@ def _lc_read(index):
     if dates is not None:
         utc = dates if dates.tz is None else dates.tz_convert("UTC").tz_localize(None)
         if not utc.is_unique:
-            raise ValueError(twice(utc, dates.tz is None))
+            raise ValueError(twice(utc, "pd.DatetimeIndex(index).tz_localize(zone, ambiguous='infer')" if dates.tz is None else ""))
         if not utc.is_monotonic_increasing:
             raise ValueError(order)
         if _lc_regular(utc) or (dates.tz is not None and _lc_regular(dates.tz_localize(None), step=False)):
@@ -1113,10 +1115,13 @@ def level_change(y, start, end, seasonal: int | None = None, exog=None, stochast
     trend and ar are there to refuse: only trend="local level" and ar=0 are covered (with a slope or a latent AR the
     function raises a ValueError). A series that a constant level, the seasonal pattern and the regressors reproduce
     up to rounding is refused too: it gave an interval made of rounding error (reviews r4 and r5). What they leave is
-    measured by least squares, outside the engine, against the size of the terms that add up to y (the level and the
-    effect of each regressor or season); below 2e-11 of that size it is not told from the rounding of those terms, and
-    a value many orders of magnitude larger than the rest, or regressors whose effects are large and nearly cancel,
-    have the same effect. With regressors or a seasonal the engine then takes what they leave, not y (the change of
+    measured by least squares, outside the engine, against the size of the terms that add up to y (the level, counted
+    from the median of y, and the effect of each regressor or season); below 2e-11 of that size it is not told from
+    the rounding of those terms, and a value many orders of magnitude larger than the rest, or regressors whose
+    effects are large and nearly cancel, have the same effect. A series far from zero that the fixed part reproduces
+    up to the rounding of its own values (1e9 + 2.5 + 3.7 x) stays above that limit, because the level counts from
+    the median: it is answered, and the answer is about that rounding (the interval held zero in 240 of 240 such
+    series, review r7). With regressors or a seasonal the engine then takes what they leave, not y (the change of
     the level is the same whatever multiple of a regressor is added to y): with y itself, a regressor that is a
     random walk and 15000 or 20000 dates, the rounding of the engine gave an interval that excluded zero in 15 to 40
     of 100 series whose level did not change (review r6).
@@ -1279,8 +1284,8 @@ def level_change(y, start, end, seasonal: int | None = None, exog=None, stochast
         parts = ["a constant level"] + ["the seasonal pattern"] * bool(period) + ["the regressors"] * bool(xnames)
         raise ValueError(f"level_change: {', '.join(parts[:-1])}{' and ' if len(parts) > 1 else ''}{parts[-1]} "
                          f"reproduce{'s' if len(parts) == 1 else ''} y at the observed dates up to rounding: what is left is "
-                         f"below {_LC_EXACT:.0e} of the size of the terms that add up to y (the level and the effect of each "
-                         "regressor or season), which cannot be told from the rounding of those terms, so there is no "
+                         f"below {_LC_EXACT:.0e} of the size of the terms that add up to y (the level, counted from the median "
+                         "of y, and the effect of each regressor or season), which cannot be told from the rounding of those terms, so there is no "
                          "error to estimate and no interval to give. A value many orders of magnitude larger than the rest "
                          "of the series has the same effect, and so have regressors whose effects are large and nearly "
                          "cancel: the rounding of the large terms hides the rest")
