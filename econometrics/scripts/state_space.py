@@ -286,28 +286,38 @@ def unobserved_components(y, trend: str = "local level", ar: int = 0, seasonal: 
                           "sigma2.seasonal", "sigma2.ar", "ar.L1".., "beta.<column>"), columns ["estimate", "se", "z",
                           "p", "ci_low", "ci_high"]; variances: p NaN (a test of 0 is on the boundary), CI on the log
                           scale, NaN when the variance is at zero or its SE exceeds it; in the units of y
-      "signal_to_noise"   dict, variance of each component / variance of the irregular (NaN if that is at zero)
+      "signal_to_noise"   dict, component variance / irregular variance (NaN if it is at zero)
       "states"            DataFrame, index of y, columns "<state>_filtered", "<state>_filtered_se", "<state>_smoothed",
-                          "<state>_smoothed_se" for state in level, trend, seasonal, ar (those in the model)
+                          "<state>_smoothed_se" for state in level, trend, seasonal, ar (those in the model);
+                          "level_smoothed_ci_low", "level_smoothed_ci_high"
       "innovations"       Series, standardized one-step-ahead prediction errors (NaN where y is missing or diffuse)
       "diagnostics"       dict, keys ["ljung_box_p", "ljung_box_robust_p", "ljung_box_robust_caution",
                           "ljung_box_lags", "normality_p", "heteroskedasticity_p"] ("ljung_box_p" is the classical
                           one, as before v2.12.19; the caution is a bool)
       "loglik"            float, log-likelihood (exact diffuse) in the units of y
-      "n"                 int, observed values minus the diffuse states (what a likelihood-ratio test compares)
+      "n"                 int, observed values minus the diffuse states (what LR tests compare)
       "k"                 int, estimated parameters
       "converged"         bool
-      "missing"           dict, keys ["n_missing", "positions"] (positions = index labels of the missing values)
+      "missing"           dict, keys ["n_missing", "positions"] (positions = index labels)
       "used"              dict, keys ["trend", "ar", "seasonal", "stochastic_seasonal", "exog", "scale", "exog_scale",
                           "initialization", "n_obs", "n_missing", "n_diffuse", "optimizer", "fallbacks", "alpha",
-                          "skill_version"]
+                          "level_interval", "skill_version"]
       "warnings"          list of dicts with keys ["level", "message", "action"]
     Example (r = the result): r["states"]["level_filtered"].iloc[-1]; r["table"].loc["sigma2.level", "estimate"]
 
     show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the skill)
     prints each returned warning whose text was not yet printed in the process, up to five texts of a kind (_quiet.py).
 
-    y       : Series (or one-column DataFrame) with a regular frequency; NaN = missing (the update is skipped there).
+    y       : Series (or one-column DataFrame) with a regular frequency: one row for each date, NaN where the value is
+              missing (the update is skipped there). Neighbouring rows are taken as neighbouring dates, and the season
+              of a row comes from its position. So since v2.12.42 the index is read as level_change reads it: a missing
+              label, monthly, quarterly, weekly or yearly periods with one missing, and dates that come twice or are
+              out of order are refused; dates or numbers that are not equally spaced, and an index that is not read as
+              dates (text), get a NOTICE. Measured with the rows of a block of months taken out of a series of 120, and
+              nothing put in their place: without a seasonal (6 or 24 months out) the 95% band of the
+              smoothed level next to the block held the true level in 67% to 85% of series (92% to 94% with those
+              months as rows with NaN); with a seasonal of period 12 and 6 months out, in 16% to 47%
+              (91% to 92%), with the variance of the level 36 times as large.
     trend   : "local level" (random walk + noise), "local linear trend" (level and slope random walks), "local level
               with drift" (level moves, fixed slope), "smooth trend" (only the slope moves), "constant" (a fixed
               mean, for a stationary latent AR + noise).
@@ -338,8 +348,27 @@ def unobserved_components(y, trend: str = "local level", ar: int = 0, seasonal: 
     is at zero or imprecise: with it the band held in 81% to 93% (and in 62% of the 125 series of n = 200 that got it),
     without it in 93% to 96%; with t(5) errors, 78% to 92% (66% of the 174 of n = 200) and 93% to 97%; with a
     seasonal of period 12 in the data and in the model, 79% to 94% and 93% to 95%. Models with a slope or a latent
-    AR: not measured. No function corrects the band of one date; for the change of the level between two dates,
-    level_change gives an interval that averages over the ratio of the variances.
+    AR: not measured. With regressors (v2.12.42) the smoother takes their coefficients as known too, and the band of the
+    level, which is the level with the regressors at zero, is too narrow in long series as well: with one regressor that
+    is a random walk it held in 58% to 91% with n = 40 and 80 and in 72% to 93% with n = 200, so the NOTICE always comes.
+    Not covered by the NOTICE: a level that moves much more than the error. With a ratio of 10 the band held in
+    62% to 81% (79% to 81% with n = 200), because the variance of the error is then often
+    estimated at zero or is imprecise; the function says so in a finding of its own ("sigma2.irregular").
+    The interval of the smoothed level (v2.12.42): with trend="local level", ar=0 and no seasonal or a fixed one
+    (stochastic_seasonal=False), with or without exog, "level_smoothed_ci_low" and "level_smoothed_ci_high" are the
+    limits at 1 - alpha for each date, made as in level_change: given the ratio of the variances the level is a Student
+    t (the first level, the coefficients, the seasonal pattern and the error variance integrated out), and the interval
+    is the equal-tailed one of the mixture over the ratio, with a half-Cauchy(0, 1) prior on its square root. It is the
+    interval of the same level as "level_smoothed" (regressors at zero, averaged over the seasons), which stays the
+    estimate at the most likely variances and need not be at the centre. Measured (1000 series in each of 36 designs:
+    the level alone, with 15% of the dates missing, with a fixed seasonal of 12, with one regressor that is a random
+    walk; n = 40, 80, 200; ratio 0.01, 0.1, 1; at the first, the middle and the last date; alpha 0.05): it held the true
+    level in 91% to 98% of series, and its median width was 0.97 to 1.51 times that of someone who knew the variances. With
+    t(5) errors, 93% to 95%; with a ratio of 10, 93% to 97%. It fails when the model does: with a measurement error that is an
+    AR(1) of 0.5 it held in 72% to 76%, so read the innovation checks first. It is for one date at a time: the whole path is
+    inside less often. For the change between two dates level_change gives an interval; two of these do not. It uses the
+    whole sample (a description of the past; at the last date it is also the interval of the filtered level).
+    used["level_interval"] says how the two columns were made or why they are NaN; None: the model has no such columns.
     Autocorrelation of the innovations (v2.12.19): the warning comes from "ljung_box_robust_p", the robust
     Ljung-Box of volatility._robust_q on the standardized innovations (each lag with only the pairs of dates that
     are both observed), read against chi2(lags) with nothing discounted for the estimated parameters.
@@ -392,6 +421,7 @@ def unobserved_components(y, trend: str = "local level", ar: int = 0, seasonal: 
     from scipy import stats
     from reporting import _finding, _print_findings
     from volatility import _robust_q, _SKEW_RATIO_MAX, _ZERO_SHARE_MAX
+    import _ties
     if trend not in _TRENDS:
         raise ValueError(f"trend must be one of {list(_TRENDS)}")
     if int(ar) != ar or ar < 0:
@@ -402,6 +432,7 @@ def unobserved_components(y, trend: str = "local level", ar: int = 0, seasonal: 
     if not 0 < alpha < 1:
         raise ValueError("alpha must be in (0, 1)")
     ys = _as_series(y)
+    spacing = _lc_spacing(ys.index, "unobserved_components")     # v2.12.42 (SS-05): refuses what is certainly wrong
     v = ys.to_numpy()
     n_obs, miss = len(v), np.isnan(v)
     X, xnames, xsd = None, [], []
@@ -536,6 +567,11 @@ def unobserved_components(y, trend: str = "local level", ar: int = 0, seasonal: 
         st[f"{lab}_filtered_se"] = np.sqrt(np.maximum(np.asarray(c["filtered_cov"]), 0)) * s
         st[f"{lab}_smoothed"] = np.asarray(c["smoothed"]) * s
         st[f"{lab}_smoothed_se"] = np.sqrt(np.maximum(np.asarray(c["smoothed_cov"]), 0)) * s
+    band_why = None
+    covered = trend == "local level" and not ar and (not seasonal or not stochastic_seasonal)
+    if covered:                                        # v2.12.42 (SS-04): an interval that averages over the ratio of the variances
+        low, high, band_why = _uc_level_interval(v, X, int(seasonal or 0), alpha)
+        st["level_smoothed_ci_low"], st["level_smoothed_ci_high"] = low, high
     states = pd.DataFrame(st, index=ys.index)
     nd_periods = int(res.nobs_diffuse)                 # periods of the diffuse filter (not states, not observations)
     innov = np.asarray(res.filter_results.standardized_forecasts_error[0], dtype=float).copy()
@@ -581,7 +617,7 @@ def unobserved_components(y, trend: str = "local level", ar: int = 0, seasonal: 
     diagnostics = {"ljung_box_p": lb, "ljung_box_robust_p": lb_rob, "ljung_box_robust_caution": bool(why_caution),
                    "ljung_box_lags": lags, "normality_p": nrm, "heteroskedasticity_p": het}
     loglik = float(res.llf) - n_eff * np.log(s)
-    warns = []
+    warns = _uc_spacing(spacing, seasonal)
     if not converged:
         warns.append(_finding("warning", "the optimizer did not converge (also after a Nelder-Mead restart)",
                               "do not report these estimates: simplify the model (fewer components), check the "
@@ -733,22 +769,38 @@ def unobserved_components(y, trend: str = "local level", ar: int = 0, seasonal: 
     # that left no cell under 92.5% among the series it does not flag, in two sets of 12,000 series
     state_var = [nm for nm in names if nm.startswith("sigma2.") and nm != "sigma2.irregular"]
     loose = [nm for nm in state_var if nm in at_zero or nm in imprecise]
-    if state_var and (n_eff < _BAND_MIN_N or loose):
+    if state_var and (n_eff < _BAND_MIN_N or loose or xnames):
         why = ([f"the likelihood has {n_eff} observations, fewer than {_BAND_MIN_N}"] if n_eff < _BAND_MIN_N else []) + \
               ([f"{', '.join(loose)} {'is' if len(loose) == 1 else 'are'} at zero or imprecise"] if loose else [])
+        # v2.12.42 (claude/medicoes-v2.12.42.md, M2): the smoother takes the coefficients of exog as known too
+        known = "variances and the coefficients of the regressors" if xnames else "variances"
+        measured = (". In simulated local levels with one regressor that is a random walk, the 95% band of the smoothed level (with "
+                    "the regressor at zero) held the true level in 58% to 91% of series with 40 and 80 observations and in 72% to "
+                    "93% with 200; with a slope or a latent AR it was not measured" if xnames else None)
         warns.append(_finding(
-            "notice", "the bands of the states (the columns that end in _se) treat the estimated variances as known, and "
-            + " and ".join(why) + ". In simulated local levels in that case, the 95% band of the smoothed level at the "
+            "notice", f"the bands of the states (the columns that end in _se) treat the estimated {known} as known"
+            + (", and " + " and ".join(why) if why else "") + (measured or ". In simulated local levels in that case, the 95% band of the smoothed level at the "
             "last date held the true level in 81% to 93% of series with 40 and 80 observations (in 62% of those of 200 "
             "with such a variance); in the series outside that case, in 93% to 96% (200 and 500 observations). With a "
-            "seasonal of period 12 in the model: 79% to 94% and 93% to 95%. With a slope or a latent AR it was not measured",
-            "read each band as too narrow, and say so when a band carries the conclusion: no function of the skill "
-            "corrects the band of one date. For how much the level changed between two dates, state_space.level_change "
-            "gives an interval that does not treat the variances as known (local level, with a fixed seasonal and regressors)"))
+            "seasonal of period 12 in the model: 79% to 94% and 93% to 95%. With a slope or a latent AR it was not measured"),
+            ("for the smoothed level at each date give the interval of the columns level_smoothed_ci_low and "
+             "level_smoothed_ci_high, which does not treat the variances as known (at the last date the filtered level is the "
+             "smoothed one); read the _se columns of every other date or state as too narrow" if covered and band_why is None else
+             "read each band as too narrow, and say so when a band carries the conclusion: no column of this model corrects it. "
+             "With a local level, no latent AR and a seasonal that is fixed (stochastic_seasonal=False) the function gives an "
+             "interval of the smoothed level that does not treat the variances as known")
+            + ". For how much the level changed between two dates, use state_space.level_change (local level, with a fixed "
+            "seasonal and regressors)"))
+    if band_why:
+        warns.append(_finding("notice", f"the interval of the smoothed level was not computed (level_smoothed_ci_low and _ci_high are NaN): "
+                                        f"{band_why}", "give more data or drop what the data do not identify; until then do "
+                                                       "not read the _se columns as an interval of the level"))
     used = {"trend": trend, "ar": ar, "seasonal": seasonal, "stochastic_seasonal": bool(stochastic_seasonal),
             "exog": xnames, "scale": s, "exog_scale": [float(x) for x in xsd],
             "initialization": "exact diffuse", "n_obs": n_obs, "n_missing": int(miss.sum()), "n_diffuse": n_diffuse,
             "optimizer": "L-BFGS (statsmodels MLE)", "fallbacks": fallbacks, "alpha": alpha,
+            "level_interval": (None if not covered else f"not computed: {band_why}" if band_why else
+                               f"averaged over q, half-Cauchy(0, {_LC_PRIOR:g}) on sqrt(q)"),
             "skill_version": _sv()}
     out = {"table": table, "signal_to_noise": snr, "states": states, "innovations": innovations,
            "diagnostics": diagnostics, "loglik": loglik, "n": n_eff, "k": k, "converged": converged,
@@ -775,6 +827,10 @@ def unobserved_components(y, trend: str = "local level", ar: int = 0, seasonal: 
                 print(f"Last {lab}: filtered {states[f'{lab}_filtered'].iloc[-1]:.4g} (SE "
                       f"{states[f'{lab}_filtered_se'].iloc[-1]:.3g}; data up to the last date), smoothed "
                       f"{states[f'{lab}_smoothed'].iloc[-1]:.4g}")
+        if covered and band_why is None:
+            print(f"{100 * (1 - alpha):g}% interval of the level at the last date, averaged over the ratio of the variances: "
+                  f"[{_ties.general(float(st['level_smoothed_ci_low'][-1]), 4)}, {_ties.general(float(st['level_smoothed_ci_high'][-1]), 4)}]"
+                  " (each date: level_smoothed_ci_low, level_smoothed_ci_high)")
         print("Filtered states use data up to each date; smoothed states use the whole sample: describe the past "
               "with them, never trade or forecast with them.")
         _print_findings(warns)
@@ -789,6 +845,7 @@ _LC_PASSES = 5                   # passes over the grid, each on the window that
 _LC_DROP = 20.0                  # log-weight this far below the largest: outside the next window
 _LC_SPAN = 12                    # grid points inside that window for the grid to be fine enough
 _LC_INFO = 0.5                   # below this share of the model's variance removed by the data, a NOTICE
+_LC_NOINFO = 1e-9                # an information below this is zero up to rounding: nothing is detectable (v2.12.42)
 _LC_POWER = 0.8                  # the power that "detectable" aims at; measured: 72% to 79% (M2b)
 _LC_EXACT = 1e5 * float(np.finfo(float).eps)   # 2.2e-11: relative size below which what the fixed part of the model leaves of
 #                                  y is not told from rounding: at the limit the rounding of the terms of the fit is 1e-5 of
@@ -830,7 +887,7 @@ def _lc_regular(stamps, step: bool = True) -> bool:
     return bool(np.is_busday(days).all() and (np.busday_count(days[:-1], days[1:]) == 1).all())
 
 
-def _lc_spacing(index):
+def _lc_spacing(index, who: str = "level_change"):
     """The model takes neighbouring rows as neighbouring dates, and the function says nothing about the index only when it
     has checked that the rows are equally spaced (v2.12.41, reviews r1 to r4). The index is read by its type, never by
     the content of text. Returns None when checked and regular. Refused, because it is certain: a label that is missing,
@@ -846,10 +903,10 @@ def _lc_spacing(index):
     import warnings as _w
     with _w.catch_warnings():
         _w.simplefilter("ignore")
-        return _lc_read(index)
+        return _lc_read(index, who)
 
 
-def _lc_read(index):
+def _lc_read(index, who: str = "level_change"):
     n = len(index)
     if n < 3:
         return None
@@ -857,7 +914,7 @@ def _lc_read(index):
         return ("unread", "a MultiIndex")
     lost = int(np.asarray(index.isna()).sum())
     if lost:
-        raise ValueError(f"level_change: the index of y has {lost} label{'' if lost == 1 else 's'} missing (NaN or NaT), and "
+        raise ValueError(f"{who}: the index of y has {lost} label{'' if lost == 1 else 's'} missing (NaN or NaT), and "
                          "every row needs its date: the function takes neighbouring rows as neighbouring dates. Give the "
                          "date back to a row whose date was not read; a row that is not an observation (a line of totals) "
                          "has to go")
@@ -870,7 +927,7 @@ def _lc_read(index):
     except (ValueError, TypeError):
         return ("unread", "objects that are not dates of one kind")
     rows = "The function takes neighbouring rows as neighbouring dates"
-    order = ("level_change: the dates of the index of y are not in the order of time. If the rows of y are in that order, "
+    order = (f"{who}: the dates of the index of y are not in the order of time. If the rows of y are in that order, "
              "the dates were read wrong (a day-first date read month-first does this): make the index again, stating the "
              f"format of the dates. If they are not, sort y by date (y.sort_index()) and the rows of exog with it. {rows}")
 
@@ -879,7 +936,7 @@ def _lc_read(index):
         hour = ("If the index is local time and an hour comes twice because the clocks went back, give the index its time zone "
                 f"({line}) and keep both hours: with one of them dropped the rows look "
                 "equally spaced and the function cannot see the gap. ") if line else ""        # `line` runs on that kind of index
-        return (f"level_change: {k} date{'' if k == 1 else 's'} of the index of y come{'s' if k == 1 else ''} more than once, "
+        return (f"{who}: {k} date{'' if k == 1 else 's'} of the index of y come{'s' if k == 1 else ''} more than once, "
                 "and each date needs one row. If the rows of y are different dates, the dates were read wrong (a day-first "
                 "date read month-first does this): make the index again, stating the format of the dates. "
                 f"{hour}Otherwise keep one row for each date. {rows}")
@@ -902,7 +959,7 @@ def _lc_read(index):
             k = int(np.gcd.reduce(steps)) // each if (steps % each == 0).all() else 0
             how = ("reindex y to every period of its calendar" if k == 0 else
                    f"y.reindex(pd.period_range(y.index[0], y.index[-1], freq={periods.freqstr!r}){f'[::{k}]' if k > 1 else ''})")
-            raise ValueError(f"level_change: the index of y, from {index[0]} to {index[-1]}, has periods missing ({n} rows). "
+            raise ValueError(f"{who}: the index of y, from {index[0]} to {index[-1]}, has periods missing ({n} rows). "
                              f"{rows}: put each missing period back as a row with NaN, {how}")
     if dates is not None:
         utc = dates if dates.tz is None else dates.tz_convert("UTC").tz_localize(None)
@@ -960,6 +1017,29 @@ def _lc_left(yz: np.ndarray, X, miss):
     left = yz[seen] - A @ coef
     size = float(np.linalg.norm(A) * np.linalg.norm(coef) + np.linalg.norm(yz[seen]))
     return left, coef, float(np.linalg.norm(left)) / size
+
+
+def _lc_contrasts(n: int, period: int) -> np.ndarray:
+    """The period - 1 contrasts of a fixed seasonal: they add up to zero over the seasons."""
+    seas = np.arange(n) % period
+    return (seas[:, None] == np.arange(period - 1)[None, :]).astype(float) - (seas == period - 1)[:, None]
+
+
+def _lc_identified(X, miss) -> bool:
+    """Whether the level's start, the regressors and the contrasts are told apart at the dates where y is observed."""
+    M = np.column_stack([np.ones(int((~miss).sum())), X[~miss]])
+    norms = np.linalg.norm(M, axis=0)
+    sv_ = np.linalg.svd(M / np.where(norms > 0, norms, 1.0), compute_uv=False) if (norms > 0).all() else np.zeros(1)
+    return bool(sv_[-1] >= 1e-6 * max(sv_[0], 1e-300))
+
+
+def _lc_ready(X, miss, start: int, end: int, shift, left, coef):
+    """The engine's pieces for what the fixed part leaves of y at unit scale, that scale, and the level that went out
+    with the fit (the regressors at zero)."""
+    unit = float(np.sqrt(np.mean(left ** 2)))
+    ye = np.full(len(miss), np.nan)
+    ye[~miss] = left / unit
+    return _lc_setup(ye, start, end, X, shift), unit, float(coef[0] - shift @ coef[1:])
 
 
 def _lc_setup(yz: np.ndarray, start: int, end: int, X, shift=None) -> dict:
@@ -1063,6 +1143,120 @@ def _lc_quantile(p: float, centre: np.ndarray, scale: np.ndarray, w: np.ndarray,
         return lo
     return float(optimize.brentq(lambda x: float(w @ stats.t.cdf((x - centre) / scale, nu)) - p, lo, hi, xtol=1e-13,
                                  rtol=1e-13))
+
+
+def _lc_path(P: dict, q: np.ndarray):
+    """Level and variance factor at every date for each ratio of q, with the regressors at zero: two arrays (dates,
+    ratios). The variances are the diagonal of the inverse of the tridiagonal precision, by the backward recursion on
+    its Cholesky factor, plus what the coefficients add."""
+    from scipy import linalg
+    n, G = P["n"], len(q)
+    mu, extra, diag, sub = np.empty((n, G)), np.zeros((n, G)), np.empty((n, G)), np.zeros((n, G))
+    for g, q_ in enumerate(q):
+        L = linalg.cholesky_banded(P["q_level"] / q_ + P["e_obs"], lower=True, check_finite=False)
+        diag[:, g], sub[:, g] = L[0], L[1]
+        mu[:, g] = linalg.cho_solve_banded((L, True), P["y0"], check_finite=False)
+        if P["k"]:
+            W = linalg.cho_solve_banded((L, True), P["B"], check_finite=False)
+            Ls = linalg.cholesky(P["xtx"] - P["B"].T @ W, lower=True, check_finite=False)
+            beta = linalg.cho_solve((Ls, True), P["bx"] - P["B"].T @ mu[:, g], check_finite=False)
+            W = W + P["shift"]                         # the level with the regressors at zero, not at their centre
+            mu[:, g] -= W @ beta
+            extra[:, g] = np.sum(linalg.solve_triangular(Ls, W.T, lower=True, check_finite=False) ** 2, axis=0)
+    var = np.empty((n, G))
+    var[-1] = 1.0 / diag[-1] ** 2
+    for i in range(n - 2, -1, -1):
+        var[i] = 1.0 / diag[i] ** 2 + (sub[i] / diag[i]) ** 2 * var[i + 1]
+    return mu, var + extra
+
+
+def _lc_quantiles(p: float, centre: np.ndarray, scale: np.ndarray, w: np.ndarray, nu: int) -> np.ndarray:
+    """_lc_quantile for many dates at once (rows; the components are the columns): Newton's method kept inside the
+    bracket of the components' quantiles, bisection where a step leaves it."""
+    from scipy import stats, special
+    tq = centre + scale * stats.t.ppf(p, nu)
+    lo, hi = tq.min(axis=1), tq.max(axis=1)
+    x, size, norm = tq @ w, scale @ w, float(stats.t.pdf(0.0, nu))
+    for _ in range(200):
+        u = (x[:, None] - centre) / scale
+        f = special.stdtr(nu, u) @ w - p
+        d = (norm * (1.0 + u ** 2 / nu) ** (-(nu + 1) / 2) / scale) @ w
+        lo, hi = np.where(f < 0, x, lo), np.where(f < 0, hi, x)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            new = x - f / d
+        new = np.where(np.isfinite(new) & (new >= lo) & (new <= hi), new, (lo + hi) / 2)
+        done = np.abs(new - x).max() <= 1e-12 * size.min()
+        x = new
+        if done:
+            break
+    return x
+
+
+def _uc_level_interval(v: np.ndarray, X, period: int, alpha: float):
+    """The interval of the smoothed level at each date in the model of level_change (local level, a fixed seasonal,
+    regressors): the mixture of Student t over the ratio of the variances, weighted as there. Returns (low, high, None),
+    or NaN and the reason when the calculation has nothing to stand on."""
+    n, miss = len(v), np.isnan(v)
+    none = np.full(n, np.nan)
+    centre, scale = float(np.median(v[~miss])), _diff_scale(v)
+    yz, shift = (v - centre) / scale, np.zeros(0)
+    if X is not None:
+        xsd = np.std(X, axis=0)
+        shift, X = X.mean(axis=0) / xsd, (X - X.mean(axis=0)) / xsd
+    if period:
+        D = _lc_contrasts(n, period)
+        X, shift = D if X is None else np.column_stack([X, D]), np.concatenate([shift, np.zeros(period - 1)])
+    if int((~miss).sum()) - 1 - (0 if X is None else X.shape[1]) < 3:
+        return none, none, "too few observed values for the quantities with no prior"
+    if X is not None and not _lc_identified(X, miss):
+        return none, none, "the observed dates do not tell the level, the seasonal pattern and the regressors apart"
+    left, coef, rho = _lc_left(yz, X, miss)
+    if rho <= _LC_EXACT:
+        return none, none, "the fixed part of the model reproduces y up to rounding"
+    P, unit, lift = (_lc_setup(yz, 0, n - 1, None), 1.0, 0.0) if X is None else _lc_ready(X, miss, 0, n - 1, shift, left, coef)
+    mix = _lc_mixture(P)
+    if mix["failed"]:
+        return none, none, "the precision of the levels is not positive definite"
+    keep = mix["w"] > 1e-15
+    w, S = mix["w"][keep] / mix["w"][keep].sum(), mix["S"][keep]
+    mu, var = _lc_path(P, mix["q"][keep])
+    sd = np.sqrt(S / P["nu"] * var)
+    back = lambda x: centre + scale * (unit * x + lift)    # noqa: E731
+    return back(_lc_quantiles(alpha / 2, mu, sd, w, P["nu"])), back(_lc_quantiles(1 - alpha / 2, mu, sd, w, P["nu"])), None
+
+
+def _uc_spacing(spacing, seasonal) -> list:
+    """The NOTICE of unobserved_components on an index that was read and is not regular, or was not read (_lc_spacing)."""
+    from reporting import _finding
+    if spacing is None:
+        return []
+    takes = "The function takes neighbouring rows as neighbouring dates" + (
+        f", and the season of a row from its position (every {int(seasonal)} rows)" if seasonal else "")
+    harm = ("in simulated monthly series with a block of 6 or 24 months absent from the index, the 95% band of the smoothed "
+            "level next to the block held the true level in 67% to 85% of them (92% to 94% with those months as rows with NaN); with a seasonal of "
+            "period 12 and 6 months absent, in 16% to 47% (91% to 92%), and the variance of the level came out 36 times as large")
+    if spacing[0] == "dates":
+        return [_finding(
+            "notice", f"the dates of y are not equally spaced: neighbouring rows are from {spacing[1]:.4g} to {spacing[2]:.4g} "
+                      f"days apart. {takes}",
+            "look at the two distances first: if they are not those of the data (a monthly series has rows 28 to 31 days "
+            "apart), the dates were read wrong and the index has to be made again. If dates are missing from y, put each one "
+            f"back as a row with NaN (reindex y to every date of its calendar, and exog with it) and run again: {harm}. If the "
+            "calendar itself is irregular (trading days, the weeks of a 4-4-5 calendar), say that time is counted in rows")]
+    if spacing[0] == "numbers":
+        return [_finding(
+            "notice", f"the index of y is made of increasing numbers that are not equally spaced (steps from {spacing[1]:.6g} to "
+                      f"{spacing[2]:.6g}{spacing[3]}). {takes}",
+            "if those numbers count dates, or rows were dropped from y, put each missing date back as a row with NaN and run "
+            f"again: {harm}. If they are only labels (a code such as 202412, the row numbers of a filtered table), the function "
+            "cannot tell whether a date is missing: check that y has one row for each date, or give y an index of dates or "
+            "periods made with the format stated (for 202412, pd.to_datetime(labels.astype(str), format='%Y%m')), which it checks")]
+    return [_finding(
+        "notice", f"the index of y ({spacing[1]}) is not one that the function reads as dates, so it did not check whether a "
+                  f"date is missing: it took the rows in the order given. {takes}",
+        "if y has one row for each date, in order, there is nothing to do. To have it checked, give y an index of dates or "
+        "periods. When they are made from text, state the format (pd.to_datetime(labels, format='%d/%m/%Y')) and look at the "
+        f"dates that come out: without a format pandas reads 01/02/2015 as 2 January and says nothing. Why it matters: {harm}")]
 
 
 def level_change(y, start, end, seasonal: int | None = None, exog=None, stochastic_seasonal: bool = False,
@@ -1252,8 +1446,7 @@ def level_change(y, start, end, seasonal: int | None = None, exog=None, stochast
                              f"{sv_[-1] / sv_[0]:.1e} of the standardized columns): drop or combine columns")
         xnames = [str(c) for c in Xd.columns]
     if period:                                         # a fixed seasonal is period - 1 regressors with no prior
-        seas = np.arange(n) % period
-        D = (seas[:, None] == np.arange(period - 1)[None, :]).astype(float) - (seas == period - 1)[:, None]
+        D = _lc_contrasts(n, period)
         X = D if X is None else np.column_stack([X, D])
         shift = np.concatenate([shift, np.zeros(period - 1)])   # the contrasts add up to zero over the seasons: not centred
     P = _lc_setup(yz, s_pos, e_pos, X, shift)
@@ -1273,12 +1466,8 @@ def level_change(y, start, end, seasonal: int | None = None, exog=None, stochast
     else:
         why = "give more data"
     unidentified = "level_change: these data do not identify the model: " + why
-    if X is not None:                                  # the level's start, the regressors and the contrasts, where y is observed
-        M = np.column_stack([np.ones(n_seen), X[~miss]])
-        norms = np.linalg.norm(M, axis=0)
-        sv_ = np.linalg.svd(M / np.where(norms > 0, norms, 1.0), compute_uv=False) if (norms > 0).all() else np.zeros(1)
-        if sv_[-1] < 1e-6 * max(sv_[0], 1e-300):
-            raise ValueError(unidentified)
+    if X is not None and not _lc_identified(X, miss):
+        raise ValueError(unidentified)
     left, coef, rho = _lc_left(yz, X, miss)
     if rho <= _LC_EXACT:
         parts = ["a constant level"] + ["the seasonal pattern"] * bool(period) + ["the regressors"] * bool(xnames)
@@ -1296,11 +1485,7 @@ def level_change(y, start, end, seasonal: int | None = None, exog=None, stochast
         # that are almost equal when the fixed part gives nearly all of y: with a regressor that is a random walk and
         # 12000 dates or more the interval was made of that rounding (review r6). Without regressors and without a
         # seasonal the engine subtracts nothing of the kind, and takes y as before.
-        unit = float(np.sqrt(np.mean(left ** 2)))
-        lift = float(coef[0] - shift @ coef[1:])        # the level that went out with the fit, the regressors at zero
-        ye = np.full(n, np.nan)
-        ye[~miss] = left / unit
-        P = _lc_setup(ye, s_pos, e_pos, X, shift)
+        P, unit, lift = _lc_ready(X, miss, s_pos, e_pos, shift, left, coef)
     back = scale * unit                                 # from the units of the engine to those of y
     mix = _lc_mixture(P)
     if mix["failed"]:
@@ -1317,7 +1502,8 @@ def level_change(y, start, end, seasonal: int | None = None, exog=None, stochast
     info = float(min(max(1.0 - v_post / v_prior, 0.0), 1.0)) if v_prior > 0 else 0.0
     se = float(np.sqrt(v_post))
     z = stats.norm.ppf(1 - alpha / 2)
-    detectable = float(se * (z + stats.norm.ppf(_LC_POWER) * np.sqrt(info)) / info) if info > 0 else float("inf")
+    # v2.12.42 (SS-12): an information of zero up to rounding gave infinity or 1e16 standard errors as the rounding fell
+    detectable = float(se * (z + stats.norm.ppf(_LC_POWER) * np.sqrt(info)) / info) if info > _LC_NOINFO else float("inf")
     a, cum = mix["a"], np.cumsum(w)
     ratio = {"mode": float(np.exp(2 * a[int(np.argmax(w))])), "low": float(np.exp(2 * a[int(np.searchsorted(cum, 0.05))])),
              "high": float(np.exp(2 * a[min(int(np.searchsorted(cum, 0.95)), len(a) - 1)]))}
