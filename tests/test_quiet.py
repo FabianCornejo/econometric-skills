@@ -9,7 +9,7 @@ What is checked, each with an expected output written here by hand (not computed
   2. A call made by another function of the skill prints nothing (code compiled as a file of the scripts folder,
      and two real pairs: bayes.beta_binomial -> inference.proportion_ci, diagnostics.stationarity_many ->
      diagnostics.stationarity).
-  3. The wiring, read from the source: each `return` of the 83 functions listed here hands its value to
+  3. The wiring, read from the source: each `return` of the 84 functions listed here hands its value to
      _quiet.tell with `show` and the function's own "module.function"; no other function calls it; the 24 modules
      import _quiet and reporting does not.
   4. Real functions called with show=False: a text warning, a finding (dict), a table's attrs, warnings by name, a
@@ -351,13 +351,13 @@ SCOPE = {
                    "importance_tail_prob"],
     "simulation": ["monte_carlo"],
     "specification": ["oster", "ovb_bounds", "linear_restriction_test", "prais_winsten"],
-    "state_space": ["unobserved_components", "kalman_steady_state", "kalman_filter"],
+    "state_space": ["unobserved_components", "level_change", "kalman_steady_state", "kalman_filter"],
     "systems": ["dynamic_panel"],
     "ts_univariate": ["ts_identify", "detrend", "adf_bootstrap", "sup_wald", "combine_forecasts"],
     "volatility": ["sign_bias_test", "garch_fit", "news_impact"],
 }
-check("the list of this file has 83 functions in 24 modules",
-      sum(len(v) for v in SCOPE.values()) == 83 and len(SCOPE) == 24, sum(len(v) for v in SCOPE.values()))
+check("the list of this file has 84 functions in 24 modules (83 until v2.12.40; state_space.level_change since v2.12.41)",
+      sum(len(v) for v in SCOPE.values()) == 84 and len(SCOPE) == 24, sum(len(v) for v in SCOPE.values()))
 
 
 def direct_returns(fn):
@@ -448,7 +448,7 @@ def wiring(scripts_dir, scope, keywords=None, adapters=None):
 
 
 problems = wiring(SCRIPTS, SCOPE)
-check("each return of the 83 functions hands its value to _quiet.tell with `show` and its own name, and no keyword "
+check("each return of the 84 functions hands its value to _quiet.tell with `show` and its own name, and no keyword "
       "but the ones this file writes for three of them; the one adapter hands the `show` of its keyword arguments; "
       "nothing else calls it; the 24 modules import _quiet, reporting and the others do not",
       not problems, "; ".join(problems[:6]))
@@ -547,11 +547,11 @@ for p_ in sorted(SCRIPTS.glob("*.py")):
             listed_without.append(f"{p_.stem}.{n.name}")
 # functions that take `show`, name "warnings" in their code and are not in the list, each read: none returns warnings
 KNOWN_OTHERS = {}
-check("the list of 83 is the code's: every public function with `show` that writes a \"warnings\" entry is in it (or "
+check("the list of 84 is the code's: every public function with `show` that writes a \"warnings\" entry is in it (or "
       "among the exceptions written here, each with its reason), and every listed function takes `show`",
       sorted(unlisted) == sorted(KNOWN_OTHERS) and not listed_without, (sorted(unlisted), listed_without))
 
-# the docstring of each of the 83 says it, within the 2,500 characters a session reads of a docstring
+# the docstring of each of the 84 says it, within the 2,500 characters a session reads of a docstring
 LONG = ("show=False does not silence a warning (v2.12.28): a call from the script (not from a function handed to the "
         "skill) prints each returned warning whose text was not yet printed in the process, up to five texts of a kind "
         "(_quiet.py).")
@@ -565,7 +565,7 @@ for m, fns in SCOPE.items():
             if (LONG in head) == (SHORT in head):
                 no_sentence.append(f"{m}.{n.name}")
             n_short += SHORT in head
-check("the docstring of each of the 83 functions says, within its first 2,500 characters, that show=False does not "
+check("the docstring of each of the 84 functions says, within its first 2,500 characters, that show=False does not "
       "silence a warning (the short sentence in the 5 whose Returns block ends too near that mark for the long one)",
       not no_sentence and n_short == 5, (no_sentence[:5], n_short))
 
@@ -631,6 +631,14 @@ o, r, _ = real("sequential.peeking_size", sequential.peeking_size, lambda r: r["
 check("sequential.peeking_size: the finding is printed with its level and its action",
       f"    {r['warnings'][0]['level'].upper()}: {r['warnings'][0]['message']}\n      action: "
       f"{r['warnings'][0]['action']}\n" in o, repr(o))
+import state_space  # noqa: E402
+_lc_y = pd.Series(100 + np.cumsum(np.random.default_rng(41).normal(0, 0.3, 60)) + np.random.default_rng(42).normal(0, 1, 60),
+                  index=pd.period_range("2020-01", periods=60, freq="M"))
+o, r, _ = real("state_space.level_change", state_space.level_change, lambda r: r["warnings"], _lc_y, "2024-11", "2024-12")
+check("state_space.level_change (v2.12.41; two neighbouring months): the notice that the data say little of that change is "
+      "printed with its level and its action",
+      f"    NOTICE: {r['warnings'][0]['message']}\n      action: {r['warnings'][0]['action']}\n" in o
+      and r["warnings"][0]["message"].startswith("the data removed "), repr(o))
 few = pd.DataFrame({"x": rng.normal(size=8), "y": rng.normal(size=8)})
 with warnings.catch_warnings():
     warnings.simplefilter("ignore")

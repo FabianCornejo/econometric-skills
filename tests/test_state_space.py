@@ -1266,5 +1266,1117 @@ check("v2.12.19 F5/F9, the action of the NOTICE of the classical statistic alone
       "with an AR(1) measurement error of 0.5 left out and in 0.5% to 3.5% without it (with n = 1000, in 0.0% to "
       "6.8% and in 1.8% to 5.0%: no evidence either way). Not rejecting is not evidence of no autocorrelation", _actA)
 
+
+# ============================================================================================ v2.12.41: level_change
+# References, none of them the function's own route (it works with the precision of the states, in band form):
+# - a closed form for two dates, written here; exact rational arithmetic for a short series (fractions);
+# - the covariance form (generalized least squares on the diffuse quantities, dense matrices, written here), with the
+#   seasonal as plain dummies of the seasons (the function uses contrasts: the same space, another basis);
+# - statsmodels' smoother at a fixed ratio, for the estimate; a mixture over a grid ten times finer, made of the dense
+#   form; the same series read backwards; simulation with a known level.
+# Measurements that fixed the bands: claude/medicoes-v2.12.41.md (development repository), M1, M1f and M2b.
+from fractions import Fraction  # noqa: E402
+from scipy import optimize as _opt41, stats as _st41  # noqa: E402
+
+
+def _dummies41(n, period):
+    """Plain dummies of the first period - 1 seasons (with the free first level they span what the function's contrasts span)."""
+    return (np.arange(n)[:, None] % period == np.arange(period - 1)[None, :]).astype(float)
+
+
+def _dense41(y, s, e, q, X=None):
+    """Covariance form: y = F phi + xi with no prior on phi (first level, regressors) and xi ~ N(0, V sigma2),
+    V = q L L' + I. Returns the log restricted likelihood (sigma2 integrated out, up to a constant), the estimate of
+    level_e - level_s, its variance factor, the sum of squares, the degrees of freedom and the level at s and at e (the
+    first coefficient plus the walk: the level with the columns of X at zero)."""
+    y = np.asarray(y, dtype=float)
+    n = len(y)
+    ob = ~np.isnan(y)
+    L = np.tril(np.ones((n, n)))
+    L[:, 0] = 0
+    F, V = [np.ones(n)], q * L @ L.T + np.eye(n)
+    if X is not None:
+        F += list(np.asarray(X, dtype=float).T)
+    F, V = np.column_stack(F)[ob], V[np.ix_(ob, ob)]
+    c = np.zeros(n)
+    c[e] += 1
+    c[s] -= 1
+    k = (q * L @ L.T @ c)[ob]
+    Vi = np.linalg.inv(V)
+    FVF = F.T @ Vi @ F
+    b = np.linalg.solve(FVF, F.T @ Vi @ y[ob])
+    r = y[ob] - F @ b
+    KL = q * L @ L.T
+    a = F.T @ Vi @ k
+    nu = int(ob.sum()) - F.shape[1]
+    S = float(r @ Vi @ r)
+    ll = -0.5 * np.linalg.slogdet(V)[1] - 0.5 * np.linalg.slogdet(FVF)[1] - nu / 2 * np.log(S)
+    return (ll, float(k @ Vi @ r), float(q * c @ L @ L.T @ c - k @ Vi @ k + a @ np.linalg.solve(FVF, a)), S, nu,
+            float(b[0] + KL[s, ob] @ Vi @ r), float(b[0] + KL[e, ob] @ Vi @ r), b)
+
+
+def _mix41(y, s, e, X=None, alpha=0.05, G=600, prior=1.0, tail=0):
+    """The interval by the dense form on a fixed fine grid of log sqrt(q): low, high, mean, SD, information, the
+    change that the formula of "detectable" gives from that SD and that information, the two levels, the 5% and 95%
+    points of the weight of q and the q of the largest likelihood. tail: how many of the last columns of X are the dummies
+    of the seasons; the level is then that of the last season, and adding the sum of their coefficients over tail + 1
+    makes it the average over the seasons."""
+    a1 = np.linspace(np.log(1e-3), np.log(100), G)
+    D_ = [_dense41(y, s, e, np.exp(2 * x1), X) for x1 in a1]
+    R = np.array([d_[:7] for d_ in D_])
+    R[:, 5:7] += np.array([d_[7][-tail:].sum() / (tail + 1) if tail else 0.0 for d_ in D_])[:, None]
+    nu = int(R[0, 4])
+    lw = R[:, 0] - np.log1p((np.exp(a1) / prior) ** 2) + a1
+    t1 = np.ones(G)
+    t1[[0, -1]] = 0.5
+    w = np.exp(lw - lw.max()) * t1
+    w /= w.sum()
+    m, sc = R[:, 1], np.sqrt(R[:, 3] / nu * R[:, 2])
+    cdf = lambda x: w @ _st41.t.cdf((x - m) / sc, nu)               # noqa: E731
+    br = (m.min() - 80 * sc.max(), m.max() + 80 * sc.max())
+    mean = float(w @ m)
+    var = float(w @ (sc ** 2 * nu / (nu - 2) + m ** 2)) - mean ** 2
+    info = 1 - var / float(w @ (R[:, 3] / (nu - 2) * abs(e - s) * np.exp(2 * a1)))
+    k_ = min(max(info, 0.0), 1.0)
+    det = np.sqrt(var) * (_st41.norm.ppf(1 - alpha / 2) + 0.8416212335729143 * np.sqrt(k_)) / k_ if k_ > 0 else np.inf
+    cum, q1 = np.cumsum(w), np.exp(2 * a1)
+    return (_opt41.brentq(lambda x: cdf(x) - alpha / 2, *br), _opt41.brentq(lambda x: cdf(x) - 1 + alpha / 2, *br), mean,
+            float(np.sqrt(var)), info, det, float(w @ R[:, 5]), float(w @ R[:, 6]), float(q1[np.searchsorted(cum, 0.05)]),
+            float(q1[min(np.searchsorted(cum, 0.95), G - 1)]), float(q1[np.argmax(R[:, 0])]))
+
+
+def _lc(*a, **k):
+    return quiet(ss.level_change, *a, show=False, **k)
+
+
+def _raises41(text, *a, **k):
+    try:
+        _lc(*a, **k)
+    except ValueError as err:
+        return text in str(err)
+    except Exception:  # noqa: BLE001  (another kind of error is a failure of the check, not of the file)
+        return False
+    return False
+
+
+def _show41(*a, **k):
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        r = ss.level_change(*a, **k)
+    return r, buf.getvalue()
+
+
+# --- the engine at one ratio: closed form, exact arithmetic, the dense form
+_y2 = np.array([3.0, 7.5])
+_pt = ss._lc_point(0.6, ss._lc_setup(_y2, 0, 1, None))
+check("v2.12.41 engine, two dates: the change is q / (q + 2) * (y2 - y1), its variance factor 2 q / (q + 2) and the sum "
+      "of squares (y2 - y1)^2 / (q + 2) (closed form of the local level with a diffuse start)",
+      _pt is not None and close(_pt[2] - _pt[1], 0.6 / 2.6 * 4.5, 1e-12) and close(_pt[3], 1.2 / 2.6, 1e-12)
+      and close(_pt[4], 4.5 ** 2 / 2.6, 1e-12), _pt)
+
+
+def _exact41(y, s, e, q):
+    """Posterior mean and variance factor of level_e - level_s by rational arithmetic: the levels are a + L u; the
+    posterior precision of (a, u_2..u_n) is [prior 0 for a, 1/q for each u] + Z'Z, Z = [1, L]; Gauss elimination."""
+    n = len(y)
+    Z = [[Fraction(1)] + [Fraction(1 if j <= t else 0) for j in range(1, n)] for t in range(n)]
+    A = [[sum(Z[t][i] * Z[t][j] for t in range(n)) + (Fraction(1) / q if i == j and i > 0 else 0) for j in range(n)]
+         for i in range(n)]
+    b = [sum(Z[t][i] * y[t] for t in range(n)) for i in range(n)]
+    c = [Z[e][i] - Z[s][i] for i in range(n)]
+    M = [row[:] + [b[i], c[i]] for i, row in enumerate(A)]
+    for i in range(n):
+        piv = M[i][i]
+        M[i] = [x / piv for x in M[i]]
+        for j in range(n):
+            if j != i and M[j][i] != 0:
+                f = M[j][i]
+                M[j] = [x - f * z for x, z in zip(M[j], M[i])]
+    return sum(c[i] * M[i][n] for i in range(n)), sum(c[i] * M[i][n + 1] for i in range(n))
+
+
+_yf = [Fraction(v) for v in (2, 5, 4, 9, 7, 8, 12)]
+_ex = _exact41(_yf, 1, 5, Fraction(3, 10))
+_pt = ss._lc_point(0.3, ss._lc_setup(np.array([float(v) for v in _yf]), 1, 5, None))
+check("v2.12.41 engine, seven dates: estimate and variance factor equal the ones of exact rational arithmetic "
+      f"({_ex[0]} and {_ex[1]}) to 1e-12",
+      close(_pt[2] - _pt[1], float(_ex[0]), 1e-12) and close(_pt[3], float(_ex[1]), 1e-12), _pt)
+_ex0 = _exact41(_yf, 0, 6, Fraction(3, 10))
+_pt0 = ss._lc_point(0.3, ss._lc_setup(np.array([float(v) for v in _yf]), 0, 6, None))
+check("v2.12.41 engine: the same with the first date of the series, whose level has no prior (statsmodels 0.15.0 "
+      "returns a wrong covariance between that date and another one; the function does not use its smoother)",
+      close(_pt0[2] - _pt0[1], float(_ex0[0]), 1e-12) and close(_pt0[3], float(_ex0[1]), 1e-12), _pt0)
+
+_rng41 = np.random.default_rng(4141)
+_worst41, _first41, _kinds41 = np.zeros(4), 0, set()
+for _i in range(60):
+    _per = (0, 4, 12)[_i % 3]
+    _n = int(_rng41.integers(max(14, 3 * _per + 2), 64))
+    _q = 10 ** _rng41.uniform(-3, 2)
+    _y = 50 + np.cumsum(_rng41.normal(0, 1, _n)) + _rng41.normal(0, 1, _n)
+    if _per:
+        _y = _y + np.tile(_rng41.normal(0, 2, _per), _n // _per + 1)[:_n]
+    if _i % 2:
+        _y[_rng41.choice(_n, _n // 7, replace=False)] = np.nan
+        for _j in range(_per):                    # a season with no observed value is not identified (refused: below)
+            if np.isnan(_y[_j::_per]).all():
+                _y[_j] = 50.0
+    _X = _rng41.normal(size=(_n, 2)) if _i % 4 >= 2 else None
+    if _per:                                      # the seasonal enters the engine as regressors
+        _X = _dummies41(_n, _per) if _X is None else np.column_stack([_X, _dummies41(_n, _per)])
+    _s, _e = (int(v) for v in _rng41.choice(_n, 2, replace=False))
+    if _i % 10 == 0:
+        _s = 0
+    _first41 += _s == 0 or _e == 0
+    _kinds41.add((_per, bool(_i % 2), _i % 4 >= 2, _s > _e))
+    _P = ss._lc_setup(_y, _s, _e, _X)
+    _a, _a2 = ss._lc_point(_q, _P), ss._lc_point(3 * _q, _P)
+    _b, _b2 = _dense41(_y, _s, _e, _q, _X), _dense41(_y, _s, _e, 3 * _q, _X)
+    _worst41 = np.maximum(_worst41, [abs(_a[2] - _a[1] - _b[1]) / np.sqrt(_b[2]), abs(_a[3] / _b[2] - 1),
+                                     abs(_a[4] / _b[3] - 1), abs((_a[0] - _a2[0]) - (_b[0] - _b2[0]))])
+check("v2.12.41 engine against the covariance form in 60 designs (no regressor, two regressors, the dummies of 4 and of "
+      "12 seasons; missing dates; the two dates in either order, the first date of the series in 6 or more): the "
+      "estimate to 1e-8 standard errors, the variance factor and the sum of squares to 1e-8, and the difference of the "
+      "log restricted likelihood between two ratios to 1e-6",
+      _worst41[0] < 1e-8 and _worst41[1] < 1e-8 and _worst41[2] < 1e-8 and _worst41[3] < 1e-6 and _first41 >= 6
+      and len(_kinds41) >= 16, (_worst41, _first41, len(_kinds41)))
+
+# --- statsmodels' smoother at a fixed ratio: a third route for the estimate (not for the covariance between dates)
+_ys = np.asarray(NILE, dtype=float)
+_qn = 1469.1 / 15099.0
+_sm41 = sm.tsa.UnobservedComponents(_ys, "local level", use_exact_diffuse=True).smooth([15099.0, 1469.1])
+_ptn = ss._lc_point(_qn, ss._lc_setup(_ys, 27, 28, None))
+_dn = _dense41(_ys, 27, 28, _qn)
+check("v2.12.41 engine on the Nile at the published variances (Durbin and Koopman 2012: 15099 and 1469.1): the change "
+      "of the level from 1898 to 1899 is the difference of statsmodels' smoothed levels (1e-6 of its standard error), "
+      "and the sum of squares over the degrees of freedom is 15099 to 1% (the published values are the maximum)",
+      abs((_ptn[2] - _ptn[1]) - (_sm41.smoothed_state[0][28] - _sm41.smoothed_state[0][27])) < 1e-6 * np.sqrt(_dn[2] * 15099)
+      and abs(_ptn[4] / _dn[4] / 15099.0 - 1) < 0.01, (_ptn, _ptn[4] / _dn[4]))
+
+# --- the mixture: the public function against the dense form on a grid ten times finer
+_w41, _cases41, _lev41, _rat41 = 0.0, 0, 0.0, 0.0
+_rng41 = np.random.default_rng(4142)
+for _i in range(9):
+    _per = (0, 0, 4)[_i % 3]
+    _n = int(_rng41.integers(30, 60))
+    _y = 1e4 + 37 * (np.cumsum(_rng41.normal(0, np.sqrt(10 ** _rng41.uniform(-2.5, 1)), _n)) + _rng41.normal(0, 1, _n))
+    if _per:
+        _y = _y + 37 * np.tile(_rng41.normal(0, 2, _per), _n)[:_n]
+    if _i % 2:
+        _y[_rng41.choice(_n, _n // 8, replace=False)] = np.nan
+    _X = 5 + _rng41.normal(size=(_n, 1)) if _i >= 6 else None      # a mean far from zero: where the level is taken shows
+    _s, _e = (int(v) for v in _rng41.choice(_n, 2, replace=False))
+    _r = _lc(_y, _s, _e, seasonal=_per or None, exog=_X)
+    _F = [v for v in (_X, _dummies41(_n, _per) if _per else None) if v is not None]
+    _ref = _mix41(_y, _s, _e, np.column_stack(_F) if _F else None, tail=_per - 1 if _per else 0)
+    _wd = _ref[1] - _ref[0]
+    _lev41 = max(_lev41, abs(_r["levels"]["start"] - _ref[6]) / _wd, abs(_r["levels"]["end"] - _ref[7]) / _wd)
+    _rat41 = max(_rat41, abs(np.log(_r["ratio"]["low"] / _ref[8])), abs(np.log(_r["ratio"]["high"] / _ref[9])),
+                 abs(np.log(_r["fixed_ratio"]["q"] / _ref[10])))
+    _w41 = max(_w41, abs(_r["ci_low"] - _ref[0]) / _wd, abs(_r["ci_high"] - _ref[1]) / _wd, abs(_r["estimate"] - _ref[2]) / _wd,
+               abs(_r["se"] / _ref[3] - 1), abs(_r["information"] - min(max(_ref[4], 0), 1)),
+               abs(_r["detectable"] / _ref[5] - 1) if np.isfinite(_ref[5]) else float(np.isfinite(_r["detectable"])))
+    _cases41 += 1
+check("v2.12.41 level_change against the mixture made with the dense form on a fixed grid of 600 points of log sqrt(q), "
+      "9 series in other units (1e4 + 37 y), with missing dates, a seasonal of 4 (dummies of the seasons in the dense "
+      "form) and a regressor of mean 5: limits and estimate to 2e-4 of the width of the interval, the SD, the information "
+      "and the detectable change (se * (z + 0.8416 * sqrt(information)) / information) to 2e-4; the two levels are those of "
+      "the dense form with the regressor at zero and, with a seasonal, averaged over the seasons (2e-4 of the width); the 5% and 95% points of the "
+      "weight of q and the q of the largest likelihood within one step of the function's grid (0.4 in log q)",
+      _cases41 == 9 and _w41 < 2e-4 and _lev41 < 2e-4 and _rat41 < 0.4, (_w41, _lev41, _rat41))
+
+# --- the grid against one a hundred times finer, through the engine: the window of the refinement, its passes, its ends
+def _fine41(y, s_, e_, scale):
+    """Limits of the 95% interval from 6000 points over the whole range of the ratio (the two end points with half weight)."""
+    P = ss._lc_setup((y - np.median(y)) / scale, s_, e_, None)
+    a = np.linspace(np.log(1e-3), np.log(100), 6000)
+    R = np.array([ss._lc_point(float(np.exp(2 * x)), P) for x in a])
+    lw = R[:, 0] - np.log1p(np.exp(a) ** 2) + a
+    w = np.exp(lw - lw.max())
+    w[[0, -1]] *= 0.5
+    w /= w.sum()
+    m, sc = R[:, 2] - R[:, 1], np.sqrt(R[:, 4] / P["nu"] * R[:, 3])
+    return ss._lc_quantile(0.025, m, sc, w, P["nu"]) * scale, ss._lc_quantile(0.975, m, sc, w, P["nu"]) * scale
+
+
+_fine_err = []
+for _seed, _nn, _qq, _s, _e in ((4148, 150, 1.0, 100, 149), (4150, 1200, 1.0, 900, 1199), (4147, 60, None, 40, 41)):
+    _g = np.random.default_rng(_seed)
+    _yf = np.cumsum(_g.normal(0, np.sqrt(_qq or 1.0), _nn)) + (_g.normal(0, 1, _nn) if _qq else 0.0)
+    _rf = _lc(_yf, _s, _e)
+    _lof, _hif = _fine41(_yf, _s, _e, _rf["used"]["scale"])
+    _fine_err.append((max(abs(_rf["ci_low"] - _lof), abs(_rf["ci_high"] - _hif)) / (_hif - _lof), _rf["used"]["passes"]))
+check("v2.12.41 level_change against 6000 points over the whole range of the ratio: with 150 dates and a ratio of 1 the "
+      "limits agree to 1e-5 of the width in one pass (a window that drops weight moves them by 3e-4); with 1200 dates, "
+      "to 1e-5 after a second pass (without it, 2e-3); in a random walk with no measurement error, where the weight "
+      "reaches the upper end of the grid, to 5e-5 (with whole weight at the two ends, 3e-4)",
+      _fine_err[0][0] < 1e-5 and _fine_err[0][1] == 1 and _fine_err[1][0] < 1e-5 and _fine_err[1][1] >= 2
+      and _fine_err[2][0] < 5e-5, _fine_err)
+
+# --- a long series: the likelihood is sharp and the grid has to follow it
+_rng41 = np.random.default_rng(4143)
+_yl = np.cumsum(_rng41.normal(0, 0.5, 3000)) + _rng41.normal(0, 1, 3000)
+_rl = _lc(_yl, 2700, 2999)
+_Pl = ss._lc_setup((_yl - np.median(_yl)) / _rl["used"]["scale"], 2700, 2999, None)
+_al = np.linspace(np.log(0.3), np.log(0.8), 400)                      # sqrt(q) around the truth, 0.5
+_Rl = np.array([ss._lc_point(float(np.exp(2 * a)), _Pl) for a in _al])
+_wl = np.exp(_Rl[:, 0] - np.log1p(np.exp(_al) ** 2) + _al - (_Rl[:, 0] - np.log1p(np.exp(_al) ** 2) + _al).max())
+_wl /= _wl.sum()
+_ml, _sl = _Rl[:, 2] - _Rl[:, 1], np.sqrt(_Rl[:, 4] / _Pl["nu"] * _Rl[:, 3])
+_lol = ss._lc_quantile(0.025, _ml, _sl, _wl, _Pl["nu"]) * _rl["used"]["scale"]
+_hil = ss._lc_quantile(0.975, _ml, _sl, _wl, _Pl["nu"]) * _rl["used"]["scale"]
+check("v2.12.41 level_change with 3000 dates: more than one pass over the grid, the ratio with most weight within 25% "
+      "of the true 0.25, and the limits equal to those of 400 points spread over sqrt(q) from 0.3 to 0.8 (1e-3 of the width)",
+      _rl["used"]["passes"] >= 2 and 0.75 < _rl["ratio"]["mode"] / 0.25 < 1.25
+      and max(abs(_rl["ci_low"] - _lol), abs(_rl["ci_high"] - _hil)) < 1e-3 * (_hil - _lol),
+      (_rl["used"]["passes"], _rl["ratio"], _rl["ci_low"] - _lol, _rl["ci_high"] - _hil))
+
+# --- properties: the series read backwards, the order of the dates, the units, the fixed seasonal as regressors
+_rng41 = np.random.default_rng(4144)
+_n = 72
+_yp = pd.Series(200 + np.cumsum(_rng41.normal(0, 0.6, _n)) + _rng41.normal(0, 1, _n) + np.tile(_rng41.normal(0, 2, 12), 6),
+                index=pd.period_range("2019-01", periods=_n, freq="M"))
+_yp.iloc[[5, 30, 31, 60]] = np.nan
+_xp = pd.DataFrame({"promo": _rng41.normal(size=_n), "price": _rng41.normal(size=_n)}, index=_yp.index)
+_base = _lc(_yp, "2021-03", "2024-06", seasonal=12, exog=_xp)
+_keys41 = ("estimate", "se", "ci_low", "ci_high", "information", "detectable")
+_rev = _lc(_yp.to_numpy()[::-1], _n - 1 - 26, _n - 1 - 65, seasonal=12, exog=_xp.to_numpy()[::-1])
+check("v2.12.41 level_change: the series read backwards, with the two dates in their new positions, gives the same "
+      "change and the same interval (1e-7; with a seasonal of 12, two regressors and four missing dates)",
+      all(close(_base[k], _rev[k], 1e-7, 1e-9) for k in _keys41), [(_base[k], _rev[k]) for k in _keys41])
+_swap = _lc(_yp, "2024-06", "2021-03", seasonal=12, exog=_xp)
+check("v2.12.41 level_change: with start and end exchanged the change and the interval change sign and the rest stays",
+      close(_swap["estimate"], -_base["estimate"], 1e-10) and close(_swap["ci_low"], -_base["ci_high"], 1e-8)
+      and close(_swap["ci_high"], -_base["ci_low"], 1e-8) and close(_swap["se"], _base["se"], 1e-10)
+      and close(_swap["levels"]["start"], _base["levels"]["end"], 1e-10) and _swap["used"]["positions"] == [65, 26]
+      and _base["used"]["positions"] == [26, 65] and _base["used"]["distance"] == 39,
+      (_swap["estimate"], _base["estimate"], _swap["used"]["positions"]))
+_unit_ok = []
+for _a, _b in ((0.0, 1e-6), (1e3, 1e6), (-40.0, 0.01)):
+    _u = _lc(_a + _b * _yp, "2021-03", "2024-06", seasonal=12, exog=_xp * np.array([1e6, 1e-6]))
+    _unit_ok.append(all(close(_u[k], _b * _base[k], 1e-6) for k in ("estimate", "se", "ci_low", "ci_high"))
+                    and close(_u["information"], _base["information"], 1e-6)
+                    and close(_u["levels"]["end"], _a + _b * _base["levels"]["end"], 1e-6, 1e-9 * abs(_b))
+                    and close(_u["fixed_ratio"]["ci_low"], _b * _base["fixed_ratio"]["ci_low"], 1e-6)
+                    and close(_u["ratio"]["mode"], _base["ratio"]["mode"], 1e-6)
+                    and close(_u["detectable"], _b * _base["detectable"], 1e-6))
+_sh41 = _lc(_yp, "2021-03", "2024-06", seasonal=12, exog=_xp + np.array([7.0, 0.0]))
+_d41 = _sh41["levels"]["start"] - _base["levels"]["start"]
+check("v2.12.41 level_change in other units (y in millionths, a + 1e6 y, -40 + 0.01 y; the regressors rescaled by 1e6 "
+      "and 1e-6): the change, its SD, the interval, the detectable change and the fixed-ratio limit scale with y, the "
+      "level moves with it, the information and the ratio do not change (1e-6). A regressor shifted by 7 leaves the "
+      "change and the interval as they are and moves the two levels by one same amount (they are the level with the "
+      "regressors at zero)", all(_unit_ok) and all(close(_sh41[k], _base[k], 1e-7, 1e-9) for k in _keys41)
+      and abs(_d41) > 1e-3 and close(_sh41["levels"]["end"] - _base["levels"]["end"], _d41, 1e-6), (_unit_ok, _d41))
+_dum = pd.DataFrame(_dummies41(_n, 12), index=_yp.index, columns=[f"m{j}" for j in range(11)])
+_fx, _fd = _lc(_yp, "2021-03", "2024-06", seasonal=12), _lc(_yp, "2021-03", "2024-06", exog=_dum)
+check("v2.12.41 level_change with seasonal=12 is the local level with the dummies of eleven months as regressors (same "
+      "change, SD, interval, information and detectable change to 1e-8); the seasonal is named in the model and is not "
+      "among the regressors of `used`; stochastic_seasonal=True is refused with what was measured, and is ignored "
+      "without a seasonal",
+      all(close(_fx[k], _fd[k], 1e-8) for k in _keys41) and _fx["used"]["seasonal"] == 12 and _fx["used"]["exog"] == []
+      and _fx["used"]["model"] == "local level + fixed seasonal(12) + measurement error" and _fd["used"]["seasonal"] is None
+      and _fx["used"]["df"] == 68 - 1 - 11 and _base["used"]["df"] == 68 - 1 - 11 - 2 and _fx["used"]["grid"] == 60
+      and _raises41("stochastic_seasonal=True is not covered (v2.12.41). Measured with a seasonal of period 12, the 95% "
+                    "interval held the true change in 88.6% of 1000 simulated series of 40 dates (90.2% in 4000 more)",
+                    _yp, "2021-03", "2024-06", seasonal=12, stochastic_seasonal=True)
+      and _raises41("that interval held in 92% to 98% of simulated series whose seasonal moved (change over 12 dates)",
+                    _yp, "2021-03", "2024-06", seasonal=12, stochastic_seasonal=True)
+      and close(_lc(_yp, "2021-03", "2024-06", stochastic_seasonal=True)["estimate"], _lc(_yp, "2021-03", "2024-06")["estimate"], 1e-12),
+      (_fx["used"], _base["used"]))
+
+# --- what is returned and what is printed
+_r41, _t41 = _show41(_yp, "2021-03", "2024-06", seasonal=12, exog=_xp)
+_g41 = lambda v: ss._sv and __import__("_ties").general(float(v), 4)     # noqa: E731
+check("v2.12.41 level_change returns the keys its docstring lists, estimate = levels end - start, the limits around "
+      "the estimate, the fixed-ratio limits at 1.96 of its standard error, and `used` with the model and the two dates as given",
+      list(_r41) == ["estimate", "se", "ci_low", "ci_high", "excludes_zero", "levels", "information", "detectable",
+                     "ratio", "fixed_ratio", "n", "used", "warnings"]
+      and close(_r41["estimate"], _r41["levels"]["end"] - _r41["levels"]["start"], 1e-9)
+      and _r41["ci_low"] < _r41["estimate"] < _r41["ci_high"] and _r41["se"] > 0
+      and 0 <= _r41["information"] <= 1 and _r41["n"] == 68 and _r41["used"]["n_missing"] == 4
+      and _r41["used"]["model"] == "local level + fixed seasonal(12) + regressors + measurement error"
+      and _r41["used"]["start"] == "2021-03" and _r41["used"]["end"] == "2024-06" and _r41["used"]["exog"] == ["promo", "price"]
+      and list(_r41["used"]) == ["model", "seasonal", "exog", "start", "end", "positions", "distance", "n_obs",
+                                 "n_missing", "df", "prior", "grid", "passes", "scale", "alpha", "skill_version"]
+      and list(_r41["fixed_ratio"]) == ["q", "estimate", "se", "ci_low", "ci_high"]
+      and close(_r41["fixed_ratio"]["ci_high"] - _r41["fixed_ratio"]["estimate"], 1.959963984540054 * _r41["fixed_ratio"]["se"], 1e-9)
+      and close(_r41["fixed_ratio"]["estimate"] - _r41["fixed_ratio"]["ci_low"], 1.959963984540054 * _r41["fixed_ratio"]["se"], 1e-9)
+      and list(_r41["ratio"]) == ["mode", "low", "high"] and _r41["ratio"]["low"] <= _r41["ratio"]["mode"] <= _r41["ratio"]["high"]
+      and _r41["detectable"] > 0 and np.isfinite(_r41["detectable"]), _r41["used"])
+_lines41 = _t41.strip().split("\n")
+check("v2.12.41 level_change prints the numbers it returns, each under its label: the two levels, the change with its "
+      "SD, the 95% interval and whether it holds zero, the line of the ratio with its three numbers, the fixed-ratio "
+      "interval marked as a comparison, the share of variance removed with the detectable change, and the line on "
+      "smoothed levels, word for word",
+      _lines41[0] == "Change in the level from '2021-03' to '2024-06' (local level + fixed seasonal(12) + regressors "
+                     "+ measurement error; n = 68 observed, 4 missing)"
+      and _lines41[1] == (f"level at start {_g41(_r41['levels']['start'])}, at end {_g41(_r41['levels']['end'])} (with the "
+                          "regressors at zero and the seasonal averaged over its period): change "
+                          f"{_g41(_r41['estimate'])} (SD {_g41(_r41['se'])}), 95% interval [{_g41(_r41['ci_low'])}, "
+                          f"{_g41(_r41['ci_high'])}], which " + ("excludes zero" if _r41["excludes_zero"] else "contains zero"))
+      and f"[{_g41(_r41['fixed_ratio']['ci_low'])}, {_g41(_r41['fixed_ratio']['ci_high'])}] (for comparison, not the interval to report)" in _lines41[3]
+      and f"with q fixed at its most likely value ({_r41['fixed_ratio']['q']:.3g})" in _lines41[3]
+      and _lines41[2] == ("  the interval averages over q = variance of the level's shock / variance of the error (most weight at "
+                          f"{_r41['ratio']['mode']:.3g}; 90% of it from {_r41['ratio']['low']:.3g} to {_r41['ratio']['high']:.3g})")
+      and _lines41[4] == (f"  the data removed {100 * _r41['information']:.0f}% of the variance the model gives a change over "
+                          "39 dates (`information`: near 0, the interval says what the model says of any such change); a true "
+                          f"change of {_g41(_r41['detectable'])} is about what this interval would separate from zero in two "
+                          "series out of three to four out of five (`detectable`: the docstring says where that was measured)")
+      and _lines41[5] == ("Smoothed levels (the whole series is used): describe the past with them, never trade or forecast "
+                          "with them. The model is not checked here: unobserved_components on the same series reads the "
+                          "innovations (with a seasonal, pass it stochastic_seasonal=False)."), _lines41[:6])
+_down41, _tdown41 = _show41(_yp - 0.5 * np.arange(_n), "2019-06", "2024-06")          # a fall: the interval is below zero
+_r90, _t90 = _show41(_yp, "2021-03", "2024-06", alpha=0.10)
+_r99, _t99 = _show41(_yp, "2021-03", "2024-06", alpha=0.01)
+check("v2.12.41 level_change: alpha sets the level of the interval and of the printed line (90% inside 95% inside 99%; "
+      "'90% interval' and '99% interval'), and excludes_zero says what the limits say, in both states and on both "
+      "sides of zero",
+      _r99["ci_low"] < _lc(_yp, "2021-03", "2024-06")["ci_low"] < _r90["ci_low"] and _r90["ci_high"] < _r99["ci_high"]
+      and "90% interval [" in _t90 and "99% interval [" in _t99 and _r90["used"]["alpha"] == 0.10
+      and _r90["excludes_zero"] == (_r90["ci_low"] > 0 or _r90["ci_high"] < 0)
+      and {_lc(_yp + 0.5 * np.arange(_n), "2019-06", "2024-06")["excludes_zero"], _lc(_yp, "2024-05", "2024-06")["excludes_zero"]} == {True, False}
+      and _down41["excludes_zero"] is True and _down41["ci_high"] < 0 and "which excludes zero" in _tdown41,
+      (_r90["ci_low"], _r99["ci_low"], _down41["ci_high"]))
+
+# --- the two notices: a date with no observation, and a change the data say little about
+_ym = _yp.copy()
+_ym.iloc[[26, 65]] = np.nan
+_rm, _rm1 = _lc(_ym, "2021-03", "2024-06"), _lc(_ym, "2021-03", "2024-05")
+_tm41 = _show41(_ym, "2021-03", "2024-06")[1]
+_msg41 = lambda r: [w["message"] for w in r["warnings"]]                  # noqa: E731
+check("v2.12.41 level_change: a NOTICE for each of the two dates that has no observed value, none for an observed "
+      "one, the change between such dates is still the dense form's (1e-6 of the width), and with show=True each "
+      "NOTICE is printed with its action",
+      sum("y has no observed value at start = '2021-03'" in m for m in _msg41(_rm)) == 1
+      and sum("y has no observed value at end = '2024-06'" in m for m in _msg41(_rm)) == 1
+      and sum("no observed value" in m for m in _msg41(_rm1)) == 1 and not any("no observed value" in m for m in _msg41(_base))
+      and all(w["level"] == "notice" and set(w) == {"level", "message", "action"} for w in _rm["warnings"])
+      and abs(_rm["estimate"] - _mix41(_ym.to_numpy(), 26, 65)[2]) < 1e-6 * (_rm["ci_high"] - _rm["ci_low"])
+      and _tm41.count("  NOTICE: y has no observed value at ") == 2 and _tm41.count("    action: say that the date has no") == 2,
+      _msg41(_rm))
+_near, _far = _lc(_yp, "2024-05", "2024-06"), _lc(_yp + 0.5 * np.arange(_n), "2019-06", "2024-06")
+_five = _lc(_yp, "2024-07", "2024-12")                                   # five months apart: 44% of the variance removed
+check("v2.12.41 level_change: the NOTICE that the data removed little of the model's variance comes below 50% with "
+      "the percentage of `information` and the distance in dates (two neighbouring months; at 44% too, five months "
+      "apart), and not above it",
+      _near["information"] < 0.5 and _far["information"] >= 0.5
+      and 0.4 < _five["information"] < 0.5 and sum("the data removed" in m for m in _msg41(_five)) == 1
+      and sum(m.startswith(f"the data removed {100 * _near['information']:.0f}% of the variance that the model gives a change "
+                           "of the level over 1 date:") for m in _msg41(_near)) == 1
+      and not any("the data removed" in m for m in _msg41(_far)),
+      (_near["information"], _far["information"], _msg41(_near)))
+
+_g41z, _yz41 = np.random.default_rng(4145), None
+for _ in range(60):                               # the first of these noisy series whose last two dates the data do not tell apart
+    _nz = int(_g41z.integers(8, 40))
+    _cand = np.cumsum(_g41z.normal(0, 0.05, _nz)) + _g41z.normal(0, 1, _nz)
+    if _lc(_cand, _nz - 2, _nz - 1)["information"] == 0:
+        _yz41 = _cand
+        break
+_rz41, _tz41 = (_show41(_yz41, len(_yz41) - 2, len(_yz41) - 1) if _yz41 is not None      # no such series: the check fails, the file goes on
+                else ({"information": np.nan, "detectable": np.nan, "warnings": []}, ""))
+check("v2.12.41 level_change: `detectable` is larger between two neighbouring months than between two dates five years "
+      "apart (those on the series with a trend added) and is at least the usual (z + z) * se; when the data removed none of the model's variance (two neighbouring dates of a noisy "
+      "series) it is infinite, and the printed line says that no size of change would be separated from zero; there "
+      "the most likely ratio is printed as the lower end of the grid",
+      _near["detectable"] > _far["detectable"] > 0 and _near["information"] < _far["information"] <= 1
+      and _far["detectable"] >= (1.959964 + 0.841621) * _far["se"] * (1 - 1e-6)
+      and _rz41["information"] == 0 and _rz41["detectable"] == np.inf
+      and "change); no size of change would be separated from zero (`detectable`)" in _tz41
+      and ", the lower end of the grid), which treats it as known" in _tz41 and "end of the grid" not in _t41
+      and any(m.startswith("the data removed 0% of the variance") for m in _msg41(_rz41)),
+      (_near["detectable"], _far["detectable"], _rz41["information"], _rz41["detectable"]))
+
+# --- the dates: labels, positions, and what is refused
+_yd = pd.Series(_yp.to_numpy(), index=pd.date_range("2019-01-31", periods=_n, freq="ME"))
+_ystr = pd.Series(_yp.to_numpy(), index=[f"t{j}" for j in range(_n)])
+check("v2.12.41 level_change takes the dates as labels of the index (a period, a timestamp, a text) or as positions "
+      "when y has no index (an array, a list, a one-column table), with the same result",
+      all(close(r_["estimate"], _lc(_yp, "2021-03", "2024-06")["estimate"], 1e-12) for r_ in (
+          _lc(_yd, pd.Timestamp("2021-03-31"), pd.Timestamp("2024-06-30")), _lc(_ystr, "t26", "t65"),
+          _lc(_yp.to_numpy(), 26, 65), _lc(list(_yp.to_numpy()), 26, 65),
+          _lc(pd.DataFrame({"v": _yp.to_numpy()}), 26, 65))))
+_ydup = pd.Series(_yp.to_numpy(), index=["a", "a"] + [f"t{j}" for j in range(2, _n)])
+_y5 = pd.Series(_yp.to_numpy(), index=pd.RangeIndex(5, 5 + _n))
+check("v2.12.41 level_change refuses, with its own message: a date that is not in the index (a range that starts at 5 is "
+      "an index of labels), a label of text that matches two rows, the same date twice, and a position when the index has labels",
+      _raises41("start = '2030-01' is not a date of y (labels of the index of y, from", _yp, "2030-01", "2024-06")
+      and _raises41("end = 99 is not a date of y (positions 0 to n - 1, because y has no index of its own)", _yp.to_numpy(), 3, 99)
+      and _raises41("start = 'a' matches 2 rows of y", _ydup, "a", "t40")
+      and _raises41("end = 99 is not a date of y (labels of the index of y, from 5 to 76)", _y5, 31, 99)
+      and close(_lc(_y5, 31, 70)["estimate"], _lc(_yp, "2021-03", "2024-06")["estimate"], 1e-12)
+      and _raises41("start and end are the same date", _yp, "2024-06", "2024-06")
+      and _raises41("is not a date of y", _ystr, 26, 65))
+# --- neighbouring rows are neighbouring dates: what the function makes of the index (reviews r1 to r3). It says nothing
+#     only when it has checked that the rows are equally spaced; it refuses what is certain; the rest gets a NOTICE.
+def _try41(f):
+    """The value of f(), or False when it raises: under a wrong function a check fails and the file goes on."""
+    try:
+        return f()
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _v41(index):
+    """What the function makes of an index: None (checked, regular), the tuple behind its NOTICE, or the text of its refusal."""
+    try:
+        return ss._lc_spacing(index if isinstance(index, pd.Index) else pd.Index(index))
+    except ValueError as err:
+        return str(err)
+    except Exception as err:  # noqa: BLE001
+        return f"another error: {type(err).__name__}: {err}"
+
+
+def _recipe41(y, *a):
+    """Runs the line that the refusal of missing periods writes, as it is written (from "y.reindex(" on), and the function
+    on its result: the repaired series and the result; None when there is no such line or something raises."""
+    try:
+        _lc(y, *a)
+    except ValueError as err:
+        msg = str(err)
+        if "has periods missing" in msg and "y.reindex(" in msg:
+            try:
+                fixed = eval(msg[msg.index("y.reindex("):], {"pd": pd, "y": y})   # noqa: S307  (the function's own text)
+                return fixed, _lc(fixed, *a)
+            except Exception:  # noqa: BLE001
+                return None
+    return None
+
+
+def _holed41(y, out):
+    """y with the rows `out` made missing values (the series that the reindex has to give back)."""
+    z = y.copy()
+    z.iloc[list(out)] = np.nan
+    return z
+
+
+_ix41 = lambda r: [w for w in r["warnings"] if w["message"].startswith(("the dates of y are not", "the index of y"))]   # noqa: E731
+_absent41 = ("in simulated monthly series with a block of dates absent from y and start or end next to the block, the 95% "
+             "interval held the true change in 36% to 86% of them")
+_hole = _yp.drop(_yp.index[30:40])
+_one = _yp.drop(_yp.index[40])
+_q41 = pd.Series(_yp.to_numpy()[:40], index=pd.period_range("2010Q1", periods=40, freq="Q"))
+_2m41 = pd.Series(_yp.to_numpy()[:40], index=pd.period_range("2015-01", periods=40, freq="2M"))
+_3m41 = pd.Series(_yp.to_numpy()[:40], index=pd.period_range("2010-01", periods=120, freq="M")[::3])
+_rec41 = {nm: (_recipe41(y_.drop(y_.index[10:15]), y_.index[7], y_.index[35]),
+               _try41(lambda y_=y_: _lc(_holed41(y_, range(10, 15)), y_.index[7], y_.index[35])))
+          for nm, y_ in (("Q", _q41), ("2M", _2m41), ("3M", _3m41))}
+_mo41 = pd.Series(np.resize(_yp.to_numpy(), 90), index=pd.period_range("2012-01", periods=90, freq="M"))
+_at41 = np.cumsum(np.r_[0, np.tile([2, 3], 17)])                       # months 0, 2, 5, 7, 10, ...: steps of two and of three
+_rec41["steps of 2 and 3"] = (_recipe41(_mo41.iloc[_at41], _mo41.index[7], _mo41.index[60]),
+                              _try41(lambda: _lc(_holed41(_mo41.iloc[:86], sorted(set(range(86)) - set(_at41))), _mo41.index[7], _mo41.index[60])))
+_recm41 = _recipe41(_hole, "2019-06", "2024-06")
+_reco41 = _recipe41(pd.Series(_hole.to_numpy(), index=pd.Index(list(_hole.index), dtype=object)), _yp.index[5], _yp.index[65])
+_bdp41 = pd.bdate_range("2024-01-01", periods=_n).to_period("D")
+_alld41 = pd.period_range("2024-01-01", periods=200, freq="D")
+_mon41 = _alld41[_alld41.dayofweek == 0]                               # one row a week, held as the period of its Monday
+_pb41 = pd.Index(list(pd.period_range("2024-01-01", periods=_n, freq="B")), dtype=object)      # pandas warns that B is deprecated
+_fri41 = pd.PeriodIndex([p_ for p_ in pd.period_range("2019-01-01", periods=_n * 31, freq="D")
+                         if p_.dayofweek == 4 and p_.day <= 7][:_n], freq="D")                  # the first Friday of each month
+_wkp41 = pd.period_range("2024-01-01", periods=_n, freq="W")
+check("v2.12.41 level_change refuses periods with ten missing, and with one, and the reindex that the message writes, run "
+      "as written, gives back the series with its missing values (monthly, also as objects; quarterly; a frequency of two "
+      "months; months kept one in three, where the line ends in [::3]; months two and three apart, where it does not): "
+      "the rows, the distance and the estimate of that series; weekly periods with one out are refused too; with periods "
+      "that are not on the grid of their frequency the message gives no line to run",
+      _raises41("the index of y, from 2019-01 to 2024-12, has periods missing (62 rows). The function takes neighbouring rows "
+                "as neighbouring dates: put each missing period back as a row with NaN, "
+                "y.reindex(pd.period_range(y.index[0], y.index[-1], freq='M'))", _hole, "2019-06", "2024-06")
+      and _raises41("has periods missing (71 rows)", _one, "2019-06", "2024-06")
+      and _try41(lambda: len(_recm41[0]) == 72 and _recm41[1]["used"]["distance"] == 60 and _recm41[1]["used"]["n_missing"] == 12
+                 and close(_recm41[1]["estimate"], _lc(_holed41(_yp, range(30, 40)), "2019-06", "2024-06")["estimate"], 1e-12))
+      and _try41(lambda: len(_reco41[0]) == 72 and close(_reco41[1]["estimate"], _recm41[1]["estimate"], 1e-12))
+      and all(_try41(lambda v_=v_, nm=nm: len(v_[0][0]) == (86 if nm == "steps of 2 and 3" else 40)
+                     and v_[0][1]["used"]["distance"] == (53 if nm == "steps of 2 and 3" else 28)
+                     and v_[0][1]["used"]["n_missing"] == v_[1]["used"]["n_missing"] and close(v_[0][1]["estimate"], v_[1]["estimate"], 1e-12))
+              for nm, v_ in _rec41.items())
+      and _raises41("freq='Q-DEC'))", _q41.drop(_q41.index[10:15]), _q41.index[7], _q41.index[35])
+      and _raises41("freq='2M'))", _2m41.drop(_2m41.index[10:15]), _2m41.index[7], _2m41.index[35])
+      and _raises41("freq='M')[::3])", _3m41.drop(_3m41.index[10:15]), _3m41.index[7], _3m41.index[35])
+      and "has periods missing (71 rows)" in str(_v41(_wkp41.delete(20)))
+      and _try41(lambda: "put each missing period back as a row with NaN, reindex y to every period of its calendar" in _v41(
+          pd.PeriodIndex([f"2015-{m_:02d}" for m_ in (1, 2, 3, 4, 6, 7, 8, 9)], freq="2M")) and "y.reindex(" not in _v41(
+          pd.PeriodIndex([f"2015-{m_:02d}" for m_ in (1, 2, 3, 4, 6, 7, 8, 9)], freq="2M"))),
+      (_recm41 and _recm41[1]["used"], {k_: v_[0] and (len(v_[0][0]), v_[0][1]["used"]["distance"]) for k_, v_ in _rec41.items()}))
+check("v2.12.41 level_change: periods with a constant step are regular (one, three months, two months as a frequency, "
+      "quarters, a Monday a week, business-day periods as objects); periods of a day or finer are judged as dates: daily "
+      "periods on consecutive business days and on the first Friday of each month say nothing, and with rows out they get "
+      "the NOTICE of dates and no refusal (business days with one out, 1 to 4 days apart; every day and Monday to Saturday "
+      "with one out, 1 to 2; Mondays with three weeks out, 7 to 28; the first Fridays with ten months out; hours of the "
+      "working day)",
+      all(_v41(ix_) is None for ix_ in (_yp.index, _3m41.index, _2m41.index, _q41.index, _bdp41, _mon41, _pb41, _fri41))
+      and _v41(_bdp41.delete(20)) == ("dates", 1.0, 4.0) and _v41(_pb41.delete(20)) == ("dates", 1.0, 4.0)
+      and _v41(pd.period_range("2024-01-01", periods=_n, freq="D").delete(20)) == ("dates", 1.0, 2.0)
+      and _v41(_alld41[_alld41.dayofweek < 6][:_n].delete(20)) == ("dates", 1.0, 2.0)
+      and _v41(_mon41.delete([5, 6, 7])) == ("dates", 7.0, 28.0)
+      and _try41(lambda: _v41(_fri41[np.r_[0:30, 40:_n]])[0] == "dates" and _v41(_fri41[np.r_[0:30, 40:_n]])[2] > 300)
+      and _try41(lambda: _v41(pd.PeriodIndex([t_ for t_ in pd.date_range("2024-01-01", periods=400, freq="h")
+                                              if 9 <= t_.hour < 17 and t_.dayofweek < 5][:_n], freq="h"))[0] == "dates"),
+      (_v41(_3m41.index), _v41(_bdp41), _v41(_bdp41.delete(20))))
+_yd41 = pd.DatetimeIndex(list(_yd.index))                             # as read from a file: no frequency attached
+_ord41 = ("the dates of the index of y are not in the order of time. If the rows of y are in that order, the dates were read wrong (a "
+          "day-first date read month-first does this): make the index again, stating the format of the dates. If they are not, sort y "
+          "by date (y.sort_index()) and the rows of exog with it. The function takes neighbouring rows as neighbouring dates")
+_twice41 = (" of the index of y comes more than once, and each date needs one row. If the rows of y are different dates, the dates "
+            "were read wrong (a day-first date read month-first does this): make the index again, stating the format of the dates. If "
+            "the index is local time and an hour comes twice because the clocks went back, give the index its time zone "
+            "(pd.DatetimeIndex(index).tz_localize(zone, ambiguous='infer')) and keep both hours: with one of them dropped the rows look equally spaced "
+            "and the function cannot see the gap. Otherwise keep one row for each date.")
+_clock41 = ("If the index is local time and an hour comes twice because the clocks went back, give the index its time zone "
+            "(pd.DatetimeIndex(index).tz_localize(zone, ambiguous='infer')) and keep both hours: with one of them dropped the rows look equally spaced "
+            "and the function cannot see the gap. ")
+_twicep41 = _twice41.replace(_clock41, "")                             # periods of a day or coarser, and dates that have a zone: no clock
+_twiceh41 = _twice41.replace("pd.DatetimeIndex(index)", "pd.PeriodIndex(index).to_timestamp()")   # periods of an hour or finer
+
+
+def _line41(index, zone="America/New_York"):
+    """The index that the line of the refusal of repeated dates gives, run as it is written (the text between "time zone (" and
+    ") and keep both hours"); False when the refusal has no such line, or when the line raises."""
+    msg = str(_v41(index))
+    if "give the index its time zone (" not in msg:
+        return False
+    try:
+        return eval(msg[msg.index("time zone (") + 11:msg.index(") and keep both hours")], {"pd": pd, "index": index, "zone": zone})   # noqa: S307
+    except Exception:  # noqa: BLE001
+        return False
+
+
+_min41 = pd.date_range("2024-11-03 04:30", periods=240, freq="1min", tz="UTC").tz_convert("America/New_York")    # 00:30 to 04:29 there
+_minw41 = _min41.tz_localize(None)                                     # the local clock: the hour from 01:00 to 01:59 comes twice
+_2nd41 = np.asarray(_minw41.duplicated(keep="first"))                  # its second pass: 60 rows
+_hl41 = pd.date_range("2024-03-01", periods=48, freq="h").to_period("h")   # hours held as periods
+_q15h41 = pd.period_range("2024-03-01", periods=48, freq="15min")             # a multiple of a frequency finer than the hour
+_lost41 = "the index of y has 1 label missing (NaN or NaT), and every row needs its date"
+check("v2.12.41 level_change refuses, each alone and with its own message: periods and dates in decreasing order (the rows "
+      "are out of the order of time, or the dates were read wrong: it does not say to sort as if there were one cause), a "
+      "period and a date that come twice (dates read wrong first, then the hour that comes twice when the clocks go back; it "
+      "does not say to drop rows first, and it counts dates, not rows: one date three times is 1, three months twelve times "
+      "each are 3), the 60 minutes of that hour on a local clock with no zone, which the line of the message, run as written, "
+      "turns into an index that is regular, whether the index is of dates, of date objects or of periods of a minute or an "
+      "hour (each kind gets a line that runs on it); periods of a day or coarser and dates that have a zone get the message "
+      "without the sentence on the clock; and a label that is missing (NaT among dates, among periods and among date "
+      "objects, NaN among numbers; two of them are counted)",
+      _raises41(_ord41, _yp.iloc[::-1], "2019-06", "2024-06")
+      and _ord41 in str(_v41(_yd41[::-1])) and _ord41 in str(_v41(pd.Index([t_.date() for t_ in _yd41[::-1]], dtype=object)))
+      and all(("level_change: 1 date" + _twice41) in str(_v41(ix_)) for ix_ in (
+          pd.DatetimeIndex([_yd41[0]] + list(_yd41[:-1])), pd.DatetimeIndex(list(_yd41[:-1]) + [_yd41[0]])))
+      and _clock41 in _twice41 and "tz_localize" not in _twicep41 and "clocks" not in _twicep41 and _twiceh41 != _twice41
+      and all(("level_change: 1 date" + _twicep41) in str(_v41(ix_)) and "tz_localize" not in str(_v41(ix_)) and _line41(ix_) is False
+              for ix_ in (pd.PeriodIndex([_yp.index[0]] + list(_yp.index[:-1]), freq="M"),
+                          pd.PeriodIndex([_alld41[0]] + list(_alld41[:71]), freq="D"),
+                          pd.DatetimeIndex([_yd41[0]] + list(_yd41[:-1])).tz_localize("UTC"),
+                          pd.DatetimeIndex([_min41[0]] + list(_min41[:-1]))))
+      and all(_try41(lambda tw_=tw_, ix_=ix_: ("level_change: 60 dates" + tw_.replace("comes more", "come more")) in str(_v41(ix_))
+                     and len(_line41(ix_)) == 240 and _v41(_line41(ix_)) is None)
+              for tw_, ix_ in ((_twice41, _minw41), (_twice41, pd.Index(list(_minw41), dtype=object)),
+                               (_twice41, pd.Index([t_.to_pydatetime() for t_ in _minw41], dtype=object)),
+                               (_twiceh41, _minw41.to_period("min")), (_twiceh41, pd.Index(list(_minw41.to_period("min")), dtype=object))))
+      and ("level_change: 1 date" + _twiceh41) in str(_v41(pd.PeriodIndex([_hl41[0]] + list(_hl41[:47]), freq="h")))
+      and ("level_change: 1 date" + _twiceh41) in str(_v41(pd.PeriodIndex([_q15h41[0]] + list(_q15h41[:47]), freq="15min")))
+      and ("level_change: 1 date" + _twice41) in str(_v41(pd.Index([_yd41[0].date()] + [t_.date() for t_ in _yd41[:-1]], dtype=object)))
+      and _raises41("level_change: 1 date" + _twice41, pd.Series(_yp.to_numpy(), index=list(_yd41[:-1]) + [_yd41[0]]), _yd41[5], _yd41[9])
+      and ("level_change: 60 dates" + _twice41.replace("comes more", "come more")) in str(_v41(_minw41))
+      and int(_2nd41.sum()) == 60 and _v41(_min41) is None
+      and ("level_change: 1 date" + _twice41) in str(_v41(pd.DatetimeIndex([_yd41[0], _yd41[0], _yd41[0]] + list(_yd41[1:]))))
+      and ("level_change: 3 dates" + _twicep41.replace("comes more", "come more")) in str(_v41(pd.PeriodIndex(
+          [str(p_) for p_ in _yp.index[:3]] * 12, freq="M").sort_values()))
+      and _try41(lambda: _line41(_minw41).equals(_min41))
+      and _raises41(_lost41, pd.Series(_yp.to_numpy(), index=pd.DatetimeIndex([pd.NaT] + list(_yd41[1:]))), _yd41[5], _yd41[9])
+      and _lost41 in str(_v41(pd.PeriodIndex(["NaT"] + [str(p_) for p_ in _yp.index[1:]], freq="M")))
+      and _lost41 in str(_v41(pd.Index([None] + [t_.date() for t_ in _yd41[1:]], dtype=object)))
+      and _lost41 in str(_v41(pd.Index([np.nan] + list(np.arange(1.0, _n)))))
+      and "the index of y has 2 labels missing (NaN or NaT)" in str(_v41(pd.DatetimeIndex([pd.NaT, pd.NaT] + list(_yd41[2:])))),
+      (_v41(_yd41[::-1]), _v41(pd.DatetimeIndex([pd.NaT] + list(_yd41[1:])))))
+_s41 = pd.DatetimeIndex(list(pd.date_range("2019-03-31", periods=_n, freq="ME")))     # month ends; the first step is not the shortest
+_k41 = np.r_[0:30, 40:_n]
+_bd = pd.DatetimeIndex(list(pd.bdate_range("2024-01-01", periods=_n)))
+_hr41 = pd.DatetimeIndex(list(pd.date_range("2024-01-01", periods=_n, freq="h")))
+_nh = _lc(pd.Series(_yp.to_numpy()[_k41], index=_s41[_k41]), _s41[5], _s41[65])
+_wk41 = pd.DatetimeIndex([d_ for d_ in pd.date_range("2024-01-05", periods=120, freq="D") if d_.dayofweek in (4, 5, 1, 2, 3)][:_n])
+_hrh41 = _lc(pd.Series(_yp.to_numpy()[np.r_[0:30, 46:_n]], index=_hr41[np.r_[0:30, 46:_n]]), _hr41[5], _hr41[65])
+_12h41 = pd.DatetimeIndex([pd.Timestamp("2024-03-01") + pd.Timedelta(hours=12 * i_) for i_ in range(_n)]).tz_localize("America/New_York")
+_nyd41 = pd.date_range("2024-03-01", periods=_n, freq="D", tz="America/New_York")             # local midnight; 10 March has 23 hours
+check("v2.12.41 level_change with dates that are not equally spaced gives a NOTICE and no refusal: month ends with ten "
+      "months out (28 to 334 days apart; the same as date objects, as stamp objects and in seconds), with one month out, "
+      "four dates with one gap, business days with a day out, hours with sixteen out (0.04167 to 0.7083 of a day), two rows "
+      "on each business day, and Friday, Saturday, Tuesday to Thursday; one row an hour at whatever minute; a Sunday or the "
+      "Monday after, each week; with a time zone, minutes with the second pass of the hour that comes twice out (regular on "
+      "the local clock: 1 to 61 minutes apart in real time), noon and midnight by the local clock across a change of clock (11 "
+      "and 12 hours), and days with one out next to that change (1 to 1.958 days); the NOTICE gives the two distances with "
+      "four digits, the rows between start and end, and what to do in each case, starting with the dates themselves, with "
+      "the share measured",
+      len(_ix41(_nh)) == 1 and _ix41(_nh)[0]["level"] == "notice" and _nh["used"]["distance"] == 50
+      and _ix41(_nh)[0]["message"] == ("the dates of y are not equally spaced: neighbouring rows are from 28 to 334 days apart. "
+                                       "The function takes neighbouring rows as neighbouring dates (start and end are 50 rows apart)")
+      and _ix41(_nh)[0]["action"] == ("look at the two distances first: if they are not those of the data (a monthly series has rows 28 "
+                                      "to 31 days apart), the dates were read wrong and the index has to be made again. If dates "
+                                      "are missing from y, put each one back as a row with NaN (reindex y to every date of "
+                                      f"its calendar) and run again: {_absent41}. If the calendar itself is irregular (trading "
+                                      "days, the weeks of a 4-4-5 calendar), say that the distance is counted in rows")
+      and _try41(lambda: _ix41(_hrh41)[0]["message"].startswith("the dates of y are not equally spaced: neighbouring rows are from "
+                                                                "0.04167 to 0.7083 days apart. The function"))
+      and _try41(lambda: _v41(pd.DatetimeIndex([pd.Timestamp("2024-01-01") + pd.Timedelta(hours=i_, minutes=(i_ * 7) % 50)
+                                                for i_ in range(_n)]))[0] == "dates")
+      and _v41(pd.DatetimeIndex([pd.Timestamp("2024-01-07") + pd.Timedelta(days=7 * i_ + (1 if i_ % 4 == 2 else 0)) for i_ in range(_n)])) == ("dates", 6.0, 8.0)
+      and _try41(lambda: _v41(_min41[~_2nd41])[0] == "dates" and close(_v41(_min41[~_2nd41])[1:], (1 / 1440, 61 / 1440), 1e-12))
+      and _try41(lambda: _v41(_12h41)[0] == "dates" and close(_v41(_12h41)[1:], (11 / 24, 12 / 24), 1e-12))
+      and _try41(lambda: _v41(_nyd41.delete(9))[0] == "dates" and close(_v41(_nyd41.delete(9))[1:], (1.0, 47 / 24), 1e-12))
+      and all(_v41(ix_) == ("dates", 28.0, 334.0) for ix_ in (
+          pd.Index([t_.date() for t_ in _s41[_k41]], dtype=object), pd.Index(list(_s41[_k41]), dtype=object), _s41[_k41].as_unit("s")))
+      and _try41(lambda: _v41(_s41.delete(40))[0] == "dates" and _v41(_s41[[0, 1, 2, 7]]) == ("dates", 30.0, 153.0))
+      and _v41(_bd.delete(20)) == ("dates", 1.0, 4.0)
+      and _try41(lambda: _v41(_hr41[np.r_[0:30, 46:_n]])[0] == "dates" and close(_v41(_hr41[np.r_[0:30, 46:_n]])[1:], (1 / 24, 17 / 24), 1e-12))
+      and _try41(lambda: _v41(pd.DatetimeIndex([d_ + pd.Timedelta(hours=h_) for d_ in _bd[:36] for h_ in (10, 15)]))[0] == "dates")
+      and _v41(_wk41) == ("dates", 1.0, 3.0), (_ix41(_nh), _v41(_s41[[0, 1, 2, 7]]), _v41(_wk41)))
+_d15 = pd.DatetimeIndex([t_.replace(day=15) for t_ in _yd41])
+_reg41 = {
+    "a step of 100 milliseconds": pd.date_range("2024-01-01", periods=_n, freq="100ms"),
+    "a step of 36 hours": pd.date_range("2024-01-01", periods=_n, freq="36h"),
+    "midnight in New York stored in UTC, across a change of clock (one row a day)":
+        pd.date_range("2024-03-01", periods=_n, freq="D", tz="America/New_York").tz_convert("UTC").tz_localize(None),
+    "one row a week, a Friday or the Thursday before":
+        pd.DatetimeIndex([pd.Timestamp("2024-01-05") + pd.Timedelta(days=7 * i_ - (1 if i_ % 9 == 4 else 0)) for i_ in range(_n)]),
+    "month ends": _yd41, "the 15th of each month": _d15,
+    "every third month, on the 10th": pd.DatetimeIndex([pd.Timestamp(2010 + (3 * i_) // 12, (3 * i_) % 12 + 1, 10) for i_ in range(40)]),
+    "one row a quarter, in whichever month": pd.DatetimeIndex([pd.Timestamp(2010 + i_ // 4, 3 * (i_ % 4) + 1 + (i_ * 2) % 3, 10) for i_ in range(40)]),
+    "one row a year, in whichever month": pd.DatetimeIndex([pd.Timestamp(1990 + i_, 1 + (i_ * 5) % 12, 10) for i_ in range(30)]),
+    "business days": _bd,
+    "days in London, with its zone (local midnight; not one a day in UTC)": pd.date_range("2024-03-01", periods=_n, freq="D", tz="Europe/London"),
+    "hours in New York, with its zone, across the hour that comes twice": pd.date_range("2024-11-02", periods=_n, freq="h", tz="America/New_York"),
+    "business days in Tokyo, with its zone (Monday there is Sunday in UTC)": pd.DatetimeIndex(list(pd.bdate_range("2024-03-01", periods=_n, tz="Asia/Tokyo"))),
+    "date objects": pd.Index([t_.date() for t_ in _yd41], dtype=object),
+    "numbers from a range": pd.RangeIndex(5, 5 + _n), "whole numbers five apart": pd.Index(np.arange(0, 5 * _n, 5)),
+    "tenths": pd.Index(0.1 * np.arange(_n)), "tenths from a billion (equal up to the rounding of the labels)": pd.Index(1e9 + 0.1 * np.arange(_n)),
+    "durations a day apart": pd.to_timedelta(np.arange(_n), unit="D"),
+    "every second month, on the 15th (not one row in each quarter)": pd.DatetimeIndex([pd.Timestamp(2010 + (2 * i_) // 12, (2 * i_) % 12 + 1, 15) for i_ in range(40)]),
+    "a Saturday or the Sunday after, each week (the week ends on Sunday)":
+        pd.DatetimeIndex([pd.Timestamp("2024-01-06") + pd.Timedelta(days=7 * i_ + (1 if i_ % 4 == 2 else 0)) for i_ in range(_n)]),
+    "dates as numpy objects": pd.Index([np.datetime64(t_) for t_ in _yd41], dtype=object),
+    "whole numbers from 2 to the 53 (exact: as decimals they would not increase)": pd.Index(2 ** 53 + np.arange(_n)),
+    "nanoseconds since 1970, 100 apart": pd.Index(1_700_000_000_000_000_000 + 100 * np.arange(_n)),
+    "tenths held in 32 bits (equal up to the rounding of that type)": pd.Index((0.1 * np.arange(_n)).astype("float32")),
+    "tenths in the nullable 32-bit type": pd.Index((0.1 * np.arange(_n)).astype("float32"), dtype="Float32"),
+    "whole numbers from 2 to the 49 held as decimals (compared as whole numbers)": pd.Index(2.0 ** 49 + np.arange(_n))}
+_regv41 = {nm: _v41(ix_) for nm, ix_ in _reg41.items()}
+with warnings.catch_warnings(record=True) as _seen41:
+    warnings.simplefilter("always")
+    _v41(_pb41), _v41(_pb41.delete(20)), _v41(_bdp41.delete(20))
+_quiet41 = len(_seen41)
+warnings.filterwarnings("ignore")
+_ny41 = _reg41["midnight in New York stored in UTC, across a change of clock (one row a day)"]
+check("v2.12.41 level_change says nothing about the index when it has checked that the rows are equally spaced: a constant "
+      "step in the dates' own resolution (100 ms, 36 hours); one row in each day (midnight in New York stored in UTC across "
+      "a change of clock: steps of 23 and 24 hours), week, month, quarter or year; every third month; business days; with a "
+      "time zone, in its local time (days in London, business days in Tokyo) or in UTC (hours in New York across the "
+      "hour that comes twice); one row every second month; whole numbers or durations with a constant step, compared "
+      "exactly, also when they are held as decimals, and other decimals up to the rounding of their type (27 indexes); no "
+      "warning of pandas reaches the caller (business-day periods, which pandas calls deprecated)",
+      all(v_ is None for v_ in _regv41.values()) and len(_regv41) == 27 and _quiet41 == 0
+      and _try41(lambda: sorted({int(x_) for x_ in np.diff(_ny41.to_numpy()) / np.timedelta64(1, "h")}) == [23, 24])
+      and all(_ix41(r_) == [] for r_ in (
+          _lc(pd.Series(_yp.to_numpy(), index=_yd41), _yd41[5], _yd41[65]), _lc(pd.Series(_yp.to_numpy(), index=_d15), _d15[5], _d15[65]),
+          _lc(pd.Series(_yp.to_numpy(), index=_ny41), _ny41[5], _ny41[65]), _lc(_yp.to_numpy(), 5, 65), _lc(_yp, "2019-06", "2024-06")))
+      and _lc(pd.Series(_yp.to_numpy(), index=_bd), _bd[5], _bd[65])["used"]["distance"] == 60,
+      {nm: v_ for nm, v_ in _regv41.items() if v_ is not None})
+_ym41 = [t_.year * 100 + t_.month for t_ in _yd41]
+_numr41 = _lc(pd.Series(_yp.to_numpy()).drop(index=range(30, 40)), 3, 70)
+_num41 = _ix41(_numr41)
+check("v2.12.41 level_change with increasing numbers of unequal steps gives a NOTICE: a numbered series with ten rows out "
+      "(steps from 1 to 11, 57 rows between the two dates) or with one out, months as 202412, halves with rows out, durations "
+      "(in days), steps that differ by a millionth, whole numbers from 2 to the 50 and decimals from 2 to the 42 with one "
+      "out, tenths in 32 bits with one out; it prints the steps with six digits; it says what to do if they count dates and "
+      "that it cannot tell if they are labels, with the share measured and a line for codes such as 202412 that, run as "
+      "written, gives an index the function checks; decimals whose steps are within their rounding are not checked, and it says so",
+      len(_num41) == 1 and _num41[0]["level"] == "notice"
+      and _num41[0]["message"] == ("the index of y is made of increasing numbers that are not equally spaced (steps from 1 to 11). "
+                                   "The function takes neighbouring rows as neighbouring dates (start and end are 57 rows apart)")
+      and _num41[0]["action"] == ("if those numbers count dates, or rows were dropped from y, put each missing date back as a row "
+                                  f"with NaN and run again: {_absent41}. If they are only labels (a code such as 202412, the row "
+                                  "numbers of a filtered table), the function cannot tell whether a date is missing: check that y "
+                                  "has one row for each date, or give y an index of dates or periods made with the format stated "
+                                  "(for 202412, pd.to_datetime(labels.astype(str), format='%Y%m')), which it checks")
+      and _try41(lambda: _v41(eval("pd.to_datetime(labels.astype(str), format='%Y%m')", {"pd": pd, "labels": pd.Index(_ym41)})) is None
+                 and _v41(eval("pd.to_datetime(labels.astype(str), format='%Y%m')", {"pd": pd, "labels": pd.Index(_ym41).delete(40)}))[0] == "dates")
+      and _v41(pd.Index(np.delete(2 ** 50 + np.arange(_n), 40))) == ("numbers", 1.0, 2.0, "")
+      and _v41(pd.Index(0.5 * np.r_[0, 5:_n])) == ("numbers", 0.5, 2.5, "")
+      and _v41(pd.Index(np.delete(2.0 ** 42 + np.arange(_n), 40))) == ("numbers", 1.0, 2.0, "")
+      and _v41(pd.Index(np.delete(2.0 ** 49 + np.arange(_n), 40))) == ("numbers", 1.0, 2.0, "")
+      and _try41(lambda: _v41(pd.Index(np.delete(1e6 + 2e-9 * np.arange(_n), 40)))[0] == "numbers")
+      and _v41(pd.to_timedelta(np.arange(_n)[_k41], unit="D").as_unit("s")) == ("numbers", 1.0, 11.0, " days")
+      and _try41(lambda: _v41(pd.Index(np.delete((0.1 * np.arange(_n)).astype("float32"), 40)))[0] == "numbers")
+      and _v41(pd.Index(1.7e9 + 1e-6 * np.arange(_n))) == ("unread", "numbers whose steps are within the rounding of the labels")
+      and _try41(lambda: "(steps from 3600.25 to 7200.5). The function" in _ix41(_lc(pd.Series(
+          np.delete(_yp.to_numpy(), 40), index=np.delete(3600.25 * np.arange(_n), 40)), 3600.25 * 5, 3600.25 * 65))[0]["message"])
+      and _v41(pd.Index(np.delete(np.arange(_n), 40))) == ("numbers", 1.0, 2.0, "") and _v41(pd.Index(np.r_[0, 5:_n])) == ("numbers", 1.0, 5.0, "")
+      and _v41(pd.Index(_ym41)) == ("numbers", 1.0, 89.0, "") and _v41(pd.Index(0.5 * np.arange(_n)[_k41])) == ("numbers", 0.5, 5.5, "")
+      and _v41(pd.to_timedelta(np.arange(_n)[_k41], unit="D")) == ("numbers", 1.0, 11.0, " days")
+      and _try41(lambda: "(steps from 1 to 11 days)" in _ix41(_lc(pd.Series(_yp.to_numpy()[_k41], index=pd.to_timedelta(
+          np.arange(_n)[_k41], unit="D")), pd.Timedelta(days=5), pd.Timedelta(days=65)))[0]["message"])
+      and _try41(lambda: _v41(pd.Index(np.cumsum(1 + 1e-6 * (-1.0) ** np.arange(_n))))[0] == "numbers")
+      and len(_ix41(_lc(pd.Series(_yp.to_numpy(), index=_ym41), 201906, 202406))) == 1, (_num41, _v41(pd.Index(_ym41))))
+_iso = [str(t_)[:7] for t_ in _s41]
+_dm41 = [t_.replace(day=1).strftime("%d/%m/%Y") for t_ in _s41]        # the first of each month, day first: "01/03/2019", "01/04/2019", ...
+_txt41 = _lc(pd.Series(_yp.to_numpy()[_k41], index=[_iso[k_] for k_ in _k41]), _iso[5], _iso[65])
+_unr41 = {
+    "text": [[t_.strftime("%d/%m/%Y") for t_ in _s41[_k41]], [t_.strftime("%m%y") for t_ in _s41], [str(1700 + (37 * i_) % 500) for i_ in range(_n)],
+             list(_ystr.index), [str(t_)[:10] for t_ in _s41]],
+    "a CategoricalIndex": [pd.CategoricalIndex(list(_s41[_k41]))], "a MultiIndex": [pd.MultiIndex.from_arrays([_s41.year, _s41.month])],
+    "an IntervalIndex": [pd.interval_range(0, _n)],
+    "labels of a kind that the function does not read": [pd.Index([_s41[0], "2019-04"] + list(_s41[2:]), dtype=object), pd.Index([True, False] * 36),
+                                                         pd.Index([Fraction(i_, 3) for i_ in range(_n)], dtype=object)],
+    "objects that are not dates of one kind": [pd.Index([pd.Timestamp("2024-01-01", tz="UTC"), pd.Timestamp("2024-01-02"),
+                                                         pd.Timestamp("2024-01-03", tz="UTC")], dtype=object)],
+    "numbers that do not increase": [pd.Index(np.arange(_n)[::-1]), pd.Index(np.random.default_rng(4157).permutation(_n)),
+                                     pd.Index([0, 1, 1] + list(range(2, _n - 1))), pd.Index(list(np.arange(_n - 1.0)) + [np.inf]),
+                                     pd.Index([0.0, 0.5, 0.5] + list(0.5 * np.arange(2, _n - 1)))]}
+check("v2.12.41 level_change does not read text as dates and says so: months as text with ten out get a NOTICE that the index "
+      "was not read and not checked (50 rows between the two dates), with what to do and the share measured; the same "
+      "verdict, and no refusal, for day/month/year, four digits (months and years; codes out of order), labels, a "
+      "CategoricalIndex, a MultiIndex, intervals, mixed objects, fractions, numbers that decrease, are shuffled, repeat or "
+      "are infinite; once the text is made periods, the ten months out are refused; the NOTICE says that pandas reads "
+      "01/02/2015 as 2 January without a format (it does, here), and its line with the format, run as written on the first "
+      "of each month, gives dates that the function checks (28 to 334 days apart with ten months out)",
+      len(_ix41(_txt41)) == 1 and _ix41(_txt41)[0]["level"] == "notice" and _txt41["used"]["distance"] == 50
+      and _ix41(_txt41)[0]["message"] == ("the index of y (text) is not one that the function reads as dates, so it did not check "
+                                          "whether a date is missing: it took the rows in the order given, one date after the "
+                                          "other (start and end are 50 rows apart)")
+      and _ix41(_txt41)[0]["action"] == ("if y has one row for each date, in order, there is nothing to do. To have it checked, give "
+                                         "y an index of dates or periods. When they are made from text, state the format "
+                                         "(pd.to_datetime(labels, format='%d/%m/%Y')) and look at the dates that come out: without a "
+                                         "format pandas reads 01/02/2015 as 2 January and says nothing. Why it matters: "
+                                         f"{_absent41}")
+      and _try41(lambda: [(t_.month, t_.day) for t_ in pd.to_datetime(["01/02/2015", "01/03/2015", "01/04/2015"])] == [(1, 2), (1, 3), (1, 4)])
+      and _try41(lambda: _v41(eval("pd.to_datetime(labels, format='%d/%m/%Y')", {"pd": pd, "labels": pd.Index(_dm41)})) is None
+                 and _v41(eval("pd.to_datetime(labels, format='%d/%m/%Y')", {"pd": pd, "labels": pd.Index(_dm41)[_k41]})) == ("dates", 28.0, 334.0))
+      and all(_v41(ix_) == ("unread", what_) for what_, many_ in _unr41.items() for ix_ in many_)
+      and len(_ix41(_lc(_ystr, "t26", "t65"))) == 1
+      and _try41(lambda: "(numbers that do not increase) is not one that the function reads as dates" in _ix41(_lc(pd.Series(
+          _yp.to_numpy(), index=np.random.default_rng(4157).permutation(_n)), 5, 6))[0]["message"])
+      and _raises41("has periods missing (62 rows)", pd.Series(_yp.to_numpy()[_k41], index=pd.PeriodIndex([_iso[k_] for k_ in _k41], freq="M")),
+                    _iso[5], _iso[65]),
+      (_ix41(_txt41), {w_: [_v41(ix_) for ix_ in m_] for w_, m_ in _unr41.items() if any(_v41(ix_) != ("unread", w_) for ix_ in m_)}))
+_top41 = _show41(np.cumsum(np.random.default_rng(4156).normal(0, 1, 400)), 300, 399)
+_lv41 = {(bool(x_), bool(s_)): _show41(_yp, "2021-03", "2024-06", exog=_xp if x_ else None, seasonal=12 if s_ else None)[1]
+         for x_ in (0, 1) for s_ in (0, 1)}
+_lvl41 = lambda t_: [ln_ for ln_ in t_.splitlines() if "with the " in ln_ and ("regressors at zero" in ln_ or "seasonal averaged" in ln_)]   # noqa: E731
+check("v2.12.41 level_change: in a random walk of 400 dates with no measurement error the most likely ratio is printed as "
+      "the upper end of the grid; the printed levels say where they are taken: nothing without regressors and seasonal, the "
+      "regressors at zero with regressors, the seasonal averaged over its period with a seasonal, and both with both",
+      "(1e+04, the upper end of the grid), which treats it as known" in _top41[1] and _top41[0]["fixed_ratio"]["q"] > 9999
+      and _lvl41(_lv41[(False, False)]) == [] and "regressors at zero" not in _lv41[(False, False)] and "seasonal averaged" not in _lv41[(False, False)]
+      and len(_lvl41(_lv41[(True, False)])) == 1 and "(with the regressors at zero)" in _lv41[(True, False)]
+      and len(_lvl41(_lv41[(False, True)])) == 1 and "(with the seasonal averaged over its period)" in _lv41[(False, True)]
+      and len(_lvl41(_lv41[(True, True)])) == 1 and "(with the regressors at zero and the seasonal averaged over its period)" in _lv41[(True, True)],
+      {k_: _lvl41(v_) for k_, v_ in _lv41.items()})
+_wp41 = np.tile([10.0, 12, 15, 11, 9, 0, 0], 12)                       # a weekly pattern with no error at all
+_x41e = np.random.default_rng(4161).normal(size=84)
+_ex41 = ("y at the observed dates up to rounding: what is left is below 2e-11 of the size of the terms that add up to y (the level, "
+         "counted from the median of y, and the effect of each regressor or season), which cannot be told from the rounding of those terms, so there is no error to "
+         "estimate and no interval to give. A value many orders of magnitude larger than the rest of the series has the same effect, "
+         "and so have regressors whose effects are large and nearly cancel: the rounding of the large terms hides the rest")
+_g41x = np.random.default_rng(4162)
+_dr41 = {n_: np.round(np.cumsum(_g41x.normal(0.5, 1, n_)), 2) for n_ in (1000, 2000)}        # a price with a drift, two decimals
+_t41e = np.arange(1000.0)
+_c41a = _g41x.normal(size=250)
+_c41b = _c41a + 1e-5 * _g41x.normal(size=250)
+_rw41 = np.cumsum(_g41x.normal(0, 0.5, 84)) + _g41x.normal(0, 1, 84)
+_pu41 = (np.arange(84) == 40).astype(float)
+
+
+def _close41(j_):
+    """A series that two regressors a hundred-thousandth apart reproduce, but only with coefficients of a million: what is
+    left of it is 1e-11 to 5e-11 of its own size and 1e-16 of the size of the coefficients times the regressors."""
+    r_ = np.random.default_rng(500 + j_)
+    a_ = r_.normal(size=250)
+    b_ = a_ + 1e-5 * r_.normal(size=250)
+    return a_ + 1e6 * (b_ - a_), np.column_stack([a_, b_])
+
+
+check("v2.12.41 level_change refuses a series that the fixed part of the model reproduces up to rounding, naming what "
+      "reproduces it (a weekly pattern with seasonal=7; y = 2 + 3 x with x as regressor; both), also where the sum of squares "
+      "of the engine was above any fixed limit: the series itself as regressor with 1000 and 2000 dates and a drift, the same "
+      "in another unit, an exact trend on t with 1000 dates, two regressors that are "
+      "almost the same (also when it takes coefficients of a million to do it), a series with dates that have no value; a "
+      "value 1e13 times the rest has the same effect and the "
+      "message says so; a constant that is not an "
+      "exact binary number is called constant; with an error of a millionth or a billionth of the pattern there is an "
+      "answer, with one of 1e-12 there is not; a random walk with no measurement error has an answer",
+      _raises41("level_change: a constant level and the seasonal pattern reproduce " + _ex41, _wp41, 5, 60, seasonal=7)
+      and _raises41("level_change: a constant level and the regressors reproduce " + _ex41, 2 + 3 * _x41e, 5, 60, exog=_x41e)
+      and _raises41("level_change: a constant level, the seasonal pattern and the regressors reproduce " + _ex41, _wp41 + 3 * _x41e, 5, 60, seasonal=7, exog=_x41e)
+      and all(_raises41("level_change: a constant level and the regressors reproduce " + _ex41, y_, len(y_) // 4, 3 * len(y_) // 4, exog=y_.copy())
+              for y_ in _dr41.values())
+      and _raises41("level_change: a constant level and the regressors reproduce " + _ex41, 5.1234 * _dr41[1000], 250, 750, exog=_dr41[1000])
+      and _raises41("level_change: a constant level and the regressors reproduce " + _ex41, 0.37 * _t41e + 5.25, 250, 750, exog=_t41e)
+      and _raises41("level_change: a constant level and the regressors reproduce " + _ex41, 1 + 2 * _c41a - 3 * _c41b, 60, 190,
+                    exog=np.column_stack([_c41a, _c41b]))
+      and _raises41("level_change: a constant level and the regressors reproduce " + _ex41,
+                    np.where(np.isin(np.arange(84), [10, 30]), np.nan, 2 + 3 * _x41e), 5, 60, exog=_x41e)
+      and all(_raises41("level_change: a constant level and the regressors reproduce " + _ex41, y_, 60, 190, exog=x_)
+              for y_, x_ in map(_close41, range(6)))
+      and _raises41("A value many orders of magnitude larger than the rest of the series has the same effect", _rw41 + 1e13 * _pu41,
+                    5, 60, exog=_pu41)
+      and _raises41("y is constant (or has fewer than two observed values)", np.full(84, 0.1), 5, 60)
+      and all(_try41(lambda e_=e_: np.isfinite(_lc(_wp41 + e_ * np.std(_wp41) * _x41e, 5, 60, seasonal=7)["estimate"])) for e_ in (1e-6, 1e-9))
+      and _raises41("reproduce " + _ex41, _wp41 + 1e-12 * np.std(_wp41) * _x41e, 5, 60, seasonal=7)
+      and _try41(lambda: _lc(np.cumsum(_x41e), 5, 60)["excludes_zero"] in (True, False)))
+_m0 = pd.Series((np.arange(_n) % 12 == 0).astype(float), index=_yp.index, name="january")
+_g41r = np.random.default_rng(4159)               # 300 series of 48 to 120 dates and three signal-to-noise ratios
+_any41 = [np.cumsum(_g41r.normal(0, np.sqrt(_g41r.choice([0.01, 0.1, 1.0])), _k)) + _g41r.normal(0, 1, _k)
+          for _k in _g41r.integers(48, 121, 300)]
+_pulse41 = _xp.assign(pulse=(np.arange(_n) == 5).astype(float))
+_why41 = "these data do not identify the model: at the observed dates a regressor is constant (a pulse at a date with no observed value is one) or the "
+check("v2.12.41 level_change refuses a regressor that the seasonal pattern reproduces (the dummy of one month with "
+      "seasonal=12) in each of 60 series of 72 dates, and the dummy of the last month in each of 300 series of 48 to 120 dates "
+      "(the engine alone, or the rank without the column of ones, lets a few through), and accepts "
+      "it without the seasonal; a pulse at a date with no observed value is refused too; each message names its case: "
+      "the seasonal pattern only with a seasonal, and the month with no observed value only when a season has none",
+      all(_raises41(_why41 + "seasonal pattern and the other regressors reproduce it. Drop it or give more data",
+                    _yp + _rng41.normal(0, 1, _n), "2021-03", "2024-06", seasonal=12, exog=_m0) for _ in range(60))
+      and not _raises41("month with no observed value", _yp, "2021-03", "2024-06", seasonal=12, exog=_m0)
+      and all(_raises41("these data do not identify the model", _v, 3, len(_v) - 2, seasonal=12,
+                        exog=(np.arange(len(_v)) % 12 == 11).astype(float)) for _v in _any41)
+      and _raises41(_why41 + "other regressors reproduce it. Drop it or give more data", _yp, "2021-03", "2024-06", exog=_pulse41)
+      and not _raises41("season", _yp, "2021-03", "2024-06", exog=_pulse41)
+      and _lc(_yp, "2021-03", "2024-06", exog=_m0)["used"]["exog"] == ["january"])
+_nz41 = [np.random.default_rng(4170 + j_).normal(size=_n) for j_ in range(12)]
+check("v2.12.41 level_change: where the refusal of a reproduced regressor stops: the dummy of one month plus noise of 3e-7 of "
+      "its size is refused with seasonal=12, and with noise of 1e-4 it is a regressor of its own and is accepted (12 series each)",
+      all(_raises41("these data do not identify the model", _yp, "2021-03", "2024-06", seasonal=12, exog=_m0.to_numpy() + 3e-7 * z_) for z_ in _nz41)
+      and all(_try41(lambda z_=z_: np.isfinite(_lc(_yp, "2021-03", "2024-06", seasonal=12, exog=_m0.to_numpy() + 1e-4 * z_)["estimate"])) for z_ in _nz41))
+_ynos = _yp.copy()
+_ynos.iloc[np.arange(_n) % 12 == 3] = np.nan
+_xcol = _xp.assign(twice=2 * _xp["promo"])
+check("v2.12.41 level_change refuses, with its own message: a slope, a smooth trend and a latent AR (only the local "
+      "level is covered), a period below 2 or not whole, an alpha outside (0, 1), a constant series, too few observed "
+      "values, regressors that are collinear, constant, with a missing value or with another index, and a season with no "
+      "observed value",
+      _raises41("level_change covers the local level model only (v2.12.41)", _yp, "2021-03", "2024-06", trend="local linear trend")
+      and _raises41("trend='smooth trend', ar=0 is not covered", _yp, "2021-03", "2024-06", trend="smooth trend")
+      and _raises41("trend='local level', ar=1 is not covered", _yp, "2021-03", "2024-06", ar=1)
+      and _raises41("72 observed values are too few for this model, which has 365 quantities with no prior (the first level, "
+                    "the seasonal pattern, the regressors): it needs 368 observed values or more", _yp.fillna(200.0), "2021-03",
+                    "2024-06", seasonal=365)
+      and _raises41("seasonal must be an integer period >= 2, or None", _yp, "2021-03", "2024-06", seasonal=1)
+      and _raises41("seasonal must be an integer period >= 2, or None", _yp, "2021-03", "2024-06", seasonal=2.5)
+      and _raises41("alpha must be a number in (0, 1)", _yp, "2021-03", "2024-06", alpha=5)
+      and _raises41("alpha must be a number in (0, 1)", _yp, "2021-03", "2024-06", alpha=0)
+      and _raises41("y is constant", np.full(30, 7.0), 3, 20)
+      and _raises41("3 observed values are too few for this model, which has 1 quantity with no prior", np.array([1.0, 2.5, np.nan, 2.0]), 0, 3)
+      and not _raises41("", np.array([1.0, 2.5, 2.2, 2.0]), 0, 3)
+      and _raises41("exog columns are collinear or nearly so", _yp, "2021-03", "2024-06", exog=_xcol)
+      and _raises41("an exog column is constant", _yp, "2021-03", "2024-06", exog=_xp.assign(one=1.0))
+      and _raises41("exog has missing, non-numeric or infinite values", _yp, "2021-03", "2024-06", exog=_xp.where(_xp > -2))
+      and _raises41("exog and y have different indexes", _yp, "2021-03", "2024-06", exog=_xp.iloc[::-1])
+      and _raises41("exog must have the same number of rows as y", _yp, "2021-03", "2024-06", exog=_xp.iloc[:-1])
+      and _raises41("exog has shape (71, 2): it needs one row per value of y (72 rows", _yp, "2021-03", "2024-06", exog=_xp.iloc[:-1].to_numpy())
+      and _raises41("these data do not identify the model: a season has no observed value. Use a shorter period or give more data. "
+                    "In simulated series of 40 dates with 15% of them missing and seasonal=12, 1% to 3% of the series had a month "
+                    "with no observed value", _ynos, "2021-03", "2024-06", seasonal=12))
+
+
+# --- after the review r6: with regressors or a seasonal the engine takes what the fixed part of the model leaves of y
+_g41w = np.random.default_rng(15110203)                # the fourth series of the review r6 (its P1 with 20000 dates)
+_xw41 = np.round(np.cumsum(_g41w.normal(0.5, 1, 20000)), 2)           # a price with a drift, two decimals
+_ew41 = 1e-6 * _g41w.normal(size=20000)
+_lw41 = _try41(lambda: (_lc(2 + 3 * _xw41 + _ew41, 5000, 15000, exog=_xw41), _lc(_ew41, 5000, 15000, exog=_xw41)))
+_dw41 = (max(abs(_lw41[0][k_] - _lw41[1][k_]) for k_ in ("estimate", "se", "ci_low", "ci_high")) / _lw41[1]["se"]
+         if _lw41 else float("nan"))
+_ad41 = _try41(lambda: _lc(_yp + 7 * _xp["promo"] - 1e4 * _xp["price"], "2021-03", "2024-06", seasonal=12, exog=_xp))
+check("v2.12.41 level_change gives the same change whatever multiple of a regressor is added to y (the engine takes what the "
+      "fixed part of the model leaves of y): with 20000 dates, a regressor that is a price with a drift and y = 2 + 3 x plus "
+      "an error of a millionth, the change, its SD and the interval are those of the error alone given the same regressor "
+      "(1e-4 of the SD; the engine on y itself was 8.8 SD off and its interval excluded zero, review r6), the interval "
+      "contains zero and the level with the regressor at zero is 2 above that of the error alone; with 72 dates, 7 times one "
+      "regressor less 10000 times the other added to y leave the change, the interval and the two levels as they are",
+      bool(_lw41) and _dw41 <= 1e-4 and not _lw41[0]["excludes_zero"] and not _lw41[1]["excludes_zero"]
+      and all(abs(_lw41[0]["levels"][k_] - 2 - _lw41[1]["levels"][k_]) <= 1e-3 * _lw41[1]["se"] for k_ in ("start", "end"))
+      and bool(_ad41) and all(close(_ad41[k_], _base[k_], 1e-7, 1e-9) for k_ in _keys41)
+      and all(close(_ad41["levels"][k_], _base["levels"][k_], 1e-9) for k_ in ("start", "end")),
+      (_dw41, _lw41 and (_lw41[0]["excludes_zero"], _lw41[0]["levels"], _lw41[1]["levels"])))
+_g41b = np.random.default_rng(4163)
+_xb41 = np.cumsum(_g41b.normal(0.3, 1, 300))
+_Ab41 = np.column_stack([np.ones(300), _xb41])
+_eb41 = _g41b.normal(size=300)
+_eb41 = _eb41 - _Ab41 @ np.linalg.lstsq(_Ab41, _eb41, rcond=None)[0]         # no part of it on the constant or on x
+_yb41 = 2 + 3 * _xb41
+_sb41 = lambda m_: (m_ * 1e5 * np.finfo(float).eps * (1 + np.sqrt(2)) * np.linalg.norm(_yb41 - np.median(_yb41))      # noqa: E731
+                    / np.linalg.norm(_eb41))
+_rb41 = _try41(lambda: _lc(_eb41, 75, 225, exog=_xb41))
+_ob41 = _try41(lambda: _lc(_yb41 + _sb41(1.01) * _eb41, 75, 225, exog=_xb41))
+check("v2.12.41 level_change, where the refusal of a reproduced series stops, by a closed form: with one regressor and no "
+      "date missing, what the fixed part leaves over the size of the terms is ||e|| / ((1 + sqrt 2) ||y - median of y||) "
+      "when e has no part on the constant or on the regressor; at 0.99 times the limit of 1e5 machine epsilons the series is "
+      "refused, at 1.01 times it is answered, and the answer is that of e alone times its size (1e-3 of the SD: at the limit "
+      "the rounding of the terms is 1e-5 of e)",
+      _raises41("level_change: a constant level and the regressors reproduce " + _ex41, _yb41 + _sb41(0.99) * _eb41, 75, 225, exog=_xb41)
+      and bool(_rb41) and bool(_ob41)
+      and all(abs(_ob41[k_] - _sb41(1.01) * _rb41[k_]) <= 1e-3 * _sb41(1.01) * _rb41["se"] for k_ in ("estimate", "se", "ci_low", "ci_high"))
+      and _ob41["excludes_zero"] == _rb41["excludes_zero"],
+      (_sb41(1.0), _ob41 and _rb41 and [(_ob41[k_] / _sb41(1.01), _rb41[k_]) for k_ in ("estimate", "se")]))
+_g41u = np.random.default_rng(4166)
+_xu41 = _g41u.normal(size=200)
+_Au41 = np.column_stack([np.ones(200), _xu41])
+_eu41 = _g41u.normal(size=200)
+_eu41 = _eu41 - _Au41 @ np.linalg.lstsq(_Au41, _eu41, rcond=None)[0]         # no part of it on the constant or on x
+_yu41 = 5 + 2 * _xu41
+_su41 = 1.5 * 1e5 * np.finfo(float).eps * (1 + np.sqrt(2)) * np.linalg.norm(_yu41 - np.median(_yu41)) / np.linalg.norm(_eu41)
+_ru41 = _try41(lambda: _lc(_eu41, 100, 101, exog=_xu41))
+_ou41 = _try41(lambda: _lc(_yu41 + _su41 * _eu41, 100, 101, exog=_xu41))
+_du41 = (max(abs(_ou41[k_] - _su41 * _ru41[k_]) for k_ in ("estimate", "se", "ci_low", "ci_high")) / (_su41 * _ru41["se"])
+         if _ou41 and _ru41 else float("nan"))
+check("v2.12.41 level_change, next to that limit and between two neighbouring dates, gives the limits of the interval of e "
+      "alone times its size to 1e-4 of the SD (200 dates, a regressor of noise, e at 1.5 times the limit): the engine takes "
+      "what the fixed part leaves at unit scale, and at the scale of y the absolute tolerances of the quantile put the limits "
+      "1.4e-2 of the SD away (review r7)", _du41 <= 1e-4, _du41)
+_g41q = np.random.default_rng(4167)
+_aq41 = _g41q.normal(size=250)
+_bq41 = _aq41 + 1e-5 * _g41q.normal(size=250)
+_eq41 = 1e-3 * _g41q.normal(size=250)
+_Xq41 = np.column_stack([_aq41, _bq41])
+_yq41 = _aq41 + 1e6 * (_bq41 - _aq41) + _eq41
+_wk41 = np.resize([10.0, 12, 15, 11, 9, 0, 0], 250)
+_dq41 = [(max(abs(o_[k_] - r_[k_]) for k_ in ("estimate", "se", "ci_low", "ci_high")) / r_["se"]) if o_ and r_ else float("nan")
+         for o_, r_ in ((_try41(lambda: _lc(_yq41, 50, 200, exog=_Xq41)), _try41(lambda: _lc(_eq41, 50, 200, exog=_Xq41))),
+                        (_try41(lambda: _lc(_yq41 + _wk41, 50, 200, seasonal=7, exog=_Xq41)),
+                         _try41(lambda: _lc(_eq41, 50, 200, seasonal=7, exog=_Xq41))))]
+_es41 = 3e-10 * float(np.std(_wk41[:7])) * np.random.default_rng(4172).normal(size=2100)
+_os41, _rs41 = _try41(lambda: _lc(np.resize(_wk41[:7], 2100) + _es41, 525, 1575, seasonal=7)), _try41(lambda: _lc(_es41, 525, 1575, seasonal=7))
+_dq41.append((max(abs(_os41[k_] - _rs41[k_]) for k_ in ("estimate", "se", "ci_low", "ci_high")) / _rs41["se"]) if _os41 and _rs41
+             else float("nan"))
+check("v2.12.41 level_change with 250 dates and two regressors a hundred-thousandth apart that take coefficients of a "
+      "million: the change, its SD and the interval are those of the error alone given the same regressors (1e-4 of the SD), "
+      "without a seasonal and with a weekly pattern and seasonal=7; the engine on y itself was 0.28 SD off in both (review r7: "
+      "the defect of r6 was not of long series only). With a seasonal alone too (2100 dates, a weekly pattern plus an error of "
+      "3e-10 of its SD): the engine on y itself was 1.4e-2 SD off", len(_dq41) == 3 and all(d_ <= 1e-4 for d_ in _dq41), _dq41)
+_pf41 = {f_: pd.period_range("2024-01-01", periods=72, freq=f_).delete(20) for f_ in ("min", "s", "ms", "15min", "2D")}
+_py41 = pd.Series(_yp.to_numpy()[:39], index=pd.period_range("1990", periods=40, freq="Y").delete(20))
+_pyr41 = _recipe41(_py41, _py41.index[5], _py41.index[30])
+_old41 = pd.period_range("1500-01-01", periods=72, freq="D").delete(20)
+_oldr41 = _try41(lambda: _lc(pd.Series(_yp.to_numpy()[:71], index=_old41), _old41[5], _old41[60]))
+check("v2.12.41 level_change, periods of a day or finer with one missing are judged as dates and get the NOTICE with the two "
+      "distances, whatever the frequency (a minute, a second, a millisecond, 15 minutes, 2 days: the longest step is twice "
+      "the shortest), and periods of a year with one missing are refused, with a line that puts it back; days of the year "
+      "1500, which pandas 2 does not hold as dates, get the NOTICE of the dates or the one of an index that was not read, "
+      "never an error of pandas; decimals that hold whole numbers from 2^53 on are not compared as whole numbers (their "
+      "steps are within the rounding of the labels)",
+      all(_try41(lambda ix_=ix_: _v41(ix_)[0] == "dates" and abs(_v41(ix_)[2] / _v41(ix_)[1] - 2) < 1e-9) for ix_ in _pf41.values())
+      and _try41(lambda: _v41(_pf41["2D"]) == ("dates", 2.0, 4.0) and close(_v41(_pf41["15min"])[1], 15 / 1440, 1e-9))
+      and _raises41("has periods missing (39 rows)", _py41, _py41.index[5], _py41.index[30])
+      and _pyr41 is not None and len(_pyr41[0]) == 40 and bool(np.isnan(_pyr41[0].iloc[20]))
+      and _pyr41[0].drop(_pyr41[0].index[20]).equals(_py41)
+      and _v41(_old41) in (("dates", 1.0, 2.0), ("unread", "periods outside the years that this pandas holds as dates"))
+      and bool(_oldr41) and len(_ix41(_oldr41)) == 1
+      and _v41(pd.Index(2.0 ** 53 + 2.0 * np.r_[0:30, 31:73])) == ("unread", "numbers whose steps are within the rounding of the labels"),
+      ({f_: _v41(ix_) for f_, ix_ in _pf41.items()}, _v41(_py41.index), _v41(_old41), _v41(pd.Index(2.0 ** 53 + 2.0 * np.r_[0:30, 31:73]))))
+_kc41 = np.where(np.isin(np.arange(84), [10, 30]), np.nan, 0.1)
+check("v2.12.41 level_change: a constant with two dates that have no value is called constant (0.1 is not an exact binary "
+      "number: its standard deviation is not zero); a series of amplitude 1e-12 is answered, with 1e-12 times the answer of "
+      "the series; a series that the regressors reproduce, with a pulse among them at a date that has no value, is told that "
+      "the data do not identify the model (the pulse goes first)",
+      float(np.std(_kc41[~np.isnan(_kc41)])) > 0 and _raises41("y is constant (or has fewer than two observed values)", _kc41, 5, 60)
+      and _try41(lambda: all(close(_lc(1e-12 * _rw41, 5, 60)[k_], 1e-12 * _lc(_rw41, 5, 60)[k_], 1e-9)
+                             for k_ in ("estimate", "se", "ci_low", "ci_high")))
+      and _raises41(_why41 + "other regressors reproduce it. Drop it or give more data",
+                    np.where(np.arange(84) == 40, np.nan, 2 + 3 * _x41e), 5, 60, exog=np.column_stack([_x41e, _pu41])))
+
+
+# --- a known level: the interval holds the true change about as often as it says, and the fixed-ratio one does not
+_cv41 = {}
+for _nn, _qq in ((40, 0.01), (80, 1.0)):
+    _g = np.random.default_rng(4160 + _nn)
+    _k = _kf = 0
+    for _ in range(300):
+        _lev = np.cumsum(_g.normal(0, np.sqrt(_qq), _nn))
+        _r = _lc(_lev + _g.normal(0, 1, _nn), _nn - 13, _nn - 1)
+        _v = _lev[_nn - 1] - _lev[_nn - 13]
+        _k += _r["ci_low"] <= _v <= _r["ci_high"]
+        _kf += _r["fixed_ratio"]["ci_low"] <= _v <= _r["fixed_ratio"]["ci_high"]
+    _cv41[_nn] = (_k / 300, _kf / 300)
+check("v2.12.41 known level, 300 local levels each, change over the last 12 dates: with 40 dates and a signal-to-noise "
+      "ratio of 0.01 the 95% interval holds the true change in 94.8% or more of the series and the one with the ratio fixed "
+      "in 43.3% to 60.6%; with 80 dates and a ratio of 1, in 90.7% to 98.5% (three standard errors of 300 series around "
+      "what 2400 series of other seeds gave, 0.9754, 0.5196 and 0.9463: claude/scripts/v21241/testes/faixas_teste.log in "
+      "the development repository)",
+      _cv41[40][0] >= 0.948 and 0.433 <= _cv41[40][1] <= 0.606 and 0.907 <= _cv41[80][0] <= 0.985, _cv41)
+
+# ============================================================== v2.12.41 (SS-04): the NOTICE on the bands of the states
+# The bands of unobserved_components treat the estimated variances as known. The condition of the NOTICE (fewer than 100
+# observations in the likelihood, or a state variance at zero or imprecise) and the numbers of its text come from
+# claude/medicoes-v2.12.41.md (development repository), M3; the check with a known level is below.
+_BAND41 = "the bands of the states (the columns that end in _se) treat the estimated variances as known, and "
+_TAIL41 = (". In simulated local levels in that case, the 95% band of the smoothed level at the last date held the true level "
+           "in 81% to 93% of series with 40 and 80 observations (in 62% of those of 200 with such a variance); in the series "
+           "outside that case, in 93% to 96% (200 and 500 observations). With a seasonal of period 12 in the model: 79% to 94% "
+           "and 93% to 95%. With a slope or a latent AR it was not measured")
+_ACT41 = ("read each band as too narrow, and say so when a band carries the conclusion: no function of the skill corrects the "
+          "band of one date. For how much the level changed between two dates, state_space.level_change gives an interval that "
+          "does not treat the variances as known (local level, with a fixed seasonal and regressors)")
+_band41 = lambda r: [w for w in r["warnings"] if "bands of the states" in w["message"]]        # noqa: E731
+_rng41 = np.random.default_rng(4150)
+_walk = np.cumsum(_rng41.normal(0, 1, 400)) + _rng41.normal(0, 1, 400)
+_noise = 50 + _rng41.normal(0, 1, 400)
+_u100, _u101, _u300 = (quiet(ss.unobserved_components, _walk[:k], show=False) for k in (100, 101, 300))
+check("v2.12.41 unobserved_components: with 99 observations in the likelihood (100 dates, one diffuse state) the last "
+      "warning is the NOTICE on the bands, word for word, with its action; with 100 (101 dates) and with 299 there is none "
+      "(the variance of the level of this series is neither at zero nor imprecise)",
+      _u100["n"] == 99 and len(_band41(_u100)) == 1 and _u100["warnings"][-1] is _band41(_u100)[0]
+      and _band41(_u100)[0] == {"level": "notice", "message": _BAND41 + "the likelihood has 99 observations, fewer than 100"
+                                + _TAIL41, "action": _ACT41}
+      and _u101["n"] == 100 and _band41(_u101) == [] and _band41(_u300) == []
+      and not any("sigma2.level is" in w["message"] for w in _u300["warnings"]), (_u100["n"], _band41(_u100), _band41(_u101)))
+_um41 = quiet(ss.unobserved_components, np.where(np.arange(100) % 17 == 3, np.nan, _walk[:100]), show=False)
+check("v2.12.41 unobserved_components: with missing values too the NOTICE on the bands is the last warning, after the one "
+      "on the missing values",
+      len(_band41(_um41)) == 1 and _um41["warnings"][-1] is _band41(_um41)[0]
+      and any("missing values: the filter skips the update there" in w["message"] for w in _um41["warnings"][:-1]),
+      [w["message"][:50] for w in _um41["warnings"]])
+_z150, _z60 = (quiet(ss.unobserved_components, _noise[:k], show=False) for k in (150, 60))
+check("v2.12.41 unobserved_components: a variance of the level at zero gives the NOTICE on the bands with 149 observations "
+      "too, naming the variance and not the number of observations; with 59, the two reasons joined by 'and'",
+      any(w["message"].startswith("sigma2.level is estimated at zero") for w in _z150["warnings"])
+      and [w["message"] for w in _band41(_z150)] == [_BAND41 + "sigma2.level is at zero or imprecise" + _TAIL41]
+      and [w["message"] for w in _band41(_z60)] == [_BAND41 + "the likelihood has 59 observations, fewer than 100 and "
+                                                   "sigma2.level is at zero or imprecise" + _TAIL41],
+      ([w["message"][:140] for w in _z150["warnings"]], [w["message"][:200] for w in _band41(_z60)]))
+_g41i = np.random.default_rng(4170)
+_i150 = quiet(ss.unobserved_components, np.cumsum(_g41i.normal(0, 0.1, 150)) + _g41i.normal(0, 1, 150), show=False)
+check("v2.12.41 unobserved_components: a variance of the level that is imprecise and not at zero (its standard error above "
+      "the estimate), with 149 observations, gives the NOTICE on the bands too",
+      any(w["message"].startswith("sigma2.level is imprecise") for w in _i150["warnings"])
+      and not any(w["message"].startswith("sigma2.level is estimated at zero") for w in _i150["warnings"])
+      and [w["message"] for w in _band41(_i150)] == [_BAND41 + "sigma2.level is at zero or imprecise" + _TAIL41],
+      [w["message"][:90] for w in _i150["warnings"]])
+_c60 = quiet(ss.unobserved_components, _noise[:60], trend="constant", show=False)
+_s60 = quiet(ss.unobserved_components, _walk[:60] + np.tile([3.0, -1.0, 0.0, -2.0], 15), seasonal=4, show=False)
+check("v2.12.41 unobserved_components: a model with no state that moves (a constant and noise) gets no NOTICE on the bands "
+      "with 59 observations; a local level with a seasonal gets it",
+      _band41(_c60) == [] and len(_band41(_s60)) == 1 and "sigma2.level" not in _c60["table"].index
+      and "sigma2.seasonal" in _s60["table"].index, (_band41(_c60), _c60["table"].index.tolist()))
+_b41, _t41b = io.StringIO(), None
+with contextlib.redirect_stdout(_b41):
+    ss.unobserved_components(_walk[:100])
+check("v2.12.41 unobserved_components prints the NOTICE on the bands with its action, after the line on filtered and "
+      "smoothed states",
+      _b41.getvalue().rstrip().endswith("  NOTICE: " + _BAND41 + "the likelihood has 99 observations, fewer than 100"
+                                        + _TAIL41 + "\n    action: " + _ACT41), _b41.getvalue()[-300:])
+_cov41 = {}
+for _nn, _qq in ((60, 0.01), (300, 1.0)):
+    _g = np.random.default_rng(4151 + _nn)
+    _hit = _flag = 0
+    for _ in range(200):
+        _lev = np.cumsum(_g.normal(0, np.sqrt(_qq), _nn))
+        _r = quiet(ss.unobserved_components, _lev + _g.normal(0, 1, _nn), show=False)
+        _hit += abs(_r["states"]["level_smoothed"].iloc[-1] - _lev[-1]) <= 1.959964 * _r["states"]["level_smoothed_se"].iloc[-1]
+        _flag += len(_band41(_r)) == 1
+    _cov41[_nn] = (_hit / 200, _flag)
+check("v2.12.41 known level, 200 local levels each: with 60 dates and a signal-to-noise ratio of 0.01 every series gets the "
+      "NOTICE and the 95% band of the last smoothed level holds the true one in 88.2% of them or fewer; with 300 dates and a "
+      "ratio of 1 none gets it and the band holds in 90.3% or more (three standard errors of 200 series from what 1600 "
+      "series of other seeds gave, 0.7969 and 0.9494: claude/scripts/v21241/testes/faixas_teste_a200.log in the development "
+      "repository)",
+      _cov41[60][1] == 200 and _cov41[60][0] <= 0.882 and _cov41[300][1] == 0 and _cov41[300][0] >= 0.903, _cov41)
+
 print(f"\n{sum(ok)}/{len(ok)} checks passed")
 sys.exit(0 if all(ok) else 1)
