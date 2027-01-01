@@ -223,12 +223,21 @@ def _same_numbers():
                                                        "fewer than 100 observations"),
             "the reference": ("81% to 88%", "81% to 93%", "89% to 95%", "94% to 96%", "93% to 96%", "fewer than 100 observations")}
     gone = [(k, w) for k, ws in want.items() for w in ws if w not in where[k]]
-    return gone == [] and ss._BAND_MIN_N == 100, gone
+    lc_doc = " ".join((ss.level_change.__doc__ or "").split())
+    block = {"the three NOTICEs of level_change on the index": " ".join(re.findall(r'"([^"]*)"', src.split("    absent = (", 1)[1].split("\n    if spacing", 1)[0])),
+             "the docstring of level_change": lc_doc, "the CHANGELOG": entry, "VALIDATION.md": read("VALIDATION.md")}
+    scope = {"the three NOTICEs of level_change on the index": "start or end next to the block", "the docstring of level_change": "start or end next to the block",
+             "the CHANGELOG": "start or end was next to the block", "VALIDATION.md": "start or end next to the block"}
+    gone += [(k, w) for k, t in block.items() for w in ("36% to 86%", scope[k]) if w not in t]
+    gone += [(k, "across or next to") for k, t in block.items() if "across or next to" in t]
+    return gone == [] and ss._BAND_MIN_N == 100 and src.count("{absent}") == 3, gone
 
 
 check("the coverage of the bands of unobserved_components is given with the same numbers in its NOTICE, in its docstring and in "
       "state-space-regimes.md (81% to 88% with n = 40, 81% to 93% with 80, 89% to 95% with 200, 94% to 96% with 500; with the NOTICE 81% "
-      "to 93%, without it 93% to 96%), and the limit of 100 observations is the constant of the code", _same_numbers)
+      "to 93%, without it 93% to 96%), and the limit of 100 observations is the constant of the code; the share of level_change with a "
+      "block of dates absent (36% to 86%, start or end next to the block) is the same in its three NOTICEs on the index, its docstring, "
+      "the CHANGELOG and VALIDATION.md", _same_numbers)
 
 
 def _texts():

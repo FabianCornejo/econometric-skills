@@ -809,62 +809,88 @@ def _lc_position(index, label, name: str) -> int:
     return int(hits[0])
 
 
+def _lc_regular(stamps) -> bool:
+    """Whether dates without a time zone, already in order, are equally spaced: a constant step in their own resolution;
+    or one row in each day, week, month, quarter or year, every so many of them; or consecutive business days."""
+    raw = np.diff(stamps.asi8)
+    if (raw == raw[0]).all():
+        return True
+    for unit in ("D", "W", "M", "Q", "Y"):
+        steps = np.diff(stamps.to_period(unit).asi8)
+        if steps[0] > 0 and (steps == steps[0]).all():
+            return True
+    days = stamps.to_numpy().astype("datetime64[D]")
+    return bool(np.is_busday(days).all() and (np.busday_count(days[:-1], days[1:]) == 1).all())
+
+
 def _lc_spacing(index):
-    """The model takes neighbouring rows as neighbouring dates, and the index cannot always say whether a date is missing
-    (v2.12.41, reviews r1 and r2). Refused, because it is certain: periods with one missing, and dates out of order or
-    repeated. Returned, for a NOTICE: ("dates", smallest, largest step in days) when dates are not equally spaced in any
-    unit of the calendar (seconds to years) and are not consecutive business days; ("numbers", smallest, largest step)
-    when the labels are increasing numbers with unequal steps. Not checked: numbers out of order, text that is not an
-    ISO date, a MultiIndex."""
+    """The model takes neighbouring rows as neighbouring dates, and the function says nothing about the index only when it
+    has checked that the rows are equally spaced (v2.12.41, reviews r1 to r3). The index is read by its type, never by
+    the content of text. Returns None when checked and regular. Refused, because it is certain: a label that is missing,
+    periods with one missing, dates or periods out of order or repeated. Returned, for a NOTICE: ("dates", smallest,
+    largest distance in days) for dates that are not regular (_lc_regular; with a time zone, in its local time or in UTC);
+    ("numbers", smallest, largest step, unit) for increasing numbers or durations with unequal steps; ("unread", what) for
+    every other index (text, also text that looks like dates; a CategoricalIndex; a MultiIndex; intervals; mixed objects;
+    numbers that do not increase), which the function takes in the order of the rows and cannot check."""
     n = len(index)
-    if n < 3 or isinstance(index, (pd.RangeIndex, pd.MultiIndex, pd.IntervalIndex)):
+    if n < 3:
         return None
-    if isinstance(index, pd.CategoricalIndex):
-        index = pd.Index(index.astype(object))
+    if isinstance(index, pd.MultiIndex):
+        return ("unread", "a MultiIndex")
+    lost = int(np.asarray(index.isna()).sum())
+    if lost:
+        raise ValueError(f"level_change: the index of y has {lost} label{'' if lost == 1 else 's'} missing (NaN or NaT), and "
+                         "every row needs its date: the function takes neighbouring rows as neighbouring dates. Give the "
+                         "date back to a row whose date was not read; a row that is not an observation (a line of totals) "
+                         "has to go")
     kind, periods, dates = index.inferred_type, None, None
+    import warnings as _w
     try:
-        if isinstance(index, pd.PeriodIndex) or kind == "period":
-            periods = pd.PeriodIndex(index)
-        elif isinstance(index, pd.DatetimeIndex) or kind in ("datetime64", "datetime", "date"):
-            dates = pd.DatetimeIndex(index)
-        elif kind == "string":
-            parsed = pd.to_datetime(pd.Index(index.astype(object)), format="ISO8601", errors="coerce")
-            dates = None if parsed.isna().any() else pd.DatetimeIndex(parsed)
-    except (ValueError, TypeError):
-        return None
-    order = ("level_change: the dates of the index of y are out of order or repeated: sort y by date (y.sort_index()) and "
-             "keep one row for each date. The function takes neighbouring rows as neighbouring dates")
+        with _w.catch_warnings():
+            _w.simplefilter("error")
+            if isinstance(index, pd.PeriodIndex) or (index.dtype == object and kind == "period"):
+                periods = pd.PeriodIndex(index)
+            elif isinstance(index, pd.DatetimeIndex) or (index.dtype == object and kind in ("datetime", "date", "datetime64")):
+                dates = pd.DatetimeIndex(index)
+    except (ValueError, TypeError, Warning):
+        return ("unread", "objects that are not dates of one kind")
+    order = ("level_change: the dates of the index of y are out of order or repeated: sort y by date (y.sort_index()), the "
+             "rows of exog with it, and keep one row for each date. The function takes neighbouring rows as neighbouring "
+             "dates")
     if periods is not None:
         steps = np.diff(periods.asi8)
         if (steps <= 0).any():
             raise ValueError(order)
-        if not (steps == steps[0]).all():
+        if (steps == steps[0]).all():
+            return None
+        if periods.freqstr == "D" and (periods.dayofweek < 5).all():
+            dates = periods.to_timestamp()             # days of the working week: judged as dates (business days)
+        else:
+            each = periods.freq.n                      # ordinals between the periods of a range of this frequency
+            k = int(np.gcd.reduce(steps)) // each if (steps % each == 0).all() else 0
+            how = ("reindex y to every period of its calendar" if k == 0 else
+                   f"y.reindex(pd.period_range(y.index[0], y.index[-1], freq={periods.freqstr!r}){f'[::{k}]' if k > 1 else ''})")
             raise ValueError(f"level_change: the index of y, from {index[0]} to {index[-1]}, has periods missing ({n} rows). "
                              "The function takes neighbouring rows as neighbouring dates: put each missing period back as "
-                             f"a row with NaN, y.reindex(pd.period_range(y.index[0], y.index[-1], freq={periods.freqstr!r}))")
-        return None
+                             f"a row with NaN, {how}")
     if dates is not None:
-        if dates.hasnans:
-            return None
-        if dates.tz is not None:
-            dates = dates.tz_convert("UTC").tz_localize(None)
-        if not (dates.is_monotonic_increasing and dates.is_unique):
+        utc = dates if dates.tz is None else dates.tz_convert("UTC").tz_localize(None)
+        if not (utc.is_monotonic_increasing and utc.is_unique):
             raise ValueError(order)
-        for unit in ("s", "min", "h", "D", "W", "M", "Q", "Y"):
-            steps = np.diff(dates.to_period(unit).asi8)
-            if (steps > 0).all() and (steps == steps[0]).all():
-                return None
-        days = dates.to_numpy().astype("datetime64[D]")
-        if np.is_busday(days).all() and (np.busday_count(days[:-1], days[1:]) == 1).all():
+        if any(_lc_regular(v) for v in ([utc] if dates.tz is None else [dates.tz_localize(None), utc])):
             return None
-        gap = np.diff(dates.to_numpy().astype("datetime64[s]").astype("int64")) / 86400.0
+        gap = np.diff(utc.to_numpy()) / np.timedelta64(1, "D")
         return ("dates", float(gap.min()), float(gap.max()))
     if kind in ("integer", "floating", "timedelta64"):
-        v = index.total_seconds().to_numpy() if kind == "timedelta64" else index.to_numpy(dtype=float)
+        v = np.asarray(index / pd.Timedelta(days=1) if kind == "timedelta64" else index, dtype=float)
         steps = np.diff(v)
-        if np.isfinite(steps).all() and (steps > 0).all() and not np.allclose(steps, steps[0], rtol=1e-9, atol=0.0):
-            return ("numbers", float(steps.min()), float(steps.max()))
-    return None
+        if not (np.isfinite(v).all() and (steps > 0).all()):
+            return ("unread", "numbers that do not increase")
+        if (np.abs(steps - steps[0]) <= 4 * np.spacing(np.abs(v).max())).all():   # equal up to the rounding of the labels
+            return None
+        return ("numbers", float(steps.min()), float(steps.max()), " days" if kind == "timedelta64" else "")
+    return ("unread", {"string": "text", "categorical": "a CategoricalIndex", "interval": "an IntervalIndex"}.get(
+        kind, "labels that are not dates, periods or numbers"))
 
 
 def _lc_setup(yz: np.ndarray, start: int, end: int, X, shift=None) -> dict:
@@ -1000,12 +1026,17 @@ def level_change(y, start, end, seasonal: int | None = None, exog=None, stochast
 
     y, exog: as in unobserved_components (NaN in y = missing; regressors without missing values, standardized
     inside). Neighbouring rows are taken as neighbouring dates, and a date with no value has to be a row with NaN:
-    with 30 months dropped from the index and the two dates across or next to the hole, the interval held the true
-    change in 36% to 86% of series (review r1). What the function can tell from the index: periods with one missing,
-    and dates out of order or repeated, are refused; dates that are not equally spaced in any unit of the calendar
-    (and are not consecutive business days) and increasing numbers with unequal steps get a NOTICE, not a refusal,
-    because a trading calendar and a code such as 202412 are legitimate; numbers out of order, text that is not an
-    ISO date and a MultiIndex are not checked.
+    with 30 months dropped from the index in one block and start or end next to the block, the interval held the
+    true change in 36% to 86% of series (review r1; with the two dates on either side of the block and away from
+    it, 95% to 97%, reviews r1 and r3). The function says nothing about the index only when it has checked that the
+    rows are equally spaced: numbers or durations with a constant step; dates with a constant step, or with one row
+    in each day, week, month, quarter or year (wherever inside it), or on consecutive business days, in the local
+    time of their zone or in UTC; periods with a constant step. It refuses what is certain: a label that is missing
+    (NaN, NaT), periods with one missing, dates or periods out of order or repeated. Dates or increasing numbers that
+    are not equally spaced get a NOTICE with the smallest and the largest distance, not a refusal, because a trading
+    calendar and a code such as 202412 are legitimate. Every other index gets a NOTICE that it was not checked: text
+    (also text that looks like dates: the function does not read text), a CategoricalIndex, a MultiIndex, mixed
+    objects, numbers that do not increase.
     seasonal: a period; the seasonal is a fixed pattern (period - 1 contrasts, treated as regressors).
     stochastic_seasonal=True is refused: it was measured and did not pass (below). start, end: labels of the index
     of y (a date), or positions 0 to n - 1 when y has no index; the change is end minus start, in whichever order.
@@ -1149,11 +1180,16 @@ def level_change(y, start, end, seasonal: int | None = None, exog=None, stochast
         raise ValueError(f"level_change: {n_seen} observed values are too few for this model, which has {free} "
                          f"quantit{'y' if free == 1 else 'ies'} with no prior (the first level, the seasonal pattern, the "
                          f"regressors): it needs {free + 3} observed values or more")
-    unidentified = ("level_change: these data do not identify the model (a season with no observed value, or a "
-                    "regressor that the seasonal pattern or the level reproduces at the observed dates): drop the "
-                    "regressor, use a shorter period or give more data"
-                    + (". In simulated series of 40 dates with 15% of them missing and seasonal=12, 1% to 3% of the "
-                       "series had a month with no observed value" if period else ""))
+    if period and np.unique((np.arange(n) % period)[~miss]).size < period:
+        why = ("a season has no observed value. Use a shorter period or give more data. In simulated series of 40 dates "
+               "with 15% of them missing and seasonal=12, 1% to 3% of the series had a month with no observed value")
+    elif xnames:
+        why = ("at the observed dates a regressor is constant (a pulse at a date with no observed value is one) or "
+               f"the {'seasonal pattern and the ' if period else ''}other regressors reproduce it. Drop it or give more "
+               "data")
+    else:
+        why = "give more data"
+    unidentified = "level_change: these data do not identify the model: " + why
     if X is not None:                                  # the level's start, the regressors and the contrasts, where y is observed
         M = np.column_stack([np.ones(n_seen), X[~miss]])
         norms = np.linalg.norm(M, axis=0)
@@ -1184,23 +1220,31 @@ def level_change(y, start, end, seasonal: int | None = None, exog=None, stochast
     fixed = {"q": float(q[best]), "estimate": f_est * scale, "se": f_se * scale, "ci_low": (f_est - z * f_se) * scale,
              "ci_high": (f_est + z * f_se) * scale}
     warns = []
+    rows = f"(start and end are {abs(e_pos - s_pos)} rows apart)"
+    absent = ("in simulated monthly series with a block of dates absent from y and start or end next to the block, the "
+              "95% interval held the true change in 36% to 86% of them")
     if spacing is not None and spacing[0] == "dates":
         warns.append(_finding(
             "notice", f"the dates of y are not equally spaced: neighbouring rows are from {spacing[1]:.4g} to "
-                      f"{spacing[2]:.4g} days apart. The function takes neighbouring rows as neighbouring dates (start and "
-                      f"end are {abs(e_pos - s_pos)} rows apart)",
+                      f"{spacing[2]:.4g} days apart. The function takes neighbouring rows as neighbouring dates {rows}",
             "if dates are missing from y, put each one back as a row with NaN (reindex y to every date of its calendar) "
-            "and run again: with a block of dates missing and the two dates across or next to it, the interval held the "
-            "true change in 36% to 86% of simulated series. If the calendar itself is irregular (trading days, the weeks "
-            "of a 4-4-5 calendar), say that the distance is counted in rows"))
-    elif spacing is not None:
+            f"and run again: {absent}. If the calendar itself is irregular (trading days, the weeks of a 4-4-5 "
+            "calendar), say that the distance is counted in rows"))
+    elif spacing is not None and spacing[0] == "numbers":
         warns.append(_finding(
             "notice", f"the index of y is made of increasing numbers that are not equally spaced (steps from "
-                      f"{spacing[1]:.6g} to {spacing[2]:.6g}). The function takes neighbouring rows as neighbouring dates "
-                      f"(start and end are {abs(e_pos - s_pos)} rows apart)",
+                      f"{spacing[1]:.6g} to {spacing[2]:.6g}{spacing[3]}). The function takes neighbouring rows as "
+                      f"neighbouring dates {rows}",
             "if those numbers count dates, or rows were dropped from y, put each missing date back as a row with NaN and "
-            "run again; if they are only labels (a code such as 202412, the row numbers of a filtered table whose rows "
-            "are consecutive dates), there is nothing to do"))
+            f"run again: {absent}. If they are only labels (a code such as 202412, the row numbers of a filtered table), "
+            "the function cannot tell whether a date is missing: check that y has one row for each date, or give y an "
+            "index of dates or periods, which it checks"))
+    elif spacing is not None:
+        warns.append(_finding(
+            "notice", f"the index of y ({spacing[1]}) is not one that the function reads as dates, so it did not check "
+                      f"whether a date is missing: it took the rows in the order given, one date after the other {rows}",
+            "if y has one row for each date, in order, there is nothing to do. To have it checked, give y an index of "
+            f"dates or periods (pd.to_datetime or pd.PeriodIndex on the labels): {absent}"))
     for nm, pos, lab in (("start", s_pos, start), ("end", e_pos, end)):
         if miss[pos]:
             warns.append(_finding("notice", f"y has no observed value at {nm} = {lab!r}: the level there comes from "
