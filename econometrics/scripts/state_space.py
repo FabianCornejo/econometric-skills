@@ -790,6 +790,8 @@ _LC_DROP = 20.0                  # log-weight this far below the largest: outsid
 _LC_SPAN = 12                    # grid points inside that window for the grid to be fine enough
 _LC_INFO = 0.5                   # below this share of the model's variance removed by the data, a NOTICE
 _LC_POWER = 0.8                  # the power that "detectable" aims at; measured: 72% to 79% (M2b)
+_LC_EXACT = 1e-20                # sum of squares of the standardized series below which the model reproduces y exactly
+#                                  (review r4: at most 1e-26 in such series, 2e-18 with noise of 1e-9, 0.008 in ordinary ones)
 
 
 def _lc_position(index, label, name: str) -> int:
@@ -809,11 +811,12 @@ def _lc_position(index, label, name: str) -> int:
     return int(hits[0])
 
 
-def _lc_regular(stamps) -> bool:
-    """Whether dates without a time zone, already in order, are equally spaced: a constant step in their own resolution;
-    or one row in each day, week, month, quarter or year, every so many of them; or consecutive business days."""
+def _lc_regular(stamps, step: bool = True) -> bool:
+    """Whether dates without a time zone, already in order, are equally spaced: a constant step in their own resolution
+    (left out with step=False, for the local time of a zone, where an hour can come twice); or one row every so many
+    days, weeks, months, quarters or years, wherever inside them; or consecutive business days."""
     raw = np.diff(stamps.asi8)
-    if (raw == raw[0]).all():
+    if step and (raw == raw[0]).all():
         return True
     for unit in ("D", "W", "M", "Q", "Y"):
         steps = np.diff(stamps.to_period(unit).asi8)
@@ -825,13 +828,23 @@ def _lc_regular(stamps) -> bool:
 
 def _lc_spacing(index):
     """The model takes neighbouring rows as neighbouring dates, and the function says nothing about the index only when it
-    has checked that the rows are equally spaced (v2.12.41, reviews r1 to r3). The index is read by its type, never by
+    has checked that the rows are equally spaced (v2.12.41, reviews r1 to r4). The index is read by its type, never by
     the content of text. Returns None when checked and regular. Refused, because it is certain: a label that is missing,
-    periods with one missing, dates or periods out of order or repeated. Returned, for a NOTICE: ("dates", smallest,
-    largest distance in days) for dates that are not regular (_lc_regular; with a time zone, in its local time or in UTC);
-    ("numbers", smallest, largest step, unit) for increasing numbers or durations with unequal steps; ("unread", what) for
-    every other index (text, also text that looks like dates; a CategoricalIndex; a MultiIndex; intervals; mixed objects;
-    numbers that do not increase), which the function takes in the order of the rows and cannot check."""
+    periods with one missing, dates or periods that come twice or are not in increasing order. Returned, for a NOTICE:
+    ("dates", smallest, largest distance in days) for dates that are not regular (_lc_regular; with a time zone, a
+    constant step counts in real time only, and the calendar in local time or in UTC); ("numbers", smallest, largest
+    step, unit) for increasing numbers or durations with unequal steps (whole numbers compared exactly, decimals up to
+    the rounding of their type); ("unread", what) for every other index (text, also text that looks like dates; a
+    CategoricalIndex; a MultiIndex; intervals; mixed objects; numbers that do not increase or whose steps are within
+    their rounding), which the function takes in the order of the rows and cannot check. pandas' own warnings (a
+    deprecated frequency) are not passed on."""
+    import warnings as _w
+    with _w.catch_warnings():
+        _w.simplefilter("ignore")
+        return _lc_read(index)
+
+
+def _lc_read(index):
     n = len(index)
     if n < 3:
         return None
@@ -844,53 +857,74 @@ def _lc_spacing(index):
                          "date back to a row whose date was not read; a row that is not an observation (a line of totals) "
                          "has to go")
     kind, periods, dates = index.inferred_type, None, None
-    import warnings as _w
     try:
-        with _w.catch_warnings():
-            _w.simplefilter("error")
-            if isinstance(index, pd.PeriodIndex) or (index.dtype == object and kind == "period"):
-                periods = pd.PeriodIndex(index)
-            elif isinstance(index, pd.DatetimeIndex) or (index.dtype == object and kind in ("datetime", "date", "datetime64")):
-                dates = pd.DatetimeIndex(index)
-    except (ValueError, TypeError, Warning):
+        if isinstance(index, pd.PeriodIndex) or (index.dtype == object and kind == "period"):
+            periods = pd.PeriodIndex(index)
+        elif isinstance(index, pd.DatetimeIndex) or (index.dtype == object and kind in ("datetime", "date", "datetime64")):
+            dates = pd.DatetimeIndex(index)
+    except (ValueError, TypeError):
         return ("unread", "objects that are not dates of one kind")
-    order = ("level_change: the dates of the index of y are out of order or repeated: sort y by date (y.sort_index()), the "
-             "rows of exog with it, and keep one row for each date. The function takes neighbouring rows as neighbouring "
-             "dates")
+    rows = "The function takes neighbouring rows as neighbouring dates"
+    order = ("level_change: the dates of the index of y are not in the order of time. If the rows of y are in that order, "
+             "the dates were read wrong (a day-first date read month-first does this): make the index again, stating the "
+             f"format of the dates. If they are not, sort y by date (y.sort_index()) and the rows of exog with it. {rows}")
+
+    def twice(k):
+        return (f"level_change: {k} date{'' if k == 1 else 's'} of the index of y come{'s' if k == 1 else ''} more than once, "
+                "and each date needs one row. If the index is local time and an hour comes twice because the clocks went "
+                "back, give the index its time zone (or UTC) and keep both hours: with one of them dropped the rows look "
+                f"equally spaced and the function cannot see the gap. Otherwise keep one row for each date. {rows}")
     if periods is not None:
         steps = np.diff(periods.asi8)
-        if (steps <= 0).any():
+        if not periods.is_unique:
+            raise ValueError(twice(int(periods.duplicated().sum())))
+        if (steps < 0).any():
             raise ValueError(order)
         if (steps == steps[0]).all():
             return None
-        if periods.freqstr == "D" and (periods.dayofweek < 5).all():
-            dates = periods.to_timestamp()             # days of the working week: judged as dates (business days)
+        k = int(np.gcd.reduce(steps))
+        if periods.freqstr == "D" and k == 1 and (periods.dayofweek < 5).all():
+            dates = periods.to_timestamp()             # daily data on the days of the working week: judged as business days
         else:
             each = periods.freq.n                      # ordinals between the periods of a range of this frequency
-            k = int(np.gcd.reduce(steps)) // each if (steps % each == 0).all() else 0
+            k = k // each if (steps % each == 0).all() else 0
             how = ("reindex y to every period of its calendar" if k == 0 else
                    f"y.reindex(pd.period_range(y.index[0], y.index[-1], freq={periods.freqstr!r}){f'[::{k}]' if k > 1 else ''})")
             raise ValueError(f"level_change: the index of y, from {index[0]} to {index[-1]}, has periods missing ({n} rows). "
-                             "The function takes neighbouring rows as neighbouring dates: put each missing period back as "
-                             f"a row with NaN, {how}")
+                             f"{rows}: put each missing period back as a row with NaN, {how}")
     if dates is not None:
         utc = dates if dates.tz is None else dates.tz_convert("UTC").tz_localize(None)
-        if not (utc.is_monotonic_increasing and utc.is_unique):
+        if not utc.is_unique:
+            raise ValueError(twice(int(utc.duplicated().sum())))
+        if not utc.is_monotonic_increasing:
             raise ValueError(order)
-        if any(_lc_regular(v) for v in ([utc] if dates.tz is None else [dates.tz_localize(None), utc])):
+        if _lc_regular(utc) or (dates.tz is not None and _lc_regular(dates.tz_localize(None), step=False)):
             return None
         gap = np.diff(utc.to_numpy()) / np.timedelta64(1, "D")
         return ("dates", float(gap.min()), float(gap.max()))
-    if kind in ("integer", "floating", "timedelta64"):
-        v = np.asarray(index / pd.Timedelta(days=1) if kind == "timedelta64" else index, dtype=float)
+    if kind in ("integer", "timedelta64"):             # whole numbers and durations: exact arithmetic, no tolerance
+        v = [int(x) for x in (index.asi8 if kind == "timedelta64" else index)]
+        steps = [b - a for a, b in zip(v[:-1], v[1:])]
+        if min(steps) <= 0:
+            return ("unread", "numbers that do not increase")
+        if min(steps) == max(steps):
+            return None
+        per = float(pd.Timedelta(1, unit=index.unit) / pd.Timedelta(days=1)) if kind == "timedelta64" else 1.0
+        return ("numbers", float(min(steps) * per), float(max(steps) * per), " days" if kind == "timedelta64" else "")
+    if kind == "floating":
+        v = np.asarray(index, dtype=float)
         steps = np.diff(v)
         if not (np.isfinite(v).all() and (steps > 0).all()):
             return ("unread", "numbers that do not increase")
-        if (np.abs(steps - steps[0]) <= 4 * np.spacing(np.abs(v).max())).all():   # equal up to the rounding of the labels
+        kept = np.dtype(getattr(index.dtype, "numpy_dtype", index.dtype))            # float32 labels round as float32
+        tol = 4 * float(np.spacing(np.abs(v).max().astype(kept if kept.kind == "f" else float)))
+        if tol >= steps.min() / 2:
+            return ("unread", "numbers whose steps are within the rounding of the labels")
+        if (np.abs(steps - steps[0]) <= tol).all():
             return None
-        return ("numbers", float(steps.min()), float(steps.max()), " days" if kind == "timedelta64" else "")
+        return ("numbers", float(steps.min()), float(steps.max()), "")
     return ("unread", {"string": "text", "categorical": "a CategoricalIndex", "interval": "an IntervalIndex"}.get(
-        kind, "labels that are not dates, periods or numbers"))
+        kind, "labels of a kind that the function does not read"))
 
 
 def _lc_setup(yz: np.ndarray, start: int, end: int, X, shift=None) -> dict:
@@ -1029,19 +1063,23 @@ def level_change(y, start, end, seasonal: int | None = None, exog=None, stochast
     with 30 months dropped from the index in one block and start or end next to the block, the interval held the
     true change in 36% to 86% of series (review r1; with the two dates on either side of the block and away from
     it, 95% to 97%, reviews r1 and r3). The function says nothing about the index only when it has checked that the
-    rows are equally spaced: numbers or durations with a constant step; dates with a constant step, or with one row
-    in each day, week, month, quarter or year (wherever inside it), or on consecutive business days, in the local
-    time of their zone or in UTC; periods with a constant step. It refuses what is certain: a label that is missing
-    (NaN, NaT), periods with one missing, dates or periods out of order or repeated. Dates or increasing numbers that
-    are not equally spaced get a NOTICE with the smallest and the largest distance, not a refusal, because a trading
-    calendar and a code such as 202412 are legitimate. Every other index gets a NOTICE that it was not checked: text
-    (also text that looks like dates: the function does not read text), a CategoricalIndex, a MultiIndex, mixed
-    objects, numbers that do not increase.
+    rows are equally spaced: whole numbers or durations with a constant step (decimals, up to their rounding); dates
+    with a constant step, or with one row every so many days, weeks, months, quarters or years (wherever inside
+    them), or on consecutive business days; periods with a constant step. With a time zone a constant step counts in
+    real time only (in local time an hour comes twice when the clocks go back), and the calendar in local time or in
+    UTC. It refuses what is certain: a label that is missing (NaN, NaT), periods with one missing (daily periods on
+    the days of the working week are judged as business days instead), dates or periods that come twice or are not
+    in increasing order. Dates or increasing numbers that are not equally spaced get a NOTICE with the smallest and
+    the largest distance, not a refusal, because a trading calendar and a code such as 202412 are legitimate. Every
+    other index gets a NOTICE that it was not checked: text (also text that looks like dates: the function does not
+    read text), a CategoricalIndex, a MultiIndex, mixed objects, numbers that do not increase. What it cannot see:
+    local times with no zone from which the hour that came twice was dropped (the step is constant).
     seasonal: a period; the seasonal is a fixed pattern (period - 1 contrasts, treated as regressors).
     stochastic_seasonal=True is refused: it was measured and did not pass (below). start, end: labels of the index
     of y (a date), or positions 0 to n - 1 when y has no index; the change is end minus start, in whichever order.
     trend and ar are there to refuse: only trend="local level" and ar=0 are covered (with a slope or a latent AR the
-    function raises a ValueError).
+    function raises a ValueError). A series that a constant level, the seasonal pattern and the regressors reproduce
+    exactly is refused too (review r4: it gave an interval made of rounding error).
 
     Why not the difference of two smoothed levels with their two standard errors:
     - the two levels are correlated given the data, so the variance of the difference is not the sum of the two
@@ -1199,6 +1237,11 @@ def level_change(y, start, end, seasonal: int | None = None, exog=None, stochast
     mix = _lc_mixture(P)
     if mix["failed"]:
         raise ValueError(unidentified)
+    if float(np.max(mix["S"])) < _LC_EXACT:
+        parts = ["a constant level"] + ["the seasonal pattern"] * bool(period) + ["the regressors"] * bool(xnames)
+        raise ValueError(f"level_change: {', '.join(parts[:-1])}{' and ' if len(parts) > 1 else ''}{parts[-1]} "
+                         f"reproduce{'s' if len(parts) == 1 else ''} y exactly at the observed dates: no error is left to "
+                         "estimate, so there is no interval to give. In these data the level does not change")
     w, q = mix["w"], mix["q"]
     centre_g = mix["at_end"] - mix["at_start"]
     scale_g = np.sqrt(mix["S"] / nu * mix["vfac"])
@@ -1227,9 +1270,11 @@ def level_change(y, start, end, seasonal: int | None = None, exog=None, stochast
         warns.append(_finding(
             "notice", f"the dates of y are not equally spaced: neighbouring rows are from {spacing[1]:.4g} to "
                       f"{spacing[2]:.4g} days apart. The function takes neighbouring rows as neighbouring dates {rows}",
-            "if dates are missing from y, put each one back as a row with NaN (reindex y to every date of its calendar) "
-            f"and run again: {absent}. If the calendar itself is irregular (trading days, the weeks of a 4-4-5 "
-            "calendar), say that the distance is counted in rows"))
+            "look at the two distances first: if they are not those of the data (a monthly series has rows 28 to 31 days "
+            "apart), the dates were read wrong and the index has to be made again. If dates are missing from y, put each "
+            f"one back as a row with NaN (reindex y to every date of its calendar) and run again: {absent}. If the "
+            "calendar itself is irregular (trading days, the weeks of a 4-4-5 calendar), say that the distance is "
+            "counted in rows"))
     elif spacing is not None and spacing[0] == "numbers":
         warns.append(_finding(
             "notice", f"the index of y is made of increasing numbers that are not equally spaced (steps from "
@@ -1238,13 +1283,16 @@ def level_change(y, start, end, seasonal: int | None = None, exog=None, stochast
             "if those numbers count dates, or rows were dropped from y, put each missing date back as a row with NaN and "
             f"run again: {absent}. If they are only labels (a code such as 202412, the row numbers of a filtered table), "
             "the function cannot tell whether a date is missing: check that y has one row for each date, or give y an "
-            "index of dates or periods, which it checks"))
+            "index of dates or periods made with the format stated (for 202412, pd.to_datetime(labels.astype(str), "
+            "format='%Y%m')), which it checks"))
     elif spacing is not None:
         warns.append(_finding(
             "notice", f"the index of y ({spacing[1]}) is not one that the function reads as dates, so it did not check "
                       f"whether a date is missing: it took the rows in the order given, one date after the other {rows}",
             "if y has one row for each date, in order, there is nothing to do. To have it checked, give y an index of "
-            f"dates or periods (pd.to_datetime or pd.PeriodIndex on the labels): {absent}"))
+            "dates or periods. When they are made from text, state the format (pd.to_datetime(labels, "
+            "format='%d/%m/%Y')) and look at the dates that come out: without a format pandas reads 01/02/2015 as 2 "
+            f"January and says nothing. Why it matters: {absent}"))
     for nm, pos, lab in (("start", s_pos, start), ("end", e_pos, end)):
         if miss[pos]:
             warns.append(_finding("notice", f"y has no observed value at {nm} = {lab!r}: the level there comes from "
