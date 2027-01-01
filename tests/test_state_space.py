@@ -1765,13 +1765,13 @@ check("v2.12.41 level_change: days stored in UTC across a change of clock are re
       and "(1e+04, the upper end of the grid), which treats it as known" in _top41[1] and _top41[0]["fixed_ratio"]["q"] > 9999)
 _m0 = pd.Series((np.arange(_n) % 12 == 0).astype(float), index=_yp.index, name="january")
 check("v2.12.41 level_change refuses a regressor that the seasonal pattern reproduces (the dummy of one month with "
-      "seasonal=12) in each of 60 series of 72 dates and of 60 of 70 dates (the engine alone let some through), and accepts "
+      "seasonal=12) in each of 60 series of 72 dates and of 1000 of 70 dates (the engine alone let a few through), and accepts "
       "it without the seasonal; a pulse at a date with no observed value is refused too, without the sentence on the seasonal",
       all(_raises41("these data do not identify the model (a season with no observed value, or a regressor that the seasonal "
                     "pattern or the level reproduces at the observed dates)", _yp + _rng41.normal(0, 1, _n), "2021-03", "2024-06",
                     seasonal=12, exog=_m0) for _ in range(60))
       and all(_raises41("these data do not identify the model", (_yp + _rng41.normal(0, 1, _n)).iloc[:70], "2021-03", "2024-06",
-                        seasonal=12, exog=_m0.iloc[:70]) for _ in range(60))
+                        seasonal=12, exog=_m0.iloc[:70]) for _ in range(1000))
       and _raises41("or give more data", _yp, "2021-03", "2024-06", exog=_xp.assign(pulse=(np.arange(_n) == 5).astype(float)))
       and not _raises41("month with no observed value", _yp, "2021-03", "2024-06", exog=_xp.assign(pulse=(np.arange(_n) == 5).astype(float)))
       and _lc(_yp, "2021-03", "2024-06", exog=_m0)["used"]["exog"] == ["january"])
