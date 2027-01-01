@@ -791,7 +791,9 @@ _LC_SPAN = 12                    # grid points inside that window for the grid t
 _LC_INFO = 0.5                   # below this share of the model's variance removed by the data, a NOTICE
 _LC_POWER = 0.8                  # the power that "detectable" aims at; measured: 72% to 79% (M2b)
 _LC_EXACT = 1e5 * float(np.finfo(float).eps)   # 2.2e-11: relative size below which what the fixed part of the model leaves of
-#                                  y is rounding (review r5: 1.5e-15 at most in exact series of 60 to 8000 dates, 1e-7 or more in others)
+#                                  y is not told from rounding: at the limit the rounding of the terms of the fit is 1e-5 of
+#                                  it (measured after the review r5: 1.5e-15 at most in 3500 series that the fixed part
+#                                  reproduces, of 60 to 8000 dates; accepted series come as close as 3.7e-11)
 _LC_FINE = ("D", "B", "h", "H", "min", "T", "s", "S", "ms", "L", "us", "U", "ns", "N")   # period frequencies of a day or finer
 
 
@@ -871,24 +873,28 @@ def _lc_read(index):
              "the dates were read wrong (a day-first date read month-first does this): make the index again, stating the "
              f"format of the dates. If they are not, sort y by date (y.sort_index()) and the rows of exog with it. {rows}")
 
-    def twice(labels):
+    def twice(labels, clock):
         k = int(pd.Index(labels[labels.duplicated()]).nunique())
+        hour = ("If the index is local time and an hour comes twice because the clocks went back, give the index its time zone "
+                "(index.tz_localize(zone, ambiguous='infer')) and keep both hours: with one of them dropped the rows look "
+                "equally spaced and the function cannot see the gap. ") if clock else ""       # dates with no zone only
         return (f"level_change: {k} date{'' if k == 1 else 's'} of the index of y come{'s' if k == 1 else ''} more than once, "
                 "and each date needs one row. If the rows of y are different dates, the dates were read wrong (a day-first "
-                "date read month-first does this): make the index again, stating the format of the dates. If the index is "
-                "local time and an hour comes twice because the clocks went back, give the index its time zone "
-                "(index.tz_localize(zone, ambiguous='infer')) and keep both hours: with one of them dropped the rows look "
-                f"equally spaced and the function cannot see the gap. Otherwise keep one row for each date. {rows}")
+                "date read month-first does this): make the index again, stating the format of the dates. "
+                f"{hour}Otherwise keep one row for each date. {rows}")
     if periods is not None:
         steps = np.diff(periods.asi8)
         if not periods.is_unique:
-            raise ValueError(twice(periods))
+            raise ValueError(twice(periods, False))
         if (steps < 0).any():
             raise ValueError(order)
         if (steps == steps[0]).all():
             return None
         if periods.freqstr.lstrip("0123456789") in _LC_FINE:
-            dates = periods.to_timestamp()             # a day or finer: judged as dates (a trading calendar is legitimate)
+            try:
+                dates = periods.to_timestamp()         # a day or finer: judged as dates (a trading calendar is legitimate)
+            except (ValueError, OverflowError):        # pandas 2 holds dates from 1677 to 2262 only (review r6)
+                return ("unread", "periods outside the years that this pandas holds as dates")
         else:
             each = periods.freq.n                      # ordinals between the periods of a range of this frequency
             k = int(np.gcd.reduce(steps)) // each if (steps % each == 0).all() else 0
@@ -899,7 +905,7 @@ def _lc_read(index):
     if dates is not None:
         utc = dates if dates.tz is None else dates.tz_convert("UTC").tz_localize(None)
         if not utc.is_unique:
-            raise ValueError(twice(utc))
+            raise ValueError(twice(utc, dates.tz is None))
         if not utc.is_monotonic_increasing:
             raise ValueError(order)
         if _lc_regular(utc) or (dates.tz is not None and _lc_regular(dates.tz_localize(None), step=False)):
@@ -940,17 +946,18 @@ def _lc_read(index):
         kind, "labels of a kind that the function does not read"))
 
 
-def _lc_exact(yz: np.ndarray, X, miss) -> bool:
-    """Whether a constant level and the columns of X (the regressors and the seasonal contrasts) give y at the observed
-    dates up to rounding. It is told by another route than the engine's: least squares by SVD, and the relative
-    backward error of a consistent system, ||residual|| / (||A|| ||coefficients|| + ||y||), which stays near the
-    machine epsilon whatever the conditioning (the sum of squares of the engine does not: its rounding grows with the
-    number of dates and with a regressor that drifts, review r5)."""
+def _lc_left(yz: np.ndarray, X, miss):
+    """What a constant level and the columns of X (the regressors and the seasonal contrasts) leave of y at the observed
+    dates, by another route than the engine's, least squares by SVD: the remainder, the coefficients (the constant
+    first) and the relative backward error of the system, ||remainder|| / (||A|| ||coefficients|| + ||y||). In a series
+    that they reproduce that number stays near the machine epsilon whatever the conditioning (the sum of squares of
+    the engine does not: its rounding grows with the number of dates and with a regressor that drifts, review r5)."""
     seen = ~miss
     A = np.column_stack([np.ones(int(seen.sum()))] + ([X[seen]] if X is not None else []))
     coef = np.linalg.lstsq(A, yz[seen], rcond=None)[0]
+    left = yz[seen] - A @ coef
     size = float(np.linalg.norm(A) * np.linalg.norm(coef) + np.linalg.norm(yz[seen]))
-    return bool(np.linalg.norm(yz[seen] - A @ coef) <= _LC_EXACT * size)
+    return left, coef, float(np.linalg.norm(left)) / size
 
 
 def _lc_setup(yz: np.ndarray, start: int, end: int, X, shift=None) -> dict:
@@ -1106,8 +1113,13 @@ def level_change(y, start, end, seasonal: int | None = None, exog=None, stochast
     trend and ar are there to refuse: only trend="local level" and ar=0 are covered (with a slope or a latent AR the
     function raises a ValueError). A series that a constant level, the seasonal pattern and the regressors reproduce
     up to rounding is refused too: it gave an interval made of rounding error (reviews r4 and r5). What they leave is
-    compared with the size of the series by least squares, outside the engine; below 2e-11 of it there is nothing
-    the calculation can tell from rounding, and a value or a regressor 1e11 times the rest has the same effect.
+    measured by least squares, outside the engine, against the size of the terms that add up to y (the level and the
+    effect of each regressor or season); below 2e-11 of that size it is not told from the rounding of those terms, and
+    a value many orders of magnitude larger than the rest, or regressors whose effects are large and nearly cancel,
+    have the same effect. With regressors or a seasonal the engine then takes what they leave, not y (the change of
+    the level is the same whatever multiple of a regressor is added to y): with y itself, a regressor that is a
+    random walk and 15000 or 20000 dates, the rounding of the engine gave an interval that excluded zero in 15 to 40
+    of 100 series whose level did not change (review r6).
 
     Why not the difference of two smoothed levels with their two standard errors:
     - the two levels are correlated given the data, so the variance of the difference is not the sum of the two
@@ -1262,13 +1274,29 @@ def level_change(y, start, end, seasonal: int | None = None, exog=None, stochast
         sv_ = np.linalg.svd(M / np.where(norms > 0, norms, 1.0), compute_uv=False) if (norms > 0).all() else np.zeros(1)
         if sv_[-1] < 1e-6 * max(sv_[0], 1e-300):
             raise ValueError(unidentified)
-    if _lc_exact(yz, X, miss):
+    left, coef, rho = _lc_left(yz, X, miss)
+    if rho <= _LC_EXACT:
         parts = ["a constant level"] + ["the seasonal pattern"] * bool(period) + ["the regressors"] * bool(xnames)
         raise ValueError(f"level_change: {', '.join(parts[:-1])}{' and ' if len(parts) > 1 else ''}{parts[-1]} "
                          f"reproduce{'s' if len(parts) == 1 else ''} y at the observed dates up to rounding: what is left is "
-                         f"below {_LC_EXACT:.0e} of the size of the series, which the calculation cannot tell from rounding "
-                         "error, so there is no error to estimate and no interval to give. A value or a regressor many "
-                         "orders of magnitude larger than the rest of the series has the same effect: it hides the rest")
+                         f"below {_LC_EXACT:.0e} of the size of the terms that add up to y (the level and the effect of each "
+                         "regressor or season), which cannot be told from the rounding of those terms, so there is no "
+                         "error to estimate and no interval to give. A value many orders of magnitude larger than the rest "
+                         "of the series has the same effect, and so have regressors whose effects are large and nearly "
+                         "cancel: the rounding of the large terms hides the rest")
+    unit, lift = 1.0, 0.0
+    if X is not None:
+        # The engine takes what the fixed part leaves of y, at unit scale, and not y. The change of the level is the same
+        # whatever multiple of a regressor or of a contrast is added to y, and with y itself the engine subtracts numbers
+        # that are almost equal when the fixed part gives nearly all of y: with a regressor that is a random walk and
+        # 12000 dates or more the interval was made of that rounding (review r6). Without regressors and without a
+        # seasonal the engine subtracts nothing of the kind, and takes y as before.
+        unit = float(np.sqrt(np.mean(left ** 2)))
+        lift = float(coef[0] - shift @ coef[1:])        # the level that went out with the fit, the regressors at zero
+        ye = np.full(n, np.nan)
+        ye[~miss] = left / unit
+        P = _lc_setup(ye, s_pos, e_pos, X, shift)
+    back = scale * unit                                 # from the units of the engine to those of y
     mix = _lc_mixture(P)
     if mix["failed"]:
         raise ValueError(unidentified)
@@ -1290,8 +1318,8 @@ def level_change(y, start, end, seasonal: int | None = None, exog=None, stochast
              "high": float(np.exp(2 * a[min(int(np.searchsorted(cum, 0.95)), len(a) - 1)]))}
     best = int(np.argmax(mix["ll"]))
     f_est, f_se = float(centre_g[best]), float(scale_g[best])
-    fixed = {"q": float(q[best]), "estimate": f_est * scale, "se": f_se * scale, "ci_low": (f_est - z * f_se) * scale,
-             "ci_high": (f_est + z * f_se) * scale}
+    fixed = {"q": float(q[best]), "estimate": f_est * back, "se": f_se * back, "ci_low": (f_est - z * f_se) * back,
+             "ci_high": (f_est + z * f_se) * back}
     warns = []
     rows = f"(start and end are {abs(e_pos - s_pos)} rows apart)"
     absent = ("in simulated monthly series with a block of dates absent from y and start or end next to the block, the "
@@ -1345,11 +1373,11 @@ def level_change(y, start, end, seasonal: int | None = None, exog=None, stochast
             "prior": f"half-Cauchy(0, {_LC_PRIOR:g}) on sqrt(q), q = variance of the level's shock / variance of the error",
             "grid": int(mix["grid"]), "passes": int(mix["passes"]), "scale": scale, "alpha": alpha,
             "skill_version": _sv()}
-    out = {"estimate": est * scale, "se": se * scale, "ci_low": lo * scale, "ci_high": hi * scale,
+    out = {"estimate": est * back, "se": se * back, "ci_low": lo * back, "ci_high": hi * back,
            "excludes_zero": bool(lo > 0 or hi < 0),
-           "levels": {"start": centre + scale * float(w @ (mix["at_start"] - mix["off"])),
-                      "end": centre + scale * float(w @ (mix["at_end"] - mix["off"]))},
-           "information": info, "detectable": detectable * scale, "ratio": ratio, "fixed_ratio": fixed,
+           "levels": {"start": centre + scale * (unit * float(w @ (mix["at_start"] - mix["off"])) + lift),
+                      "end": centre + scale * (unit * float(w @ (mix["at_end"] - mix["off"])) + lift)},
+           "information": info, "detectable": detectable * back, "ratio": ratio, "fixed_ratio": fixed,
            "n": n_seen, "used": used, "warnings": warns}
     if show:
         g = lambda x: _ties.general(float(x), 4)                # noqa: E731
