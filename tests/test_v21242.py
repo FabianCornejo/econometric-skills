@@ -59,7 +59,7 @@ REP, SSP, SSR = "econometrics/scripts/reporting.py", "econometrics/scripts/state
 # ---------------------------------------------------------------------------------- the package without what this release changed
 TOUCHED = {"unobserved_components", "level_change", "_lc_spacing", "_lc_read"}                        # functions that v2.12.41 had and this release edits
 NEW = {"_lc_contrasts", "_lc_identified", "_lc_ready", "_lc_path", "_lc_quantiles", "_uc_level_interval", "_uc_spacing", "_LC_NOINFO",
-       "_lc_unused", "_UC_NO_INTERVAL"}
+       "_lc_unused", "_lc_constant", "_UC_NO_INTERVAL"}
 
 
 def _rest(rel):
@@ -136,16 +136,21 @@ def _numbers():
     want = {"held": re.search(r"it held the true level in (\d+% to \d+%) of series, and its median width was (\S+ to \S+) times", doc).groups(),
             "ar1": re.search(r"AR\(1\) of 0\.5 it held in (\d+% to \d+%)", doc).groups(),
             "reg": re.search(r"random walk it held in (\d+% to \d+%) with n = 40 and 80 and in (\d+% to \d+%) with n = 200", doc).groups(),
+            "step": re.search(r"a dummy of 0 and 1, in (\d+% to \d+%) with n = 80 and (\d+% to \d+%) with n = 200", doc).groups(),
+            "far": re.search(r"mean is 20 times its SD, in (\d+%) and (\d+%)", doc).groups(),
+            "drift": re.search(r"drifts by one SD of the error per date in (\d+% to \d+%)", doc).groups(),
+            "said": re.search(r"WARNING came in (\d+% to \d+%) of series \(n = 40 to 200; (\d+%) with 500\)", doc).groups(),
             "idx": re.search(r"next to the block held the true level in (\d+% to \d+%) of series \((\d+% to \d+%) with those months as rows with NaN\); with a "
                              r"seasonal of period 12 and 6 months out, in (\d+% to \d+%) \((\d+% to \d+%)\), with the variance of the level (\d+) times", doc).groups()}
-    places = {"held": (ssr, entry, val), "ar1": (ssr, entry, val), "reg": (ssr, entry, band[0]["message"]), "idx": (ssr, entry, idx[0]["action"])}
+    places = {"held": (ssr, entry, val), "ar1": (ssr, entry, val), "reg": (ssr, entry, band[0]["message"]), "idx": (ssr, entry, idx[0]["action"]),
+              "step": (ssr, entry, band[0]["message"]), "far": (ssr, entry, band[0]["message"]), "drift": (ssr, entry), "said": (entry,)}
     gone = [(k, v, i) for k, vs in want.items() for v in vs for i, p in enumerate(places[k])
             if v not in p and not (k == "held" and v == want["held"][1] and i != 1)]           # the width is only in the docstring and the CHANGELOG
     return gone == [], gone
 
 
-check("the measured numbers of the docstring of unobserved_components (the interval, with an AR(1) error, the band with a regressor, the index "
-      "with a block of months out) are those of the reference, of the CHANGELOG, of VALIDATION.md and of the two NOTICEs that give them", _numbers)
+check("the measured numbers of the docstring of unobserved_components (the interval, with an AR(1) error and with a drift, the WARNING on that error, the band with three kinds "
+      "of regressor, the index with a block of months out) are those of the reference, of the CHANGELOG, of VALIDATION.md and of the two NOTICEs that give them", _numbers)
 
 
 # ---------------------------------------------------------------------------------- 2. the example of the reference, run as written
