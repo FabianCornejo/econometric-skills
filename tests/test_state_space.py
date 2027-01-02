@@ -2150,7 +2150,8 @@ _any41 = [np.cumsum(_g41r.normal(0, np.sqrt(_g41r.choice([0.01, 0.1, 1.0])), _k)
           for _k in _g41r.integers(48, 121, 300)]
 _pulse41 = _xp.assign(pulse=(np.arange(_n) == 5).astype(float))
 _why41 = "these data do not identify the model: at the observed dates the "
-_still42 = "an exog column is constant at the dates where y has a value (a dummy of a date with no value is one): the level already holds the mean"
+_still42 = ("exog is constant at the dates where y has a value in column {} (a dummy of a date with no value is such a column): the level already holds the "
+            "mean, and the data do not tell the coefficient; drop it").format
 check("v2.12.41 level_change refuses a regressor that the seasonal pattern reproduces (the dummy of one month with "
       "seasonal=12) in each of 60 series of 72 dates, and the dummy of the last month in each of 300 series of 48 to 120 dates "
       "(the engine alone, or the rank without the column of ones, lets a few through), and accepts "
@@ -2161,7 +2162,7 @@ check("v2.12.41 level_change refuses a regressor that the seasonal pattern repro
       and not _raises41("month with no observed value", _yp, "2021-03", "2024-06", seasonal=12, exog=_m0)
       and all(_raises41("these data do not identify the model", _v, 3, len(_v) - 2, seasonal=12,
                         exog=(np.arange(len(_v)) % 12 == 11).astype(float)) for _v in _any41)
-      and _raises41(_still42, _yp, "2021-03", "2024-06", exog=_pulse41)
+      and _raises41(_still42("'pulse'"), _yp, "2021-03", "2024-06", exog=_pulse41)
       and not _raises41("season", _yp, "2021-03", "2024-06", exog=_pulse41)
       and _lc(_yp, "2021-03", "2024-06", exog=_m0)["used"]["exog"] == ["january"])
 _nz41 = [np.random.default_rng(4170 + j_).normal(size=_n) for j_ in range(12)]
@@ -2190,7 +2191,7 @@ check("v2.12.41 level_change refuses, with its own message: a slope, a smooth tr
       and _raises41("3 observed values are too few for this model, which has 1 quantity with no prior", np.array([1.0, 2.5, np.nan, 2.0]), 0, 3)
       and not _raises41("", np.array([1.0, 2.5, 2.2, 2.0]), 0, 3)
       and _raises41("exog columns are collinear or nearly so", _yp, "2021-03", "2024-06", exog=_xcol)
-      and _raises41("an exog column is constant", _yp, "2021-03", "2024-06", exog=_xp.assign(one=1.0))
+      and _raises41(_still42("'one'"), _yp, "2021-03", "2024-06", exog=_xp.assign(one=1.0))
       and _raises41("exog has missing, non-numeric or infinite values", _yp, "2021-03", "2024-06", exog=_xp.where(_xp > -2))
       and _raises41("exog and y have different indexes", _yp, "2021-03", "2024-06", exog=_xp.iloc[::-1])
       and _raises41("exog must have the same number of rows as y", _yp, "2021-03", "2024-06", exog=_xp.iloc[:-1])
@@ -2302,7 +2303,7 @@ check("v2.12.41 level_change: a constant with two dates that have no value is ca
       float(np.std(_kc41[~np.isnan(_kc41)])) > 0 and _raises41("y is constant (or has fewer than two observed values)", _kc41, 5, 60)
       and _try41(lambda: all(close(_lc(1e-12 * _rw41, 5, 60)[k_], 1e-12 * _lc(_rw41, 5, 60)[k_], 1e-9)
                              for k_ in ("estimate", "se", "ci_low", "ci_high")))
-      and _raises41(_still42,
+      and _raises41(_still42("'x2'"),
                     np.where(np.arange(84) == 40, np.nan, 2 + 3 * _x41e), 5, 60, exog=np.column_stack([_x41e, _pu41])))
 
 
@@ -2516,7 +2517,7 @@ check("v2.12.42: the two columns and used['level_interval'] are there for the lo
                                               "regressors apart")
       and [w_["action"] for w_ in _band41(_nc42)] == [_ACT42n]
       and [(w_["level"], w_["action"]) for w_ in _nc42["warnings"] if w_["message"].startswith("the interval of the smoothed level was not computed")]
-      == [("notice", "a season that is never observed, or a regressor that the seasonal pattern reproduces, leaves the level undefined: fit without the "
+      == [("notice", "a season that is never observed, or a regressor that the seasonal pattern reproduces, has this effect: fit without the "
            "seasonal or without that regressor, or get the dates that are missing; do not read the _se columns as an interval of the level")],
       ({k_: bool(r_) and r_["used"]["level_interval"] for k_, r_ in _no42.items()}, bool(_nc42) and _nc42["used"]["level_interval"]))
 _x1 = np.random.default_rng(4203).normal(size=40)
@@ -2714,10 +2715,10 @@ for _f, _a in ((ss.unobserved_components, ()), (ss.level_change, ("2019-03", "20
             _xb = pd.Series(_c, index=_yp.index)
             if _w:
                 _xb[_yp.isna()] = np.nan
-            _wrong42.append(_says42("an exog column is constant", _f, _yp, *_a, exog=_xb))
+            _wrong42.append(_says42(_still42("'x1'"), _f, _yp, *_a, exog=_xb))
     _wrong42.append(_says42("NaN is accepted where y has no value", _f, _yp, *_a, exog=_x42[:-1]))
     _xb = pd.Series(1e9 + np.arange(_n) % 2, index=_yp.index)                             # moves by a billionth of its size: not constant
-    _wrong42.append(not _says42("constant", _f, _yp, *_a, exog=_xb))
+    _wrong42.append(not _says42("exog", _f, _yp, *_a, exog=_xb))
 _rate42 = np.random.default_rng(4208).normal(0.05, 0.01, _n)
 _yr42 = pd.Series(np.cumsum(np.random.default_rng(4209).normal(0, 0.3, _n)) + 100 * _rate42 + np.random.default_rng(4210).normal(size=_n), index=_yp.index).where(_yp.notna())
 _put42 = []
@@ -2733,11 +2734,22 @@ check("v2.12.42, review r3: what stands in exog where y has no value (the true v
       and _try41(lambda: abs(_uc42(_yr42, exog=_rate42)["table"].loc["beta.x1", "estimate"] - 100) <= 3 * _uc42(_yr42, exog=_rate42)["table"].loc["beta.x1", "se"]))
 _idx42 = 100 * 1.005 ** np.arange(_n + 1)
 _made42 = {"growth rate": np.diff(_idx42) / _idx42[:-1], "log difference": np.diff(np.log(_idx42)), "difference of a trend": np.diff(0.37 * np.arange(_n + 1))}
-_flat42 = [_says42("an exog column is constant", f_, _yp, *a_, exog=np.column_stack(c_)) for f_, a_ in ((ss.unobserved_components, ()), (ss.level_change, ("2019-03", "2024-06")))
-           for m_ in (*_made42.values(), np.full(_n, 7.0)) for c_ in ((m_,), (_x42[:, 0], m_), (m_, _x42[:, 0]))]
+_flat42 = [_says42(_still42(w_), f_, _yp, *a_, exog=np.column_stack(c_)) for f_, a_ in ((ss.unobserved_components, ()), (ss.level_change, ("2019-03", "2024-06")))
+           for m_ in (*_made42.values(), np.full(_n, 7.0)) for w_, c_ in (("'x1'", (m_,)), ("'x2'", (_x42[:, 0], m_)), ("'x1'", (m_, _x42[:, 0])))]
 check("v2.12.42, review r3: a constant that comes out of a calculation (the growth rate of an index that grows at a fixed rate, its difference of logs, the difference of a linear "
       "trend; none is constant to the last digit) is refused by both functions, alone and next to a column that moves, and a column of small numbers that moves is not",
       min(np.ptp(m_) for m_ in _made42.values()) > 0 and all(_flat42) and bool(_uc42(_y42, exog=1e-13 * _x42[:, 0])), _flat42)
+def _gls42(r_, y_, A_):
+    """The last coefficient and its standard error by generalized least squares on dense matrices, at the variances of the table of r_ (level, slope and error)."""
+    n_, T_, ob_ = len(y_), r_["table"]["estimate"], ~np.isnan(y_)
+    L_ = np.tril(np.ones((n_, n_)), -1)                                                    # a walk from zero, and a walk of walks
+    V_ = T_["sigma2.irregular"] * np.eye(n_) + T_.get("sigma2.level", 0.0) * L_ @ L_.T + T_.get("sigma2.trend", 0.0) * (L_ @ L_) @ (L_ @ L_).T
+    Q_ = np.linalg.solve(np.linalg.cholesky(V_[np.ix_(ob_, ob_)]), np.column_stack([A_[ob_], y_[ob_]]))
+    g_ = np.linalg.norm(Q_[:, :-1], axis=0)
+    C_ = np.linalg.inv((Q_[:, :-1] / g_).T @ (Q_[:, :-1] / g_))
+    return float((C_ @ (Q_[:, :-1] / g_).T @ Q_[:, -1])[-1] / g_[-1]), float(np.sqrt(C_[-1, -1]) / g_[-1])
+
+
 _end42 = np.cumsum(np.random.default_rng(4211).normal(0, 0.3, 90)) + np.random.default_rng(4212).normal(size=90)
 _two42 = np.column_stack([100 + np.cumsum(np.random.default_rng(4213).normal(size=90)), np.random.default_rng(4214).normal(0.05, 0.01, 90)])
 _end42 = _end42 + 0.2 * _two42[:, 0] + 60 * _two42[:, 1]
@@ -2761,54 +2773,111 @@ _fut42 = np.column_stack([_two42[:, 0], np.r_[np.full(80, 13.75), 13.75 - 0.25 *
 _enf42 = np.where(np.arange(90) >= 80, np.nan, _end42)
 check("v2.12.42, review r4: a column that does not move where y has a value is refused in each of the eight models and in level_change, whatever stands at the other dates (-9999; a "
       "rate that only changes in future dates), and so is one that repeats another there; the message says at which dates, and what to do",
-      all(_says42(_still42, ss.unobserved_components, y_, exog=x_, **k_) for k_ in _mod42.values() for y_, x_ in ((_end42, _rest42), (_enf42, _fut42)))
+      all(_says42(_still42("'x2'"), ss.unobserved_components, y_, exog=x_, **k_) for k_ in _mod42.values() for y_, x_ in ((_end42, _rest42), (_enf42, _fut42)))
       and all(_says42("subtract its mean first", f_, _end42, *a_, exog=_rest42)
               and _says42("exog columns are collinear or nearly so at the dates where y has a value", f_, _end42, *a_,
                           exog=np.column_stack([_two42[:, 0], np.where(np.isnan(_end42), 3.0, _two42[:, 0])]))
               for f_, a_ in ((ss.unobserved_components, ()), (ss.level_change, (5, 80))))
-      and _says42("an exog column is constant", ss.unobserved_components, _end42, exog=1 + 5e-11 * (np.arange(90) % 2))
-      and not _says42("constant", ss.unobserved_components, _end42, exog=1 + 1e-9 * (np.arange(90) % 2))
+      and _says42(_still42("'x1'"), ss.unobserved_components, _end42, exog=1 + 5e-11 * (np.arange(90) % 2))
+      and not _says42("exog", ss.unobserved_components, _end42, exog=1 + 1e-9 * (np.arange(90) % 2))
       and _says42("y is constant (or has fewer than two observed values)", ss.unobserved_components, np.full(90, np.nan), exog=_two42))
 
 
-def _rank42(y_, x_, slope_, period_):
-    """The same question with other columns: a dummy for each season (no column of ones then), the row number, the regressors as given."""
-    n_, ob_ = len(y_), ~np.isnan(y_)
-    M_ = [np.eye(period_)[np.arange(n_) % period_]] if period_ else [np.ones((n_, 1))]
-    M_ = np.column_stack(M_ + [np.arange(n_)[:, None]] * slope_ + ([x_] if x_ is not None else []))[ob_]
-    return np.linalg.matrix_rank(M_ / np.maximum(np.linalg.norm(M_, axis=0), 1e-300), tol=1e-7) < M_.shape[1]
+_many42 = pd.DataFrame({f"m{j_:02d}": (np.arange(90) == d_).astype(float) for j_, d_ in enumerate((0, 1, 40, 41, 42, 88, 89))}).assign(walk=_two42[:, 0])
+check("v2.12.42, review r5: that refusal names the columns in both functions, the first five of seven; and y with no value at all is told of y, also when exog has a NaN",
+      all(_says42("in columns 'm00', 'm01', 'm02', 'm03', 'm04' and 2 more (a dummy of a date", f_, _end42, *a_, exog=_many42)
+          and _says42("in columns 'm05', 'm06' (a dummy", f_, _end42, *a_, exog=_many42[["walk", "m05", "m06"]])
+          and _says42("y is constant (or has fewer than two observed values)", f_, np.full(90, np.nan), *a_, exog=np.where(np.arange(90) == 3, np.nan, _two42[:, 0]))
+          for f_, a_ in ((ss.unobserved_components, ()), (ss.level_change, (5, 80)))))
+
+
+def _free42(y_, x_, slope_, period_):
+    """What can change with the fit at the observed dates the same, by another route: other columns (a dummy for each season and no column of ones, the row number, the
+    regressors as given), and a quantity is fixed by the data when its row adds nothing to the rank of those columns."""
+    n_, ob_, p_ = len(y_), ~np.isnan(y_), max(period_, 1)
+    M_ = np.column_stack([np.eye(p_)[np.arange(n_) % p_]] + [np.arange(n_)[:, None]] * slope_ + ([x_] if x_ is not None else []))[ob_]
+    g_ = np.linalg.norm(M_, axis=0) + (np.linalg.norm(M_, axis=0) == 0)                    # a season never observed has a column of zeros
+    I_, rank_ = np.eye(M_.shape[1]), lambda A_: np.linalg.matrix_rank(A_, tol=1e-7)
+    free_ = lambda f_: bool(rank_(np.vstack([M_ / g_, f_ / g_ / np.linalg.norm(f_ / g_)])) > rank_(M_ / g_))  # noqa: E731
+    first_ = np.where(np.arange(len(I_)) < p_, 1 / p_, 0.0)                                # the level at the first date: the mean over the seasons, regressors at zero
+    last_ = first_ + ((n_ - 1) * I_[p_] if slope_ else 0)
+    return (["the level"] * (free_(first_) or free_(last_)) + ["the slope"] * (slope_ and free_(I_[p_]))
+            + ["the seasonal pattern"] * (period_ > 0 and any(free_(I_[j_] - first_) for j_ in range(period_)))
+            + [f"the coefficient of 'x{j_ + 1}'" for j_ in range(0 if x_ is None else x_.shape[1]) if free_(I_[p_ + slope_ + j_])])
 
 
 _g42r, _agree42 = np.random.default_rng(4215), []
-for _i in range(400):
+for _i in range(500):
     _nn, _pp, _sl = int(_g42r.integers(14, 40)), int(_g42r.choice([0, 4, 7])), bool(_g42r.integers(2))
     _yy = np.where(_g42r.random(_nn) < _g42r.choice([0.1, 0.5]), np.nan, _g42r.normal(size=_nn))
-    _cand = [_g42r.normal(3, 1, _nn), 2.0 * np.arange(_nn) + 5, (np.arange(_nn) % 4 == 1).astype(float), (np.arange(_nn) % 7 == 2).astype(float), np.arange(_nn) ** 2.0]
-    _xx = np.column_stack([_cand[j_] for j_ in _g42r.choice(5, int(_g42r.integers(1, 3)), replace=False)]) if _g42r.random() < 0.7 else None
+    _tt = np.arange(_nn)
+    _cand = [_g42r.normal(3, 1, _nn), 2.0 * _tt + 5, (_tt % 4 == 1).astype(float), (_tt % 7 == 2).astype(float), _tt ** 2.0, np.cos(np.pi * _tt / 2), (_tt % 7 == 2) * 1.0 - (_tt % 7 == 5)]
+    _xx = np.column_stack([_cand[j_] for j_ in _g42r.choice(7, int(_g42r.integers(1, 4)), replace=False)]) if _g42r.random() < 0.8 else None
     _ob = ~np.isnan(_yy)
     if _ob.sum() < 4 or (_xx is not None and (np.ptp(_xx[_ob], axis=0) == 0).any()):
         continue
-    _agree42.append((_rank42(_yy, _xx, _sl, _pp), _try41(lambda: ss._uc_apart(_xx, np.isnan(_yy), "local linear trend" if _sl else "constant", _pp) != "")))
-check("v2.12.42, review r4: whether the dates tell the level, the slope, the seasonal pattern and the coefficients apart, in 400 random designs (the ones with a column that does not "
-      "move left out), against the rank of other columns for the same model; both answers come up in 60 or more of them",
-      len(_agree42) > 300 and all(a_ == b_ for a_, b_ in _agree42) and 60 <= sum(a_ for a_, _ in _agree42) <= len(_agree42) - 60, (len(_agree42), sum(a_ for a_, _ in _agree42)))
+    _agree42.append((_free42(_yy, _xx, _sl, _pp), _try41(lambda: ss._uc_apart(_xx, np.isnan(_yy), "local linear trend" if _sl else "constant", _pp,
+                                                                              [f"x{j_ + 1}" for j_ in range(0 if _xx is None else _xx.shape[1])]))))
+_kinds42 = {" ".join(w_[:-4] if "coef" in w_ else w_ for w_ in a_) for a_, _ in _agree42}
+check("v2.12.42, reviews r4 and r5: what the dates do not determine among the level, the slope, the seasonal pattern and each coefficient, by name, in 500 random designs (the ones with a "
+      "column that does not move left out), against the rank of other columns for the same model; 60 or more designs of each answer, and among the ones with a name, 10 or more where the "
+      "level is not in it, and as many where a coefficient is not", len(_agree42) > 300 and all(a_ == b_ for a_, b_ in _agree42)
+      and 60 <= sum(bool(a_) for a_, _ in _agree42) <= len(_agree42) - 60 and sum(bool(a_) and "the level" not in a_ for a_, _ in _agree42) >= 10
+      and sum("the level" in a_ and not any("coef" in w_ for w_ in a_) for a_, _ in _agree42) >= 10 and len(_kinds42) >= 8,
+      (len(_agree42), sum(bool(a_) for a_, _ in _agree42), sum(a_ != b_ for a_, b_ in _agree42), _kinds42, [q_ for q_ in _agree42 if q_[0] != q_[1]][:3]))
 _line42x, _mon42 = 3.0 * np.arange(90) + 5, (np.arange(90) % 4 == 2).astype(float)
 _hole42 = np.where(np.arange(90) % 4 == 1, np.nan, _end42)
-_ap42 = lambda r_: [(w_["level"], w_["message"].split(" do not tell ")[1].split(" apart")[0]) for w_ in r_["warnings"] if w_["message"].startswith("the dates where y has a value do not tell ")] if r_ else None  # noqa: E731
-_got42 = {nm_: _ap42(_uc42(y_, **k_)) for nm_, y_, k_ in (
+_wave42 = np.column_stack([np.sin(np.pi * np.arange(90) / 2), np.cos(np.pi * np.arange(90) / 2)])
+_join42 = np.column_stack([_two42[:, 0], _line42x - _two42[:, 0]])                          # neither is a line; their sum is
+_long42 = np.cumsum(np.random.default_rng(4217).normal(0, 0.3, 130)) + np.random.default_rng(4218).normal(size=130)
+_apw42 = lambda r_: [w_ for w_ in r_["warnings"] if w_["message"].startswith("the dates where y has a value do not determine ")]  # noqa: E731
+_ap42 = lambda r_: [(w_["level"], w_["message"].split(" do not determine ")[1]) for w_ in _apw42(r_)] if r_ else None  # noqa: E731
+_des42 = {nm_: _uc42(y_, **k_) for nm_, y_, k_ in (
     ("constant, season never seen", _hole42, {"trend": "constant", "seasonal": 4, "stochastic_seasonal": False}), ("moving seasonal, season never seen", _hole42, {"seasonal": 4}),
     ("local level, season never seen", _hole42, {"seasonal": 4, "stochastic_seasonal": False}), ("constant, dummy of a season", _end42, {"trend": "constant", "seasonal": 4, "exog": _mon42}),
     ("slope, line", _end42, {"trend": "local linear trend", "exog": _line42x}), ("drift, line", _end42, {"trend": "local level with drift", "exog": _line42x}),
-    ("smooth, line", _end42, {"trend": "smooth trend", "exog": _line42x}),
+    ("smooth, line", _end42, {"trend": "smooth trend", "exog": _line42x}), ("slope, line that is zero halfway", _end42, {"trend": "local linear trend", "exog": np.arange(90) - 44.5}),
+    ("slope, a line but for a millionth", _end42, {"trend": "local linear trend", "exog": _line42x + np.random.default_rng(4220).normal(0, 1e-6, 90)}),
+    ("slope, two that make a line", _end42, {"trend": "local level with drift", "exog": _join42}),
+    ("season never seen and a walk", _hole42, {"seasonal": 4, "stochastic_seasonal": False, "exog": _two42[:, 0]}), ("waves of the season", _end42, {"seasonal": 4, "stochastic_seasonal": False, "exog": _wave42}),
+    ("latent AR, dummy of a month, 130 dates", _long42, {"ar": 1, "seasonal": 12, "exog": (np.arange(130) % 12 == 0).astype(float)}),
     ("local level, line", _end42, {"exog": _line42x}), ("constant, dummy with no seasonal", _end42, {"trend": "constant", "exog": _mon42}), ("slope, two", _end42, {"trend": "local linear trend", "exog": _two42}),
     ("slope and seasonal", _end42, {"trend": "local linear trend", "seasonal": 4}), ("slope, square", _end42, {"trend": "local linear trend", "exog": _line42x ** 2}),
     ("slope, almost a line", _end42, {"trend": "local linear trend", "exog": _line42x + np.random.default_rng(4216).normal(0, 0.5, 90)}))}
-_lv42, _ls42, _lr42 = "the level", "the seasonal pattern", "the regressors"
+_got42 = {k_: _ap42(r_) for k_, r_ in _des42.items()}
+_lv42, _ls42, _lr42 = "the level", "the seasonal pattern", "the coefficient of 'x1'"
 _exp42 = {"constant, season never seen": f"{_lv42} and {_ls42}", "moving seasonal, season never seen": f"{_lv42} and {_ls42}", "local level, season never seen": f"{_lv42} and {_ls42}",
           "constant, dummy of a season": f"{_lv42}, {_ls42} and {_lr42}", "slope, line": f"{_lv42}, the slope and {_lr42}", "drift, line": f"{_lv42}, the slope and {_lr42}",
-          "smooth, line": f"{_lv42}, the slope and {_lr42}"}
-check("v2.12.42, review r4: then unobserved_components gives one WARNING, in every model, with the names of what is not told apart (a season never observed, the dummy of a season next to "
-      "the seasonal, a straight line next to a slope), and none when the same regressor is next to nothing that reproduces it", _got42 == {k_: [("warning", _exp42[k_])] if k_ in _exp42 else [] for k_ in _got42}, _got42)
+          "smooth, line": f"{_lv42}, the slope and {_lr42}", "slope, line that is zero halfway": f"{_lv42}, the slope and {_lr42}", "slope, a line but for a millionth": f"{_lv42}, the slope and {_lr42}", "slope, two that make a line": f"{_lv42}, the slope, {_lr42} and the coefficient of 'x2'",
+          "season never seen and a walk": f"{_lv42} and {_ls42}", "waves of the season": f"{_ls42}, {_lr42} and the coefficient of 'x2'",
+          "latent AR, dummy of a month, 130 dates": f"{_lv42}, {_ls42} and {_lr42}"}
+check("v2.12.42, reviews r4 and r5: then unobserved_components gives one WARNING, in every model, with the names of what is not determined (a season never observed, the dummy of a season "
+      "next to the seasonal, also with a latent AR and 130 dates, a straight line next to a slope, two regressors that only together are one), and none when the same regressor is next to "
+      "nothing that reproduces it", _got42 == {k_: [("warning", _exp42[k_] + ": other values of them fit y equally well")] if k_ in _exp42 else [] for k_ in _got42}, _got42)
+_still42w = _uc42(_end42, seasonal=4, stochastic_seasonal=False)
+check("v2.12.42, review r5: what to do is said word for word; and what the WARNING does not name is the same without the regressors that caused it: the level next to the two waves of the "
+      "season stays within a hundredth of its standard error, and the coefficient of a walk, with a season never observed, is that of the seasons as dummies by least squares at those variances",
+      all(w_["action"] == ("report none of these from this fit, nor a band or a standard error of them (what is not named here is not affected). A season that is never observed, a regressor "
+                           "that the seasonal pattern reproduces and, in a model with a slope, a regressor that is a straight line have this effect: fit without the seasonal, without the "
+                           "slope or without that regressor, or get the dates that are missing") for k_ in _exp42 for w_ in _apw42(_des42[k_]))
+      and _try41(lambda: np.abs(_des42["waves of the season"]["states"]["level_smoothed"] - _still42w["states"]["level_smoothed"]).max()
+                 <= 1e-2 * _still42w["states"]["level_smoothed_se"].min())
+      and _try41(lambda: close(_des42["season never seen and a walk"]["table"].loc["beta.x1", "estimate"], _gls42(
+          _des42["season never seen and a walk"], _hole42, np.column_stack([np.eye(4)[np.arange(90) % 4][:, [0, 2, 3]], _two42[:, 0]]))[0], 1e-2)))
+_settle42 = "settle first what the warning on the dates where y has a value says, and read the bands of the fit that comes out of it"
+check("v2.12.42, review r5: with a constant level and that WARNING the NOTICE on the bands sends to it and does not say that least squares gives the level; without it, it does",
+      _try41(lambda: [[w_["action"] for w_ in r_["warnings"] if w_["message"].startswith("the bands of the states")] for r_ in (
+          _uc42(_end42, trend="constant", seasonal=4, stochastic_seasonal=False, exog=40 * _mon42), _uc42(_end42, trend="constant", seasonal=4, stochastic_seasonal=False, exog=_two42))]
+          == [[_settle42], [_ACT42c]]))
+_sd42 = []
+for _i, _tr in enumerate(("local linear trend", "local linear trend", "smooth trend", "local level with drift", "local level")):
+    _g = np.random.default_rng([4219, _i])                                                  # a year with four decimals: almost a straight line, and no effect
+    _yy = 100 + 0.3 * np.arange(120) + np.cumsum(_g.normal(0, 0.3, 120)) + _g.normal(size=120)
+    _xx = np.round(2011 + np.arange(120) / 12, 4)
+    _r = _uc42(_yy, trend=_tr, exog=_xx)
+    _sd42.append(_try41(lambda: float(_r["table"].loc["beta.x1", "se"] / _gls42(_r, _yy, np.column_stack([np.ones(120)] + [np.arange(120) / 120] * (_tr != "local level") + [_xx - _xx.mean()]))[1])))
+check("v2.12.42, review r5: the standard error of the coefficient of a regressor with a trend is that of generalized least squares on dense matrices at the same variances (0.8 to 1.25 of "
+      "it) in five series, with a variance at zero too (the pseudo-inverse of the information left it at 1e-11 of that, with p = 0)", all(0.8 <= q_ <= 1.25 for q_ in _sd42), _sd42)
 check("v2.12.42, review r2: in both functions, an infinite value or a text in exog is refused also where y has no value, a constant column is refused at any value "
       "(the SD of 0.07 repeated is not zero), with and without NaN, one that moves by a billionth of its size is not, and an array with other rows is told of the reindex",
       _yp.isna().iloc[30] and all(_wrong42), _wrong42)
