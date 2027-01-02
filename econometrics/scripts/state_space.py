@@ -325,9 +325,10 @@ def unobserved_components(y, trend: str = "local level", ar: int = 0, seasonal: 
               coefficients the AR and noise variances are weakly identified (warning).
     seasonal: period of a seasonal component (12 monthly, 4 quarterly), or None; stochastic_seasonal=False fixes it.
     exog    : regressors (DataFrame, Series or array; same rows as y, aligned on y's index when both have one; no
-              missing value where y has one: since v2.12.42 a NaN where y is NaN is accepted, and does not enter the
-              likelihood); each
-              column is divided by its SD before fitting and the coefficient converted back.
+              missing value where y has one: since v2.12.42 a NaN where y is NaN is accepted, and no number that
+              stands there is used); each column is divided by its SD before fitting and the coefficient converted
+              back. A value thousands of SDs from the rest at a date where y has a value, with a dummy of its date,
+              can stop the search where it starts: make y NaN at that date instead.
     Initialization: exact diffuse (Durbin and Koopman). y is divided by the SD of its first differences before
     fitting and the results are converted back: statsmodels' defaults are not scale equivariant (on the Nile they
     give 15078 and 1479, on the Nile x 1000 variances of 17041 and 10157 in the original units, with converged =
@@ -355,8 +356,8 @@ def unobserved_components(y, trend: str = "local level", ar: int = 0, seasonal: 
     that is a random walk it held in 58% to 91% with n = 40 and 80 and in 72% to 93% with n = 200. Other regressors can
     be far worse (last date): with a step, a dummy of 0 and 1, in 45% to 62% with n = 80 and 60% to 70% with n = 200;
     with one whose mean is 20 times its SD, in 30% and 46%. So with regressors the NOTICE always comes, also with
-    trend="constant": there, with no latent AR, least squares gives the level with its SE (with a latent AR it does
-    not). Not covered by the NOTICE: a level that moves much more than the error. With a ratio of 10 the band held in
+    trend="constant": there, with no latent AR and no seasonal or a fixed one, least squares gives the level with its SE (with a
+    latent AR or a seasonal that moves it does not). Not covered by the NOTICE: a level that moves much more than the error. With a ratio of 10 the band held in
     62% to 81% (79% to 81% with n = 200), because the variance of the error is then often estimated at zero or is
     imprecise; the function says so in a finding of its own ("sigma2.irregular").
     The interval of the smoothed level (v2.12.42): with trend="local level", ar=0 and no seasonal or a fixed one
@@ -477,7 +478,8 @@ def unobserved_components(y, trend: str = "local level", ar: int = 0, seasonal: 
                              "is accepted only at a date where y has no value")
         xsd = np.std(X, axis=0)
         if _lc_constant(X).any():
-            raise ValueError("an exog column is constant: the level already holds the mean; drop it")
+            raise ValueError("an exog column is constant: the level already holds the mean; drop it (if it does move, by less "
+                             f"than {_LC_FLAT:.0e} of its size, subtract its mean first)")
         Z = (X - X.mean(axis=0)) / xsd                   # centred and scaled: the level absorbs a constant
         sv_ = np.linalg.svd(Z, compute_uv=False)
         if sv_[-1] < 1e-6 * sv_[0]:
@@ -787,7 +789,7 @@ def unobserved_components(y, trend: str = "local level", ar: int = 0, seasonal: 
         known = "variances and the coefficients of the regressors" if xnames else "variances"
         measured = (". In simulated local levels with one regressor that is a random walk, the 95% band of the smoothed level (with "
                     "the regressor at zero) held the true level in 58% to 91% of series with 40 and 80 observations and in 72% to "
-                    "93% with 200. With other regressors it can hold in far less: with a step (a dummy of 0 and 1), in 45% to 62% with 80 and "
+                    "93% with 200. With other regressors it can hold in far less (last date): with a step (a dummy of 0 and 1), in 45% to 62% with 80 and "
                     "60% to 70% with 200; with one whose mean is 20 times its standard deviation, in 30% and 46%. With a slope or a latent AR it was not measured" if xnames else None)
         warns.append(_finding(
             "notice", f"the bands of the states (the columns that end in _se) treat the estimated {known} as known"
@@ -797,8 +799,8 @@ def unobserved_components(y, trend: str = "local level", ar: int = 0, seasonal: 
             "seasonal of period 12 in the model: 79% to 94% and 93% to 95%. With a slope or a latent AR it was not measured"),
             # a constant level and no latent AR is a regression: least squares has the covariance of the level and the coefficients
             "read the band of the level as too narrow, and say so when it carries the conclusion: with a constant level and no latent "
-            "AR, least squares of y on a constant, the regressors and the contrasts of a fixed seasonal gives the same level with its "
-            "standard error" if trend == "constant" and not ar and not (seasonal and stochastic_seasonal) else
+            "AR, least squares of y on a constant, the regressors and, with a fixed seasonal, contrasts that add up to zero over the "
+            "seasons gives the same level with its standard error" if trend == "constant" and not ar and not (seasonal and stochastic_seasonal) else
             "read each band as too narrow, and say so when a band carries the conclusion: the interval of the smoothed level, which "
             "does not treat the variances as known, could not be computed here (the next finding says why)" if band_why else
             ("for the smoothed level at each date give the interval of the columns level_smoothed_ci_low and "
@@ -864,6 +866,7 @@ _LC_PASSES = 5                   # passes over the grid, each on the window that
 _LC_DROP = 20.0                  # log-weight this far below the largest: outside the next window
 _LC_SPAN = 12                    # grid points inside that window for the grid to be fine enough
 _LC_INFO = 0.5                   # below this share of the model's variance removed by the data, a NOTICE
+_LC_FLAT = 1e-10                 # a column of exog that moves by less than this share of its size is constant (v2.12.42)
 _LC_NOINFO = 1e-9                # an information below this is zero up to rounding: nothing is detectable (v2.12.42)
 _LC_POWER = 0.8                  # the power that "detectable" aims at; measured: 72% to 79% (M2b)
 _LC_EXACT = 1e5 * float(np.finfo(float).eps)   # 2.2e-11: relative size below which what the fixed part of the model leaves of
@@ -1039,18 +1042,25 @@ def _lc_left(yz: np.ndarray, X, miss):
 
 
 def _lc_unused(Xd, X: np.ndarray, miss: np.ndarray) -> np.ndarray:
-    """A regressor does not enter the model where y has no value: a NaN there takes the mean of the column (v2.12.42)."""
-    gap = Xd.isna().to_numpy() & miss[:, None]
-    X = X.copy() if gap.any() else X                   # never the caller's own array
-    for j in np.flatnonzero(gap.any(axis=0) & ~gap.all(axis=0)):
-        X[gap[:, j], j] = X[~gap[:, j], j].mean()
-    return X
+    """A regressor does not enter the model where y has no value, so what stands there must not enter anything: a number, a
+    code for a missing value or a NaN gives way to the mean of the column at the other dates. Left there, it entered the
+    scale of the column: with -9999 in six dates of a rate the optimizer stopped where it started, a coefficient of 0.7
+    for 99, converged and with no warning (v2.12.42, review r3). Left as they are: infinite values and text, which are
+    refused, and the finite values of a column that does not move where y has a value, which is not identified and is told later."""
+    nan, out = Xd.isna().to_numpy(), np.array(X)       # never the caller's own array
+    for j in range(X.shape[1]):
+        seen = X[~miss, j]
+        here = miss & (nan[:, j] | (np.isfinite(X[:, j]) & (not np.isfinite(seen).all() or np.ptp(seen) > 0)))
+        out[here, j] = seen.mean()
+    return out
 
 
 def _lc_constant(X: np.ndarray) -> np.ndarray:
     """Columns that do not move but for rounding: the SD of 0.07 repeated is 1e-17 and not zero, and a column divided by
-    it gave a level of 1e13 (v2.12.42, review r2)."""
-    return np.ptp(X, axis=0) <= 1e-14 * np.abs(X).max(axis=0)
+    it gave a level of 1e13 (v2.12.42, review r2). A constant that comes out of a calculation (the growth rate of an index
+    that grows at a fixed rate) moves by 1e-14 to 1e-11 of its size, and there the coefficient of a column that does move
+    is not exact either (review r3)."""
+    return np.ptp(X, axis=0) <= _LC_FLAT * np.abs(X).max(axis=0)
 
 
 def _lc_contrasts(n: int, period: int) -> np.ndarray:
@@ -1487,7 +1497,8 @@ def level_change(y, start, end, seasonal: int | None = None, exog=None, stochast
                              "is accepted only at a date where y has no value")
         xsd = np.std(X, axis=0)
         if _lc_constant(X).any():
-            raise ValueError("an exog column is constant: the level already holds the mean; drop it")
+            raise ValueError("an exog column is constant: the level already holds the mean; drop it (if it does move, by less "
+                             f"than {_LC_FLAT:.0e} of its size, subtract its mean first)")
         shift = X.mean(axis=0) / xsd                    # what the centring takes from the level, per unit of each coefficient
         X = (X - X.mean(axis=0)) / xsd
         sv_ = np.linalg.svd(X, compute_uv=False)
