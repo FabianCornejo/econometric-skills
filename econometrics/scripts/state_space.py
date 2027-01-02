@@ -324,9 +324,9 @@ def unobserved_components(y, trend: str = "local level", ar: int = 0, seasonal: 
     ar      : order of a latent stationary AR component (0 = none). AR(p) + noise is an ARMA(p, p): with low AR
               coefficients the AR and noise variances are weakly identified (warning).
     seasonal: period of a seasonal component (12 monthly, 4 quarterly), or None; stochastic_seasonal=False fixes it.
-    exog    : regressors (DataFrame, Series or array; same rows as y, aligned on y's index when both have one; no
-              missing value where y has one: since v2.12.42 a NaN where y is NaN is accepted, and no number that
-              stands there is used); each column is divided by its SD before fitting and the coefficient converted
+    exog    : regressors (DataFrame, Series or array; same rows as y, aligned on y's index when both have one; no missing value where y has one: since v2.12.42 a NaN where y is NaN is
+              accepted, no number that stands there is used, and a column that does not move, or repeats another, at the
+              dates where y has a value is refused); each column is divided by its SD before fitting and the coefficient converted
               back. A value thousands of SDs from the rest at a date where y has a value, with a dummy of its date,
               can stop the search where it starts: make y NaN at that date instead.
     Initialization: exact diffuse (Durbin and Koopman). y is divided by the SD of its first differences before
@@ -378,6 +378,9 @@ def unobserved_components(y, trend: str = "local level", ar: int = 0, seasonal: 
     less often. For the change between two dates level_change gives an interval; two of these do not. It uses the whole
     sample (a description of the past; at the last date it is also the interval of the filtered level).
     used["level_interval"] says how the two columns were made or why they are NaN; None: the model has no such columns.
+    Identification (v2.12.42): a WARNING, in every model, when the dates where y has a value do not tell the level, the
+    slope, the seasonal pattern and the coefficients apart (a season never observed, a regressor that the seasonal
+    reproduces, a straight line as regressor next to a slope): the level is then one of many that fit equally well.
     Autocorrelation of the innovations (v2.12.19): the warning comes from "ljung_box_robust_p", the robust
     Ljung-Box of volatility._robust_q on the standardized innovations (each lag with only the pairs of dates that
     are both observed), read against chi2(lags) with nothing discounted for the estimated parameters.
@@ -478,12 +481,13 @@ def unobserved_components(y, trend: str = "local level", ar: int = 0, seasonal: 
                              "is accepted only at a date where y has no value")
         xsd = np.std(X, axis=0)
         if _lc_constant(X).any():
-            raise ValueError("an exog column is constant: the level already holds the mean; drop it (if it does move, by less "
-                             f"than {_LC_FLAT:.0e} of its size, subtract its mean first)")
+            raise ValueError("an exog column is constant at the dates where y has a value (a dummy of a date with no value is one): "
+                             "the level already holds the mean, and the data do not tell its coefficient; drop it (if it does "
+                             f"move, by less than {_LC_FLAT:.0e} of its size, subtract its mean first)")
         Z = (X - X.mean(axis=0)) / xsd                   # centred and scaled: the level absorbs a constant
         sv_ = np.linalg.svd(Z, compute_uv=False)
         if sv_[-1] < 1e-6 * sv_[0]:
-            raise ValueError(f"exog columns are collinear or nearly so (smallest/largest singular value "
+            raise ValueError(f"exog columns are collinear or nearly so at the dates where y has a value (smallest/largest singular value "
                              f"{sv_[-1] / sv_[0]:.1e} of the standardized columns): their coefficients are not "
                              "identified; drop or combine columns (review r2 of v2.9.0, S2-5)")
         xnames = [str(c) for c in Xd.columns]
@@ -635,6 +639,14 @@ def unobserved_components(y, trend: str = "local level", ar: int = 0, seasonal: 
         warns.append(_finding("warning", "the optimizer did not converge (also after a Nelder-Mead restart)",
                               "do not report these estimates: simplify the model (fewer components), check the "
                               "data for breaks and outliers, or give a longer sample"))
+    parts = _uc_apart(X, miss, trend, int(seasonal or 0))
+    if parts:
+        warns.append(_finding(
+            "warning", f"the dates where y has a value do not tell {parts} apart: the level, its band and the coefficients are one of "
+                       "many answers that fit y equally well",
+            "do not report them: a season that is never observed, a regressor that the seasonal pattern reproduces and, in a model "
+            "with a slope, a regressor that is a straight line have this effect; fit without the seasonal, without the slope or "
+            "without that regressor, or get the dates that are missing"))
     for nm in at_zero:
         comp = nm.split(".", 1)[1]
         val = table.loc[nm, "estimate"]
@@ -1045,13 +1057,15 @@ def _lc_unused(Xd, X: np.ndarray, miss: np.ndarray) -> np.ndarray:
     """A regressor does not enter the model where y has no value, so what stands there must not enter anything: a number, a
     code for a missing value or a NaN gives way to the mean of the column at the other dates. Left there, it entered the
     scale of the column: with -9999 in six dates of a rate the optimizer stopped where it started, a coefficient of 0.7
-    for 99, converged and with no warning (v2.12.42, review r3). Left as they are: infinite values and text, which are
-    refused, and the finite values of a column that does not move where y has a value, which is not identified and is told later."""
-    nan, out = Xd.isna().to_numpy(), np.array(X)       # never the caller's own array
+    for 99, converged and with no warning (v2.12.42, review r3); and it hid a column that does not move where y has a
+    value, whose coefficient the data do not tell and which then moved the level by many standard errors (review r4).
+    Infinite values and text stay, and are refused."""
+    out = np.array(X)                                  # never the caller's own array
+    if miss.all():
+        return out                                     # y has no value at all: refused further on
     for j in range(X.shape[1]):
-        seen = X[~miss, j]
-        here = miss & (nan[:, j] | (np.isfinite(X[:, j]) & (not np.isfinite(seen).all() or np.ptp(seen) > 0)))
-        out[here, j] = seen.mean()
+        here = miss & (Xd.iloc[:, j].isna().to_numpy() | np.isfinite(X[:, j]))
+        out[here, j] = X[~miss, j].mean() if np.isfinite(X[~miss, j]).all() else np.nan
     return out
 
 
@@ -1059,7 +1073,7 @@ def _lc_constant(X: np.ndarray) -> np.ndarray:
     """Columns that do not move but for rounding: the SD of 0.07 repeated is 1e-17 and not zero, and a column divided by
     it gave a level of 1e13 (v2.12.42, review r2). A constant that comes out of a calculation (the growth rate of an index
     that grows at a fixed rate) moves by 1e-14 to 1e-11 of its size, and there the coefficient of a column that does move
-    is not exact either (review r3)."""
+    is not exact either (review r3). A small difference of large numbers moves by more, and passes (review r4)."""
     return np.ptp(X, axis=0) <= _LC_FLAT * np.abs(X).max(axis=0)
 
 
@@ -1072,6 +1086,8 @@ def _lc_contrasts(n: int, period: int) -> np.ndarray:
 def _lc_identified(X, miss) -> bool:
     """Whether the level's start, the regressors and the contrasts are told apart at the dates where y is observed."""
     M = np.column_stack([np.ones(int((~miss).sum())), X[~miss]])
+    if M.shape[0] < M.shape[1]:
+        return False
     norms = np.linalg.norm(M, axis=0)
     sv_ = np.linalg.svd(M / np.where(norms > 0, norms, 1.0), compute_uv=False) if (norms > 0).all() else np.zeros(1)
     return bool(sv_[-1] >= 1e-6 * max(sv_[0], 1e-300))
@@ -1238,9 +1254,8 @@ def _lc_quantiles(p: float, centre: np.ndarray, scale: np.ndarray, w: np.ndarray
 
 _UC_NO_INTERVAL = {              # what to do for each reason that _uc_level_interval gives (v2.12.42)
     "the observed dates do not tell the level, the seasonal pattern and the regressors apart":
-        "a season that is never observed, or a regressor that the seasonal pattern reproduces, leaves the level undefined; a regressor "
-        "that does not move at the dates where y has a value, or two that are the same there, leave their coefficients undefined: fit "
-        "without the seasonal or without that regressor, or get the dates that are missing",
+        "a season that is never observed, or a regressor that the seasonal pattern reproduces, leaves the level undefined: fit without "
+        "the seasonal or without that regressor, or get the dates that are missing",
     "the fixed part of the model reproduces y up to rounding":
         "no level is left to estimate: check that exog is not y itself or made from it, and that y has no value many orders of magnitude "
         "larger than the rest (with a dummy of its date, its rounding hides all the others)",
@@ -1280,6 +1295,21 @@ def _uc_level_interval(v: np.ndarray, X, period: int, alpha: float):
     # the upper limit as the lower one of the mirror image: 1 - alpha / 2 has the rounding of 1, and with a small alpha the
     # search went round 200 times (review r2)
     return back(_lc_quantiles(alpha / 2, mu, sd, w, P["nu"])), back(-_lc_quantiles(alpha / 2, -mu, sd, w, P["nu"])), None
+
+
+def _uc_apart(X, miss: np.ndarray, trend: str, period: int) -> str:
+    """Whether the dates where y has a value tell apart what has no prior in the model (the first level, the slope, the
+    seasonal pattern, the coefficients): an empty string when they do, or the names of what they do not. Every model with a
+    slope, and every seasonal, fixed or not, starts from an unknown one, so the check is the same for all of them
+    (v2.12.42, review r4: the level came out 7 to 186 standard errors away with nothing said)."""
+    n, slope = len(miss), trend in ("local linear trend", "local level with drift", "smooth trend")
+    cols = ([(np.arange(n) - (n - 1) / 2)[:, None]] if slope else []) + ([_lc_contrasts(n, period)] if period else [])
+    if X is not None:
+        cols.append((X - X[~miss].mean(axis=0)) / np.std(X[~miss], axis=0))
+    if not cols or _lc_identified(np.column_stack(cols), miss):
+        return ""
+    names = ["the level"] + ["the slope"] * slope + ["the seasonal pattern"] * bool(period) + ["the regressors"] * (X is not None)
+    return ", ".join(names[:-1]) + " and " + names[-1]
 
 
 def _uc_spacing(spacing, seasonal) -> list:
@@ -1497,13 +1527,14 @@ def level_change(y, start, end, seasonal: int | None = None, exog=None, stochast
                              "is accepted only at a date where y has no value")
         xsd = np.std(X, axis=0)
         if _lc_constant(X).any():
-            raise ValueError("an exog column is constant: the level already holds the mean; drop it (if it does move, by less "
-                             f"than {_LC_FLAT:.0e} of its size, subtract its mean first)")
+            raise ValueError("an exog column is constant at the dates where y has a value (a dummy of a date with no value is one): "
+                             "the level already holds the mean, and the data do not tell its coefficient; drop it (if it does "
+                             f"move, by less than {_LC_FLAT:.0e} of its size, subtract its mean first)")
         shift = X.mean(axis=0) / xsd                    # what the centring takes from the level, per unit of each coefficient
         X = (X - X.mean(axis=0)) / xsd
         sv_ = np.linalg.svd(X, compute_uv=False)
         if sv_[-1] < 1e-6 * sv_[0]:
-            raise ValueError(f"exog columns are collinear or nearly so (smallest/largest singular value "
+            raise ValueError(f"exog columns are collinear or nearly so at the dates where y has a value (smallest/largest singular value "
                              f"{sv_[-1] / sv_[0]:.1e} of the standardized columns): drop or combine columns")
         xnames = [str(c) for c in Xd.columns]
     if period:                                         # a fixed seasonal is period - 1 regressors with no prior
@@ -1521,9 +1552,8 @@ def level_change(y, start, end, seasonal: int | None = None, exog=None, stochast
         why = ("a season has no observed value. Use a shorter period or give more data. In simulated series of 40 dates "
                "with 15% of them missing and seasonal=12, 1% to 3% of the series had a month with no observed value")
     elif xnames:
-        why = ("at the observed dates a regressor is constant (a pulse at a date with no observed value is one) or "
-               f"the {'seasonal pattern and the ' if period else ''}other regressors reproduce it. Drop it or give more "
-               "data")
+        why = (f"at the observed dates the {'seasonal pattern and the ' if period else ''}other regressors reproduce a regressor. "
+               "Drop it or give more data")
     else:
         why = "give more data"
     unidentified = "level_change: these data do not identify the model: " + why
