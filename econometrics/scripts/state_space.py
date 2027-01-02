@@ -325,7 +325,8 @@ def unobserved_components(y, trend: str = "local level", ar: int = 0, seasonal: 
               coefficients the AR and noise variances are weakly identified (warning).
     seasonal: period of a seasonal component (12 monthly, 4 quarterly), or None; stochastic_seasonal=False fixes it.
     exog    : regressors (DataFrame, Series or array; same rows as y, aligned on y's index when both have one; no
-              missing values); each column is divided by its SD before fitting and the coefficient converted back.
+              missing value where y has one: since v2.12.42 a NaN where y is NaN is accepted, and is not used); each
+              column is divided by its SD before fitting and the coefficient converted back.
     Initialization: exact diffuse (Durbin and Koopman). y is divided by the SD of its first differences before
     fitting and the results are converted back: statsmodels' defaults are not scale equivariant (on the Nile they
     give 15078 and 1479, on the Nile x 1000 variances of 17041 and 10157 in the original units, with converged =
@@ -350,7 +351,9 @@ def unobserved_components(y, trend: str = "local level", ar: int = 0, seasonal: 
     seasonal of period 12 in the data and in the model, 79% to 94% and 93% to 95%. Models with a slope or a latent
     AR: not measured. With regressors (v2.12.42) the smoother takes their coefficients as known too, and the band of the
     level, which is the level with the regressors at zero, is too narrow in long series as well: with one regressor that
-    is a random walk it held in 58% to 91% with n = 40 and 80 and in 72% to 93% with n = 200, so the NOTICE always comes.
+    is a random walk it held in 58% to 91% with n = 40 and 80 and in 72% to 93% with n = 200, and the further a regressor
+    is from zero the less: with one whose mean is 20 times its SD, in 30% (n = 80) and 46% (n = 200; last date). So with
+    regressors the NOTICE always comes, also with trend="constant", where least squares gives the SE of the level.
     Not covered by the NOTICE: a level that moves much more than the error. With a ratio of 10 the band held in
     62% to 81% (79% to 81% with n = 200), because the variance of the error is then often
     estimated at zero or is imprecise; the function says so in a finding of its own ("sigma2.irregular").
@@ -360,13 +363,15 @@ def unobserved_components(y, trend: str = "local level", ar: int = 0, seasonal: 
     t (the first level, the coefficients, the seasonal pattern and the error variance integrated out), and the interval
     is the equal-tailed one of the mixture over the ratio, with a half-Cauchy(0, 1) prior on its square root. It is the
     interval of the same level as "level_smoothed" (regressors at zero, averaged over the seasons), which stays the
-    estimate at the most likely variances and need not be at the centre. Measured (1000 series in each of 36 designs:
+    estimate at the most likely variances and need not be at the centre, nor always inside. Measured (1000 series in each of 36 designs:
     the level alone, with 15% of the dates missing, with a fixed seasonal of 12, with one regressor that is a random
     walk; n = 40, 80, 200; ratio 0.01, 0.1, 1; at the first, the middle and the last date; alpha 0.05): it held the true
     level in 91% to 98% of series, and its median width was 0.97 to 1.51 times that of someone who knew the variances. With
     t(5) errors, 93% to 95%; with a ratio of 10, 93% to 97%. It fails when the model does: with a measurement error that is an
-    AR(1) of 0.5 it held in 72% to 76%, so read the innovation checks first. It is for one date at a time: the whole path is
-    inside less often. For the change between two dates level_change gives an interval; two of these do not. It uses the
+    AR(1) of 0.5 it held in 72% to 76%, and with a level that drifts by one SD of the error per date in 49% to 69% (a slope
+    belongs in the model then). Read the innovation checks first, but one that does not reject is no proof: with that AR(1)
+    the WARNING came in 6% to 32% of series (n = 40 to 200; 83% with 500) and the interval held as little without it. One date at a time: the
+    whole path is inside less often. For the change between two dates level_change gives an interval; two of these do not. It uses the
     whole sample (a description of the past; at the last date it is also the interval of the filtered level).
     used["level_interval"] says how the two columns were made or why they are NaN; None: the model has no such columns.
     Autocorrelation of the innovations (v2.12.19): the warning comes from "ljung_box_robust_p", the robust
@@ -451,7 +456,8 @@ def unobserved_components(y, trend: str = "local level", ar: int = 0, seasonal: 
             Xd = pd.DataFrame(Xa, index=ys.index)
             Xd.columns = [f"x{i + 1}" for i in range(Xd.shape[1])]
         if len(Xd) != n_obs:
-            raise ValueError("exog must have the same number of rows as y")
+            raise ValueError("exog must have the same number of rows as y (when y was reindexed to put dates back, reindex exog "
+                             "too, exog.reindex(y.index): a NaN in exog where y has no value is accepted, and is not used)")
         for c_ in Xd.columns:
             if Xd[c_].dtype.kind in "mMcSUV" or isinstance(Xd[c_].dtype, pd.DatetimeTZDtype):
                 raise ValueError(f"exog column {c_!r} is not a real number (dates, durations, complex or text): "
@@ -461,9 +467,10 @@ def unobserved_components(y, trend: str = "local level", ar: int = 0, seasonal: 
             raise ValueError("exog and y have different indexes: align them (exog.reindex(y.index)) so that each "
                              "regressor is matched to its own date")
         X = Xd.apply(pd.to_numeric, errors="coerce").to_numpy(dtype=float)
+        X = _lc_unused(Xd, X, miss)
         if not np.isfinite(X).all():
             raise ValueError("exog has missing, non-numeric or infinite values: the model needs every regressor at "
-                             "every date")
+                             "every date where y has a value")
         xsd = np.std(X, axis=0)
         if (xsd <= 0).any():
             raise ValueError("an exog column is constant: the level already holds the mean; drop it")
@@ -769,14 +776,15 @@ def unobserved_components(y, trend: str = "local level", ar: int = 0, seasonal: 
     # that left no cell under 92.5% among the series it does not flag, in two sets of 12,000 series
     state_var = [nm for nm in names if nm.startswith("sigma2.") and nm != "sigma2.irregular"]
     loose = [nm for nm in state_var if nm in at_zero or nm in imprecise]
-    if state_var and (n_eff < _BAND_MIN_N or loose or xnames):
+    if xnames or (state_var and (n_eff < _BAND_MIN_N or loose)):
         why = ([f"the likelihood has {n_eff} observations, fewer than {_BAND_MIN_N}"] if n_eff < _BAND_MIN_N else []) + \
               ([f"{', '.join(loose)} {'is' if len(loose) == 1 else 'are'} at zero or imprecise"] if loose else [])
         # v2.12.42 (claude/medicoes-v2.12.42.md, M2): the smoother takes the coefficients of exog as known too
         known = "variances and the coefficients of the regressors" if xnames else "variances"
         measured = (". In simulated local levels with one regressor that is a random walk, the 95% band of the smoothed level (with "
                     "the regressor at zero) held the true level in 58% to 91% of series with 40 and 80 observations and in 72% to "
-                    "93% with 200; with a slope or a latent AR it was not measured" if xnames else None)
+                    "93% with 200; the further the regressor is from zero the less: with one whose mean is 20 times its standard "
+                    "deviation, in 30% with 80 and 46% with 200. With a slope or a latent AR it was not measured" if xnames else None)
         warns.append(_finding(
             "notice", f"the bands of the states (the columns that end in _se) treat the estimated {known} as known"
             + (", and " + " and ".join(why) if why else "") + (measured or ". In simulated local levels in that case, the 95% band of the smoothed level at the "
@@ -785,7 +793,10 @@ def unobserved_components(y, trend: str = "local level", ar: int = 0, seasonal: 
             "seasonal of period 12 in the model: 79% to 94% and 93% to 95%. With a slope or a latent AR it was not measured"),
             ("for the smoothed level at each date give the interval of the columns level_smoothed_ci_low and "
              "level_smoothed_ci_high, which does not treat the variances as known (at the last date the filtered level is the "
-             "smoothed one); read the _se columns of every other date or state as too narrow" if covered and band_why is None else
+             "smoothed one); the filtered level of an earlier date and every other state have no such interval: read their _se "
+             "as too narrow" if covered and band_why is None else
+             "read each band as too narrow, and say so when a band carries the conclusion: the interval of the smoothed level, which "
+             "does not treat the variances as known, could not be computed here (the next finding says why)" if band_why else
              "read each band as too narrow, and say so when a band carries the conclusion: no column of this model corrects it. "
              "With a local level, no latent AR and a seasonal that is fixed (stochastic_seasonal=False) the function gives an "
              "interval of the smoothed level that does not treat the variances as known")
@@ -793,8 +804,8 @@ def unobserved_components(y, trend: str = "local level", ar: int = 0, seasonal: 
             "seasonal and regressors)"))
     if band_why:
         warns.append(_finding("notice", f"the interval of the smoothed level was not computed (level_smoothed_ci_low and _ci_high are NaN): "
-                                        f"{band_why}", "give more data or drop what the data do not identify; until then do "
-                                                       "not read the _se columns as an interval of the level"))
+                                        f"{band_why}", _UC_NO_INTERVAL.get(band_why, _UC_NO_INTERVAL[""])
+                              + "; do not read the _se columns as an interval of the level"))
     used = {"trend": trend, "ar": ar, "seasonal": seasonal, "stochastic_seasonal": bool(stochastic_seasonal),
             "exog": xnames, "scale": s, "exog_scale": [float(x) for x in xsd],
             "initialization": "exact diffuse", "n_obs": n_obs, "n_missing": int(miss.sum()), "n_diffuse": n_diffuse,
@@ -1019,6 +1030,15 @@ def _lc_left(yz: np.ndarray, X, miss):
     return left, coef, float(np.linalg.norm(left)) / size
 
 
+def _lc_unused(Xd, X: np.ndarray, miss: np.ndarray) -> np.ndarray:
+    """A regressor does not enter the model where y has no value: a NaN there takes the mean of the column (v2.12.42)."""
+    gap = Xd.isna().to_numpy() & miss[:, None]
+    X = X.copy() if gap.any() else X                   # never the caller's own array
+    for j in np.flatnonzero(gap.any(axis=0) & ~gap.all(axis=0)):
+        X[gap[:, j], j] = X[~gap[:, j], j].mean()
+    return X
+
+
 def _lc_contrasts(n: int, period: int) -> np.ndarray:
     """The period - 1 contrasts of a fixed seasonal: they add up to zero over the seasons."""
     seas = np.arange(n) % period
@@ -1185,11 +1205,21 @@ def _lc_quantiles(p: float, centre: np.ndarray, scale: np.ndarray, w: np.ndarray
         with np.errstate(divide="ignore", invalid="ignore"):
             new = x - f / d
         new = np.where(np.isfinite(new) & (new >= lo) & (new <= hi), new, (lo + hi) / 2)
-        done = np.abs(new - x).max() <= 1e-12 * size.min()
+        done = bool((np.abs(new - x) <= np.maximum(1e-12 * size, 4 * np.spacing(np.abs(x)))).all())   # no finer than x itself
         x = new
         if done:
             break
     return x
+
+
+_UC_NO_INTERVAL = {              # what to do for each reason that _uc_level_interval gives (v2.12.42)
+    "the observed dates do not tell the level, the seasonal pattern and the regressors apart":
+        "a season that is never observed, or a regressor that the seasonal pattern reproduces or that moves only where y is missing, "
+        "leaves the level undefined: fit without the seasonal or without that regressor, or get the dates that are missing",
+    "the fixed part of the model reproduces y up to rounding":
+        "the regressors or the seasonal pattern give y exactly, and no level is left to estimate: check that exog is not y itself or "
+        "made from it",
+    "": "give more data or drop what the data do not identify"}
 
 
 def _uc_level_interval(v: np.ndarray, X, period: int, alpha: float):
@@ -1287,7 +1317,7 @@ def level_change(y, start, end, seasonal: int | None = None, exog=None, stochast
     skill) prints each returned warning whose text was not yet printed in the process, up to five texts of a kind
     (_quiet.py).
 
-    y, exog: as in unobserved_components (NaN in y = missing; regressors without missing values, standardized
+    y, exog: as in unobserved_components (NaN in y = missing; regressors with no missing value where y has one, standardized
     inside). Neighbouring rows are taken as neighbouring dates, and a date with no value has to be a row with NaN:
     with 30 months dropped from the index in one block and start or end next to the block, the interval held the
     true change in 36% to 86% of series (review r1; with the two dates on either side of the block and away from
@@ -1422,7 +1452,8 @@ def level_change(y, start, end, seasonal: int | None = None, exog=None, stochast
                                  "per regressor); transpose it if the regressors are in rows")
             Xd = pd.DataFrame(Xa, index=ys.index, columns=[f"x{i + 1}" for i in range(Xa.shape[1])])
         if len(Xd) != n:
-            raise ValueError("exog must have the same number of rows as y")
+            raise ValueError("exog must have the same number of rows as y (when y was reindexed to put dates back, reindex exog "
+                             "too, exog.reindex(y.index): a NaN in exog where y has no value is accepted, and is not used)")
         for c_ in Xd.columns:
             if Xd[c_].dtype.kind in "mMcSUV" or isinstance(Xd[c_].dtype, pd.DatetimeTZDtype):
                 raise ValueError(f"exog column {c_!r} is not a real number (dates, durations, complex or text): "
@@ -1432,9 +1463,10 @@ def level_change(y, start, end, seasonal: int | None = None, exog=None, stochast
             raise ValueError("exog and y have different indexes: align them (exog.reindex(y.index)) so that each "
                              "regressor is matched to its own date")
         X = Xd.apply(pd.to_numeric, errors="coerce").to_numpy(dtype=float)
+        X = _lc_unused(Xd, X, miss)
         if not np.isfinite(X).all():
             raise ValueError("exog has missing, non-numeric or infinite values: the model needs every regressor at "
-                             "every date")
+                             "every date where y has a value")
         xsd = np.std(X, axis=0)
         if (xsd <= 0).any():
             raise ValueError("an exog column is constant: the level already holds the mean; drop it")

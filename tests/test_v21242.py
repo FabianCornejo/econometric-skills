@@ -58,7 +58,8 @@ REP, SSP, SSR = "econometrics/scripts/reporting.py", "econometrics/scripts/state
 
 # ---------------------------------------------------------------------------------- the package without what this release changed
 TOUCHED = {"unobserved_components", "level_change", "_lc_spacing", "_lc_read"}                        # functions that v2.12.41 had and this release edits
-NEW = {"_lc_contrasts", "_lc_identified", "_lc_ready", "_lc_path", "_lc_quantiles", "_uc_level_interval", "_uc_spacing", "_LC_NOINFO"}
+NEW = {"_lc_contrasts", "_lc_identified", "_lc_ready", "_lc_path", "_lc_quantiles", "_uc_level_interval", "_uc_spacing", "_LC_NOINFO",
+       "_lc_unused", "_UC_NO_INTERVAL"}
 
 
 def _rest(rel):
